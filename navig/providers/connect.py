@@ -92,6 +92,8 @@ CONNECTION_TEMPLATES: dict[str, ConnectionTemplate] = {
     "groq": _byok("groq", "Groq", "groq", "gsk_..."),
     "mistral": _byok("mistral", "Mistral", "mistral", "Paste your key…"),
     "deepseek": _byok("deepseek", "DeepSeek", "deepseek", "sk-..."),
+    # Z.AI GLM Coding Plan (and the standard model API) — one key, GLM-5.3 family.
+    "zai": _byok("zai", "Z.AI (GLM)", "zai", "Paste your z.ai API key…"),
     "xai": _byok("xai", "xAI (Grok)", "xai", "xai-..."),
     "cerebras": _byok("cerebras", "Cerebras", "cerebras", "csk-..."),
     "nvidia": _byok("nvidia", "NVIDIA NIM", "nvidia", "nvapi-..."),

@@ -103,6 +103,8 @@ def test_new_threads_headless_and_window_size_into_launch(monkeypatch):
     seen: dict = {}
 
     class _FakeTarget:
+        port = 9222  # `new()` reads the launched port back from the target
+
         def to_dict(self):
             return {"port": 9222}
 

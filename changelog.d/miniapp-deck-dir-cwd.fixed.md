@@ -1,0 +1,1 @@
+- **`navig miniapp deploy` builds the Deck from your checkout again** — `--dir`, `$NAVIG_DECK_DIR` and the repo-root search now resolve against where you ran navig, not the active space it switches into. Before, a deploy from the repo silently uploaded the stale prebuilt wheel bundle; a `--dir` that is not a deck source now says so.

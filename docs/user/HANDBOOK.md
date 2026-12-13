@@ -226,7 +226,7 @@ navig host use production
 # Step 3: Run commands against the active host
 navig run "ls -la /var/www"
 navig health
-navig logs nginx
+navig logs show nginx
 
 # Tip: in-app help topics
 navig help db
@@ -253,11 +253,6 @@ navig onboard                    # Interactive mode - choose flow
 navig onboard --flow quickstart  # Minimal prompts, sensible defaults
 navig onboard --flow manual      # Full configuration with all options
 navig onboard -n                 # Non-interactive with defaults (for automation)
-
-# Workspace management
-navig workspace --status         # Show workspace status
-navig workspace --init           # Initialize with templates
-navig workspace --path ~/custom  # Use custom workspace path
 ```
 
 **Workspace Templates:**
@@ -366,8 +361,8 @@ navig app list                     # List apps
 navig app show                     # Current app info
 navig app add <name>               # Add app
 navig app use <name>               # Switch app
-navig docker list                  # List containers
-navig docker run <container> cmd   # Run in container
+navig docker ps                    # List containers
+navig docker exec <container> cmd  # Run in container
 navig web vhosts                   # List virtual hosts
 navig web hestia list --users      # List HestiaCP users
 navig web hestia list --domains    # List HestiaCP domains
@@ -1783,7 +1778,7 @@ navig docker ps
 navig docker ps --filter nginx
 
 # Get JSON output for parsing
-navig docker ps --json
+navig docker ps --format json
 ```
 
 **Related Commands:** `navig docker logs`, `navig docker exec`
@@ -1871,7 +1866,7 @@ navig docker compose up --path /home/user/affine
 navig docker compose down --path /var/docker/nextcloud
 
 # Restart specific service
-navig docker compose restart --path /app --service nginx
+navig docker compose restart --path /app --services nginx
 
 # Pull latest images and restart
 navig docker compose pull --path /app
@@ -1893,15 +1888,15 @@ Restart a Docker container.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `container` | string | Yes | Container name or ID |
-| `--yes`, `-y` | flag | No | Skip confirmation prompt |
+| `--timeout`, `-t` | int | No | Seconds to wait before the container is killed |
 
 **Examples:**
 ```bash
 # Restart container (prompts for confirmation)
 navig docker restart nginx
 
-# Restart without confirmation
-navig docker restart nginx --yes
+# Restart without confirmation (`--yes` is a global flag, before the command)
+navig --yes docker restart nginx
 ```
 
 **Related Commands:** `navig docker stop`, `navig docker start`
@@ -1916,15 +1911,15 @@ Stop a Docker container.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `container` | string | Yes | Container name or ID |
-| `--yes`, `-y` | flag | No | Skip confirmation prompt |
+| `--timeout`, `-t` | int | No | Seconds to wait before the container is killed |
 
 **Examples:**
 ```bash
 # Stop container
 navig docker stop nginx
 
-# Stop without confirmation
-navig docker stop nginx --yes
+# Stop without confirmation (`--yes` is a global flag, before the command)
+navig --yes docker stop nginx
 ```
 
 **Related Commands:** `navig docker start`, `navig docker restart`
@@ -2030,34 +2025,37 @@ Execute SQL queries and manage databases.
 
 These commands use SSH tunnel for secure database access.
 
-#### `navig sql "<query>"`
+#### `navig db query "<query>"`
 
-Execute SQL query through SSH tunnel.
+Execute an SQL query on the active host.
 
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `query` | string | Yes | SQL query to execute |
+| `--database`, `-d` | string | No | Database name |
+| `--container`, `-c` | string | No | Docker container that runs the database |
+| `--json` | flag | No | Machine-readable output |
 
 **Examples:**
 ```bash
 # Simple query
-navig sql "SELECT COUNT(*) FROM users"
+navig db query "SELECT COUNT(*) FROM users" -d myapp
 
 # Show tables
-navig sql "SHOW TABLES"
+navig db query "SHOW TABLES" -d myapp
 
 # Update data
-navig sql "UPDATE users SET verified=1 WHERE email='test@example.com'"
+navig db query "UPDATE users SET verified=1 WHERE email='test@example.com'" -d myapp
 ```
 
-**Related Commands:** `navig sqlfile`, `navig backup`
+**Related Commands:** `navig db file`, `navig db dump`
 
 ---
 
-#### `navig sqlfile <file>`
+#### `navig db file <file>`
 
-Execute SQL file through SSH tunnel.
+Execute an SQL file through the SSH tunnel.
 
 **Parameters:**
 | Parameter | Type | Required | Description |
@@ -2067,39 +2065,41 @@ Execute SQL file through SSH tunnel.
 **Examples:**
 ```bash
 # Run migration file
-navig sqlfile migrations/001_create_tables.sql
+navig db file migrations/001_create_tables.sql
 
 # Run multiple statements from file
-navig sqlfile schema.sql
+navig db file schema.sql
 ```
 
-**Related Commands:** `navig sql`, `navig restore`
+**Related Commands:** `navig db query`, `navig db restore`
 
 ---
 
-#### `navig backup [path]`
+#### `navig db dump <database>`
 
-Backup database to local file.
+Back up a database from the active host to a local file.
 
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `path` | path | No | Backup file path (default: ~/.navig/backups/<server>_<timestamp>.sql) |
+| `database` | string | Yes | Database to dump |
+| `--output`, `-o` | path | No | Backup file path |
+| `--container`, `-c` | string | No | Docker container that runs the database |
 
 **Examples:**
 ```bash
-# Backup to default location
-navig backup
+# Backup to the default location
+navig db dump myapp
 
 # Backup to custom path
-navig backup ~/backups/production-2024-12-06.sql
+navig db dump myapp -o ~/backups/production-2024-12-06.sql
 ```
 
-**Related Commands:** `navig restore`, `navig db-dump`
+**Related Commands:** `navig db restore`, `navig backup run --db-all`
 
 ---
 
-#### `navig restore <file>`
+#### `navig db restore <file>`
 
 Restore database from backup file.
 
@@ -2111,12 +2111,12 @@ Restore database from backup file.
 **Examples:**
 ```bash
 # Restore database (prompts for confirmation)
-navig restore backup.sql
+navig db restore backup.sql
 ```
 
-**⚠️ Warning:** This is DESTRUCTIVE. Prompts for confirmation unless `--yes` is used.
+**⚠️ Warning:** This is DESTRUCTIVE. Prompts for confirmation unless the global `--yes` flag is used.
 
-**Related Commands:** `navig backup`, `navig sqlfile`
+**Related Commands:** `navig db dump`, `navig db file`
 
 ---
 
@@ -2124,21 +2124,21 @@ navig restore backup.sql
 
 For databases running in Docker containers.
 
-#### `navig db-containers`
+#### `navig db show --containers`
 
 List Docker containers running database services.
 
 **Examples:**
 ```bash
-navig db-containers
+navig db show --containers
 # Output: Lists MySQL, MariaDB, PostgreSQL containers
 ```
 
-**Related Commands:** `navig db-databases`, `navig db-query`
+**Related Commands:** `navig db list`, `navig db query`
 
 ---
 
-#### `navig db-databases`
+#### `navig db list`
 
 List all databases on the remote server.
 
@@ -2153,20 +2153,20 @@ List all databases on the remote server.
 **Examples:**
 ```bash
 # List databases (native installation)
-navig db-databases
+navig db list
 
 # List databases in Docker container
-navig db-databases --container mysql_db
+navig db list --container mysql_db
 
 # With custom credentials
-navig db-databases -c mysql_db -u admin -p secret123
+navig db list -c mysql_db -u admin -p secret123
 ```
 
-**Related Commands:** `navig db-containers`, `navig db-show-tables`
+**Related Commands:** `navig db show --containers`, `navig db tables`
 
 ---
 
-#### `navig db-show-tables <database>`
+#### `navig db tables <database>`
 
 List tables in a specific database.
 
@@ -2182,17 +2182,17 @@ List tables in a specific database.
 **Examples:**
 ```bash
 # Show tables in database
-navig db-show-tables myapp_production
+navig db tables myapp_production
 
 # In Docker container
-navig db-show-tables mydb --container mysql_db
+navig db tables mydb --container mysql_db
 ```
 
-**Related Commands:** `navig db-databases`, `navig db-query`
+**Related Commands:** `navig db list`, `navig db query`
 
 ---
 
-#### `navig db-query "<query>"`
+#### `navig db query "<query>"`
 
 Execute SQL query on remote database.
 
@@ -2209,20 +2209,20 @@ Execute SQL query on remote database.
 **Examples:**
 ```bash
 # Query Docker MySQL
-navig db-query "SELECT * FROM users LIMIT 5" -c mysql_db -d myapp
+navig db query "SELECT * FROM users LIMIT 5" -c mysql_db -d myapp
 
 # Query with custom credentials
-navig db-query "SELECT COUNT(*) FROM orders" -c mysql_db -d shop -u admin
+navig db query "SELECT COUNT(*) FROM orders" -c mysql_db -d shop -u admin
 
 # Query PostgreSQL
-navig db-query "SELECT * FROM products" -c postgres_db -d mydb -t postgresql
+navig db query "SELECT * FROM products" -c postgres_db -d mydb -t postgresql
 ```
 
-**Related Commands:** `navig db-databases`, `navig db-dump`
+**Related Commands:** `navig db list`, `navig db dump`
 
 ---
 
-#### `navig db-dump <database>`
+#### `navig db dump <database>`
 
 Dump/backup database to local file.
 
@@ -2239,20 +2239,20 @@ Dump/backup database to local file.
 **Examples:**
 ```bash
 # Dump database
-navig db-dump production_db --output backup-2024-12-06.sql
+navig db dump production_db --output backup-2024-12-06.sql
 
 # Dump from Docker container
-navig db-dump mydb -c mysql_db -o backup.sql
+navig db dump mydb -c mysql_db -o backup.sql
 
 # Dump PostgreSQL
-navig db-dump mydb -c postgres_db -t postgresql -o pg-backup.sql
+navig db dump mydb -c postgres_db -t postgresql -o pg-backup.sql
 ```
 
-**Related Commands:** `navig db-databases`, `navig backup`
+**Related Commands:** `navig db list`, `navig backup`
 
 ---
 
-#### `navig db-shell`
+#### `navig db run --shell`
 
 Open interactive database shell via SSH.
 
@@ -2268,49 +2268,22 @@ Open interactive database shell via SSH.
 **Examples:**
 ```bash
 # Open MySQL shell
-navig db-shell
+navig db run --shell
 
 # Open shell to Docker container
-navig db-shell --container mysql_db
+navig db run --shell --container mysql_db
 
 # Open PostgreSQL shell
-navig db-shell -c postgres_db -t postgresql -d mydb
+navig db run --shell -c postgres_db -t postgresql -d mydb
 ```
 
-**Related Commands:** `navig db-query`, `navig db-databases`
+**Related Commands:** `navig db query`, `navig db list`
 
 ---
 
 ### 7.3 Advanced Database Commands
 
-#### `navig db-list`
-
-List all databases with sizes.
-
-**Examples:**
-```bash
-navig db-list
-```
-
----
-
-#### `navig db-tables <database>`
-
-List tables in a database with row counts.
-
-**Parameters:**
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `database` | string | Yes | Database name |
-
-**Examples:**
-```bash
-navig db-tables production_db
-```
-
----
-
-#### `navig db-optimize <table>`
+#### `navig db optimize <table>`
 
 Optimize a database table.
 
@@ -2321,12 +2294,12 @@ Optimize a database table.
 
 **Examples:**
 ```bash
-navig db-optimize users
+navig db optimize users
 ```
 
 ---
 
-#### `navig db-repair <table>`
+#### `navig db repair <table>`
 
 Repair a database table.
 
@@ -2337,18 +2310,18 @@ Repair a database table.
 
 **Examples:**
 ```bash
-navig db-repair sessions
+navig db repair sessions
 ```
 
 ---
 
-#### `navig db-users`
+#### `navig db show --users`
 
 List database users.
 
 **Examples:**
 ```bash
-navig db-users
+navig db show --users
 ```
 
 ---
@@ -2357,7 +2330,7 @@ navig db-users
 
 Monitor server health and manage services.
 
-### `navig logs <service>`
+### `navig logs show <service>`
 
 View service logs.
 
@@ -2367,25 +2340,27 @@ View service logs.
 | `service` | string | Yes | Service name (nginx, php-fpm, mysql, app, etc.) |
 | `--tail`, `-f` | flag | No | Follow logs in real-time (like tail -f) |
 | `--lines`, `-n` | int | No | Number of lines to display (default: 50) |
+| `--container`, `-c` | string | No | Read a Docker container's logs instead |
+| `--since` | string | No | Only lines newer than this (for example `1h`) |
 
 **Examples:**
 ```bash
 # View last 50 lines of nginx logs
-navig logs nginx
+navig logs show nginx
 
 # Follow logs in real-time
-navig logs nginx --tail
+navig logs show nginx --tail
 
 # View last 200 lines
-navig logs php-fpm --lines 200
+navig logs show php-fpm --lines 200
 
 # View MySQL logs
-navig logs mysql
+navig logs show mysql
 ```
 
 **Common service names:** nginx, php-fpm, mysql, postgresql, redis, docker, app
 
-**Related Commands:** `navig health`, `navig restart`
+**Related Commands:** `navig health`, `navig host monitor show --services`
 
 ---
 
@@ -2408,7 +2383,7 @@ navig health
 - Service status (nginx, php-fpm, mysql, etc.)
 - Network connections
 
-**Related Commands:** `navig logs`, `navig health-check`
+**Related Commands:** `navig logs show`, `navig host monitor show`
 
 ---
 
@@ -2533,32 +2508,20 @@ In the Mini App: Settings → Telegram → Check-ins.
 
 ---
 
-### `navig restart <service>`
+### `restart <service>` (removed)
 
-Restart a service.
+> **Removed — this name no longer resolves.** NAVIG has no service-restart verb of its own.
+> Restart a host service with the host's service manager, or a container with
+> `navig docker restart`.
 
-**Parameters:**
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `service` | string | Yes | Service to restart (nginx, php-fpm, mysql, app, docker, all) |
-
-**Examples:**
 ```bash
-# Restart nginx
-navig restart nginx
-
-# Restart PHP-FPM
-navig restart php-fpm
-
-# Restart all configured services
-navig restart all
+navig run "sudo systemctl restart nginx"
+navig docker restart nginx
 ```
-
-**Related Commands:** `navig logs`, `navig health`
 
 ---
 
-### `navig health-check`
+### `health-check` (removed)
 
 > **Removed — this name no longer resolves.** Use `navig host monitor show` instead.
 > See [Deprecated Command Aliases](#deprecated-command-aliases) for the full migration table.
@@ -2601,59 +2564,60 @@ navig restart all
 
 Manage SSH tunnels for secure database access.
 
-### `navig tunnel start`
+### `navig tunnel run`
 
 Start SSH tunnel for database access.
 
 **Examples:**
 ```bash
-navig tunnel start
+navig tunnel run
 ```
 
-**💡 Tip:** The tunnel is required for `navig sql`, `navig backup`, and `navig restore` commands.
+**💡 Tip:** The tunnel is required for `navig db file`, `navig db dump`, and `navig db restore`.
 
-**Related Commands:** `navig tunnel stop`, `navig tunnel status`
+**Related Commands:** `navig tunnel remove`, `navig tunnel show`
 
 ---
 
-### `navig tunnel stop`
+### `navig tunnel remove`
 
-Stop active SSH tunnel.
+Stop and remove the active SSH tunnel.
 
 **Examples:**
 ```bash
-navig tunnel stop
+navig tunnel remove
 ```
 
-**Related Commands:** `navig tunnel start`, `navig tunnel status`
+**Related Commands:** `navig tunnel run`, `navig tunnel show`
 
 ---
 
-### `navig tunnel restart`
+### `navig tunnel update`
 
 Restart SSH tunnel.
 
 **Examples:**
 ```bash
-navig tunnel restart
+navig tunnel update
 ```
 
 **💡 Tip:** Use this if tunnel connection becomes unstable.
 
-**Related Commands:** `navig tunnel start`, `navig tunnel stop`
+**Related Commands:** `navig tunnel run`, `navig tunnel remove`
 
 ---
 
-### `navig tunnel status`
+### `navig tunnel show`
 
-Show tunnel status (PID, uptime, port).
+Show tunnel status (PID, uptime, port). `--json` gives machine-readable output.
 
 **Examples:**
 ```bash
-navig tunnel status
+navig tunnel show
+navig tunnel show --json
 ```
 
-**Related Commands:** `navig tunnel start`, `navig tunnel restart`
+**Related Commands:** `navig tunnel run`, `navig tunnel update`
 
 ---
 
@@ -2666,7 +2630,7 @@ Auto-start tunnel if needed, auto-stop when done.
 navig tunnel auto
 ```
 
-**Related Commands:** `navig tunnel start`, `navig tunnel status`
+**Related Commands:** `navig tunnel run`, `navig tunnel show`
 
 ---
 
@@ -2706,176 +2670,104 @@ included in `navig backup export` archives.
 
 ---
 
-### `navig firewall-status`
+### `navig host security`
 
-Display UFW firewall status and rules.
-
-**Examples:**
-```bash
-navig firewall-status
-```
-
-**Related Commands:** `navig firewall-add`, `navig firewall-enable`
-
----
-
-### `navig firewall-add <port>`
-
-Add UFW firewall rule.
-
-**Parameters:**
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `port` | int | Yes | Port number |
-| `--protocol`, `-p` | string | No | Protocol: tcp/udp (default: tcp) |
-| `--from` | string | No | IP address or subnet (default: any) |
+Run the comprehensive security scan of the active host (firewall, Fail2Ban, SSH
+configuration, pending security updates, network connections).
 
 **Examples:**
 ```bash
-# Allow port 8080
-navig firewall-add 8080
-
-# Allow port 3000 from specific IP
-navig firewall-add 3000 --from 10.0.0.10
-
-# Allow UDP port
-navig firewall-add 53 --protocol udp
-```
-
-**Related Commands:** `navig firewall-remove`, `navig firewall-status`
-
----
-
-### `navig firewall-remove <port>`
-
-Remove UFW firewall rule.
-
-**Parameters:**
-| Parameter | Type | Required | Description |
-|-----------|------|----------|-------------|
-| `port` | int | Yes | Port number |
-| `--protocol`, `-p` | string | No | Protocol: tcp/udp (default: tcp) |
-
-**Examples:**
-```bash
-navig firewall-remove 8080
-```
-
-**Related Commands:** `navig firewall-add`, `navig firewall-status`
-
----
-
-### `navig firewall-enable`
-
-Enable UFW firewall.
-
-**Examples:**
-```bash
-navig firewall-enable
-```
-
-**Related Commands:** `navig firewall-disable`, `navig firewall-status`
-
----
-
-### `navig firewall-disable`
-
-Disable UFW firewall.
-
-**Examples:**
-```bash
-navig firewall-disable
-```
-
-**⚠️ Warning:** This disables all firewall protection.
-
-**Related Commands:** `navig firewall-enable`, `navig firewall-status`
-
----
-
-### `navig fail2ban-status`
-
-Display Fail2Ban status and banned IPs.
-
-**Examples:**
-```bash
-navig fail2ban-status
+navig host security
 ```
 
 **Related Commands:** `navig host security show`, `navig apply security-audit`
 
 ---
 
-### `navig fail2ban-unban <ip>`
+### `navig host security show`
 
-Unban IP address from Fail2Ban.
+Show one part of the host's security state. With no flag it runs the full scan.
 
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `ip` | string | Yes | IP address to unban |
-| `--jail`, `-j` | string | No | Jail name (default: all jails) |
+| `--firewall`, `-f` | flag | No | UFW firewall status and rules |
+| `--fail2ban`, `-b` | flag | No | Fail2Ban status and banned IPs |
+| `--ssh`, `-s` | flag | No | Audit the SSH configuration |
+| `--updates`, `-u` | flag | No | Pending security updates |
+| `--connections`, `-c` | flag | No | Audit active network connections |
 
 **Examples:**
 ```bash
-# Unban from all jails
-navig fail2ban-unban 10.0.0.10
-
-# Unban from specific jail
-navig fail2ban-unban 10.0.0.10 --jail sshd
+navig host security show --firewall
+navig host security show --fail2ban
+navig host security show --ssh
+navig host security show --updates
+navig host security show --connections
 ```
 
-**Related Commands:** `navig fail2ban-status`
+**Related Commands:** `navig host security edit`, `navig host monitor show`
 
 ---
 
-### `navig ssh-audit`
+### `navig host security edit`
 
-Audit SSH configuration for security issues.
+Change firewall rules or lift a Fail2Ban ban.
+
+**Parameters:**
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `--firewall`, `-f` | flag | No | Edit the UFW firewall; combine with one action below |
+| `--add` | flag | No | Add a rule for `--port` |
+| `--remove`, `-r` | flag | No | Remove the rule for `--port` |
+| `--port`, `-p` | int | No | Port number |
+| `--protocol` | string | No | Protocol: tcp/udp (default: tcp) |
+| `--from` | string | No | IP address or subnet (default: any) |
+| `--enable` | flag | No | Enable the firewall |
+| `--disable` | flag | No | Disable the firewall |
+| `--unban` | string | No | IP address to unban from Fail2Ban |
+| `--jail`, `-j` | string | No | Jail name for `--unban` (default: all jails) |
 
 **Examples:**
 ```bash
-navig ssh-audit
+# Allow port 8080
+navig host security edit --firewall --add --port 8080
+
+# Allow port 3000 from specific IP
+navig host security edit --firewall --add --port 3000 --from 10.0.0.10
+
+# Allow UDP port
+navig host security edit --firewall --add --port 53 --protocol udp
+
+# Remove a rule
+navig host security edit --firewall --remove --port 8080
+
+# Enable / disable the firewall
+navig host security edit --firewall --enable
+navig host security edit --firewall --disable
+
+# Unban from all jails, or from one
+navig host security edit --unban 10.0.0.10
+navig host security edit --unban 10.0.0.10 --jail sshd
 ```
 
-**Related Commands:** `navig apply security-audit`, `navig host maintenance`
+**⚠️ Warning:** `--disable` turns off all firewall protection.
+
+**Related Commands:** `navig host security show`, `navig apply security-audit`
 
 ---
 
-### `security-updates` (removed)
+### Retired security names
 
-> **Removed — this name no longer resolves.** Check updates through the host's maintenance
-> surface, or run the package manager directly.
-
-```bash
-navig host maintenance
-navig run "apt list --upgradable"
-```
-
----
-
-### `navig audit-connections`
-
-Audit active network connections.
-
-**Examples:**
-```bash
-navig audit-connections
-```
-
-**Related Commands:** `navig host monitor show --resources`, `navig apply security-audit`
-
----
-
-### `security-scan` (removed)
-
-> **Removed — this name no longer resolves.** The guided security analysis ships as a
-> **Block**; the host's own settings are under `navig host security`.
+> **Removed — these names no longer resolve:** `firewall-status`, `firewall-add`,
+> `firewall-remove`, `firewall-enable`, `firewall-disable`, `fail2ban-status`,
+> `fail2ban-unban`, `ssh-audit`, `audit-connections`, `security-updates`, `security-scan`.
+> Use `navig host security`, `navig host security show` and `navig host security edit` above.
+> The guided security analysis also ships as a **Block**:
 
 ```bash
 navig apply security-audit --dry-run
 navig apply security-audit
-navig host security show
 ```
 
 ---
@@ -2971,7 +2863,6 @@ List installed packages with package name and version.
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `--limit`, `-l` | int | No | Limit number of results |
-| `--format` | string | No | Output format: `table` (default) or `json` |
 
 **Examples:**
 ```bash
@@ -2980,9 +2871,6 @@ navig software list
 
 # Limit to 50 results
 navig software list --limit 50
-
-# Output as JSON
-navig software list --format json
 ```
 
 **Output (Table):**
@@ -3062,7 +2950,7 @@ navig host security show
 ```
 
 **Requirements:**
-- Requires AI API key configured (`navig ai config`)
+- Requires AI API key configured (`navig ai edit`)
 - Uses the configured AI model (GPT-4, Claude, etc.)
 
 ---
@@ -3114,88 +3002,90 @@ NAVIG uses a **ConnectionAdapter** pattern for unified command execution:
 
 System maintenance and cleanup tasks.
 
-### `navig update-packages`
+### `navig host maintenance`
+
+Show system information for the active host (OS, uptime, disk, memory).
+
+**Examples:**
+```bash
+navig host maintenance
+navig host maintenance show --disk
+navig host maintenance show --memory
+```
+
+**Related Commands:** `navig host monitor show`, `navig host maintenance run`
+
+---
+
+### `navig host maintenance update`
 
 Update package lists and upgrade packages.
 
 **Examples:**
 ```bash
-navig update-packages
+navig host maintenance update
 ```
 
-**Related Commands:** `navig host maintenance`, `navig apply security-audit`
+**Related Commands:** `navig host maintenance clean`, `navig host security show --updates`
 
 ---
 
-### `navig clean-packages`
+### `navig host maintenance clean`
 
 Clean package cache and remove orphaned packages.
 
 **Examples:**
 ```bash
-navig clean-packages
+navig host maintenance clean
 ```
 
-**Related Commands:** `navig update-packages`, `navig cleanup-temp`
+**Related Commands:** `navig host maintenance update`, `navig host maintenance run`
 
 ---
 
-### `navig rotate-logs`
+### `navig host maintenance install <package>`
 
-Rotate and compress log files.
+Install a package on the remote host.
 
 **Examples:**
 ```bash
-navig rotate-logs
+navig host maintenance install htop
 ```
-
-**Related Commands:** `navig cleanup-temp`, `navig check-filesystem`
 
 ---
 
-### `navig cleanup-temp`
+### `navig host maintenance run`
 
-Clean temporary files and caches.
+Run one maintenance task, or all of them.
 
-**Examples:**
-```bash
-navig cleanup-temp
-```
-
-**Related Commands:** `navig rotate-logs`, `navig check-filesystem`
-
----
-
-### `navig check-filesystem`
-
-Check filesystem usage and find large files.
+**Parameters:**
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `--update`, `-u` | flag | No | Update and upgrade packages |
+| `--clean`, `-c` | flag | No | Clean package cache and orphans |
+| `--rotate-logs`, `-r` | flag | No | Rotate and compress log files |
+| `--cleanup-temp`, `-t` | flag | No | Clean temporary files and caches |
+| `--all`, `-a` | flag | No | Run every task below, in order |
+| `--reboot` | flag | No | Reboot the host |
 
 **Examples:**
 ```bash
-navig check-filesystem
+navig host maintenance run --rotate-logs
+navig host maintenance run --cleanup-temp
+navig host maintenance run --all
 ```
 
-**Related Commands:** `navig host monitor show --disk`, `navig host maintenance`
-
----
-
-### `navig system-maintenance`
-
-Run comprehensive system maintenance (all tasks).
-
-**Examples:**
-```bash
-navig system-maintenance
-```
-
-**What it does:**
+**What `--all` does:**
 - Updates packages
 - Cleans package cache
 - Rotates logs
 - Cleans temp files
 - Checks filesystem
 
-**Related Commands:** All maintenance commands above
+The filesystem check on its own (usage and large files) is `navig server test --filesystem`.
+
+> **Removed — these names no longer resolve:** `update-packages`, `clean-packages`,
+> `rotate-logs`, `cleanup-temp`, `check-filesystem`, `system-maintenance`.
 
 ---
 
@@ -3700,8 +3590,8 @@ navig run "cd /var/www/html && php artisan cache:clear"
 navig run "php artisan config:cache"
 
 # 6. Restart services
-navig restart php-fpm
-navig restart nginx
+navig run "sudo systemctl restart php-fpm"
+navig run "sudo systemctl restart nginx"
 ```
 
 ---
@@ -3737,13 +3627,13 @@ navig run --file deploy-config.sh
 
 ```bash
 # 1. Create backup
-navig backup ~/backups/production-$(date +%Y%m%d).sql
+navig db dump myapp -o ~/backups/production-$(date +%Y%m%d).sql
 
 # 2. Verify backup exists
 ls -lh ~/backups/
 
 # 3. Restore (if needed) - PROMPTS FOR CONFIRMATION
-navig restore ~/backups/production-20241206.sql
+navig db restore ~/backups/production-20241206.sql
 ```
 
 ---
@@ -3761,20 +3651,20 @@ navig run "df -h"
 navig run "free -h"
 
 # 4. View recent nginx errors
-navig logs nginx --lines 100
+navig logs show nginx --lines 100
 
 # 5. View PHP-FPM logs
-navig logs php-fpm --lines 100
+navig logs show php-fpm --lines 100
 
 # 6. Check service status
 navig host monitor show
 
 # 7. Check network connections
-navig audit-connections
+navig host security show --connections
 
 # 8. Restart services if needed
-navig restart php-fpm
-navig restart nginx
+navig run "sudo systemctl restart php-fpm"
+navig run "sudo systemctl restart nginx"
 ```
 
 ---
@@ -3783,22 +3673,22 @@ navig restart nginx
 
 ```bash
 # 1. Run comprehensive security scan
-navig security-scan
+navig host security
 
 # 2. Check firewall status
-navig firewall-status
+navig host security show --firewall
 
 # 3. Check Fail2Ban status
-navig fail2ban-status
+navig host security show --fail2ban
 
 # 4. Audit SSH configuration
-navig ssh-audit
+navig host security show --ssh
 
 # 5. Check for security updates
-navig security-updates
+navig host security show --updates
 
 # 6. Audit network connections
-navig audit-connections
+navig host security show --connections
 ```
 
 ---
@@ -3807,22 +3697,22 @@ navig audit-connections
 
 ```bash
 # 1. List database containers
-navig db-containers
+navig db show --containers
 
 # 2. List databases in container
-navig db-databases --container mysql_db
+navig db list --container mysql_db
 
 # 3. Show tables
-navig db-show-tables myapp_db --container mysql_db
+navig db tables myapp_db --container mysql_db
 
 # 4. Run query
-navig db-query "SELECT COUNT(*) FROM users" -c mysql_db -d myapp_db
+navig db query "SELECT COUNT(*) FROM users" -c mysql_db -d myapp_db
 
 # 5. Backup database
-navig db-dump myapp_db -c mysql_db -o backup.sql
+navig db dump myapp_db -c mysql_db -o backup.sql
 
 # 6. Open interactive shell
-navig db-shell --container mysql_db
+navig db run --shell --container mysql_db
 ```
 
 ---
@@ -3895,8 +3785,8 @@ checked", never a tick.
 
 ### Fix what doctor found: `navig doctor --heal`
 
-Close the observe→repair loop: `--heal` maps failing checks onto fixes that already exist in
-navig and runs the **safe** ones, then re-checks and shows before/after.
+Close the observe→repair loop: `--heal` maps failing checks onto fixes NAVIG already has,
+runs the **safe** ones, then re-checks and shows before/after.
 
 ```bash
 # Preview: list failing checks and what WOULD be fixed — executes nothing
@@ -4024,17 +3914,16 @@ ping hostname
 **Solution:**
 ```bash
 # 1. Check tunnel status
-navig tunnel status
+navig tunnel show
 
-# 2. Stop and restart tunnel
-navig tunnel stop
-navig tunnel start
+# 2. Restart tunnel
+navig tunnel update
 
 # 3. Check for port conflicts
 navig run "netstat -tuln | grep 3306"
 
 # 4. Try with verbose logging
-navig --verbose tunnel start
+navig --verbose tunnel run
 ```
 
 ---
@@ -4044,13 +3933,13 @@ navig --verbose tunnel start
 **Solution:**
 ```bash
 # 1. Check tunnel is running
-navig tunnel status
+navig tunnel show
 
 # 2. Test basic query
-navig sql "SELECT 1"
+navig db query "SELECT 1"
 
 # 3. Check database exists
-navig sql "SHOW DATABASES"
+navig db query "SHOW DATABASES"
 
 # 4. Verify credentials in host config
 navig host show
@@ -4432,10 +4321,10 @@ navig --host staging run "ls -la"
 navig --dry-run restore backup.sql
 
 # Raw output for scripting
-navig --raw sql "SELECT COUNT(*) FROM users"
+navig --raw db query "SELECT COUNT(*) FROM users"
 
 # Verbose logging for debugging
-navig --verbose tunnel start
+navig --verbose tunnel run
 
 # Auto-confirm a single command
 navig -y run "rm -rf /var/cache/*"
@@ -4502,22 +4391,18 @@ Plugin commands are registered under the plugin's name as a subcommand:
 
 ```bash
 # Pattern: navig <plugin-name> <command> [options]
-navig hello greet --name "Developer"
-navig hello info
+navig matrix status
+navig matrix rooms --json
 ```
 
-### 19.4 Built-in Plugins
+### 19.4 First-party Plugins
 
-#### Hello Plugin (Example/Reference)
+First-party plugins live in `plugins/` in the repository and install like any other.
+List what is installed, and what each one adds, with:
 
-The `hello` plugin is included as a reference implementation:
-
-| Command | Description |
-|---------|-------------|
-| `navig hello greet [--name NAME]` | Display a greeting message |
-| `navig hello info` | Show plugin and context information |
-| `navig hello remote-demo` | Demo remote command execution via PluginAPI |
-| `navig hello config-demo` | Demo configuration access via PluginAPI |
+```bash
+navig plugin list
+```
 
 ### 19.5 Plugin SDK (For Developers)
 
@@ -4808,9 +4693,10 @@ of those bundles (it overrides `--profile default`). For example `navig mcp serv
 
 **Generate Configuration:**
 ```bash
-navig mcp config vscode      # Show VS Code config
-navig mcp config claude      # Show Claude Desktop config
-navig mcp config vscode -o   # Write to .vscode/mcp.json
+navig mcp serve --print-config                              # Print the client config
+navig mcp install-config --client vscode --dry-run          # Show what would be written
+navig mcp install-config --client vscode                    # Write .vscode/mcp.json
+navig mcp install-config --client claude-code               # Register with Claude Code
 ```
 
 ### 22.2 VS Code Copilot Integration
@@ -4924,6 +4810,21 @@ navig ai models --check
 navig ai models --check --provider groq --json
 ```
 
+**Dry-run the router — what class, what slot, what price (no token spent):**
+
+```bash
+navig ai route "fix the flaky login test"          # class · slot → provider:model · price/1M
+navig ai route --explain "write a migration"       # + the signals, the slot's reason, PRICE_TABLE row
+navig ai route "summarize this log" --json         # one parseable document, nothing else on stdout
+```
+
+Two independent, offline readings of the same prompt: the **class** is
+`routing_strategy.classify_request` (SIMPLE → AGENTIC with score, confidence and the
+signals that earned it), the **slot** is `model_router` picking which configured model
+(`navig mode route show`) the rules would use. The price is the meter's own lookup, so
+it can never quote less than `navig cost` bills. An unpriced model says so in yellow
+instead of showing $0.00 as if it were free.
+
 **Model fallback — keep answering when a model fails, and say so:**
 
 When a mode's model fails (a rejected key, a billing cap, a retired model) NAVIG
@@ -4952,6 +4853,33 @@ Policy lives under `llm.fallback` (`auto`, `prefer`, `never_from`, `never_to`);
 `never_to` takes a provider (`groq`) or an exact `provider:model`. The same page is in
 the Mini App: Settings → AI & Models → Fallbacks. `navig doctor` shows a ⚠ "Model
 fallback" row while any primary is being stood in for.
+
+### 22.5b Loopback OpenAI endpoint (`navig serve`)
+
+Point Kilo, opencode, Cline, Roo, crush, goose, Continue, Aider or OpenHands at this machine
+instead of at a provider. NAVIG holds the keys, picks the model, prices the call and enforces
+the budget — the client just talks OpenAI.
+
+```bash
+navig serve token new --label opencode --budget 5   # prints an nv_ token ONCE
+navig serve start                                   # http://127.0.0.1:8788/v1
+navig serve info                                    # the exact settings per client
+navig serve status                                  # listening? spent? which tokens?
+```
+
+| Field | Value |
+|---|---|
+| Base URL | `http://127.0.0.1:8788/v1` |
+| API key | an `nv_` token from `navig serve token new` |
+| Model | `provider:model` (e.g. `zai:glm-5.3-flash`) — `GET /v1/models` lists every id the install knows |
+
+The safety is in the refusals, not in the token: a non-loopback peer is refused with 403
+before auth is even attempted, an unknown or revoked token is 401, an exhausted budget is
+429 *before* the upstream call, and `stream: true` answers `text/event-stream` — OpenAI chunks,
+a `finish_reason`, then `data: [DONE]` — metered exactly like the JSON path. Revoke
+with `navig serve token revoke <token>`; every request lands in a bounded receipt log
+(500 rows) rather than in a database. Per-client settings tables and the full refusal
+contract: `docs/reference/navig-serve.md`.
 
 ### 22.6 AirLLM Local Inference
 
@@ -5791,19 +5719,89 @@ navig goal add "Keep the backup drive under 80% full" --every 6h
 navig goal list                 # what's in progress (--all includes finished ones)
 navig goal show <id>            # objective, state, latest report, receipt
 navig goal run <id>             # run one cycle now and print the report
-navig goal pause <id>           # stop scheduling; history kept
-navig goal resume <id>
-navig goal remove <id> --yes
+navig goal history <id>         # every cycle on record: when, how it ended, its receipt
+navig goal history <id> --cycle 3   # that cycle's full report (--json for all of them)
+navig goal edit <id> --objective "…"   # change the objective (or --title, --every, --max-cycles); history kept
+navig goal pause <id>           # stop scheduling; history kept (on a waiting goal: stop its reminders)
+navig goal resume <id>          # a paused goal, or one that stopped after failed cycles
+navig goal grant <id>           # what its cycles may do; add `readonly`, `workspace` or `full` to change it
+navig goal build "A one-page site for my reading list"   # a goal that builds on its own (full grant); runs its first cycle now
+navig goal files <id>           # what a build goal has made (--json)
+navig goal open <id>            # open its page in your browser (--page <file>, --no-browser)
+navig goal link <id>            # a link to its page you can open from any device for 7 days
+navig goal remove <id> --yes    # what it built stays in its folder; add --files to delete that too
 navig block verify-receipt <receipt-id>   # prove a cycle's receipt is untampered
 ```
 
 - **`--every`** takes `30m`, `6h`, `1d`, or any cron schedule format above.
-- **What a cycle may do:** only read-only work (`--grant readonly`, the only grant today).
-  A cycle that needs a change tells you what to do instead of doing it; cycles never ask
-  for approval, so a goal can't flood you with prompts.
-- **How it ends:** the agent closes each cycle with `STATUS: DONE` or `STATUS: CONTINUE`.
-  The goal finishes on DONE, stops at `--max-cycles` (default 24), or stops after three
-  failed cycles in a row. Its schedule is removed automatically when it ends.
+- **What a cycle may do:** by default only read-only work (`--grant readonly`). A cycle that
+  needs a change tells you what to do instead of doing it; cycles never ask for approval, so
+  a goal can't flood you with prompts. `navig goal grant <id> workspace` (or `--grant
+  workspace` on `goal add`) also lets its cycles write **your own records**: notes it wants to
+  find next cycle, wiki pages, new tasks and marking a task done. It never covers files,
+  state-changing commands or deleting anything, each such write is recorded in the audit log
+  against the goal, and the change applies from the next cycle.
+- **Goals that build (`full` grant).** `navig goal build "<what>"` (or `--grant full`, or
+  `navig goal grant <id> full`) lets a goal's cycles **write files, run commands and drive a
+  browser without asking**, including submitting forms. Use it for one goal at a time, on
+  purpose: it can change anything the NAVIG user on that machine can.
+  - The goal gets its own folder, `<data dir>/goals/<id>/`. It is the cycle's working
+    directory and is kept between cycles: the next cycle is told what is already there and
+    continues the build.
+  - Its browser is headless, keeps its logins (cookies) between cycles in the goal's folder,
+    and saves every screenshot to `screenshots/` there. It can open the pages it built to
+    check them.
+  - A full cycle gets 40 tool turns and up to 45 minutes
+    (`missions.goal.full_max_iterations` changes the turns).
+  - Each report has a **Built** section, the notification lists the files that cycle changed,
+    and the newest screenshot of the cycle is sent to the goal's Telegram chat.
+  - `navig goal files <id>` / `navig goal open <id>` show what it made. From a machine linked
+    to your brain they read the brain's goal over the link; `goal open` copies the files here
+    first (never its browser state).
+  - A `full` goal's report is scrubbed of anything secret-shaped before it is stored or sent.
+  - **A link in the report card.** When the goal has built a page, its Telegram card ends with
+    `view it: <link>` (also `navig goal link <id>`). The link is signed, read-only, opens only that
+    goal's folder and expires after 7 days; the page is served in a browser sandbox. It goes
+    through your public edge (`cloud.lighthouse_url`); anyone holding the link can open it, so
+    treat it like a shared document. `navig config set goals.share_links false` turns links off,
+    and rotating the deck key ends every link already sent.
+  - **Still refused, whatever the goal decides:** the DeepSeek Harness, stopping or restarting
+    the NAVIG brain, and changing a goal's grant. Add your own patterns with
+    `navig config set missions.denied_commands '["git push*"]'`.
+  - Every call is recorded in the audit log against the goal. `navig goal pause <id>` stops
+    it; three failed cycles in a row stop it too.
+- **It looks things up before it asks you.** Every cycle is told where your information
+  already is on that machine: your profile (`workspace/USER.md`), your spaces, your saved
+  notes and wiki pages, and your tasks. A `full` goal is also pointed at the vault: it sees
+  which credentials exist (`navig vault list`) and uses one by handing it to a command
+  (`navig vault run`), with the instruction never to write a secret into a file, a note or
+  its report. Under **Needs you** it lists only what it looked for and did not find.
+- **How it ends:** the agent closes each cycle with `STATUS: DONE`, `STATUS: CONTINUE` or
+  `STATUS: BLOCKED`. The goal finishes on DONE, stops at `--max-cycles` (default 24), or
+  stops after three failed cycles in a row. Its schedule is removed automatically when it ends.
+- **When it is only waiting on you** the agent reports BLOCKED and the goal **pauses itself**
+  instead of spending a cycle every week to say the same thing. It does not go quiet: at each
+  scheduled time it re-sends its "Needs you" card (no mission, no cycle spent) until you act.
+  Do what the card lists, then press **Resume** (or `navig goal resume <id>`);
+  `navig goal pause <id>` stops the reminders.
+- **Changing a goal** — `navig goal edit <id>` takes `--objective`, `--title`, `--every` and
+  `--max-cycles`. Its cycles, reports and receipts are kept and the next cycle reads the new
+  wording. What its cycles may do stays with `navig goal grant`.
+- **A goal stopped by failed cycles can be resumed** while it has cycles left; resuming
+  clears the failure count. A goal that used all its cycles cannot — start a new one.
+- **On Telegram** each cycle's report is a card: what needs you first, then what was found,
+  with **Run now**, **Pause** / **Resume**, **Mark done** and **Full report** buttons. A press
+  edits the card in place and does exactly what the matching `navig goal` command does. A card
+  always shows the goal as it is now, so **Full report** on an old card opens the latest report
+  (an earlier one: `navig goal history <id> --cycle <n>`). A card that needs something from
+  you, reports a failure or changes the goal's state stays in the chat; a routine "continuing"
+  card is tidied the next day with the other digests.
+- **When a cycle fails** (it ran out of turns, timed out, or crashed) the goal keeps its last
+  good report and records the failure separately; `navig goal show` prints both. A cycle gets
+  16 agent turns; change it with `navig config set missions.goal.max_iterations 24`. A cycle
+  that ends with no report counts as failed, and a failed cycle is never retried early — the
+  next one runs at the next scheduled time. A daemon restart in the middle of a cycle does not
+  count against the goal.
 - Different from `navig agent goal`, which plans one request into subtasks once.
 
 #### Session goals (`navig goal session`)
@@ -6503,7 +6501,7 @@ navig cron list
 echo $OPENROUTER_API_KEY
 
 # Test AI connectivity
-navig ai test
+navig ai models --check
 
 # Check provider configuration
 navig config show | grep -A5 ai
@@ -8507,9 +8505,8 @@ Deploy NAVIG agent as a 24/7 system service:
 # Install (auto-detects platform)
 navig agent service install
 
-# On Linux (systemd)
-navig agent service install --user  # User service (recommended)
-navig agent service install          # System service (requires sudo)
+# Install without starting it
+navig agent service install --no-start
 
 # Check status
 navig agent service status
@@ -9138,9 +9135,9 @@ result = await generator.generate(
 print(f"Image saved to: {result.local_path}")
 ```
 
-**CLI (coming soon):**
+**CLI:**
 ```bash
-navig image generate "A serene mountain landscape" --provider openai
+navig generate gen "A serene mountain landscape" --modality image --provider openai
 ```
 
 ### 27.5 Docker Sandbox Execution
@@ -9660,8 +9657,8 @@ with `navig history export audit.json` if you need to keep a copy.
 Operations are recorded automatically when you run NAVIG commands:
 
 ```bash
-# This SSH command is automatically recorded
-navig ssh production "systemctl restart nginx"
+# This remote command is automatically recorded
+navig --host production run "systemctl restart nginx"
 
 # View the recorded operation
 navig history list --limit 1
@@ -10394,10 +10391,10 @@ Help topics are markdown files stored in `navig/help/`. Create `navig/help/<topi
 Brief description of the command group.
 
 Common commands:
-- `navig topic action` — description
+- `navig <topic> <action>` — description
 
 Examples:
-- `navig topic action --flag`
+- `navig <topic> <action> --flag`
 ```
 
 The help system also falls back to the `HELP_REGISTRY` in `navig/cli/__init__.py` if no markdown file exists.
@@ -10529,71 +10526,62 @@ See `formations/README.md` for the complete JSON schema reference.
 
 ### `navig paths` — Resolved Directory Layout
 
-Shows all NAVIG directories on the current machine with live ✅/❌ status.
+Shows all NAVIG directories on the current machine and whether each exists.
 
 ```bash
 navig paths            # rich table output
 navig paths --json     # machine-readable JSON
 ```
 
-Output columns: Name · Path · Exists · Writable · Daemon WS
+Output columns: Key · Path · Exists. The JSON form is `{"paths": [{"key", "path", "exists"}]}`.
 
 ---
 
-### `navig system` — OS Integration Modes
-
-Integrates NAVIG into the OS at three depth levels:
+### `navig system` — This Machine
 
 ```bash
-navig system init                  # first-run: detect best mode and apply
-navig system init --mode portable  # no OS writes (USB/external drive)
-navig system init --mode standard  # PATH + shell completion (default)
-navig system init --mode deep      # wallpaper + icons + theme + sounds + fonts
-
-navig system wallpaper <path>      # set desktop wallpaper (Win32 / gsettings)
-navig system icons <theme>         # change icon theme (Win shell / GTK)
-navig system theme <name>          # change window theme (.msstyles / GTK)
-navig system sounds <event> <wav>  # assign sound event (Win / aplay)
+navig system                       # overview of this machine
+navig system info                  # detailed system information
+navig system clean                 # clean NAVIG caches and temporary files (asks first)
+navig system context-menu status   # Windows: the Explorer context-menu manager
 ```
 
-**Deep mode platform support:**
-
-| Feature | Windows | Linux |
-|---------|---------|-------|
-| Wallpaper | `SystemParametersInfoW` | `gsettings org.gnome.desktop.background` |
-| Icons | Registry/shell replacement | GTK icon theme via `gsettings` |
-| Theme | `.msstyles` in `system/themes/` | `gsettings org.gnome.desktop.interface` |
-| Sounds | `winsound.PlaySound` | `aplay` |
-| Fonts | Copy to `C:\Windows\Fonts\` | Copy to `~/.fonts/`, `fc-cache -fv` |
+The context-menu manager has its own chapter; `navig system context-menu --help` lists
+every verb. The OS-integration modes once described here (`system init`, and setting the
+wallpaper, icons, theme and sounds) were never shipped.
 
 ---
 
-### `navig migrate` — Path Migration
+### `navig migrate` — Layout Migration
 
-Migrates legacy `~/.navig` to the platform-native roaming dir and creates a backwards-compatible junction.
+Moves an older NAVIG layout to the current one. Every step is idempotent and takes
+`--dry-run` (show what would change) and `--force` (run again even if already done).
 
 ```bash
-navig migrate status          # show current state: migrated / legacy / mixed
-navig migrate run             # migrate ~/.navig → AppData\Roaming\NAVIG (Windows)
-                              #                  → ~/.config/NAVIG (Linux/macOS)
-                              # creates compat symjunction so old tools keep working
-navig migrate rollback        # restore ~/.navig as primary
+navig migrate status          # which migration steps have been completed
+navig migrate config          # Documents\.navig → ~/.navig config layout
+navig migrate addons          # legacy addons/ → templates/
+navig migrate all --dry-run   # preview every step, in dependency order
+navig migrate all             # run them
 ```
 
 ---
 
-### `navig mcp install` — VS Code MCP Wiring
+### `navig mcp install-config` — Editor MCP Wiring
 
-Registers the NAVIG daemon as an MCP server in VS Code:
+Wires an editor or agent to NAVIG's MCP server so its tools show up there:
 
 ```bash
-navig mcp install             # write .vscode/mcp.json in current workspace
-navig mcp install --global    # write to VS Code user settings
-navig mcp install --url ws://127.0.0.1:7001/ws   # override WS URL
-navig mcp uninstall           # remove navig key from mcp.json
-navig mcp status              # show socket reachability + config state
-navig mcp serve               # start WS server in foreground (for dev)
+navig mcp install-config --client vscode        # write .vscode/mcp.json in the workspace
+navig mcp install-config --client cursor        # the same for Cursor
+navig mcp install-config --client claude-code   # shows the command, asks, then runs it
+navig mcp install-config --client vscode --dry-run   # change nothing, show the result
+navig mcp tools               # every tool the server exposes
+navig mcp serve               # start the server in the foreground (for dev)
 ```
+
+`navig mcp install <name>` is a different command: it installs a third-party MCP server
+from the directory (`navig mcp search <query>`), and `navig mcp remove <name>` removes one.
 
 ---
 
@@ -11150,22 +11138,23 @@ be switched off from `/extensions` ("Read aloud"). None of this goes through the
 `/read` is a command you typed and `read_aloud` is not a destructive tool — so the cost rules above
 are the only brake: a small reading starts at once, a big one waits for your yes.
 
-### NAVIG Matrix Bridges (`navig bridge matrix`)
+### NAVIG Matrix Bridges (`navig matrix bridge`)
 
 | Command | Description |
 |---------|-------------|
-| `navig bridge matrix setup [name]` | Interactive wizard — configure + deploy one or all bridges |
-| `navig bridge matrix status` | Show running state of all bridges |
-| `navig bridge matrix deploy <name>` | Deploy bridge container to remote host |
-| `navig bridge matrix register <name>` | Register appservice with Conduit homeserver |
-| `navig bridge matrix login <name>` | Initiate login (QR / cookie / token depending on bridge) |
-| `navig bridge matrix bench <name>` | Latency benchmark + 256 MB / 50% CPU hard-limit check |
-| `navig bridge matrix vault-set <name>` | Store bridge credentials in encrypted vault |
-| `navig bridge matrix generate-config <name>` | Render config.yaml from vault-injected template |
+| `navig matrix bridge setup <name>` | Interactive setup wizard for one mautrix bridge |
+| `navig matrix bridge deploy` | Pull and start all bridge containers via Docker (`--host`, `--user`) |
+| `navig matrix bridge status` | Show running state of all bridges |
+| `navig matrix bridge logs <name>` | Tail a bridge container's logs (`--lines`) |
+| `navig matrix bridge restart <name>` | Restart a bridge container |
 
-**14 GA bridges**: whatsapp · discord · telegram · messenger · instagram · linkedin · twitter · sms · email · nextcloud · line · wechat · tox · xmpp
-**Resource limits**: 256 MB RAM / 50% CPU per bridge container (enforced in docker-compose + bench command)
-**See**: `docs/MATRIX_BRIDGE_SETUP.md` (not in this tree)
+Three bridges are supported: `telegram` (personal account), `whatsapp` and `messenger`
+(Facebook Messenger and Instagram DMs). Account login happens in the bridge bot's room
+after setup; the wizard prints the step for each bridge.
+
+The older `bridge matrix …` spelling is retired, and with it `register`, `login`,
+`bench`, `vault-set` and `generate-config`. `navig bridge` now only manages the brain
+link (`connect`, `status`, `rotate-token`).
 
 ---
 
@@ -11407,21 +11396,12 @@ This keeps startup flow minimal: pick a space → get next actions instantly.
 > `navig node` currently belongs to the mesh (`navig mesh peers`); the device-identity design below has no shipped equivalent — `navig whoami` is the nearest thing that runs.
 
 
-Manage local device fingerprint and identity files.
+The design covered four verbs (`init`, `show`, `fp`, `edit`) over a `DEVICE.md` identity
+file. None of them exists. What runs today:
 
-| Command | Description |
-|---------|-------------|
-| `navig node init` | Generate `DEVICE.md` under `<device_dir>/` (fingerprint, hostname, OS, hardware) |
-| `navig node show` | Display device info, key NAVIG paths, and fingerprint hash |
-| `navig node fp` | Print device fingerprint hash only (scripting-friendly) |
-| `navig node edit [device\|soul\|rules]` | Open `DEVICE.md`, `SOUL.device.md`, or `RULES.md` in `$EDITOR` |
-
-**Examples:**
 ```bash
-navig node init        # First-time device registration
-navig node show        # Inspect paths and device summary
-navig node fp          # Get fingerprint for cross-device comparisons
-navig node edit soul   # Edit device-local SOUL personality file
+navig whoami      # who and where this install is
+navig node list   # mesh peers known to this node
 ```
 
 ---
@@ -11526,46 +11506,27 @@ navig space doctor              # Is this folder a healthy space? (--fix repairs
 > For outcomes that DO run, see Blocks: `navig block list` · `navig apply <id>`.
 
 
-Blueprints are YAML loadout definitions that specify which skills, tools, prompts, and personas the agent should use for a specific role or project.
+Blueprints were designed as YAML loadout definitions (skills, tools, prompts and personas
+for a role). `navig blueprint list` and `navig blueprint apply <name>` exist only as stubs
+that point at Blocks; the designed `show` and `create` verbs were never added.
 
-YAML files live at `<store_dir>/blueprints/*.yaml`.
-
-| Command | Description |
-|---------|-------------|
-| `navig blueprint list` | List all available blueprints |
-| `navig blueprint show <name>` | Display a blueprint's contents |
-| `navig blueprint apply <name>` | Apply a blueprint to the active agent session |
-| `navig blueprint create <name>` | Create a new blueprint from a wizard |
-
-**Examples:**
 ```bash
-navig blueprint list
-navig blueprint show ops-lead       # Inspect before applying
-navig blueprint apply ops-lead      # Switch agent to ops-lead loadout
-navig blueprint create my-loadout   # Scaffold a custom blueprint
+navig block list     # outcomes that do run
+navig apply <id>
 ```
 
 ---
 
-## 44. Loadout Snapshots (`navig deck`)
+## 44. The Deck (`navig deck`)
 
-Decks are saved snapshots of an applied Blueprint — a concrete timestamp of what was loaded, which can be restored later.
+`navig deck` manages the control deck (the web UI the gateway serves). The loadout
+snapshots once described here (`save`, `list`, `show`, `apply`, `remove`) were never shipped.
 
 | Command | Description |
 |---------|-------------|
-| `navig deck list` | List all saved deck snapshots |
-| `navig deck show <name>` | View snapshot details |
-| `navig deck apply <name>` | Restore agent state from a snapshot |
-| `navig deck save [name]` | Save current agent loadout as a new deck |
-| `navig deck remove <name>` | Delete a deck snapshot |
-
-**Examples:**
-```bash
-navig deck save sprint-42-loadout   # Save current state
-navig deck list                     # Browse saved decks
-navig deck apply sprint-42-loadout  # Restore it later
-navig deck remove old-deck          # Housekeeping
-```
+| `navig deck open` | Open the control deck served by the gateway |
+| `navig deck dev` | Run the deck dev server against an existing daemon |
+| `navig deck deploy` | Deploy the deck to your own Cloudflare account |
 
 ---
 

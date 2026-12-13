@@ -388,6 +388,97 @@ BUILTIN_PROVIDERS: dict[str, ProviderConfig] = {
         ],
         priority=35,
     ),
+    # DeepSeek — OpenAI shape at the host root, and an Anthropic-shape path at
+    # /anthropic for Claude-Code-shaped clients (same key). Ids, limits and
+    # prices from api-docs.deepseek.com/quick_start/pricing (read 2026-10-18):
+    # `deepseek-flash` (V4.1, vision) and `deepseek-v4-pro` (V4, no vision),
+    # 1M context, 384K max output. The legacy `deepseek-chat` / `deepseek-r1`
+    # names are retired and now served by Flash, so they are NOT listed here.
+    #
+    # Prices are the OFF-PEAK rate. DeepSeek doubles them 01:00-04:00 and
+    # 06:00-10:00 UTC on weekdays (roughly a fifth of the week); the meter holds
+    # one number, and the base rate is the closer average.
+    "deepseek": ProviderConfig(
+        name="deepseek",
+        base_url="https://api.deepseek.com",
+        api=ModelApi.OPENAI_COMPLETIONS,
+        models=[
+            ModelDefinition(
+                id="deepseek-flash",
+                name="DeepSeek Flash (V4.1)",
+                input=[ModelInput.TEXT, ModelInput.IMAGE],
+                reasoning=True,
+                context_window=1000000,
+                max_tokens=_LARGE_MAX_OUTPUT_TOKENS,
+                cost=ModelCost(input=0.15, output=0.6, cache_read=0.003),
+            ),
+            ModelDefinition(
+                id="deepseek-v4-pro",
+                name="DeepSeek V4 Pro",
+                input=[ModelInput.TEXT],
+                reasoning=True,
+                context_window=1000000,
+                max_tokens=_LARGE_MAX_OUTPUT_TOKENS,
+                cost=ModelCost(input=0.66, output=1.98, cache_read=0.022),
+            ),
+        ],
+        priority=40,
+    ),
+    # Official Z.AI (Zhipu) endpoint — the GLM Coding Plan, OpenAI shape.
+    # Endpoints, from z.ai's own docs (docs.z.ai/devpack/quick-start):
+    #   Anthropic Messages     https://api.z.ai/api/anthropic
+    #   OpenAI Chat Completions https://api.z.ai/api/coding/paas/v4
+    #   OpenAI Responses       https://api.z.ai/api/v1
+    # This entry takes the Chat-Completions coding route so ONE key serves both a
+    # Coding Plan subscription and the standard model API. An Anthropic-shape
+    # client (Claude Code, NAVIG's ANTHROPIC_MESSAGES driver) points at the
+    # /anthropic base instead — same key.
+    #
+    # Prices are z.ai's published USD list per 1M tokens
+    # (docs.z.ai/guides/overview/pricing): GLM-5.3 $1.4/$4.4 (cached $0.26),
+    # GLM-5.3-Flash $0.15/$0.50 (cached $0.03), FlashX $0.37/$1.25.
+    #
+    # Context is declared CONSERVATIVELY at 200k. z.ai advertises 1M on the
+    # Coding Plan via a `[1m]` model suffix; that has NOT been audited live here,
+    # and under-declaring costs early compaction while over-declaring costs a
+    # 400 on a long turn. Raise it only after a live call proves it.
+    "zai": ProviderConfig(
+        name="zai",
+        base_url="https://api.z.ai/api/coding/paas/v4",
+        api=ModelApi.OPENAI_COMPLETIONS,
+        models=[
+            # models[0] is BOTH the credential probe and the routing
+            # substitution default, so the headline model leads.
+            ModelDefinition(
+                id="glm-5.3",
+                name="GLM-5.3",
+                input=[ModelInput.TEXT],
+                reasoning=True,
+                context_window=200000,
+                max_tokens=_STANDARD_MAX_OUTPUT_TOKENS,
+                cost=ModelCost(input=1.4, output=4.4, cache_read=0.26),
+            ),
+            ModelDefinition(
+                id="glm-5.3-flash",
+                name="GLM-5.3 Flash",
+                input=[ModelInput.TEXT, ModelInput.IMAGE],
+                reasoning=True,
+                context_window=200000,
+                max_tokens=_STANDARD_MAX_OUTPUT_TOKENS,
+                cost=ModelCost(input=0.15, output=0.5, cache_read=0.03),
+            ),
+            ModelDefinition(
+                id="glm-5.3-flashx",
+                name="GLM-5.3 FlashX",
+                input=[ModelInput.TEXT, ModelInput.IMAGE],
+                reasoning=True,
+                context_window=200000,
+                max_tokens=_STANDARD_MAX_OUTPUT_TOKENS,
+                cost=ModelCost(input=0.37, output=1.25, cache_read=0.075),
+            ),
+        ],
+        priority=45,
+    ),
     "ollama": ProviderConfig(
         name="ollama",
         base_url=f"{ollama_base_url()}/v1",

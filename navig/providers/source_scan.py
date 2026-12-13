@@ -19,6 +19,7 @@ PROVIDER_ENV_KEYS: dict[str, tuple[str, ...]] = {
     "grok": ("GROK_API_KEY", "XAI_API_KEY", "GROK_KEY"),
     "mistral": ("MISTRAL_API_KEY",),
     "deepseek": ("DEEPSEEK_API_KEY",),
+    "zai": ("ZAI_API_KEY", "GLM_API_KEY", "ZHIPUAI_API_KEY"),
     "cerebras": ("CEREBRAS_API_KEY",),
     "siliconflow": ("SILICONFLOW_API_KEY",),
     "cohere": ("COHERE_API_KEY",),
@@ -41,6 +42,7 @@ _FALLBACK_CFG_KEYS: dict[str, tuple[str, ...]] = {
     "nvidia": ("nvidia_api_key", "nim_api_key"),
     "xai": ("xai_api_key", "grok_key"),
     "mistral": ("mistral_api_key",),
+    "zai": ("zai_api_key", "glm_api_key"),
     "github_models": ("github_token", "gh_token"),
 }
 

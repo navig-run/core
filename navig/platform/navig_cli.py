@@ -56,14 +56,23 @@ def _on_path() -> list[str] | None:
     return None
 
 
+def _launchable(path: Path) -> bool:
+    """Can ``CreateProcess`` run this path? A ``.cmd``/``.bat`` is a shell script."""
+    return path.is_file() and not path.name.lower().endswith((".cmd", ".bat"))
+
+
 def _entrypoint() -> list[str] | None:
     """The install's own launcher, when CreateProcess can actually execute it."""
     exe = Path(sys.executable)
     if exe.stem.lower() == "navig":
         return [str(exe)]  # frozen install: the executable IS the CLI
 
+    # The installer writes `navig.cmd` on Windows, and the sibling check used to
+    # hand that shim back even though `_on_path` refuses the very same file: the
+    # two answers disagreed about what CreateProcess can run. Fall through to the
+    # module form (`sys.executable -m navig`) instead — that one always launches.
     sibling = exe.with_name(_LAUNCHER_NAME)
-    if sibling.is_file():
+    if _launchable(sibling):
         return [str(sibling)]
 
     return _on_path()

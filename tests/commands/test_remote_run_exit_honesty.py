@@ -109,3 +109,31 @@ def test_a_resolvable_command_still_reaches_the_host(monkeypatch, stub_host, tmp
 
     remote_mod.run_remote_command(None, {}, file=script)  # must NOT raise
     assert sent and "echo hello" in sent[0]
+
+
+# ── the command ran and FAILED: its status is navig's status ─────────────────
+# Measured on clean Ubuntu 24.04 and Windows 11 VMs: `navig run "exit 3"` printed
+# "Command exited with code: 3" and exited 0, so `navig run "…" && deploy` deployed after
+# a failure. `navig docker exec` already propagated; `navig run` now does too.
+
+
+@pytest.mark.parametrize("code,expected", [(3, 3), (1, 1), (255, 255), (-9, 1), (259, 1)])
+def test_a_failed_command_exits_with_its_status(monkeypatch, stub_host, code, expected):
+    import navig.remote as r
+
+    monkeypatch.setattr(r, "RemoteOperations", lambda *_a, **_k: SimpleNamespace(
+        execute_command=lambda *a, **k: SimpleNamespace(returncode=code, stdout="", stderr=""),
+    ))
+    monkeypatch.setattr(remote_mod.sys.stdout, "isatty", lambda: False, raising=False)
+    with pytest.raises(typer.Exit) as exc:
+        remote_mod.run_remote_command("exit 3", {"raw": True})
+    assert exc.value.exit_code == expected
+
+
+def test_a_successful_command_exits_zero(monkeypatch, stub_host):
+    import navig.remote as r
+
+    monkeypatch.setattr(r, "RemoteOperations", lambda *_a, **_k: SimpleNamespace(
+        execute_command=lambda *a, **k: SimpleNamespace(returncode=0, stdout="", stderr=""),
+    ))
+    remote_mod.run_remote_command("true", {"raw": True})  # no typer.Exit raised

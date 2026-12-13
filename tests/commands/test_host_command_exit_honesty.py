@@ -129,3 +129,46 @@ def test_clone_host_target_exists_exits_1(monkeypatch, captured_errors):
 
     assert exc.value.exit_code == 1
     assert any("already exists" in e for e in captured_errors)
+
+
+# ---------------------------------------------------------------------------
+# `navig host security edit --firewall` with no complete action did NOTHING and exited 0
+# ---------------------------------------------------------------------------
+
+
+def _security_edit(args):
+    from typer.testing import CliRunner
+
+    return CliRunner().invoke(host_mod.host_security_app, ["edit", *args], obj={})
+
+
+@pytest.mark.parametrize(
+    "args, expected",
+    [
+        (["--firewall"], "Specify a firewall action"),
+        (["--firewall", "--add"], "Specify the port"),
+        (["--firewall", "--remove"], "Specify the port"),
+    ],
+)
+def test_security_edit_firewall_without_a_complete_action_exits_1(
+    captured_errors, args, expected
+):
+    result = _security_edit(args)
+
+    assert result.exit_code == 1
+    assert any(expected in e for e in captured_errors)
+
+
+def test_security_edit_firewall_add_with_a_port_still_runs(monkeypatch, captured_errors):
+    import navig.commands.security as security_mod
+
+    calls = []
+    monkeypatch.setattr(
+        security_mod, "firewall_add_rule", lambda port, proto, src, _o: calls.append((port, proto, src))
+    )
+
+    result = _security_edit(["--firewall", "--add", "--port", "8080"])
+
+    assert result.exit_code == 0
+    assert calls == [(8080, "tcp", "any")]
+    assert captured_errors == []

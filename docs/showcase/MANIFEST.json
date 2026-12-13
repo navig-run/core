@@ -10,6 +10,7 @@
   "assets": [
     {"file": "blocks.gif", "bytes": 423461, "sha256": "efeca365784fcaaa24988513e80ec9d4391baba57abc1186dbdf8597c952767a"},
     {"file": "dashboard.gif", "bytes": 872404, "sha256": "9d731600d29b5f31678de8936f3df37002524886e24c3187d11409a295f9c3ed"},
+    {"file": "demo.gif", "bytes": 567168, "sha256": "513a111be50e00ba22b7d889f88a71d0155b7932214961138a026f10362c2ec7"},
     {"file": "gateway-boot.gif", "bytes": 1569238, "sha256": "82ba6e359ed8f4d4c684bced1d923751c2198e47395799c8fc142e076308e430"},
     {"file": "hero.gif", "bytes": 574188, "sha256": "ba8d049b941d4edcf35176491f3b274ceba32aca302802a33bf5abbe5fcf21cf"},
     {"file": "hosts-and-safety.gif", "bytes": 849312, "sha256": "ae4ea37b1d54c6dd6407302c40c1cd8310c1b85e0d1dce49e5b07a48a6a6473b"},

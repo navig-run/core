@@ -61,7 +61,7 @@ build_deck() {
 
   if [[ -z "$deck_src" ]]; then
     echo "Deck source not found — skipping Deck build."
-    echo "Place navig-deck/ next to navig-core/ for auto-build."
+    echo "Place apps/deck/ at this checkout root (it is looked up as ../apps/deck) for auto-build."
     return 0
   fi
 

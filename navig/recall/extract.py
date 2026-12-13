@@ -210,6 +210,7 @@ class ExtractOptions:
     project: str | None = None
     source_ids: tuple[str, ...] = ()
     max_sessions: int | None = None
+    include_live: bool = False  # extract sessions written in the last 15 min (a just-finished one)
     window_chars: int = WINDOW_CHARS
     workers: int = 6
 
@@ -309,7 +310,7 @@ def run_extraction(ingestor: Any, opts: ExtractOptions, *, llm: LLMCall | None =
     for n, src in enumerate(sources, 1):
         if progress:
             progress(n, len(sources), src["source_id"])
-        if _is_live(src):
+        if not opts.include_live and _is_live(src):
             continue  # a session still being written is extracted once it goes idle
         turns = store.source_turns(src["source_id"])
         windows = build_windows(turns, window_chars=opts.window_chars)

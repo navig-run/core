@@ -36,6 +36,7 @@ from navig.agent.tools.browser_session import (
     _close,
     get_or_open,
     run_on_browser_loop,
+    save_state,
 )
 from navig.tools.registry import BaseTool, StatusCallback, ToolResult
 
@@ -121,7 +122,38 @@ async def _grab_screenshot(ctrl: Any) -> bytes | None:
         return None
 
 
-async def _run_one(sess: Any, cmd: ParsedCommand) -> _CmdResult:
+def _local_page_url(raw: str, root: str | None) -> str | None:
+    """``file://`` URL for *raw* when it names a file inside *root* (a goal's folder).
+
+    A goal that built a page has to be able to look at it. A file inside its own folder
+    makes no network request, so this opens it without touching the SSRF policy; a path
+    outside the folder, or its browser profile, is not opened this way.
+    """
+    if not root:
+        return None
+    from pathlib import Path  # noqa: PLC0415
+    from urllib.parse import unquote, urlsplit  # noqa: PLC0415
+
+    text = raw.strip()
+    if text.lower().startswith("file://"):
+        text = unquote(urlsplit(text).path)
+        if len(text) > 2 and text[0] == "/" and text[2] == ":":  # /C:/… on Windows
+            text = text[1:]
+    elif "://" in text:
+        return None
+    try:
+        base = Path(root).resolve()
+        target = (base / text).resolve()
+    except OSError:
+        return None
+    if base not in target.parents or not target.is_file():
+        return None
+    if target.relative_to(base).parts[0] in (".browser", ".navig-goal"):
+        return None
+    return target.as_uri()
+
+
+async def _run_one(sess: Any, cmd: ParsedCommand, root: str | None = None) -> _CmdResult:
     ctrl = sess.controller
     v = cmd.verb
 
@@ -129,6 +161,13 @@ async def _run_one(sess: Any, cmd: ParsedCommand) -> _CmdResult:
         if not cmd.argv:
             return _CmdResult("navigate: missing <url>")
         url = cmd.argv[0]
+        local = _local_page_url(url, root)
+        if local:
+            info = await ctrl.navigate(local)
+            return _CmdResult(
+                f"opened local page → {info.get('url')} · {info.get('title')!r}",
+                url=info.get("url"), mutated=True, stop_batch=True,
+            )
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
         # SSRF guard: refuse internal / link-local / private targets before the
@@ -277,11 +316,21 @@ async def _resolve_region(ctrl: Any, sess: Any, argv: list[str]) -> dict | None:
     }
 
 
-async def _execute(key: str, parsed: list[ParsedCommand]) -> dict:
-    """Run a parsed batch against the session's controller. Runs on the browser loop."""
+async def _execute(
+    key: str,
+    parsed: list[ParsedCommand],
+    *,
+    root: str | None = None,
+    user_data_dir: str | None = None,
+) -> dict:
+    """Run a parsed batch against the session's controller. Runs on the browser loop.
+
+    *root* / *user_data_dir* are a full-grant goal's folder and browser state folder;
+    the browser loop is its own thread, so they are passed in rather than read from context.
+    """
     import asyncio
 
-    sess = await get_or_open(key)
+    sess = await get_or_open(key, state_dir=user_data_dir)
     lines: list[str] = []
     shot: bytes | None = None
     page_url: str | None = None
@@ -295,7 +344,7 @@ async def _execute(key: str, parsed: list[ParsedCommand]) -> dict:
             lines.append("browser session closed")
             return {"text": "\n".join(lines), "screenshot": None, "url": None}
         try:
-            r = await asyncio.wait_for(_run_one(sess, cmd), timeout=_PER_CMD_TIMEOUT)
+            r = await asyncio.wait_for(_run_one(sess, cmd, root), timeout=_PER_CMD_TIMEOUT)
         except asyncio.TimeoutError:
             lines.append(f"{cmd.verb}: timed out ({int(_PER_CMD_TIMEOUT)}s)")
             break
@@ -320,7 +369,45 @@ async def _execute(key: str, parsed: list[ParsedCommand]) -> dict:
             page_url = sess.controller._page.url
         except Exception:  # noqa: BLE001
             page_url = None
+    if user_data_dir and mutated:
+        # The cycle's session is torn down with its agent: keep the logins now.
+        await save_state(sess.controller, user_data_dir)
     return {"text": "\n".join(lines), "screenshot": shot, "url": page_url}
+
+
+def _goal_browser_dirs() -> tuple[str | None, str | None]:
+    """(folder, browser profile) of the full-grant goal this call runs under, if any."""
+    try:
+        from navig.tools.approval import current_mission_grant  # noqa: PLC0415
+
+        grant = current_mission_grant()
+    except Exception:  # noqa: BLE001 — no grant machinery, no goal folder
+        return None, None
+    if grant is None or not grant.full_access or not grant.workspace:
+        return None, None
+    import os  # noqa: PLC0415
+
+    return grant.workspace, os.path.join(grant.workspace, ".browser")
+
+
+def _save_goal_screenshot(root: str | None, data: bytes) -> str | None:
+    """Keep a goal's screenshot in its folder. A mission has no chat to show it in."""
+    if not root:
+        return None
+    import os  # noqa: PLC0415
+    import time  # noqa: PLC0415
+
+    try:
+        folder = os.path.join(root, "screenshots")
+        os.makedirs(folder, exist_ok=True)
+        name = time.strftime("shot-%Y%m%d-%H%M%S", time.gmtime()) + f"-{int(time.time() * 1000) % 1000:03d}.jpg"
+        path = os.path.join(folder, name)
+        with open(path, "wb") as fh:
+            fh.write(data)
+        return f"screenshots/{name}"
+    except OSError as exc:
+        logger.warning("[browser] could not save the goal's screenshot: %s", exc)
+        return None
 
 
 # ── The tool ────────────────────────────────────────────────────────────────
@@ -381,8 +468,11 @@ class BrowserTool(BaseTool):
         key = str(args.get("_session_id") or "_default")
         await self._emit(on_status, "Browsing…", parsed[0].rest[:60] or parsed[0].verb, 30)
 
+        root, profile = _goal_browser_dirs()
         try:
-            result = run_on_browser_loop(_execute(key, parsed))
+            result = run_on_browser_loop(
+                _execute(key, parsed, root=root, user_data_dir=profile)
+            )
         except RuntimeError as exc:  # Playwright/Chromium missing
             return ToolResult(name=self.name, success=False, error=str(exc))
         except Exception as exc:  # noqa: BLE001 - never raise (BaseTool contract)
@@ -394,4 +484,7 @@ class BrowserTool(BaseTool):
             output["url"] = result["url"]
         if result.get("screenshot"):
             output["_screenshot"] = result["screenshot"]  # → Telegram photo seam
+            saved = _save_goal_screenshot(root, result["screenshot"])
+            if saved:
+                output["result"] += f"\n(screenshot saved to {saved})"
         return ToolResult(name=self.name, success=True, output=output)

@@ -158,6 +158,24 @@ def _runs_bare(typer_app: Any) -> bool:
     return False
 
 
+def _group_name(group_info: Any) -> str | None:
+    """The name ``navig …`` parses for a registered sub-group, or ``None``.
+
+    ``add_typer(sub_app)`` with no ``name=`` leaves ``group_info.name`` as a falsy
+    ``DefaultPlaceholder`` and lets the click layer take the name from the sub-app's own
+    ``typer.Typer(name="air")``. A walker that read only ``group_info.name`` silently dropped
+    every such group - 25 ``navig obs <group>`` trees, ``obs air`` among them - from the
+    manifest, the completions and the docs, though each is a real command at runtime.
+    """
+    for candidate in (
+        getattr(group_info, "name", None),
+        getattr(getattr(getattr(group_info, "typer_instance", None), "info", None), "name", None),
+    ):
+        if isinstance(candidate, str) and candidate:
+            return candidate
+    return None
+
+
 def _iter_typer_commands(
     typer_app: Any,
     prefix: list[str],
@@ -198,7 +216,7 @@ def _iter_typer_commands(
         }
 
     for group_info in getattr(typer_app, "registered_groups", []):
-        group_name = getattr(group_info, "name", None)
+        group_name = _group_name(group_info)
         group_typer = getattr(group_info, "typer_instance", None)
         if not group_name or group_typer is None:
             continue
@@ -488,7 +506,7 @@ def _group_help(apps: list[Any], present: set[str]) -> dict[str, str]:
     out: dict[str, str] = {}
     for app in apps:
         for info in getattr(app, "registered_groups", []):
-            name = getattr(info, "name", None)
+            name = _group_name(info)
             if not name or name not in present or name in _NOT_PUBLISHED:
                 continue
             typer_instance = getattr(info, "typer_instance", None)

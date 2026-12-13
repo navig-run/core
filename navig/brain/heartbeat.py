@@ -73,10 +73,15 @@ async def heartbeat_loop(
     refresh: Callable[[], Any] | None = None,
     max_failures: int = MAX_FAILURES,
     stop: asyncio.Event | None = None,
+    on_lost: Callable[[str], Any] | None = None,
 ) -> None:
     """Renew until the lease is gone, the epoch is stale, or we stop.
 
     ``refresh`` is injectable so the loop is testable without a network.
+
+    ``on_lost`` is called (and awaited when it returns a coroutine) ONLY when a
+    takeover is proven — a :class:`StaleEpoch`. Consecutive failures to reach the
+    authority are not proof and do not call it: an outage is not a takeover.
     """
     if refresh is None:
         from navig.brain import guard  # noqa: PLC0415
@@ -93,11 +98,20 @@ async def heartbeat_loop(
         try:
             # The authority client is synchronous HTTP; never block the loop thread.
             await asyncio.to_thread(refresh)
-        except StaleEpoch:
+        except StaleEpoch as exc:
             logger.warning(
                 "brain lease heartbeat stopped: another machine took the Brain over "
                 "(stale epoch) — this process no longer owns it"
             )
+            if on_lost is not None:
+                try:
+                    outcome = on_lost(str(exc) or "stale epoch")
+                    if asyncio.iscoroutine(outcome):
+                        await outcome
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 - the stand-down must not crash the loop
+                    logger.exception("brain ownership-lost handler failed")
             return
         except asyncio.CancelledError:
             raise

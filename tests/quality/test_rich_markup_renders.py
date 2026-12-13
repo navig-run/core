@@ -36,6 +36,7 @@ wrappers in ``_BARE_RICH_HELPERS``, which embed the caller's string into a Rich 
 from __future__ import annotations
 
 import ast
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -82,15 +83,35 @@ def _rel(path: Path) -> str:
 
 
 def _sources() -> list[Path]:
+    """Every `.py` under the roots, pruning skipped directories BEFORE descending.
+
+    `rglob` then filtering walked every file under apps/*/node_modules first and discarded
+    it afterwards (6.1s of directory listing for the same 3826 files a pruned walk lists in 0.3s).
+    """
     seen: set[Path] = set()
     out: list[Path] = []
     for root in _roots():
-        for p in sorted(root.rglob("*.py")):
-            if _SKIP_DIRS & set(p.parts) or p in seen:
-                continue
-            seen.add(p)
-            out.append(p)
-    return out
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIRS)
+            for name in sorted(filenames):
+                if not name.endswith(".py"):
+                    continue
+                p = Path(dirpath) / name
+                if p not in seen:
+                    seen.add(p)
+                    out.append(p)
+    return sorted(out)
+
+
+#: Text every detector needs before it can fire: the dry-run tag, a value in brackets
+#: (`[{` — or a bare `"["` constant for the implicitly concatenated spelling), a closing tag,
+#: or a bare Rich helper's definition. A file with none of them cannot produce a finding, so it
+#: is not parsed: parsing was 55s of this guard's ~80s, for the ~73% of files that cannot match.
+_MARKERS = ("[{", '"["', "'['", "[/", "def print_")
+
+
+def _may_match(text: str) -> bool:
+    return "dry-run" in text.lower() or any(marker in text for marker in _MARKERS)
 
 
 def _bad_literals(tree: ast.AST) -> list[tuple[int, str]]:
@@ -146,7 +167,8 @@ def _bad_literals(tree: ast.AST) -> list[tuple[int, str]]:
 
 def test_no_rich_string_carries_a_bracketed_dry_run_tag() -> None:
     # `_scan()` is defined at the bottom, after every detector it feeds; it walks the four
-    # trees ONCE for all of them (1632 files, ~6s a pass — four separate passes was most
+    # trees ONCE for all of them (3826 files by 2026-12; ~111s a pass on a loaded box, ~35s with the
+    # `_may_match` prefilter — four separate passes was most
     # of this file's runtime, and it runs on every core, plugin, app and service change).
     findings = _scan()["literals"]
 
@@ -470,7 +492,7 @@ def _renders_through_rich(fn: ast.FunctionDef) -> bool:
 def _scan() -> dict[str, tuple]:
     """Every whole-tree finding, from ONE walk + parse of the four source trees.
 
-    Each check used to walk and parse the tree itself. That is 1632 files and ~6s a pass,
+    Each check used to walk and parse the tree itself. That was 1632 files and ~6s a pass
     four passes, twice per `npm run ci` run (this file is both a source guard and a tree
     scanner) — for findings that are identical every time. Parsed trees are dropped as we
     go, so only the (normally empty) finding lists are held.
@@ -483,8 +505,14 @@ def _scan() -> dict[str, tuple]:
 
     for path in _sources():
         try:
-            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        except (SyntaxError, UnicodeDecodeError):
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        if not _may_match(text):
+            continue
+        try:
+            tree = ast.parse(text, filename=str(path))
+        except SyntaxError:
             continue
         rel = _rel(path)
         literals += [f"{rel}:{ln}: {t!r}" for ln, t in _bad_literals(tree)]
@@ -503,6 +531,22 @@ def _scan() -> dict[str, tuple]:
         "plain_helpers": tuple(plain_helpers),
         "helper_definitions": helper_definitions,
     }
+
+
+def test_prefilter_keeps_every_shape_a_detector_examines() -> None:
+    """`_may_match` decides which files are parsed — it must keep every detectable shape."""
+    for source in (
+        'ch.dim("[dry-run] Would execute")',
+        'ch.dim("[DRY-RUN] Would execute")',
+        'label = "[dry-run] "',
+        'ch.info(f"[{op_id}] {cmd}")',
+        'ch.info(f"[" f"{op_id}] {cmd}")',
+        "ch.info(f'[' f'{op_id}] {cmd}')",
+        'console.print(f"      At: {t}[/cyan]")',
+        "def print_error(msg):",
+    ):
+        assert _may_match(source), source
+    assert not _may_match("def plain():\n    return [1, 2, 3]\n")
 
 
 def test_scan_wiring_reports_every_shape(tmp_path, monkeypatch) -> None:

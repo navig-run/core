@@ -277,6 +277,11 @@ def run_remote_command(
 
     if result.returncode != 0:
         ch.warning(f"Command exited with code: {result.returncode}")
+        # Propagate the command's own status, as `navig docker exec` already does.
+        # Measured on clean Ubuntu 24.04 and Windows 11 VMs: `navig run "exit 3"` and
+        # `navig run false` exited 0, so `navig run "…" && deploy` deployed after a failure
+        # and the gateway reported a failed run as a success.
+        raise typer.Exit(result.returncode if 0 < result.returncode < 256 else 1)
 
 
 def _execute_with_progress(remote_ops, command: str, host_config: dict[str, Any]):

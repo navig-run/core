@@ -121,10 +121,65 @@ def _journal_written(rec: dict) -> str | None:
                 f"{journal_path()} and revert that contact by hand if needed.")
 
 
-def read_journal(run_id: str | None = None) -> list[dict]:
-    """Journal records, newest run last. ``run_id`` filters to one run."""
+#: How many dated journal copies to keep beside the live file.
+JOURNAL_BACKUPS_KEPT = 20
+
+
+def journal_backup_dir() -> Path:
+    return journal_path().parent / "journal-backups"
+
+
+def backup_journal() -> Path | None:
+    """Copy the live journal to a dated file beside it; keep the newest copies.
+
+    The journal is not only the undo log: it is what the never-re-add guard reads
+    (removed_after_filing). Losing that one file would silently turn every person
+    the owner removed back into "never filed". So every run that writes to it
+    leaves a dated copy, and read_journal() falls back to the newest one. Never
+    raises — a failed backup must not fail a run whose writes already happened.
+    """
+    import shutil  # noqa: PLC0415
+
+    src = journal_path()
+    if not src.is_file():
+        return None
+    try:
+        dest_dir = journal_backup_dir()
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        dest = dest_dir / f"contact_runs-{stamp}.jsonl"
+        shutil.copy2(src, dest)
+        for old in sorted(dest_dir.glob("contact_runs-*.jsonl"))[:-JOURNAL_BACKUPS_KEPT]:
+            old.unlink(missing_ok=True)
+        return dest
+    except OSError as exc:
+        logger.warning("contact journal backup failed: %s", exc)
+        return None
+
+
+def _journal_source() -> Path | None:
+    """The live journal, or — when it is gone — the newest backup of it."""
     p = journal_path()
-    if not p.exists():
+    if p.exists():
+        return p
+    try:
+        copies = sorted(journal_backup_dir().glob("contact_runs-*.jsonl"))
+    except OSError:
+        copies = []
+    if copies:
+        logger.warning("contact journal %s is missing; reading the backup %s", p, copies[-1])
+        return copies[-1]
+    return None
+
+
+def read_journal(run_id: str | None = None) -> list[dict]:
+    """Journal records, newest run last. ``run_id`` filters to one run.
+
+    Falls back to the newest backup when the live file is missing, so the
+    never-re-add guard keeps working after an accidental delete.
+    """
+    p = _journal_source()
+    if p is None:
         return []
     out: list[dict] = []
     for line in p.read_text(encoding="utf-8").splitlines():
@@ -222,7 +277,45 @@ def render_note(
 
 #: Every member lands in exactly one bucket.
 ACTIONS = ("add", "update", "already-tagged", "existing-untagged", "bot",
-           "deleted", "self")
+           "deleted", "self", "previously-removed")
+
+
+def removed_after_filing(
+    records: Iterable[dict], present_ids: Iterable[int]
+) -> tuple[set[int], set[str]]:
+    """``(user ids, lowercased handles)`` of people this tool filed who are gone now.
+
+    Everyone the journal ever wrote, pruned, or rolled back, minus everyone in the
+    contact list right now. The owner's rule (2026-11-29): a person once filed and
+    later removed — deleted by hand on any device, blocked-and-deleted, an add that
+    never stuck, a run undone — is never added again unless explicitly asked. The
+    reason is deliberately not asked: a conversation that went nowhere looks the
+    same from here whether they blocked or the owner deleted them.
+
+    Conservative by design. Someone whose add simply never stuck is skipped too;
+    re-adding a person the owner did not want costs more than missing one, and
+    ``include_removed`` is the explicit way back. People added by hand outside
+    this tool are covered once they are recorded with :func:`exclude_contacts`
+    (``kind: "exclude"``) — by id, by handle, or both.
+    """
+    present = {int(i) for i in present_ids}
+    ids: set[int] = set()
+    handles: set[str] = set()
+    for rec in records:
+        if rec.get("kind") not in ("write", "prune", "undo", "exclude"):
+            continue
+        uid = rec.get("user_id")
+        if uid is not None and int(uid) in present:
+            continue
+        if uid is None and rec.get("kind") != "exclude":
+            continue
+        if uid is not None:
+            ids.add(int(uid))
+        for key in ("handle", "username"):
+            h = str(rec.get(key) or "").strip().lstrip("@").lower()
+            if h:
+                handles.add(h)
+    return ids, handles
 
 
 def plan_tagging(
@@ -236,6 +329,7 @@ def plan_tagging(
     notes_by_id: dict[int, str] | None = None,
     update_existing: bool = False,
     include_bots: bool = False,
+    removed_ids: set[int] | None = None,
 ) -> list[dict]:
     """Decide what would happen to each member. Pure; no side effects.
 
@@ -274,6 +368,11 @@ def plan_tagging(
             continue
 
         saved = contacts_by_id.get(uid)
+        if saved is None and removed_ids and uid in removed_ids:
+            # Filed once, gone now: never planned as an add again (see
+            # removed_after_filing). Reported, so the count is visible.
+            plan.append({**row, "action": "previously-removed"})
+            continue
         if saved is None:
             profile_last = (m.get("last_name") or "").strip()
             plan.append({
@@ -516,9 +615,13 @@ async def tag_members(
     delay: float = DEFAULT_DELAY,
     update_existing: bool = False,
     include_bots: bool = False,
+    include_removed: bool = False,
     progress: Callable[[dict], None] | None = None,
 ) -> dict:
     """Plan (and with ``confirm=True``, perform) the marking of a group's members.
+
+    People this tool filed before who are no longer contacts are planned as
+    ``previously-removed`` and never written, unless ``include_removed=True``.
 
     Returns ``{run_id, chat, mark, note, plan, counts, written, failed, aborted}``.
     With ``confirm=False`` nothing is sent and ``written`` is empty — that is the
@@ -554,10 +657,12 @@ async def tag_members(
             already = [m["user_id"] for m in members if m["user_id"] in by_id]
             notes_by_id = await _notes_for(c, already)
 
+        removed_ids = set() if include_removed else removed_after_filing(
+            read_journal(), by_id)[0]
         plan = plan_tagging(
             members, by_id, me_id=int(me.id), tag=tag, mark=mark, note=note,
             notes_by_id=notes_by_id, update_existing=update_existing,
-            include_bots=include_bots,
+            include_bots=include_bots, removed_ids=removed_ids,
         )
         counts = summarize_plan(plan)
         todo = [r for r in plan if r["action"] in ("add", "update")]
@@ -634,6 +739,8 @@ async def tag_members(
 
         not_persisted = await _unpersisted(c, written)
 
+    if written:
+        backup_journal()
     return {"run_id": run_id, "chat": str(chat), "tag": tag, "mark": mark,
             "note": note, "plan": plan, "counts": counts, "todo": todo,
             "written": written, "failed": failed, "aborted": aborted,
@@ -696,9 +803,15 @@ async def tag_handles(
     delay: float = DEFAULT_DELAY,
     resolve_delay: float = 1.0,
     label: str = "handles",
+    include_removed: bool = False,
     progress: Callable[[dict], None] | None = None,
 ) -> dict:
     """Mark an explicit list of people instead of a whole group.
+
+    Anyone this tool filed before who is no longer a contact is skipped and
+    listed in ``previously_removed``, unless ``include_removed=True``. A handle
+    the journal already knows is skipped BEFORE its lookup, so the skip also
+    costs none of the daily username-lookup budget.
 
     ``entries`` is ``[{"handle": "@someone", "note": "…", "first_name": "…"}]``.
     Only ``handle`` is required; ``note`` overrides the marker text for that one
@@ -725,14 +838,22 @@ async def tag_handles(
     if mark not in MARKS:
         raise ValueError(f"mark must be one of {MARKS}, got {mark!r}")
 
+    previously_removed: list[dict] = []
+
     async with UserClient() as c:
         saved = {r["user_id"]: r for r in await _contacts(c)}
+        removed_ids, removed_handles = (
+            (set(), set()) if include_removed
+            else removed_after_filing(read_journal(), saved))
 
         todo: list[dict] = []
         lookups = 0
         for e in entries:
             handle = str(e.get("handle") or "").strip().lstrip("@")
             if not handle:
+                continue
+            if handle.lower() in removed_handles:
+                previously_removed.append({"handle": handle, "matched": "handle"})
                 continue
             # Paced BEFORE every lookup after the first: a dead handle, a channel
             # or an already-marked contact `continue`s early, and pacing only the
@@ -777,6 +898,11 @@ async def tag_handles(
                 continue
             uid = int(ent.id)
             cur = saved.get(uid)
+            if cur is None and uid in removed_ids:
+                # Renamed since it was filed: the handle missed, the id did not.
+                previously_removed.append({"handle": handle, "user_id": uid,
+                                           "matched": "user_id"})
+                continue
             first = ((cur or {}).get("first_name") if cur else None) \
                 or getattr(ent, "first_name", None) or e.get("first_name") or handle
             if "last_name" in e and writes_name:
@@ -834,7 +960,7 @@ async def tag_handles(
                     # list; reporting aborted=None would present a truncated plan
                     # as the whole plan.
                     "failed": [], "aborted": aborted, "not_persisted": [],
-                    "dry_run": True}
+                    "previously_removed": previously_removed, "dry_run": True}
 
         for i, row in enumerate(todo):
             try:
@@ -897,9 +1023,12 @@ async def tag_handles(
 
         not_persisted = await _unpersisted(c, written)
 
+    if written:
+        backup_journal()
     return {"run_id": run_id, "label": label, "tag": tag, "mark": mark, "todo": todo,
             "unresolved": unresolved, "written": written, "failed": failed,
             "aborted": aborted, "not_persisted": not_persisted,
+            "previously_removed": previously_removed,
             "persisted": persisted_count(written, not_persisted), "dry_run": False}
 
 
@@ -978,6 +1107,8 @@ async def prune_contacts(
             if delay and i < len(todo) - 1:
                 await asyncio.sleep(delay)
 
+    if removed:
+        backup_journal()
     return {"run_id": run_id, "status": status, "tag": tag, "todo": todo,
             "removed": removed, "failed": failed, "dry_run": False}
 
@@ -1142,6 +1273,54 @@ async def missing_contacts(
             "missing": rows, "counts": counts, "resolved": resolved, "aborted": aborted}
 
 
+def exclude_contacts(entries: Iterable[dict], *, reason: str = "") -> dict:
+    """Record people who must never be added again, without touching Telegram.
+
+    For people the journal cannot know about — added by hand outside this tool and
+    since removed — and for anyone the owner names directly. Each entry needs a
+    ``user_id`` or a ``handle``/``username``; an id also catches a later rename.
+    Idempotent: someone already excluded by the same id or handle is not recorded
+    twice. Backs the journal up afterwards, as every write to it does.
+    """
+    known_ids: set[int] = set()
+    known_handles: set[str] = set()
+    for rec in read_journal():
+        if rec.get("kind") != "exclude":
+            continue
+        if rec.get("user_id") is not None:
+            known_ids.add(int(rec["user_id"]))
+        h = str(rec.get("handle") or "").strip().lstrip("@").lower()
+        if h:
+            known_handles.add(h)
+
+    run_id = _run_id("exclude")
+    added: list[dict] = []
+    skipped: list[dict] = []
+    for e in entries:
+        uid = e.get("user_id")
+        uid = int(uid) if uid not in (None, "") else None
+        handle = str(e.get("handle") or e.get("username") or "").strip().lstrip("@")
+        if uid is None and not handle:
+            skipped.append({**e, "why": "no user_id or handle"})
+            continue
+        if (uid is not None and uid in known_ids) or (handle and handle.lower() in known_handles):
+            skipped.append({**e, "why": "already excluded"})
+            continue
+        rec = {"run_id": run_id, "kind": "exclude",
+               "at": datetime.now(timezone.utc).isoformat(),
+               "user_id": uid, "handle": handle or None,
+               "name": e.get("name"), "reason": e.get("reason") or reason}
+        _append_journal(rec)
+        added.append(rec)
+        if uid is not None:
+            known_ids.add(uid)
+        if handle:
+            known_handles.add(handle.lower())
+    if added:
+        backup_journal()
+    return {"run_id": run_id if added else None, "added": added, "skipped": skipped}
+
+
 async def undo_run(run_id: str | None = None, *, confirm: bool = False,
                    delay: float = 1.0) -> dict:
     """Reverse a marking or prune run.
@@ -1267,5 +1446,7 @@ async def undo_run(run_id: str | None = None, *, confirm: bool = False,
             _append_journal(entry)
             reverted.append(rec)
 
+    if reverted:
+        backup_journal()
     return {"run_id": run_id, "reverted": reverted, "failed": failed, "aborted": aborted,
             "dry_run": False}

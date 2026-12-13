@@ -1936,6 +1936,13 @@ def host_security_edit(
             from navig.commands.security import firewall_remove_rule
 
             firewall_remove_rule(port, protocol, ctx.obj)
+        elif add or remove:
+            ch.error("Specify the port: --port <number>")
+            raise typer.Exit(1)
+        else:
+            # `--firewall` alone used to fall through every branch: nothing ran, exit 0.
+            ch.error("Specify a firewall action: --add, --remove, --enable or --disable")
+            raise typer.Exit(1)
     elif unban:
         from navig.commands.security import fail2ban_unban
 

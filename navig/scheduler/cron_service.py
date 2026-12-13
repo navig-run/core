@@ -1501,6 +1501,9 @@ class CronService:
                 job.last_status == JobStatus.FAILED
                 and self.config.retry_failed
                 and job.retry_count < job.max_retries
+                # A standing-goal cycle records its own failure (and counts it toward
+                # the goal's cap). Retrying one runs a cycle nobody scheduled.
+                and not job.command.strip().startswith("NAVIG_GOAL:")
             ):
                 # Schedule retry sooner
                 job.next_run = datetime.now() + timedelta(minutes=5)
@@ -1586,8 +1589,9 @@ class CronService:
             return await _run_checkin(command, gateway=self.gateway)
 
         # Standing goal: one cycle through the MissionExecutor (see missions.standing_goals).
-        # It records its own outcome on the goal and never raises for a failed cycle, so
-        # cron's 5-minute retry cannot run cycles the operator never scheduled.
+        # It records its own outcome on the goal and never raises for a failed cycle; a
+        # goal job is also exempt from the 5-minute retry (see _run_job_locked), so a
+        # timeout cannot run a cycle the operator never scheduled.
         if command.startswith("NAVIG_GOAL:"):
             if self.gateway is None:
                 raise RuntimeError("standing goals run only in the gateway's scheduler")

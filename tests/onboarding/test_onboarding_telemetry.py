@@ -195,3 +195,16 @@ class TestPingInstallIfFirstTime:
                     assert len(captured_payloads[0]["anon_id"]) == 16
             except ImportError:
                 pass  # requests not installed — skip payload check
+
+
+def test_the_opt_out_hint_is_in_the_operators_shell_syntax():
+    """`export` does not exist in PowerShell — a fresh Windows 11 install printed it."""
+    import sys
+
+    from navig.onboarding.telemetry import _CONSENT_LINES
+
+    if sys.platform == "win32":
+        assert "$env:NAVIG_NO_TELEMETRY = '1'" in _CONSENT_LINES
+        assert "export " not in _CONSENT_LINES
+    else:
+        assert "export NAVIG_NO_TELEMETRY=1" in _CONSENT_LINES

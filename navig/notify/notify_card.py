@@ -6,7 +6,7 @@ The daily brief is dispatched by a producer as one plain-text body::
     OUTPOST  all green (15-min probes)
     AUTOMATION  20 task(s) ok (+2 by design)
     NEXT
-      1. Reply to Sam - send GAZE invite (4d late)
+      1. Reply to the supplier - send GAZE invite (4d late)
     HABITS   ship 1/7 · out 0/7
 
 Those columns were held together by spaces, so on a phone nothing lined up and the

@@ -333,3 +333,47 @@ def test_execute_single_applies_retroactive_updates(tmp_path: Path) -> None:
 
     statuses = {s.id: s.status for s in engine.finalize().steps}
     assert statuses["early"] == "completed"
+
+
+# ── Resume does not re-ask what the operator already answered ────────────────
+
+
+def test_resume_does_not_rerun_a_step_the_operator_skipped(tmp_path: Path) -> None:
+    """Measured on a clean Ubuntu VM: a setup interrupted at the final review re-asked
+    every optional question, because only ``completed`` counted as done and a choice to
+    skip is recorded as ``skipped``."""
+    calls: list[str] = []
+
+    def _step(step_id: str, status: str) -> OnboardingStep:
+        def _run() -> StepResult:
+            calls.append(step_id)
+            return StepResult(status=status, output={})
+
+        return OnboardingStep(id=step_id, title=step_id, run=_run, on_failure="skip")
+
+    config = _make_config(tmp_path)
+    asked, chosen = _step("ai-provider", "skipped"), _step("first-host", "completed")
+    interrupted = _step("review", "completed")
+    interrupted.run = lambda: (_ for _ in ()).throw(KeyboardInterrupt())
+    OnboardingEngine(config, [asked, chosen, interrupted]).run()
+    assert calls == ["ai-provider", "first-host"]
+
+    calls.clear()
+    review = _step("review", "completed")
+    state = OnboardingEngine(config, [asked, chosen, review]).run()
+    assert calls == ["review"], f"resume re-ran {calls[:-1]}"
+    assert state.completed_at
+
+
+def test_reset_still_reasks_a_skipped_step(tmp_path: Path) -> None:
+    """`navig init --reconfigure` must keep re-asking everything."""
+    calls: list[str] = []
+    step = OnboardingStep(
+        id="ai-provider",
+        title="AI",
+        run=lambda: calls.append("ai-provider") or StepResult(status="skipped", output={}),
+        on_failure="skip",
+    )
+    OnboardingEngine(_make_config(tmp_path), [step]).run()
+    OnboardingEngine(_make_config(tmp_path, reset=True), [step]).run()
+    assert calls == ["ai-provider", "ai-provider"]

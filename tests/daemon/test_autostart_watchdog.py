@@ -234,14 +234,19 @@ def test_an_unreadable_task_is_unknown_never_healthy(monkeypatch) -> None:
 def test_a_failed_query_is_unknown_not_absent(monkeypatch) -> None:
     """A non-zero PowerShell exit (access denied, Schedule service down) used to read
     as "not installed", and status suggested `navig service install` over a task that
-    was merely unreadable. Only ObjectNotFound is absence; the rest is unknown."""
+    was merely unreadable. Only ObjectNotFound is absence; the rest is unknown.
+
+    The PowerShell read is denied while `schtasks /query` (whose exit code is the
+    existence verdict) still finds the task."""
     import subprocess as _sp
 
+    def fake_run(argv, *a, **k):
+        if argv and argv[0] == "schtasks":
+            return _sp.CompletedProcess(argv, 0, "", "")
+        return _sp.CompletedProcess(argv, 1, "", "Access is denied.\n")
+
     monkeypatch.setattr(sm.sys, "platform", "win32")
-    monkeypatch.setattr(
-        _sp, "run",
-        lambda *a, **k: _sp.CompletedProcess(a[0] if a else [], 1, "", "Access is denied.\n"),
-    )
+    monkeypatch.setattr(_sp, "run", fake_run)
     monkeypatch.setattr(sm, "subprocess", _sp)
     h = sm.task_scheduler_health()
     assert h["installed"] is None

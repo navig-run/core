@@ -183,6 +183,16 @@ class BashExecTool(BaseTool):
         timeout = float(args.get("timeout", _DEFAULT_TIMEOUT))
         max_output = int(args.get("max_output", _MAX_OUTPUT_CHARS))
         cwd = args.get("cwd") or None
+        # A task with a pinned folder (a full-grant goal cycle) runs its commands
+        # there, like its file tools do; a relative ``cwd`` is relative to it.
+        try:
+            from navig.spaces.active import session_cwd  # noqa: PLC0415
+
+            pinned = session_cwd()
+        except Exception:  # noqa: BLE001 — the pin is optional
+            pinned = None
+        if pinned is not None:
+            cwd = str(pinned / cwd) if cwd and not os.path.isabs(str(cwd)) else (cwd or str(pinned))
         env_extra = args.get("env_extra") or {}
 
         # --- Split command safely ---

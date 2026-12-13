@@ -110,6 +110,15 @@ def _rewrite_os_pair_path(path: str) -> str:
 _OS_LINK_PATH = re.compile(r"^/os/[0-9a-f]{64}(/api/deck/[^?#]*(?:\?.*)?)$")
 
 
+#: The one deck route a keyless tenant path may reach WITHOUT a Bearer: a build goal's
+#: page behind a signed, expiring link (``routes/board.py: handle_board_goal_view``).
+#: The signature in the path is its credential, and the handler checks it. No query
+#: string, and the same shape the deck auth middleware lets through.
+_OS_GOAL_VIEW = re.compile(
+    r"^/api/deck/board/goals/[A-Za-z0-9_-]{1,64}/view/[0-9]{9,12}\.[0-9a-f]{40}/[^?#]+$"
+)
+
+
 def _rewrite_os_path(path: str, headers: dict[str, Any]) -> str:
     """Public ``/os/<tenant>/…`` paths → their loopback route.
 
@@ -119,7 +128,9 @@ def _rewrite_os_path(path: str, headers: dict[str, Any]) -> str:
       token. ONLY the deck API, and only with a Bearer: the tenant path is keyless, so
       it must never reach the routes that skip deck auth (``/api/events`` holds a stream
       open; ``/api/ingest`` and the redeem route have their own credentials). Anything
-      else is left as-is and the gateway answers 404.
+      else is left as-is and the gateway answers 404. The single Bearer-less exception is
+      a signed goal-view link (:data:`_OS_GOAL_VIEW`), which is how the operator opens
+      what a build goal made from a phone.
     """
     rewritten = _rewrite_os_pair_path(path)
     if rewritten != path:
@@ -128,9 +139,9 @@ def _rewrite_os_path(path: str, headers: dict[str, Any]) -> str:
     if not m:
         return path
     auth = next((str(v) for k, v in headers.items() if str(k).lower() == "authorization"), "")
-    if not auth.startswith("Bearer "):
-        return path
     target = m.group(1)
+    if not auth.startswith("Bearer ") and not _OS_GOAL_VIEW.match(target):
+        return path
     # The loopback client normalises dot segments, so "/api/deck/../events" would land
     # on /api/events after all. Refuse dot segments and encoded separators outright.
     route = target.split("?", 1)[0]

@@ -127,6 +127,15 @@ def test_the_twilio_url_is_not_doubled(env, monkeypatch):
     assert urls[0].count("2010-04-01") == 1, urls[0]
 
 
+def test_the_call_url_is_not_doubled(env):
+    """The POST had the same doubled date segment as discovery: every real call 404'd
+    while the faked tests stayed green."""
+    env.call.place_call("x", to="+15550001", origin="+18446440109")
+    url = env.posted[-1]["url"]
+    assert url.count("2010-04-01") == 1, url
+    assert url.endswith("/Calls.json"), url
+
+
 def test_discovery_caches_the_number_it_found(env):
     from navig.notify import prefs
 

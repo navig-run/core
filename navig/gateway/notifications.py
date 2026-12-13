@@ -23,6 +23,7 @@ from typing import Any
 # card handlers (``cd:ngr:``, ``cd:ntp:``, ``cd:nop:``). Every process that may
 # receive a press must have them registered, and this module is loaded by the
 # gateway and by the telegram worker alike.
+from navig.telegram import goal_cards as _goal_cards  # noqa: F401 — registers cd:goal:*
 from navig.telegram import notice_cards as _notice_cards  # noqa: F401
 
 logger = logging.getLogger(__name__)

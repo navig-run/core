@@ -87,6 +87,23 @@ async def test_no_history_is_null_not_zero(tasks_env):
     assert habits[0]["streak"] is None, "no history is 'not measured', not 'you did zero'"
 
 
+async def test_a_habit_with_no_message_is_titled_by_its_english_word(tasks_env, monkeypatch):
+    """2026-12-12: the dashboard's Recent wins read `wake`, `spark_am`, `spark_pm`.
+
+    A habit job whose command carries no embedded message fell back to its raw
+    tracker key. It now takes the key's ENGLISH word even when the brain's global
+    language is Russian (NAVIG OS ships no Russian), and keeps the raw key.
+    """
+    from navig.core import i18n
+    from navig.gateway.deck.routes import apps as apps_mod
+
+    monkeypatch.setattr(i18n, "current_language", lambda: "ru")
+    tasks_env["jobs"] = [_habit_job("wake"), _habit_job("spark_am"), _habit_job("my_own_habit")]
+    habits = _body(await apps_mod.handle_deck_apps_tasks_get(_Req()))["data"]["habits"]
+    assert [(h["title"], h["key"]) for h in habits] == [
+        ("Wake", "wake"), ("Morning spark", "spark_am"), ("my_own_habit", "my_own_habit")]
+
+
 async def test_unreadable_tracker_is_null_not_zero(tasks_env):
     from navig.gateway.deck.routes import apps as apps_mod
 

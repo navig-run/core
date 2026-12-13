@@ -600,6 +600,8 @@ async def _cli_telegram_api(method: str, params: dict[str, Any]) -> Any:
 
         token = str(os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
     if not token:
+        token = _caps.resolved_telegram_token()
+    if not token:
         return None
     url = f"https://api.telegram.org/bot{token}/{method}"
     try:

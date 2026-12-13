@@ -125,6 +125,10 @@ def test_tray_start_background_runs_the_module_detached_on_posix(monkeypatch) ->
     seen: dict = {}
     monkeypatch.setattr(tray, "_is_tray_running", lambda: (False, None))
     monkeypatch.setattr(tray.sys, "platform", "linux")
+    # The tray refuses to start without a desktop session (a bare X connect during the
+    # pystray import used to crash here). This test is about the DETACH, so the session is
+    # declared rather than inherited from the runner's environment.
+    monkeypatch.setattr("navig.platform.capabilities.has_display", lambda: True)
     monkeypatch.setitem(__import__("sys").modules, "pystray", SimpleNamespace())
 
     def fake_popen(cmd, **kw):

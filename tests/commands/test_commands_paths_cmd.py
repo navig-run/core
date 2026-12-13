@@ -262,3 +262,28 @@ def test_multiple_invocations_consistent():
     assert result1.exit_code == result2.exit_code == 0
     assert "config" in result1.output
     assert "config" in result2.output
+
+
+# ---------------------------------------------------------------------------
+# --json — the handbook documented it for months before it existed
+# ---------------------------------------------------------------------------
+
+def test_json_flag_prints_every_row_as_json():
+    import json
+
+    result = runner.invoke(paths_app, ["--json"])
+    assert result.exit_code == 0
+    payload = json.loads(result.output)
+    rows = {row["key"]: row for row in payload["paths"]}
+    assert set(rows) == {key for key, _ in _path_rows()}
+    assert rows["config"]["path"] == str(dict(_path_rows())["config"])
+    assert isinstance(rows["config"]["exists"], bool)
+
+
+def test_global_json_flag_is_honoured():
+    """`navig --json paths` puts the flag in ctx.obj, not in the command's own options."""
+    import json
+
+    result = runner.invoke(paths_app, [], obj={"json": True})
+    assert result.exit_code == 0
+    assert "paths" in json.loads(result.output)

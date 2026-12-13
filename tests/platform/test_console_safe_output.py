@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import io
 import sys
+import types
 
 import pytest
 from rich.console import Console
@@ -133,9 +134,7 @@ def test_legacy_windows_renderer_failure_is_contained(monkeypatch) -> None:
     calls = _force_legacy_render(monkeypatch)
 
     stream = io.StringIO()
-    console = _make_safe_console(Console)(
-        file=stream, force_terminal=True, legacy_windows=True
-    )
+    console = _make_safe_console(Console)(file=stream, force_terminal=True, legacy_windows=True)
 
     console.print("the command must survive this")  # must not raise
 
@@ -226,26 +225,37 @@ def test_stream_guard_absorbs_a_dead_handle() -> None:
 def test_dead_output_detection_rejects_real_command_io_errors() -> None:
     """A real OSError from command code must keep its crash report.
 
-    Every command's traceback contains click/typer frames, so a classifier matching ANY
+    Every command's traceback contains CLI-kit frames, so a classifier matching ANY
     frame swallowed a dead-child-pipe EPIPE, a closed fd, or a device EINVAL from a
     plugin — the crash silently became "exit 1, no dump". Only the innermost raise site
     may be an output helper.
-    """
-    import click
 
+    The outer frame carries a ``click/core.py`` filename built from its own code object
+    rather than a real ``click.Command``: **typer 0.29 dropped click from its
+    requirements** (its metadata is pydantic / rich / shellingham / annotated-doc /
+    colorama), so importing click here made the test pass only on machines where
+    something else had installed it — a fresh `pip install -e '.[dev]'` lacks it, and
+    the CI seam step went red on every OS with `ModuleNotFoundError: No module named
+    'click'`. What the classifier reads is the frame's filename, so that is what the
+    test now supplies.
+    """
     from navig.main import _is_dead_output_error
 
-    @click.command()
+    def _cli_frame(inner) -> None:  # noqa: ANN001 — mirrors a CLI dispatch frame
+        inner()
+
+    code = _cli_frame.__code__.replace(co_filename="site-packages/click/core.py")
+    cli_frame = types.FunctionType(code, _cli_frame.__globals__)
+
     def _cmd() -> None:
         raise OSError(32, "Broken pipe")  # dead child stdin — command I/O, not output
 
-    # click's own main() handles EPIPE specially, so call the command body directly:
-    # what matters is that the raise site is the command, not an output helper.
     try:
-        _cmd.callback()
+        cli_frame(_cmd)
     except OSError as exc:
         assert _is_dead_output_error(exc) is False, (
-            "a real EPIPE raised by command code was classified as a dead console"
+            "an EPIPE raised by command code under a CLI frame was classified as a dead "
+            "console and swallowed without a crash report"
         )
     else:  # pragma: no cover
         raise AssertionError("the command did not raise")

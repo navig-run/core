@@ -270,10 +270,11 @@ def _patch_video_fetch(monkeypatch, path):
 def _patch_analyzer(monkeypatch, result, *, seen: dict | None = None):
     # Mirror the real signature: a fake that accepts **kwargs would keep passing
     # while the caller sent something the analyzer never reads.
-    async def _analyze(path, language=None, max_ocr_frames=1):
+    async def _analyze(path, language=None, *, max_ocr_frames=1, auto_detect=False):
         if seen is not None:
             seen["language"] = language
             seen["max_ocr_frames"] = max_ocr_frames
+            seen["auto_detect"] = auto_detect
         return result
 
     monkeypatch.setattr(
@@ -282,6 +283,19 @@ def _patch_analyzer(monkeypatch, result, *, seen: dict | None = None):
 
 
 class TestTranscriptAction:
+    async def test_speech_is_detected_not_pinned_to_the_output_language(
+        self, monkeypatch, audio_file
+    ):
+        """The language setting is the OUTPUT language. The voice is the creator's:
+        pinning the operator's Russian on an English clip garbled its words."""
+        _patch_video_fetch(monkeypatch, audio_file)
+        seen: dict = {}
+        _patch_analyzer(monkeypatch, ("law of the mirror", None, None), seen=seen)
+
+        await tiktok_actions._do_transcript(_Channel(), 1, _URL)
+
+        assert seen["auto_detect"] is True
+
     async def test_posts_both_spoken_words_and_on_screen_text(
         self, monkeypatch, audio_file
     ):

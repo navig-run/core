@@ -942,6 +942,58 @@ class MiMoProvider(OpenAIProvider):
         )
 
 
+class DeepSeekProvider(OpenAIProvider):
+    """DeepSeek — OpenAI shape at the host ROOT (no /v1).
+
+    ``https://api.deepseek.com/chat/completions`` is the OpenAI path; adding /v1
+    is a 404. An Anthropic-shape sibling lives at ``/anthropic`` for Claude-Code
+    clients (same key), which is why the editor matrix in
+    `.navig/plans/plan-offer-response-credits-and-router.md` can list DeepSeek
+    under both shapes. Ids and prices: api-docs.deepseek.com (2026-10-18).
+    """
+
+    name = "deepseek"
+
+    def __init__(self, base_url: str = "", api_key: str = "", **kwargs):
+        super(OpenAIProvider, self).__init__(
+            base_url=base_url or "https://api.deepseek.com",
+            api_key=api_key or os.getenv("DEEPSEEK_API_KEY") or os.getenv("DEEPSEEK_KEY", ""),
+            **kwargs,
+        )
+
+    async def is_available(self) -> bool:
+        return bool(self.api_key)
+
+
+class ZAIProvider(OpenAIProvider):
+    """Z.AI (Zhipu) GLM — the GLM Coding Plan, OpenAI Chat-Completions shape.
+
+    Base is ``/api/coding/paas/v4``, not ``/v1``: z.ai publishes three routes
+    (docs.z.ai/devpack/quick-start) and only this one speaks Chat Completions
+    with a Coding Plan key — ``/api/v1`` is the Responses shape and
+    ``/api/anthropic`` is Anthropic Messages. Sending an OpenAI body to either
+    of those is a 404, not a fallback.
+
+    Declared from z.ai's public docs and price list; NOT yet audited by a live
+    call (no key on this machine).
+    """
+
+    name = "zai"
+
+    def __init__(self, base_url: str = "", api_key: str = "", **kwargs):
+        super(OpenAIProvider, self).__init__(
+            base_url=base_url or "https://api.z.ai/api/coding/paas/v4",
+            api_key=api_key
+            or os.getenv("ZAI_API_KEY")
+            or os.getenv("GLM_API_KEY")
+            or os.getenv("ZHIPUAI_API_KEY", ""),
+            **kwargs,
+        )
+
+    async def is_available(self) -> bool:
+        return bool(self.api_key)
+
+
 class GroqProvider(OpenAIProvider):
     """Groq LPU inference — OpenAI-compatible endpoint."""
 
@@ -1160,6 +1212,8 @@ _PROVIDER_MAP = {
     "openai": OpenAIProvider,
     "anthropic": AnthropicProvider,
     "mimo": MiMoProvider,
+    "zai": ZAIProvider,
+    "deepseek": DeepSeekProvider,
     "google": GoogleProvider,
     "groq": GroqProvider,
     "nvidia": NvidiaProvider,

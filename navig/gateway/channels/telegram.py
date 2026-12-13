@@ -968,8 +968,14 @@ class TelegramChannel:
         except Exception as e:
             logger.error("Failed to start notifier: %s", e)
 
-    async def stop(self):
-        """Stop the Telegram channel."""
+    async def stop(self, *, release_webhook: bool = True):
+        """Stop the Telegram channel.
+
+        ``release_webhook=False`` stops this process's delivery WITHOUT touching the
+        bot's webhook registration. The webhook is shared state of the bot, not of this
+        process: a gateway standing down after another machine took the Brain over
+        must not delete the webhook the new Brain registered.
+        """
         self._running = False
 
         # Stop notifier
@@ -979,8 +985,8 @@ class TelegramChannel:
             except Exception:  # noqa: BLE001
                 pass  # best-effort; failure is non-critical
 
-        # Remove webhook if we set one
-        if self._use_webhook:
+        # Remove webhook if we set one (and it is still ours to remove)
+        if self._use_webhook and release_webhook:
             try:
                 await self._api_call("deleteWebhook")
                 logger.info("Telegram webhook removed")
@@ -2167,6 +2173,15 @@ class TelegramChannel:
                 await prompt_actions.handle_callback(self, callback_query, cb_data)
                 return
 
+            # ── ib: inbox triage cards (navig/telegram/telegram_triage.py) ────
+            # Owned by the `inbox` Telegram extension, so the extension gate above
+            # has already refused a press from a switched-off install.
+            if cb_data.startswith("ib:"):
+                from navig.telegram import telegram_triage
+
+                await telegram_triage.handle_callback(self, callback_query, cb_data)
+                return
+
             # ── slash: monitoring refresh/nav buttons ──────────────────────
             if cb_data.startswith("slash:"):
                 cmd_name = cb_data[6:]  # e.g. "disk", "memory"
@@ -2967,6 +2982,29 @@ class TelegramChannel:
                         is_group=is_group,
                     ):
                         return
+                # Plugin natural-language intents (`telegram:message` hook). A capability
+                # plugin answers a phrase it owns here — "dim the screens" — before the
+                # fuzzy registry resolver and before a model turn. Short messages are
+                # included on purpose: the resolver below skips 1-2 word turns, but a
+                # device command is often exactly that. A handler that does not cancel
+                # has not spoken, so the message continues unchanged.
+                if not is_slash_command and not bare_photo:
+                    try:
+                        from navig.gateway.channels.plugin_text_intents import (
+                            try_handle_plugin_text_intents,
+                        )
+
+                        if await try_handle_plugin_text_intents(
+                            self,
+                            text=text,
+                            chat_id=chat_id,
+                            user_id=user_id,
+                            metadata=metadata,
+                            is_group=is_group,
+                        ):
+                            return
+                    except Exception as _plugin_exc:  # noqa: BLE001 — never block chat
+                        logger.debug("plugin text intents skipped: %s", _plugin_exc)
                 # NL command intent detection: skip for very short messages (1-2
                 # words) — genuine NL command intents ("set reminder", "run disk
                 # check") always use 3+ words; single-word and two-word casual
@@ -5843,6 +5881,22 @@ class TelegramChannel:
 
         await TelegramCommandsMixin._handle_ping(self, chat_id, user_id=user_id)
 
+    async def _handle_testing(
+        self,
+        chat_id: int,
+        user_id: int = 0,
+        text: str = "",
+    ) -> None:
+        """Delegate to the campaign control centre (/testing).
+
+        The screens live in the navig-distribution plugin; this shim is what makes the
+        registry entry reachable at all. Without it `/testing` resolved to ``None`` and
+        the command did nothing — silently, because a missing handler is not an error.
+        """
+        from navig.gateway.channels.telegram_commands import TelegramCommandsMixin
+
+        await TelegramCommandsMixin._handle_testing(self, chat_id, user_id=user_id, text=text)
+
     async def _handle_spaces(
         self,
         chat_id: int,
@@ -8574,6 +8628,7 @@ _COMMAND_INTERNAL_METHODS = (
     "_handle_space",
     "_handle_user",
     "_parse_remindme_request",
+    "_register_owner_commands",   # setMyCommands scoped to the operator's own DM
 )
 
 # The same shape in every other mixin the channel hands itself to. Each list is the

@@ -22,6 +22,9 @@ from navig.browser.visibility import context_default, resolve_headless
 
 
 class _FakeTarget:
+    # `new()` reads the launched port back from the target (c14a149ad8).
+    port = 9999
+
     def to_dict(self):
         return {"port": 9999, "url": "about:blank"}
 

@@ -1,0 +1,1 @@
+- **`navig run` exits with the status of the command it ran.** `navig run "exit 3"` printed "Command exited with code: 3" and exited 0, so `navig run "…" && deploy` carried on after a failure and the gateway reported failed runs as successes — as `navig docker exec` already did, the command's own status is now navig's.

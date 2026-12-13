@@ -474,3 +474,25 @@ class TestSttUnavailableReason:
         assert "pip install faster-whisper) or set OPENAI_API_KEY" not in source.replace(
             vi.STT_INSTALL_HINT, ""
         ), "a second hard-coded copy of the install hint has appeared"
+
+
+def test_faster_whisper_gets_decoded_samples_not_the_path(monkeypatch, tmp_path):
+    """faster-whisper's PyAV decoder breaks on PyAV 14+ (`metadata_errors=`): hand it
+    ffmpeg-decoded samples when navig-audio can make them, the path otherwise."""
+    import types
+
+    from navig.agent import voice_input as vi
+
+    marker = object()
+    fake = types.SimpleNamespace(decode_pcm16k=lambda p: marker)
+    monkeypatch.setitem(__import__("sys").modules, "navig.voice.stt", fake)
+    assert vi._whisper_source(tmp_path / "a.ogg") is marker
+
+    fake.decode_pcm16k = lambda p: None
+    assert vi._whisper_source(tmp_path / "a.ogg") == str(tmp_path / "a.ogg")
+
+    def _boom(p):
+        raise RuntimeError("no ffmpeg")
+
+    fake.decode_pcm16k = _boom
+    assert vi._whisper_source(tmp_path / "a.ogg") == str(tmp_path / "a.ogg")

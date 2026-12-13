@@ -356,6 +356,231 @@ def list_known_groups() -> list[str]:
     ]
 
 
+# ─── Phantoms: parentless and/or suspended processes ─────────────────────────
+# A leftover is NOT the same as an idle process: an orphaned CI gate is still
+# doing real work for a session that has since gone away, and killing it loses
+# that work. So every view here reports the parent, the suspension state and —
+# when asked — a measured CPU delta, and the CLI never auto-kills from it.
+
+
+#: Windows-critical processes that ARE mechanically parentless — csrss is
+#: reparented when its launcher goes, wininit/winlogon outlive theirs — and are
+#: therefore exactly what a naive "parent is gone" scan reports as phantoms.
+#: Reporting them is noise; acting on them is impossible (the OS refuses) and,
+#: had it been possible, fatal. Skipped outright, with the reason documented
+#: rather than left as a mystery gap in the listing.
+_SYSTEM_CRITICAL_NAMES: set[str] = {
+    "system", "registry", "idle", "memory compression", "secure system",
+    "smss", "csrss", "wininit", "winlogon", "lsass", "services", "svchost",
+    "fontdrvhost", "dwm", "sihost", "taskhostw", "font cache", "daservice",
+    "la57host", "memcompression",
+}
+
+
+def _is_system_process(name: str, username: str) -> bool:
+    """True for Windows internals that are parentless by design, not leftovers."""
+    if name.lower().removesuffix(".exe") in _SYSTEM_CRITICAL_NAMES:
+        return True
+    # SYSTEM-owned background work is the service manager's, never ours to reap.
+    u = username.lower()
+    return bool(u) and (
+        "nt authority\\system" in u or u == "system" or "nt authority\\local service" in u
+        or "nt authority\\network service" in u
+    )
+
+
+def _has_suspended_thread(p: "psutil.Process") -> bool:
+    r"""True when the process has at least one thread parked in ``Suspended``.
+
+    Task Manager's "Suspended" column is exactly this. Windows-only in
+    practice; anywhere the wait reason is unavailable the answer is False
+    ("not suspended") rather than an error — absence of evidence here must not
+    fail an inventory.
+    """
+    try:
+        return any(getattr(t, "wait_reason", None) == "Suspended" for t in p.threads())
+    except (psutil.NoSuchProcess, psutil.AccessDenied, OSError, AttributeError, NotImplementedError):
+        return False
+
+
+def _cpu_total(p: "psutil.Process") -> float:
+    """CPU seconds burnt by *p* and every descendant, or 0.0 when unreadable."""
+    try:
+        total = 0.0
+        for proc in [p, *p.children(recursive=True)]:
+            try:
+                ct = proc.cpu_times()
+            except (psutil.NoSuchProcess, psutil.AccessDenied):
+                continue
+            total += float(getattr(ct, "user", 0.0)) + float(getattr(ct, "system", 0.0))
+        return total
+    except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
+        return 0.0
+
+
+def find_orphan_processes() -> list[ProcInfo]:
+    r"""Every process whose parent no longer exists — the definition of a leftover.
+
+    Returns plain dicts shaped like :class:`ProcInfo` plus ``ppid``,
+    ``parent_alive`` and ``suspended``, so callers can sort and render them
+    without touching psutil. Processes with a live parent are omitted: that is
+    the whole distinction between "still owned" and "abandoned".
+
+    Deliberately does NOT judge whether a leftover is safe to kill — that needs
+    a CPU sample (see :func:`sample_cpu_delta`), and a parentless gate is still
+    a gate.
+    """
+    if not _psutil_available():
+        return []
+    rows: list[ProcInfo] = []
+    for p in psutil.process_iter(["pid", "ppid", "name", "cmdline", "username"]):
+        try:
+            ppid = int(p.info.get("ppid") or 0)
+            if ppid <= 0:
+                # System / Idle / kernel: no parent by definition, not an orphan.
+                # On Windows a real leftover keeps its DEAD parent's stale ppid,
+                # which pid_exists() below correctly reports as gone.
+                continue
+            name = p.info.get("name") or ""
+            if _is_system_process(name, p.info.get("username") or ""):
+                continue
+            try:
+                parent_alive = psutil.pid_exists(ppid)
+            except OSError:
+                continue  # probe failed — never claim "orphan" on an error
+            if parent_alive:
+                continue
+            rows.append({
+                "pid": int(p.info["pid"]),
+                "ppid": ppid,
+                "parent_alive": False,
+                "name": name,
+                "cmdline": p.info.get("cmdline") or [],
+                "suspended": _has_suspended_thread(p),
+            })
+        except (psutil.NoSuchProcess, psutil.AccessDenied, OSError, ValueError, TypeError):
+            continue  # it exited between list and read — not a finding
+    return rows
+
+
+def sample_cpu_delta(procs: list[ProcInfo], seconds: float = 3.0) -> list[ProcInfo]:
+    """Measure real CPU burn over *seconds* for each pid's whole tree.
+
+    The one signal that separates a phantom from a gate a session still needs:
+    a wedged leftover reads ``0.00`` while a live `npm run land` keeps climbing
+    (measured: +2.44 s over a 6 s window). Returns the rows annotated with
+    ``cpu_before`` / ``cpu_after`` / ``cpu_delta``; rows whose process vanished
+    mid-sample keep 0.0 and are left for the caller to report as gone.
+    """
+    if not _psutil_available() or not procs:
+        return procs
+    before: dict[int, float] = {}
+    for row in procs:
+        pid = row.get("pid")
+        try:
+            before[pid] = _cpu_total(psutil.Process(int(pid)))
+        except (psutil.NoSuchProcess, psutil.AccessDenied, TypeError, ValueError):
+            before[pid] = 0.0
+    if seconds > 0:
+        time.sleep(seconds)
+    for row in procs:
+        pid = row.get("pid")
+        try:
+            after = _cpu_total(psutil.Process(int(pid)))
+        except (psutil.NoSuchProcess, psutil.AccessDenied, TypeError, ValueError):
+            after = 0.0
+        start = before.get(pid, 0.0)
+        row["cpu_before"] = round(start, 2)
+        row["cpu_after"] = round(after, 2)
+        row["cpu_delta"] = round(max(0.0, after - start), 2)
+    return procs
+
+
+#: Shells and tools that exist to run something ELSE for somebody. A parentless
+#: one of these has nobody left to collect it — that is what "leftover" means.
+#: Deliberately NOT inferred from the command line: `kind` reads `tail` as its
+#: own exe stem, which is indistinguishable from KeePass reading as `KeePass`.
+#: A desktop app that outlives its launcher is NORMAL on Windows, so naming
+#: apps by this list (and everything else as `app`) is the direction that
+#: cannot talk an operator into killing their own KeePass.
+_TOOL_NAMES: set[str] = {
+    "bash", "sh", "cmd", "powershell", "pwsh", "windowsterminal", "conhost",
+    "python", "pythonw", "py", "node", "npm", "npx", "pnpm", "yarn", "bun",
+    "git", "sleep", "head", "tail", "timeout", "wscript", "cscript", "adb",
+    "wsl", "timeout.exe", "rg", "grep", "findstr", "jq", "curl", "wget",
+    "esbuild", "tsc", "tsserver", "deno", "make", "cmake", "ninja", "cargo",
+}
+
+
+def classify_phantoms(procs: list[ProcInfo]) -> list[ProcInfo]:
+    """Tag each row with a verdict: ``leftover`` · ``app`` · ``working`` · ``unknown``.
+
+    Order matters, and every step is a refusal to over-claim:
+
+    - ``unknown`` when nothing was sampled. A 0 s sample must never read as
+      "safe" — the cost of a false *dead* is a lost gate, the cost of a false
+      *unknown* is one extra question.
+    - ``working`` whenever CPU was burned in the window, whatever its parent.
+      An orphaned `npm run land` is still somebody's gate.
+    - otherwise idle: ``leftover`` only for a shell/tool (see
+      :data:`_TOOL_NAMES`), ``app`` for a desktop program that simply
+      outlived its launcher. Only ``leftover`` is a kill candidate.
+    """
+    for row in procs:
+        if "cpu_delta" not in row:
+            row["verdict"] = "unknown"
+        elif row["cpu_delta"] > 0.01:
+            row["verdict"] = "working"
+        else:
+            name = (row.get("name") or "").lower().removesuffix(".exe")
+            row["verdict"] = "leftover" if name in _TOOL_NAMES else "app"
+    return procs
+
+
+#: Windows system processes that must never be named as a kill target, whatever
+#: the operator typed. 0 = System Idle, 4 = System; killing either is refused
+#: by the OS anyway, but refusing here says WHY instead of showing "access denied".
+_UNKILLABLE_PIDS: set[int] = {0, 1, 2, 3, 4}
+
+
+def processes_by_pid(spec: str) -> tuple[list[ProcInfo], list[str]]:
+    r"""Resolve an explicit ``--pid`` list into rows, plus the tokens it rejected.
+
+    Returns ``(rows, bad_tokens)`` rather than raising: a typo in one of five
+    PIDs should kill the four that exist and report the fifth, not refuse all
+    five. Empty rows means nothing matched — the caller decides what that
+    exit code means. PIDs that are gone are reported as ``bad`` with a reason,
+    because a silent no-op on a stale PID reads as success.
+    """
+    rows: list[ProcInfo] = []
+    bad: list[str] = []
+    if not _psutil_available():
+        return [], [spec] if spec.strip() else []
+    for tok in str(spec).replace(" ", "").split(","):
+        if not tok:
+            continue
+        try:
+            pid = int(tok)
+        except ValueError:
+            bad.append(tok)
+            continue
+        if pid in _UNKILLABLE_PIDS:
+            bad.append(f"{pid} (system process)")
+            continue
+        try:
+            p = psutil.Process(pid)
+            rows.append({"pid": pid, "name": p.name(), "cmdline": p.cmdline()})
+        except psutil.NoSuchProcess:
+            bad.append(f"{pid} (no such process)")
+        except psutil.AccessDenied:
+            # It exists — just not ours to describe. Keep it: the kill attempt
+            # then reports "access denied" for this exact pid, which is honest.
+            rows.append({"pid": pid, "name": "?", "cmdline": []})
+        except (OSError, ValueError, TypeError):
+            bad.append(tok)
+    return rows, bad
+
+
 # ─── Read-only enrichment: memory, project, owner ───────────────────────────
 # Answers "which project is this node.exe from, and is anyone still driving it?"
 # Nothing here kills — describe_processes() only reads.

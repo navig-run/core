@@ -112,6 +112,11 @@ def _console_encoding_for(platform: str) -> str:
     return candidate
 
 
+# `console_encoding` used to be the cached function itself; keep its `cache_clear()` so
+# callers that reset the cache (tests reading the live console page) still work.
+console_encoding.cache_clear = _console_encoding_for.cache_clear  # type: ignore[attr-defined]
+
+
 def decode_console_output(raw: bytes | str | None) -> str:
     """Decode console-tool output to ``str``. Never raises.
 

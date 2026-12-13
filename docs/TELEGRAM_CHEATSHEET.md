@@ -393,6 +393,50 @@ Deletions **nobody chose** are recorded but not announced: a chat's **auto-delet
 still appear in `business deleted`, tagged ⏱ auto-delete / 🧹 chat cleared. Turn either
 back on with `deletions quiet expired off` / `deletions quiet wipes off`.
 
+### Your own account
+
+The section above needs a **business bot**. For ordinary chats there is no webhook, so
+the catalog is the witness and the server is asked:
+
+```bash
+navig telegram history sync --all        # the rows to compare against (once)
+navig telegram deletions scan            # server says which recorded messages are gone
+navig telegram deletions watch           # live listener + reconcile on a timer
+navig telegram deletions deleted         # what went (and what it said)
+navig telegram deletions mode digest     # instant | digest | record | off
+```
+
+`scan` is the truth; `watch` is the fast path (a private-chat deletion carries no peer,
+so ids are attributed through the catalog and the timer sweep catches the rest).
+Timers ⏱ and clears 🧹 are recorded and, by default, not announced; ordinary
+deletions are. Alerts land in your Saved Messages unless `deletions target` says
+otherwise. A second account keeps its own catalog:
+`--account indecline` (from `navig distribution telegram accounts`) or
+`--session ~/campaign/sessions/indecline.session`.
+
+**Who blocked you** is not in the API — `userFull.blocked` means *you* blocked *them*.
+`navig telegram blocked scan|ledger|check|explain` keeps an evidence ledger with a
+confidence (likely/possible/weak/not supported) and a 30-day freshness rule. Last-seen
+"gone" plus refused read times is the strongest pair, and it is still equally what a
+privacy setting produces.
+
+#### From the bot chat — no shell
+
+The same record answers inside the conversation; each command is the CLI above with
+its output as one card:
+
+```
+/deleted            the last 6 rows that went (add a number for more)
+/sweep              re-check your chats now (default 7 days; /sweep 30 for a month)
+/blocked            the evidence ledger, most recent first
+/blockcheck         gather fresh evidence from your 50 most recent chats
+```
+
+Plain wording reaches the same commands — "what was deleted", "who blocked me",
+"check for deletions" — so a normal sentence in the chat is enough. Bot commands are
+published on daemon start: after an upgrade, `navig service restart` makes them appear
+in Telegram's command menu.
+
 ---
 
 ## ☀️🌙 Morning & evening briefings

@@ -31,6 +31,21 @@ class FakeConfig:
         return self._v.get(key, default)
 
 
+@pytest.fixture(autouse=True)
+def _no_paired_devices(monkeypatch):
+    """`manual_repoint_urls` also lists paired NAVIG OS devices from the REAL device
+    store. A machine (or an earlier test) with a paired device added a line every
+    exact-list assertion below did not expect — red on the CI runner, green elsewhere.
+    Tests about devices stub the store again themselves."""
+    class _Empty:
+        def list_devices(self):
+            return []
+
+    # By dotted path, so the patch lands on the module object `rotation` will import
+    # (sys.modules), even if another test swapped the package attribute.
+    monkeypatch.setattr("navig.store.os_devices.get_os_device_store", lambda: _Empty())
+
+
 def _cfg(**over):
     base = {
         "cloud.mode": "lighthouse",

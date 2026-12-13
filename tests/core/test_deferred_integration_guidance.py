@@ -235,7 +235,8 @@ class TestPrintVerificationDashboard:
         output = self._capture_dashboard(state, tiers)
 
         assert "Recommended" in output
-        assert "navig init --reconfigure" in output
+        # A skipped AI provider points at that one step, not a full re-run of the wizard.
+        assert "navig init --provider" in output
 
     def test_description_appears_on_same_line_as_command(self) -> None:
         state = _make_state(("matrix", "skipped"))

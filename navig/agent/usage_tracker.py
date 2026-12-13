@@ -116,6 +116,48 @@ PRICE_TABLE: dict[str, tuple[float, float, float, float]] = {
     "grok-3":                    (3.00,  15.00,  0.00,  0.00),
     "grok-2":                    (2.00,  10.00,  0.00,  0.00),
     "grok-beta":                 (5.00,  15.00,  0.00,  0.00),
+    # Xiaomi MiMo (official endpoint; audited live 2026-10-13 — see the registry
+    # comment in navig/providers/registry.py). Cache reads are ~50x cheaper than
+    # input here, which is why an agentic session on MiMo costs far less than its
+    # raw token count suggests. The `xiaomi/` ids are OpenRouter's namespace at the
+    # SAME price (registry.py records that comparison), so one entry each.
+    "mimo-v2.6-flash":            (0.14,   0.28,  0.0028, 0.00),
+    "mimo-v2.6-pro":              (0.435,  0.87,  0.0036, 0.00),
+    "mimo-v2.6-pro-ultraspeed":   (4.35,   8.70,  0.036,  0.00),
+    "xiaomi/mimo-v2.6-flash":     (0.14,   0.28,  0.0028, 0.00),
+    "xiaomi/mimo-v2.6-pro":       (0.435,  0.87,  0.0036, 0.00),
+    "xiaomi/mimo-v2.6-pro-ultraspeed": (4.35, 8.70, 0.036, 0.00),
+    # Z.AI GLM — the coding plan and the standard model API share one price list
+    # (docs.z.ai/guides/overview/pricing; the provider entries in
+    # navig/providers/types.py carry the same numbers). Not yet live-audited,
+    # which is precisely why they belong here: an unpriced model reads $0.00 on
+    # every turn and looks free. Measured cost of leaving them out: one operator
+    # burned 43.4M MiMo tokens across two sessions and the meter said $0.000000
+    # when the real bill was ~$6.90.
+    "glm-5.3":                    (1.40,   4.40,  0.26,  0.00),
+    "glm-5.3-flash":              (0.15,   0.50,  0.03,  0.00),
+    "glm-5.3-flashx":             (0.37,   1.25,  0.075, 0.00),
+    # DeepSeek — api-docs.deepseek.com/quick_start/pricing (read 2026-10-18).
+    # These are the OFF-PEAK rates; peak (01:00-04:00 and 06:00-10:00 UTC, Mon-Fri)
+    # is exactly double. One number has to live in the table, and off-peak covers
+    # ~80% of the week, so it is the closer average — an operator who bills mostly
+    # overnight can override `cost_tracker.model_pricing` in config.yaml.
+    # `deepseek-chat` / `deepseek-r1` are RETIRED names, still accepted by the API
+    # and served by Flash, so they are priced at Flash's rate rather than dropped.
+    "deepseek-flash":             (0.15,   0.60,  0.003, 0.00),
+    "deepseek-v4-pro":            (0.66,   1.98,  0.022, 0.00),
+    "deepseek-v4-flash":          (0.15,   0.60,  0.003, 0.00),
+    "deepseek-v4-flash-vision-exp": (0.15, 0.60,  0.003, 0.00),
+    "deepseek-chat":              (0.15,   0.60,  0.003, 0.00),
+    "deepseek-r1":                (0.15,   0.60,  0.003, 0.00),
+    # Z.AI GLM — the retired-but-still-live ids, from the same published list as
+    # the 5.3 family above (docs.z.ai/guides/overview/pricing). Kept because a
+    # GLM Coding Plan pin can still route a client at them.
+    "glm-5.2":                    (1.40,   4.40,  0.26,  0.00),
+    "glm-5.1":                    (1.40,   4.40,  0.26,  0.00),
+    "glm-5":                      (1.00,   3.20,  0.20,  0.00),
+    "glm-4.7":                    (0.60,   2.20,  0.11,  0.00),
+    "glm-4.6":                    (0.60,   2.20,  0.11,  0.00),
     # NVIDIA NIM (build.nvidia.com) — free tier; explicit $0 silences the
     # "no pricing info" probe for the configured small/big/coder models.
     "meta/llama-3.1-8b-instruct":   (0.00, 0.00, 0.00, 0.00),
@@ -210,6 +252,35 @@ def _lookup_price(model: str, provider: str | None = None) -> tuple[float, float
 # ─────────────────────────────────────────────────────────────
 # Data structures
 # ─────────────────────────────────────────────────────────────
+
+
+def split_prompt_usage(usage: dict[str, Any] | None, response: Any = None) -> tuple[int, int, int]:
+    """``(full-price prompt tokens, cache-read tokens, cache-write tokens)`` for one call.
+
+    Two wire formats report the same thing differently:
+
+    * **Anthropic** — ``input_tokens`` already EXCLUDES the cached part, which arrives as
+      ``cache_read_input_tokens`` / ``cache_creation_input_tokens``.
+    * **OpenAI-compatible** (OpenRouter included) — ``prompt_tokens`` INCLUDES it, and the
+      split is under ``prompt_tokens_details`` (``cached_tokens``, ``cache_write_tokens``).
+
+    Reading only the first, a cached OpenRouter call was costed with every prompt token at
+    full price: the saving existed on the invoice and nowhere in NAVIG's own numbers.
+    """
+    usage = usage or {}
+    prompt = int(usage.get("prompt_tokens") or 0)
+    read = int(getattr(response, "cache_read_input_tokens", 0) or usage.get("cache_read_input_tokens") or 0)
+    write = int(
+        getattr(response, "cache_creation_input_tokens", 0) or usage.get("cache_creation_input_tokens") or 0
+    )
+    if read or write:
+        return prompt, read, write  # Anthropic shape: the prompt count is already net
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        read = int(details.get("cached_tokens") or 0)
+        write = int(details.get("cache_write_tokens") or 0)
+        prompt = max(0, prompt - read - write)
+    return prompt, read, write
 
 
 @dataclass

@@ -438,6 +438,16 @@ _SLASH_REGISTRY: list[SlashCommandEntry] = [
         category="core",
         usage="/lang [Russian|English|auto]",
     ),
+    # The campaign testing centre lives in the navig-distribution plugin. Core only
+    # routes the command; a profile without the plugin answers with one line instead of
+    # an import traceback.
+    SlashCommandEntry(
+        "testing",
+        "Campaign testing centre — testers, approvals, blockers",
+        handler="_handle_testing",
+        category="admin",
+        usage="/testing",
+    ),
     SlashCommandEntry(
         "help",
         "Full command reference",
@@ -1256,6 +1266,40 @@ _SLASH_REGISTRY: list[SlashCommandEntry] = [
         category="messaging",
         visible=False,
     ),
+    # --- Own-account deletions & block evidence ------------------------------
+    SlashCommandEntry(
+        "deleted",
+        "What was recently deleted in your chats",
+        handler="_handle_deleted",
+        cli_template="telegram deletions deleted --limit {args}",
+        category="messaging",
+        usage="/deleted [count]",
+        default_args="6",
+    ),
+    SlashCommandEntry(
+        "sweep",
+        "Check your chats again for deleted messages (+ days)",
+        cli_template="telegram deletions scan --days {args} --limit-chats 120",
+        category="messaging",
+        usage="/sweep [days]",
+        default_args="7",
+    ),
+    SlashCommandEntry(
+        "blocked",
+        "Who may have blocked you (evidence, never a verdict)",
+        cli_template="telegram blocked ledger --limit {args}",
+        category="messaging",
+        usage="/blocked [count]",
+        default_args="6",
+    ),
+    SlashCommandEntry(
+        "blockcheck",
+        "Gather fresh block evidence from your recent chats",
+        cli_template="telegram blocked scan --limit {args}",
+        category="messaging",
+        usage="/blockcheck [chats]",
+        default_args="50",
+    ),
 ]
 
 
@@ -1437,6 +1481,9 @@ _HELP_CATEGORIES: list[_HelpCategory] = [
             "cat",
             "run",
             "backup",
+            # The campaign control centre is an operator screen, not a chat command: it
+            # belongs next to the other one-word doors an operator opens all day.
+            "testing",
         ],
     ),
     _HelpCategory(
@@ -1473,6 +1520,11 @@ _HELP_CATEGORIES: list[_HelpCategory] = [
             "contacts",
             # A poll is a chat message with a question in it, so it lives with Messaging.
             "poll",
+            # Deletions and block evidence answer questions about the chats themselves.
+            "deleted",
+            "sweep",
+            "blocked",
+            "blockcheck",
         ],
     ),
     _HelpCategory(
@@ -3642,6 +3694,27 @@ class TelegramCommandsMixin:
             "remindme": ("remind me", "set reminder"),
             "choice": ("choose between", "pick one", "make a choice"),
             "skill": ("run skill", "list skills", "skill list"),
+            "deleted": (
+                "what was deleted",
+                "what got deleted",
+                "deleted messages",
+                "recent deletions",
+                "show deleted",
+            ),
+            "sweep": (
+                "sweep chats",
+                "check for deletions",
+                "scan for deletions",
+                "check deleted messages",
+            ),
+            "blocked": (
+                "who blocked me",
+                "who has blocked me",
+                "am i blocked",
+                "blocked me",
+                "block evidence",
+            ),
+            "blockcheck": ("check block evidence", "check who blocked me"),
             "db": ("list databases", "show databases"),
             "kill": (
                 "kill",
@@ -4927,6 +5000,63 @@ class TelegramCommandsMixin:
             )
             return
         await self.send_message(chat_id, fm.confirmation, parse_mode=None)
+
+    async def _handle_testing(self, chat_id: int, user_id: int = 0, text: str = "") -> None:
+        """``/testing`` — open the campaign control centre as one live card.
+
+        The screens belong to the navig-distribution plugin (``testing_center``): core
+        owns only this entry point, so a profile without the plugin gets one honest line
+        instead of an import traceback, and every press lands in the same card framework
+        every other NAVIG card uses (authorisation included).
+        """
+        try:
+            from navig_distribution import testing_center  # type: ignore[import]
+
+            from navig.telegram.cards import Context, send_card
+        except ImportError:
+            await self.send_message(
+                chat_id,
+                "The testing centre needs the navig-distribution plugin, which is not "
+                "installed in this profile.",
+                parse_mode=None,
+            )
+            return
+        await send_card(chat_id, testing_center.overview_screen(),
+                        Context(testing_center.PREFIX, "root"), channel=self)
+
+    async def _handle_deleted(
+        self,
+        chat_id: int,
+        text: str = "",
+        is_group: bool = False,
+    ) -> None:
+        """``/deleted [count]`` — the recent deletions as the same formatted card the
+        alert's "Full list" button sends (one path: ``user_deletions.send_list``).
+
+        It used to relay the CLI's Rich table, which a phone wraps into noise and
+        which showed raw UTC. Private chats only: the list quotes the operator's
+        deleted messages, and a group is not the place to read them back."""
+        if is_group:
+            await self.send_message(
+                chat_id, "🔒 /deleted answers in a private chat with the bot.", parse_mode=None)
+            return
+        from navig.telegram import user_deletions as ud  # noqa: PLC0415
+
+        parts = (text or "").split()
+        limit = ud.LIST_LIMIT
+        if len(parts) > 1 and parts[1].isdigit():
+            limit = max(1, min(int(parts[1]), ud.LIST_LIMIT))
+        try:
+            from navig.telegram import accounts  # noqa: PLC0415
+
+            store = accounts.catalog(accounts.resolve("default"))
+            rows = ud.deleted_rows(store, limit=limit)
+        except Exception:  # noqa: BLE001 — answer the operator, never the model
+            logger.warning("/deleted: catalog read failed", exc_info=True)
+            await self.send_message(chat_id, "⚠️ Could not read the deletions.", parse_mode=None)
+            return
+        if not await ud.send_list(self, chat_id, rows):
+            await self.send_message(chat_id, "⚠️ Could not send the list.", parse_mode=None)
 
     async def _handle_lang(
         self,
@@ -10641,6 +10771,44 @@ class TelegramCommandsMixin:
 
     # -- Bot registration ------------------------------------------------------
 
+    # Always present in the operator's own conversation, even when the flat list is
+    # longer than Telegram's per-scope cap. These answer questions about the chats.
+    _OWNER_PRIORITY_COMMANDS: tuple[str, ...] = ("deleted", "sweep", "blocked", "blockcheck")
+
+    async def _register_owner_commands(self, commands: list[dict[str, str]]) -> None:
+        """Publish the priority commands in the operator's own DM.
+
+        Telegram caps a command scope at :data:`MAX_BOT_COMMANDS`, so a registry with
+        more commands than that silently loses its tail — exactly where the
+        own-account surfaces live. A chat scope overrides the default for one
+        conversation, so the operator keeps the full list plus these four at its head.
+        """
+        if len(commands) <= MAX_BOT_COMMANDS:
+            return  # the default scope already carries them
+        allowed = getattr(self, "allowed_users", None) or []
+        if len(allowed) != 1:
+            return  # no single owner DM to target
+        try:
+            owner = int(next(iter(allowed)))
+        except (TypeError, ValueError):
+            return
+        priority = [
+            c
+            for name in TelegramCommandsMixin._OWNER_PRIORITY_COMMANDS
+            for c in commands
+            if c.get("command") == name
+        ]
+        if not priority:
+            return
+        taken = {c.get("command") for c in priority}
+        scoped = (priority + [c for c in commands if c.get("command") not in taken])[:MAX_BOT_COMMANDS]
+        result = await self._api_call(
+            "setMyCommands",
+            {"commands": scoped, "scope": {"type": "chat", "chat_id": owner}},
+        )
+        if result is not None:
+            logger.info("Registered %d bot commands for the owner chat", len(scoped))
+
     async def _register_commands(self) -> None:
         """Register slash commands with Telegram via setMyCommands API.
 
@@ -10654,6 +10822,9 @@ class TelegramCommandsMixin:
         deck_url = self._get_deck_url()
         if deck_url and not any(c.get("command") == "deck" for c in commands):
             commands.append({"command": "deck", "description": "Open the command deck"})
+        # Keep the untruncated list: the owner's chat scope is built from it, because
+        # the cap below drops the tail where the own-account surfaces sit.
+        all_commands = list(commands)
         if len(commands) > MAX_BOT_COMMANDS:
             keep = [c for c in commands if c.get("command") == "deck"]
             rest = [c for c in commands if c.get("command") != "deck"]
@@ -10672,6 +10843,7 @@ class TelegramCommandsMixin:
             logger.info("Registered %d bot commands with Telegram", len(commands))
         else:
             logger.warning("Failed to register bot commands")
+        await self._register_owner_commands(all_commands)
 
         # Use the already-resolved deck_url (no second config read). When the deck was
         # deployed by `navig miniapp deploy`, that command owns the menu button (it

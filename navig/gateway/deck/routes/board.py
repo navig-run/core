@@ -204,6 +204,77 @@ async def handle_board_get(request: "web.Request") -> "web.Response":
         return _err(str(exc), 500)
 
 
+# ── What a standing goal built (its folder) ──────────────────────────────────
+
+
+async def handle_board_goal_files(request: "web.Request") -> "web.Response":
+    """List the files a full-grant standing goal built, newest first."""
+    from navig.missions import goal_workspace
+
+    goal_id = request.match_info["id"]
+    try:
+        goal_workspace.goal_dir(goal_id)
+    except ValueError:
+        return _err("not a goal id", 400)
+    files = await _in_executor(goal_workspace.list_files, goal_id, limit=2000)
+    return _ok({
+        "goal_id": goal_id,
+        "files": files,
+        "main_page": await _in_executor(goal_workspace.main_page, goal_id),
+        "last_cycle": await _in_executor(goal_workspace.last_cycle_files, goal_id),
+    })
+
+
+async def handle_board_goal_file(request: "web.Request") -> "web.StreamResponse":
+    """Serve one file from a goal's folder (never its browser profile or anything outside)."""
+    from navig.missions import goal_workspace
+
+    goal_id = request.match_info["id"]
+    try:
+        folder = goal_workspace.goal_dir(goal_id)
+    except ValueError:
+        return _err("not a goal id", 400)
+    target = goal_workspace.resolve_inside(folder, request.match_info.get("path", ""))
+    if target is None or not target.is_file():
+        return _err("no such file", 404)
+    return web.FileResponse(target, headers=_GOAL_FILE_HEADERS)
+
+
+#: A page an agent built is untrusted content served from the deck's own origin. The
+#: sandbox gives it an opaque origin: its scripts run, but cannot read the deck's
+#: storage or call the deck's API as the operator.
+_GOAL_FILE_HEADERS = {
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "sandbox allow-scripts allow-popups allow-forms",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "private, no-store",
+    "X-Robots-Tag": "noindex, nofollow",
+}
+
+
+async def handle_board_goal_view(request: "web.Request") -> "web.StreamResponse":
+    """Serve a goal's page to whoever holds a valid signed link (no other credential).
+
+    The deck auth middleware lets this path through; the token in the path is the
+    whole authority, so every failure is the same 404 — a wrong token, an expired
+    one, links switched off and a missing file are indistinguishable.
+    """
+    from navig.missions import goal_workspace
+
+    goal_id = request.match_info["id"]
+    gone = web.Response(status=404, text="Not found", headers={"Cache-Control": "no-store"})
+    try:
+        folder = goal_workspace.goal_dir(goal_id)
+    except ValueError:
+        return gone
+    if not goal_workspace.check_share_token(goal_id, request.match_info.get("token", "")):
+        return gone
+    target = goal_workspace.resolve_inside(folder, request.match_info.get("path", ""))
+    if target is None or not target.is_file():
+        return gone
+    return web.FileResponse(target, headers=_GOAL_FILE_HEADERS)
+
+
 # ── Goals ────────────────────────────────────────────────────────────────────
 
 async def handle_board_goal_create(request: "web.Request") -> "web.Response":

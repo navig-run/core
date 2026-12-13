@@ -291,14 +291,18 @@ def test_free_lanes_without_holders_count(tmp_path):
     assert rows[0]["eta_s"] == 0
 
 
-def _cli(monkeypatch, tmp_path, args, width=120):
-    """Drive `navig repo gates` against a synthetic queue."""
+def _cli(monkeypatch, tmp_path, args, width=120, data=None):
+    """Drive `navig repo gates` against a synthetic queue.
+
+    *data* overrides the default two-gate fixture so a caller can exercise a
+    state the default never carries (an unreadable lane directory, for one).
+    """
     from typer.testing import CliRunner
 
     import navig.commands.repo as R
 
     now = NOW
-    data = {
+    data = data or {
         "gates": [
             {"lane": "slot 0", "kind": "slot", "project": "navig", "worktree": "a-very-long-worktree-name-here",
              "label": "ci-local fast", "pid": 111, "since": now - 600, "minutes": 10, "state": "running",
@@ -441,3 +445,54 @@ def test_the_narrow_view_never_pins_the_shared_console_for_later_tests(tmp_path)
     assert ch.console.width == before, (
         f"the narrow view left the shared console at {ch.console.width} instead of {before}"
     )
+
+# ── an unreadable lane directory must never read as "free" ───────────────────
+# NAVIG_SLOT_DIR pointed at C:\ProgramData\navig\slots\heavy, which a standard
+# user cannot stat. Path.is_dir() RAISED (pathlib forgives ENOENT, not EACCES),
+# `navig repo gates` died with PermissionError, and the tempting fix — treat it
+# as an empty directory — would have printed "0/4 lanes busy" while four gates
+# were running. That is the exact failure this group pins shut.
+
+
+def test__gate_dir_state_separates_denied_from_missing(tmp_path):
+    from navig.commands.repo import _gate_dir_state
+
+    class _Denied:
+        def is_dir(self):
+            raise PermissionError(5, "Access is denied")
+
+    assert _gate_dir_state(_Denied()) == "denied"
+    assert _gate_dir_state(tmp_path) == "ok"
+    assert _gate_dir_state(tmp_path / "absent") == "missing"
+
+
+def test_collect_gates_reports_denied_instead_of_raising(tmp_path):
+    data = collect_gates(tmp_path / "denied", None, now=NOW, dir_state=lambda p: "denied")
+    assert data["slot_dir"] == "denied"
+    assert data["gates"] == []
+    # Zero SEEN holders — the state field above is what distinguishes
+    # "I could not look" from "I looked and nobody is there".
+    assert data["lanes_busy"] == 0
+
+
+def test_a_readable_dir_still_reads_ok_and_counts_lanes(tmp_path):
+    slots = tmp_path / "slots"
+    _holder(slots, "slot-0.json", 100, NOW - 60)
+    data = collect_gates(slots, None, now=NOW, pid_info=_procs({100: {"created": NOW - 61}}))
+    assert data["slot_dir"] == "ok"
+    assert data["lanes_busy"] == 1
+
+
+def test_the_view_says_unknown_instead_of_printing_free_lanes(monkeypatch, tmp_path):
+    """The false green: "0/4 lanes busy" rendered about a dir we never opened."""
+    denied = {
+        "gates": [], "slot_dir": "denied",
+        "lanes": 4, "overflow": 1, "express": 1, "push": 1,
+        "lanes_busy": 0, "overflow_busy": 0, "express_busy": 0, "push_busy": 0,
+        "queued": 0,
+    }
+    r = _cli(monkeypatch, tmp_path, [], width=120, data=denied)
+    assert r.exit_code == 0, r.output
+    assert "lanes UNKNOWN" in r.output
+    assert "0/4 lanes busy" not in r.output
+    assert "unreadable" in r.output.lower()

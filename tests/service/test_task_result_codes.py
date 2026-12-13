@@ -114,3 +114,31 @@ def test_a_refusal_with_no_running_instance_is_still_a_failure(
 
     out = _health_with_state(monkeypatch, last=2147946720, state="Running")
     assert out["problems"] == []
+# ── a failed CIM query is not proof the task is absent ───────────────────────
+# Measured on a clean Windows 11 VM over SSH (a network logon): Get-ScheduledTask
+# answered "Cannot connect to CIM server. Access denied" and `navig service status`
+# printed "Task Scheduler: Not installed" beside a task schtasks showed as Ready.
+
+
+def _cim_denied(monkeypatch: pytest.MonkeyPatch, *, schtasks_rc: int):
+    monkeypatch.setattr(sm.sys, "platform", "win32")
+
+    def fake_run(argv, **kw):
+        if argv[0] == "powershell":
+            return subprocess.CompletedProcess(argv, 1, "", "Get-ScheduledTask : Cannot connect to CIM server. Access denied\n")
+        return subprocess.CompletedProcess(argv, schtasks_rc, "", "")
+
+    monkeypatch.setattr(sm.subprocess, "run", fake_run)
+    return sm.task_scheduler_health()
+
+
+def test_an_unreadable_but_existing_task_is_unknown_not_absent(monkeypatch: pytest.MonkeyPatch) -> None:
+    health = _cim_denied(monkeypatch, schtasks_rc=0)
+    assert health["installed"] is None
+    assert any("could not be read" in p and "Access denied" in p for p in health["problems"])
+
+
+def test_a_task_schtasks_cannot_find_is_not_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    health = _cim_denied(monkeypatch, schtasks_rc=1)
+    assert health["installed"] is False
+    assert health["problems"] == ["not installed"]

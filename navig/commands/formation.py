@@ -6,6 +6,7 @@ Manage profile-based agent formations.
 
 import json as json_module
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -282,6 +283,21 @@ _CC_TOOL_NAMES = frozenset({
     "PowerShell", "Read", "Skill", "Task", "TodoWrite", "WebFetch", "WebSearch", "Write",
 })
 
+# What Claude Code accepts in a subagent's `model:` frontmatter. Anything else in an
+# agent's `claude_model` is left out, so a typo means "the session's model" rather than
+# a subagent that fails to start.
+_CC_MODEL_ALIASES = frozenset({"sonnet", "opus", "haiku", "fable", "inherit"})
+_CC_MODEL_ID = re.compile(r"^claude-[a-z0-9][a-z0-9.-]{2,60}$")
+
+
+def _claude_model_line(value: str) -> str | None:
+    """`model: <value>` for the frontmatter, or None when *value* is empty or not a model."""
+    model = (value or "").strip()
+    if model in _CC_MODEL_ALIASES or _CC_MODEL_ID.match(model):
+        return f"model: {model}"
+    return None
+
+
 _GEN_SYNC_HEADER = (
     "<!-- GENERATED from formation {src} by navig formation sync — do not edit by hand. -->"
 )
@@ -348,6 +364,9 @@ def formation_sync(
         lines = ["---", f"name: {aid}", f"description: {_yaml_quote(desc)}"]
         if agent.tools and set(agent.tools) <= _CC_TOOL_NAMES:
             lines.append("tools: " + ", ".join(agent.tools))
+        model_line = _claude_model_line(getattr(agent, "claude_model", ""))
+        if model_line:
+            lines.append(model_line)
         lines += ["---", "", _GEN_SYNC_HEADER.format(src=formation.id), ""]
         text = "\n".join(lines) + agent.system_prompt.strip() + "\n"
 

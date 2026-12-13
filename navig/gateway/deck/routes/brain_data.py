@@ -318,7 +318,88 @@ async def handle_health(request: web.Request) -> web.Response:
     )
 
 
+#: One file read over the link is capped: it travels base64 inside a JSON envelope.
+STANDING_GOAL_FILE_MAX_BYTES = 20 * 1024 * 1024
+
+
+def _standing_goal_id(ref: str) -> str | None:
+    """The one standing goal whose id starts with *ref*, or None (unknown or ambiguous)."""
+    from navig.store.board import get_board_store
+
+    ref = str(ref or "").strip()
+    if not ref:
+        return None
+    ids = [str(g.get("id")) for g in get_board_store().list_pursuits()]
+    if ref in ids:
+        return ref
+    hits = [gid for gid in ids if gid.startswith(ref)]
+    return hits[0] if len(hits) == 1 else None
+
+
+async def handle_standing_goal_files(request: web.Request) -> web.Response:
+    """What a build goal on the Brain has made — the listing `navig goal files` shows."""
+    if (denied := _guard(request)) is not None:
+        return denied
+    body = await _body(request)
+
+    def _list() -> dict[str, Any] | None:
+        from navig.missions import goal_workspace
+
+        goal_id = _standing_goal_id(body.get("goal_id"))
+        if goal_id is None:
+            return None
+        return {
+            "goal_id": goal_id,
+            "files": goal_workspace.list_files(goal_id, limit=2000),
+            "main_page": goal_workspace.main_page(goal_id),
+            "last_cycle": goal_workspace.last_cycle_files(goal_id),
+            # Minted on the Brain: it holds the folder and the edge address.
+            "link": goal_workspace.share_url(goal_id),
+        }
+
+    listing = await asyncio.to_thread(_list)
+    # An unknown goal is an answer ("none"), not a missing route: the client reads a 404
+    # from the Brain as "that Brain has not been upgraded", which would send the
+    # operator off to upgrade a machine over a mistyped id.
+    return _ok(listing)
+
+
+async def handle_standing_goal_file(request: web.Request) -> web.Response:
+    """One file from a build goal's folder, base64 — never its browser state, never outside it."""
+    if (denied := _guard(request)) is not None:
+        return denied
+    body = await _body(request)
+
+    def _read() -> tuple[int, dict[str, Any] | str]:
+        import base64
+
+        from navig.missions import goal_workspace
+
+        goal_id = _standing_goal_id(body.get("goal_id"))
+        if goal_id is None:
+            return 404, "no standing goal matches that id"
+        target = goal_workspace.resolve_inside(goal_workspace.goal_dir(goal_id), str(body.get("path") or ""))
+        if target is None or not target.is_file():
+            return 404, "no such file"
+        size = target.stat().st_size
+        if size > STANDING_GOAL_FILE_MAX_BYTES:
+            return 413, f"the file is {size} bytes; the link carries at most {STANDING_GOAL_FILE_MAX_BYTES}"
+        return 200, {
+            "goal_id": goal_id,
+            "path": str(body.get("path")),
+            "size": size,
+            "content_b64": base64.b64encode(target.read_bytes()).decode("ascii"),
+        }
+
+    status, payload = await asyncio.to_thread(_read)
+    if status != 200:
+        return _err(str(payload), status, code="not_found" if status == 404 else "too_large")
+    return _ok(payload)
+
+
 def register(app: web.Application) -> None:
+    app.router.add_post(f"{PREFIX}/standing-goal/files", handle_standing_goal_files)
+    app.router.add_post(f"{PREFIX}/standing-goal/file", handle_standing_goal_file)
     app.router.add_post(f"{PREFIX}/health", handle_health)
     app.router.add_post(f"{PREFIX}/memory/{{op}}", handle_memory_op)
     # Registered BEFORE the `{op}` route: aiohttp matches in registration order, and the

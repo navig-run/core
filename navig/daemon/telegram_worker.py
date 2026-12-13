@@ -515,6 +515,14 @@ def main() -> None:
     write_worker_pid()
     try:
         asyncio.run(_run(port=args.port, enable_gateway=not args.no_gateway))
+    except Exception:
+        # The supervisor only records "exited with code 1" — without this the
+        # traceback dies on an uncaptured stderr and no log anywhere says WHY
+        # (observed: the 2026-10-20 08:38 crash left zero trace). SystemExit /
+        # KeyboardInterrupt pass through untouched — deliberate exits already
+        # log their own reason.
+        _log.exception("telegram worker crashed")
+        raise SystemExit(1) from None
     finally:
         remove_worker_pid()
 

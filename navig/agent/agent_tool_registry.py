@@ -656,16 +656,37 @@ def _run_tool_sync(tool: BaseTool, args: dict[str, Any]) -> ToolResult:
         return asyncio.run(_run())
 
 
+def _without_binary(value: Any) -> Any:
+    """*value* with every ``bytes`` payload replaced by a one-line note of its size.
+
+    A tool may carry a binary payload for a host seam (the browser tool attaches the
+    page's screenshot). A model cannot read it, and it does not serialise: ``json.dumps``
+    raised, the fallback was ``str(dict)``, and a 10 KB JPEG went into the conversation
+    as ~30,000 characters of byte escapes — re-sent on every later turn of a
+    browsing agent. The note keeps the fact ("there was a picture") without the bytes.
+    """
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return f"<{len(value)} bytes of binary data, not shown>"
+    if isinstance(value, dict):
+        return {key: _without_binary(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_without_binary(item) for item in value]
+    return value
+
+
 def _result_to_str(result: ToolResult) -> str:
     """Serialise a ToolResult to a string consumable by the LLM."""
     if result.success:
         if isinstance(result.output, str):
             return result.output
+        if isinstance(result.output, (bytes, bytearray, memoryview)):
+            return str(_without_binary(result.output))
         if isinstance(result.output, (dict, list)):
+            readable = _without_binary(result.output)
             try:
-                return json.dumps(result.output, ensure_ascii=False, indent=2)
+                return json.dumps(readable, ensure_ascii=False, indent=2)
             except (TypeError, ValueError):
-                return str(result.output)
+                return str(readable)
         return str(result.output) if result.output is not None else ""
     # Failure path
     error = result.error or "Tool execution failed (unknown error)"

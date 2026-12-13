@@ -5,6 +5,7 @@ import socket
 import sys
 from collections import Counter
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from navig.platform.paths import config_dir
@@ -34,6 +35,32 @@ def _get_console() -> RichConsole | None:
         return console if console is not None else _RichConsole()
     except Exception:
         return _RichConsole()
+
+
+def onboarding_finished(navig_dir: Path) -> bool:
+    """True when ``onboarding.json`` records a run that reached its end.
+
+    The engine writes the artifact after EVERY step and leaves ``completedAt`` empty
+    until the last one, so the file existing only means setup *started*. Measured on a
+    clean Ubuntu VM: closing the terminal at step 7 of 22 left the file behind, and
+    ``navig init`` then reported "already configured" and never offered steps 8-22.
+
+    Anything this cannot read as an unfinished run — a legacy artifact without the key,
+    or an unreadable file — counts as finished: that was the behaviour before, and a
+    failed read must not re-run setup over an install that may be complete.
+    """
+    import json
+
+    artifact = navig_dir / "onboarding.json"
+    if not artifact.exists():
+        return False
+    try:
+        data = json.loads(artifact.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return True
+    if not isinstance(data, dict) or "completedAt" not in data:
+        return True
+    return bool(data.get("completedAt"))
 
 
 def should_auto_run_onboarding(argv: Sequence[str] | None = None) -> bool:
@@ -167,7 +194,10 @@ def run_engine_onboarding(
     # Skip a re-run on an already-configured install unless the caller is forcing a
     # reconfigure or jumping to a specific step. ``skip_if_configured`` lets callers
     # opt out of this no-op; it defaults on, preserving prior behaviour.
-    if skip_if_configured and not force and not jump_to_step and (navig_dir / "onboarding.json").exists():
+    # An artifact from an interrupted run is NOT configured: the engine resumes it,
+    # skipping the steps it already completed.
+    resuming = (navig_dir / "onboarding.json").exists() and not onboarding_finished(navig_dir)
+    if skip_if_configured and not force and not jump_to_step and onboarding_finished(navig_dir):
         return None
 
     cfg = EngineConfig(
@@ -232,6 +262,13 @@ def run_engine_onboarding(
             )
             _con_print(
                 "  Your previous settings will be preserved where not overwritten.\n"
+            )
+        elif resuming and not jump_to_step:
+            _con_print(
+                "\n  [bold]Resuming setup[/bold] where it stopped — finished steps are skipped."
+            )
+            _con_print(
+                "  Set [dim]NAVIG_SKIP_ONBOARDING=1[/dim] to skip automatic setup.\n"
             )
         else:
             _con_print("\n  [bold]Welcome to NAVIG[/bold] — let's set up this computer.")
@@ -347,13 +384,13 @@ def _print_verification_dashboard(
     # Brain · Reachability · Deck — answer "where does this run and how do I open
     # it?" right on the final screen (reuses the `navig service status` summary).
     try:
-        from navig.commands.service import reachability_summary
+        from navig.commands.service import gateway_label, reachability_summary
 
         s = reachability_summary()
         _out("")
         _out("  [bold]This brain[/bold]" if con else "  This brain")
         _out("  [dim]──────────[/dim]" if con else "  ──────────")
-        _out(f"  Gateway:      {s['gateway_url']}  (the Deck API + UI)")
+        _out(f"  Gateway:      {s['gateway_url']}  ({gateway_label()})")
         _out(f"  Reachability: {s['mode']}  ({s['reach_url']})")
         _out(f"  Deck URL:     {s['deck_url']}")
         if con:
@@ -369,8 +406,11 @@ def _print_verification_dashboard(
         if step_tiers.get(rec.id) == "recommended" and rec.status in ("skipped", "failed", "pending")
     ]
     if recommended_unfinished:
+        # The AI provider is the one a newcomer skips (no key yet); point at that step
+        # rather than at a full re-run of the wizard they just finished.
+        skipped_ai = any(rec.id == "ai-provider" for rec in recommended_unfinished)
         _out("  Recommended next command:")
-        _out("    navig init --reconfigure")
+        _out("    navig init --provider" if skipped_ai else "    navig init --reconfigure")
 
     deferred = _deferred_integration_commands(state, step_tiers)
     if deferred:

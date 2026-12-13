@@ -10,8 +10,10 @@ Mission lifecycle:
   GET  /runtime/missions           → list missions (query: node_id, status, limit)
   POST /runtime/missions           → create mission
   GET  /runtime/missions/{id}      → get single mission
-  POST /runtime/missions/{id}/advance  → advance mission state machine (action in body)
-  POST /runtime/missions/{id}/complete → mark mission done + create receipt
+  POST /runtime/missions/{id}/advance  → advance mission state machine (action in body);
+                                         "start" is a claim (claim_token, claimant)
+  POST /runtime/missions/{id}/complete → mark mission done + create receipt; a stale
+                                         claim_token is refused with 409 stale_claim
 
 Receipt log:
   GET  /runtime/receipts           → list receipts (query: node_id, mission_id, limit)
@@ -210,7 +212,13 @@ def _create_mission(gw: NavigGateway):
             # keeps the fallback honest for gateways whose executor is a stub/mock.
             executor = getattr(gw, "mission_executor", None)
             submit = getattr(executor, "submit", None)
-            if callable(submit) and inspect.iscoroutinefunction(submit):
+            # A mission ADDRESSED TO A NODE belongs to that node's claimer (`navig
+            # missions work`). Handing it to the executor ran it here, through the
+            # agent loop, on the wrong machine — and raced the node for the claim.
+            if getattr(mission, "node_id", None):
+                created = store.create_mission(mission)
+                store.flush()
+            elif callable(submit) and inspect.iscoroutinefunction(submit):
                 await submit(mission)
                 created = mission
             else:
@@ -273,11 +281,33 @@ def _advance_mission(gw: NavigGateway):
         if block is not None:
             return block
 
-        from navig.contracts.store import get_runtime_store
+        from navig.contracts.store import StaleClaim, get_runtime_store
 
         store = get_runtime_store()
         try:
-            updated = store.advance_mission(mission_id, action)
+            if action == "start":
+                # "start" is a CLAIM: decided against the record on disk under the store
+                # lock, so a node and an in-process worker cannot both win it, and a
+                # retried request carrying the same claim_token is told it already won.
+                updated = store.claim_mission(
+                    mission_id,
+                    claimant=str(body.get("claimant") or actor),
+                    token=str(body.get("claim_token") or "") or None,
+                )
+            elif action == "renew":
+                # A node's heartbeat on a long mission: extends the claim it holds.
+                # A token that no longer holds the mission is refused (409 below).
+                token = str(body.get("claim_token") or "")
+                if not token:
+                    return json_error_response(
+                        "'claim_token' required to renew", status=422,
+                        code="validation_error",
+                    )
+                updated = store.renew_claim(mission_id, token=token)
+            else:
+                updated = store.advance_mission(mission_id, action)
+        except StaleClaim as exc:
+            return json_error_response(str(exc), status=409, code="stale_claim")
         except KeyError as exc:
             return json_error_response(str(exc), status=404, code="not_found")
         except ValueError as exc:
@@ -318,13 +348,22 @@ def _complete_mission(gw: NavigGateway):
         if block is not None:
             return block
 
-        from navig.contracts.store import get_runtime_store
+        from navig.contracts.store import StaleClaim, get_runtime_store
 
         store = get_runtime_store()
+        claim_token = str(body.get("claim_token") or "") or None
         try:
             receipt = store.complete_mission(
-                mission_id, succeeded=succeeded, result=output, error=error_msg
+                mission_id,
+                succeeded=succeeded,
+                result=output,
+                error=error_msg,
+                claim_token=claim_token,
             )
+        except StaleClaim as exc:
+            # The node's claim was timed out or superseded by a retry: its result must not
+            # overwrite the attempt that owns the mission now.
+            return json_error_response(str(exc), status=409, code="stale_claim")
         except KeyError as exc:
             return json_error_response(str(exc), status=404, code="not_found")
         except ValueError as exc:

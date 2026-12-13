@@ -1008,3 +1008,425 @@ def _emit(entry: dict, log_handle, json_output: bool) -> None:
             log_handle.flush()
         except Exception:
             pass
+
+
+# ── Telegram tap-triage ─────────────────────────────────────
+#
+# `navig inbox` is the engine; this sub-app is the switch and the dry-run. The
+# card itself lives in navig/telegram/telegram_triage.py and is posted by the
+# gateway the moment a file lands in Telegram.
+
+tg_app = typer.Typer(
+    name="tg",
+    help="Telegram tap-triage — auto-file a file you send the bot, ask when unsure.",
+    no_args_is_help=True,
+)
+inbox_app.add_typer(tg_app, name="tg")
+
+_CONFIG_PREFIX = "telegram.triage"
+
+
+def _inbox_store():
+    from navig.inbox.store import InboxStore  # noqa: PLC0415
+
+    return InboxStore()
+
+
+def _set_config(key: str, value: object) -> None:
+    from navig.config import get_config_manager  # noqa: PLC0415
+
+    get_config_manager().set_global(f"{_CONFIG_PREFIX}.{key}", value)
+
+
+@tg_app.command("on")
+def tg_on(
+    space: str = typer.Option("", "--space", "-s", help="Space to file into (default: active space)"),
+    min_confidence: float = typer.Option(
+        0.85, "--min-confidence", help="Auto-file only above this confidence (0–1)"
+    ),
+    no_auto: bool = typer.Option(False, "--no-auto", help="Never file alone — always ask"),
+    chat: list[int] = typer.Option([], "--chat", help="Restrict to these chat ids (repeatable)"),
+) -> None:
+    """Turn the Telegram triage inbox on, bound to one space.
+
+    Send the bot a file after this and it answers with a card: auto-filed when the
+    answer is confident, one tap when it is not.
+
+    \b
+    Examples:
+      navig inbox tg on
+      navig inbox tg on --space grabnite --min-confidence 0.9
+      navig inbox tg on --no-auto
+    """
+    from navig import console_helper as ch  # noqa: PLC0415
+    from navig.inbox import triage as triage_core  # noqa: PLC0415
+    from navig.inbox.destinations import list_destinations  # noqa: PLC0415
+
+    if not 0.0 <= min_confidence <= 1.0:
+        ch.error("--min-confidence must be between 0.0 and 1.0")
+        raise typer.Exit(1)
+    try:
+        name, root = triage_core.resolve_space_target(space or None)
+    except triage_core.TriageError as exc:
+        ch.error(str(exc))
+        raise typer.Exit(1) from exc
+
+    destinations = list_destinations(root, space=name)
+    if not destinations:
+        ch.error(f"No destinations found in {root} — nothing to file into.")
+        raise typer.Exit(1)
+
+    _set_config("enabled", True)
+    _set_config("space", name)
+    _set_config("auto_file", not no_auto)
+    _set_config("min_confidence", round(float(min_confidence), 2))
+    if chat:
+        _set_config("chat_ids", [int(value) for value in chat])
+
+    ch.success(f"Telegram triage inbox ON → {name} ({root})")
+    ch.dim(
+        f"  auto-file {'OFF — always asks' if no_auto else f'above {min_confidence:.0%}'}"
+        f" · {len(destinations)} destinations"
+    )
+    _print_destinations(destinations)
+    ch.info("Send the bot a file in Telegram — the card is the confirmation.")
+    ch.dim("  uses the Telegram catalog to download + OCR the file (on by default)")
+    ch.dim("  caption tags pick the place: #inbox #grabnite #branding")
+    ch.dim("  no tags → the decision model picks the folder and asks when unsure")
+    ch.dim("  dry-run a local file: navig inbox tg test <file>")
+    ch.dim("  switch the buttons off: navig telegram extensions disable inbox")
+
+
+@tg_app.command("off")
+def tg_off() -> None:
+    """Stop posting triage cards. Nothing already filed is touched."""
+    from navig import console_helper as ch  # noqa: PLC0415
+
+    _set_config("enabled", False)
+    ch.success("Telegram triage inbox OFF")
+    ch.dim("  filed files and triage records are untouched")
+
+
+@tg_app.command("status")
+def tg_status(
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON"),
+) -> None:
+    """Show the switch, the target space, its destinations and recent items."""
+    from navig import console_helper as ch  # noqa: PLC0415
+    from navig.inbox import triage as triage_core  # noqa: PLC0415
+
+    settings = triage_core.settings_from_config()
+    data: dict = {"settings": settings.as_dict()}
+    destinations = []
+    try:
+        name, root = triage_core.resolve_space_target(settings.space or None)
+        destinations = triage_core.space_destinations(root, space=name)
+        data["space"] = {"name": name, "root": str(root), "knobs": triage_core.space_knobs(root)}
+        data["destinations"] = [d.as_dict() for d in destinations]
+    except triage_core.TriageError as exc:
+        data["space_error"] = str(exc)
+
+    items = _inbox_store().list_triage(limit=200)
+    counts: dict[str, int] = {}
+    for item in items:
+        counts[item.status] = counts.get(item.status, 0) + 1
+    data["counts"] = counts
+    data["recent"] = [triage_core.item_summary(i) for i in items[:10]]
+    data["backends"] = _backends(settings)
+    if json_output:
+        ch.emit_json(data)
+        return
+
+    ch.console.print(
+        f"[bold]Telegram triage[/bold] "
+        f"{'[green]● on[/green]' if settings.enabled else '[dim]○ off[/dim]'}"
+    )
+    space = data.get("space")
+    if space:
+        ch.dim(f"  space       {space['name']}  ({space['root']})")
+    elif data.get("space_error"):
+        ch.warning(f"  space       {data['space_error']}")
+    ch.dim(
+        f"  auto-file   {'on' if settings.auto_file else 'off'} · gate {settings.min_confidence:.0%}"
+        f" · margin {settings.margin:.0%} · llm {'on' if settings.use_llm else 'off'}"
+    )
+    ch.dim(f"  chats       {', '.join(str(c) for c in settings.chat_ids) or 'any authorised chat'}")
+    ch.dim(f"  backends    {data['backends']}")
+    ch.dim(
+        "  items       "
+        + (", ".join(f"{k}: {v}" for k, v in sorted(counts.items())) if counts else "none yet")
+    )
+    if destinations:
+        _print_destinations(destinations)
+    if items:
+        ch.console.print()
+        ch.console.print(_items_table(items[:10]))
+    if not settings.enabled:
+        ch.info("Turn it on: navig inbox tg on")
+
+
+@tg_app.command("pending")
+def tg_pending(
+    status: str = typer.Option("", "--status", help="Filter: pending | filed | kept | undone | error"),
+    limit: int = typer.Option(30, "--limit", "-n", help="How many rows"),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON"),
+) -> None:
+    """List recent triage items (newest first)."""
+    from navig import console_helper as ch  # noqa: PLC0415
+    from navig.inbox import triage as triage_core  # noqa: PLC0415
+
+    items = _inbox_store().list_triage(status=status or None, limit=max(1, limit))
+    if json_output:
+        ch.emit_json([triage_core.item_summary(i) for i in items])
+        return
+    if not items:
+        ch.info("No triage items yet." if not status else f"No {status} items.")
+        return
+    ch.console.print(_items_table(items))
+    ch.dim("  undo one: navig inbox tg undo <id>")
+
+
+@tg_app.command("undo")
+def tg_undo(
+    item_id: int = typer.Argument(..., help="Triage item id (see: navig inbox tg pending)"),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON"),
+) -> None:
+    """Reverse a filing: remove the copy and its sidecar. Never touches Telegram."""
+    from navig import console_helper as ch  # noqa: PLC0415
+    from navig.inbox import triage as triage_core  # noqa: PLC0415
+
+    try:
+        result = triage_core.undo_item(item_id, _inbox_store())
+    except triage_core.TriageError as exc:
+        if json_output:
+            ch.emit_json({"ok": False, "error": str(exc)})
+        else:
+            ch.error(str(exc))
+        raise typer.Exit(1) from exc
+    if json_output:
+        ch.emit_json(result)
+        return
+    ch.success(f"Undone #{item_id} — copy removed from {result.get('destination') or '?'}")
+    for path in result.get("removed", []):
+        ch.dim(f"  {path}")
+
+
+@tg_app.command("test")
+def tg_test(
+    file: str = typer.Argument(..., help="Local file to classify (nothing is filed without --confirm)"),
+    space: str = typer.Option("", "--space", "-s", help="Default space when no #space tag is given"),
+    caption: str = typer.Option(
+        "", "--caption", "-c", help='Simulate the Telegram caption, e.g. "#inbox #grabnite #branding"'
+    ),
+    into: str = typer.Option("", "--into", help="Destination kind to use instead of the proposal"),
+    confirm: bool = typer.Option(False, "--confirm", help="Actually file it (copies the file)"),
+    no_llm: bool = typer.Option(False, "--no-llm", help="Skip the decision model and LLM"),
+    json_output: bool = typer.Option(False, "--json", help="Emit JSON"),
+) -> None:
+    """Dry-run the whole triage decision on a local file — no Telegram needed.
+
+    This is the fastest way to tune the gate and the taxonomy: the same evidence,
+    the same classifier and the same auto-file verdict the gateway would use.
+
+    \b
+    Examples:
+      navig inbox tg test .\\logo.png --space grabnite
+      navig inbox tg test C:\\tmp\\invoice.pdf --confirm
+    """
+    import mimetypes  # noqa: PLC0415
+    from dataclasses import replace  # noqa: PLC0415
+
+    from navig import console_helper as ch  # noqa: PLC0415
+    from navig.inbox import triage as triage_core  # noqa: PLC0415
+
+    path = resolve_user_path(file).resolve()
+    if not path.is_file():
+        ch.error(f"File not found: {file}")
+        raise typer.Exit(1)
+
+    settings = triage_core.settings_from_config()
+    if no_llm:
+        settings = replace(settings, use_llm=False)
+    caption_text = caption or ""
+    intent = triage_core.resolve_tag_intent(caption_text)
+    if intent.space is not None:
+        name, root = intent.space
+    else:
+        try:
+            name, root = triage_core.resolve_space_target(space or settings.space or None)
+        except triage_core.TriageError as exc:
+            ch.error(str(exc))
+            raise typer.Exit(1) from exc
+    destinations = triage_core.space_destinations(root, space=name)
+
+    ctx = triage_core.SourceContext(
+        filename=path.name,
+        source_path=str(path),
+        size=path.stat().st_size,
+        mime=mimetypes.guess_type(str(path))[0] or "",
+        caption=caption_text,
+    )
+    try:
+        from navig.inbox.extract import extract  # noqa: PLC0415
+
+        text = (extract(path).text or "").strip()
+        if text:
+            ctx = replace(ctx, ocr=text[: triage_core.TEXT_CAP])
+    except Exception:  # noqa: BLE001 — filename-only classification is still a real answer
+        pass
+
+    proposal, verdict = triage_core.decide_with_intent(
+        ctx, settings, destinations, triage_core.space_knobs(root), intent
+    )
+    chosen = (into or proposal.kind).strip()
+    if chosen != triage_core.KEEP and not any(d.kind == chosen for d in destinations):
+        ch.error(
+            f"Unknown destination {chosen!r}. Available: "
+            + ", ".join(d.kind for d in destinations)
+        )
+        raise typer.Exit(1)
+
+    report: dict = {
+        "file": str(path),
+        "space": name,
+        "space_root": str(root),
+        "space_source": "tag" if intent.space is not None else "default",
+        "tags": list(intent.tags),
+        "media_class": ctx.media_class,
+        "proposal": proposal.as_dict(),
+        "verdict": {"auto": verdict.auto, "why": verdict.why},
+        "chosen": chosen,
+        "confirmed": bool(confirm),
+        "filed": None,
+    }
+    if confirm:
+        store = _inbox_store()
+        item = triage_core.record_item(ctx, space=name, proposal=proposal, store=store)
+        if chosen == triage_core.KEEP:
+            triage_core.keep_item(item.id or 0, store)
+            report["filed"] = {"kept": True}
+        else:
+            destination = triage_core.get_destination(destinations, chosen)
+            if destination is None:  # validated above; explicit for the type checker
+                ch.error(f"Unknown destination {chosen!r}.")
+                raise typer.Exit(1)
+            result = triage_core.file_item(
+                ctx, destination, store=store, item_id=item.id or 0, proposal=proposal
+            )
+            report["filed"] = result.as_dict()
+        report["item_id"] = item.id
+
+    if json_output:
+        ch.emit_json(report)
+        return
+
+    ch.console.print(
+        f"[bold]{path.name}[/bold] · {_human_size(path.stat().st_size)} · {ctx.media_class}"
+    )
+    ch.dim(f"  space      {name}  ({root})")
+    if intent.tags:
+        source = "tag" if intent.space is not None else "default"
+        tag_line = " ".join(f"#{tag}" for tag in intent.tags)
+        ch.dim(f"  tags       {tag_line}  (space from {source})")
+    ch.console.print(
+        f"  proposal   [bold]{proposal.kind}[/bold]  {proposal.confidence:.0%} · {proposal.method}"
+    )
+    if proposal.reason:
+        ch.dim(f"             {proposal.reason}")
+    if proposal.alternatives:
+        ch.dim(
+            "  runners-up "
+            + ", ".join(f"{kind} ({score:g})" for kind, score in proposal.alternatives)
+        )
+    style = "green" if verdict.auto else "yellow"
+    ch.console.print(
+        f"  verdict    [{style}]{'AUTO-FILE' if verdict.auto else 'ASK'}[/{style}] · {verdict.why}"
+    )
+    ch.dim(f"  would file {chosen}")
+
+    filed = report.get("filed")
+    if isinstance(filed, dict) and filed.get("ok"):
+        ch.success(f"Filed → {filed.get('path')}")
+        if filed.get("sidecar"):
+            ch.dim(f"  provenance {filed.get('sidecar')}")
+        ch.dim(f"  undo: navig inbox tg undo {report.get('item_id')}")
+    elif isinstance(filed, dict) and filed.get("kept"):
+        ch.info("Kept — nothing filed.")
+    elif isinstance(filed, dict) and filed.get("error"):
+        ch.error(f"File failed: {filed['error']}")
+        raise typer.Exit(1)
+    else:
+        ch.info("Dry run — nothing written. Add --confirm to file it.")
+
+
+# ── Shared rendering for the tg sub-app ─────────────────────
+
+
+def _print_destinations(destinations) -> None:
+    from navig import console_helper as ch  # noqa: PLC0415
+    from navig.console_helper import Table  # noqa: PLC0415
+
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("Kind", no_wrap=True)
+    table.add_column("Folder", no_wrap=True)
+    table.add_column("What goes here")
+    for dest in destinations:
+        marker = "" if dest.exists else " [dim](new)[/dim]"
+        table.add_row(dest.kind, dest.relpath + marker, dest.description)
+    ch.console.print(table)
+
+
+def _items_table(items):
+    from navig.console_helper import Table  # noqa: PLC0415
+
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("Id", no_wrap=True)
+    table.add_column("Status", no_wrap=True)
+    table.add_column("File", no_wrap=True)
+    table.add_column("Destination", no_wrap=True)
+    table.add_column("Where it landed")
+    colours = {
+        "filed": "green",
+        "kept": "cyan",
+        "pending": "yellow",
+        "undone": "dim",
+        "error": "red",
+    }
+    for item in items:
+        colour = colours.get(item.status, "white")
+        landed = (item.result_path or "")[:64] or "—"
+        if item.status == "undone" and item.result_path:
+            landed = f"{landed[:52]} [dim](removed)[/dim]"
+        table.add_row(
+            str(item.id),
+            f"[{colour}]{item.status}[/{colour}]",
+            (item.filename or "?")[:34],
+            item.destination or item.kind or "—",
+            landed,
+        )
+    return table
+
+
+def _backends(settings) -> str:
+    parts = ["heuristic (always asks)"]
+    try:
+        from navig.agent import decide  # noqa: PLC0415
+        from navig.inbox import triage as triage_core  # noqa: PLC0415
+
+        state = "on" if decide.is_active("inbox_sort") else "off"
+        if triage_core.llm_paused():
+            state += " (llm paused after a failed call)"
+        parts.insert(0, f"decision model {state}")
+    except Exception:  # noqa: BLE001
+        parts.insert(0, "decision model ?")
+    parts.insert(1, f"llm {'on' if settings.use_llm else 'off'}")
+    return " · ".join(parts)
+
+
+def _human_size(size: int) -> str:
+    value = float(size)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024.0
+    return f"{size} B"

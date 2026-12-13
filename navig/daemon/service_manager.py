@@ -399,6 +399,25 @@ def _task_restart_args(home: Path) -> str:
     )
 
 
+def _task_user_id() -> str:
+    r"""``DOMAIN\user`` of the account registering the task, XML-escaped.
+
+    Both task XMLs name it. A ``LogonTrigger`` with no ``UserId`` means "when ANY user
+    logs on", which only an administrator may register — measured on a clean Windows 11
+    VM: a standard user's ``navig service install --method task`` failed with "Access is
+    denied", and the same XML with this UserId registered fine ("Interactive only").
+    """
+    from xml.sax.saxutils import escape as _xml_escape
+
+    user = os.environ.get("USERNAME") or ""
+    if not user:
+        import getpass
+
+        user = getpass.getuser()
+    domain = os.environ.get("USERDOMAIN") or os.environ.get("COMPUTERNAME") or ""
+    return _xml_escape(f"{domain}\\{user}" if domain else user)
+
+
 def _schtasks_restart_xml() -> str:
     """The on-demand restart task: NO triggers — it runs only when asked (see
     ``task_scheduler_run_restart``), by the gateway's restart route or anything
@@ -411,6 +430,7 @@ def _schtasks_restart_xml() -> str:
     python = _xml_escape(_pythonw_exe())
     workdir = _xml_escape(str(home))
     args = _xml_escape(_task_restart_args(home))
+    user_id = _task_user_id()
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -419,6 +439,7 @@ def _schtasks_restart_xml() -> str:
   <Triggers />
   <Principals>
     <Principal>
+      <UserId>{user_id}</UserId>
       <LogonType>InteractiveToken</LogonType>
       <RunLevel>LeastPrivilege</RunLevel>
     </Principal>
@@ -485,6 +506,7 @@ def _schtasks_xml(start_now: bool = True) -> str:
     # _task_bootstrap_args). XML-escape everything interpolated — a username with '&' would
     # otherwise produce malformed XML (the WorkingDirectory + Command were previously raw).
     args = _xml_escape(_task_bootstrap_args(home))
+    user_id = _task_user_id()
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -492,6 +514,7 @@ def _schtasks_xml(start_now: bool = True) -> str:
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
+      <UserId>{user_id}</UserId>
       <Enabled>true</Enabled>{logon_repetition}
     </LogonTrigger>
     <!-- A repeating trigger, deliberately, and ONLY because the bootstrap is now
@@ -525,6 +548,7 @@ def _schtasks_xml(start_now: bool = True) -> str:
   </Triggers>
   <Principals>
     <Principal>
+      <UserId>{user_id}</UserId>
       <LogonType>InteractiveToken</LogonType>
       <RunLevel>LeastPrivilege</RunLevel>
     </Principal>
@@ -641,10 +665,13 @@ def task_scheduler_install(start_now: bool = True) -> tuple[bool, str]:
     except subprocess.CalledProcessError as e:
         err = e.stderr.decode("utf-8", errors="replace") if e.stderr else str(e)
         if "acc" in err.lower() or "refus" in err.lower() or "denied" in err.lower():
+            # A per-user task needs no admin rights (the XML names this user), so a refusal
+            # here is a policy on this machine — never tell a standard user to "Run as
+            # administrator" and then suggest the very method that just failed.
             return False, (
-                "Task Scheduler requires Administrator rights.\n"
-                "  → Right-click your terminal and choose 'Run as administrator', then retry:\n"
-                "    navig service install --bot"
+                f"Windows refused to create the scheduled task: {err.strip()}\n"
+                "  This machine's policy blocks per-user scheduled tasks. NAVIG still works;\n"
+                "  start the background service when you need it with: navig service start"
             )
         return False, f"Task Scheduler failed: {err}"
 
@@ -968,11 +995,29 @@ def task_scheduler_health() -> dict:
             timeout=20,
         )
         if r.returncode != 0:
-            detail = (r.stderr or r.stdout or "").strip().splitlines()
+            # A failed CIM query is not proof of absence: a network logon (SSH) or a
+            # locked-down machine gets "Cannot connect to CIM server. Access denied"
+            # for a task that exists - measured on a clean Windows 11 VM, where
+            # `navig service status` said "Not installed" beside a Ready task. Ask
+            # schtasks, whose EXIT CODE (not its localised text) answers "does it exist".
+            q = subprocess.run(
+                ["schtasks", "/query", "/tn", TASK_NAME],
+                capture_output=True,
+                encoding=console_encoding(),
+                errors="replace",
+                timeout=20,
+            )
+            if q.returncode != 0:
+                # schtasks' exit code is the verdict; the CIM text above only explains why
+                # it had to be asked, so it does not belong in the operator's "problems".
+                out["problems"].append("not installed")
+                out["installed"] = False
+                return out
+            reason = next((ln.strip() for ln in (r.stderr or "").splitlines() if ln.strip()), "")
+            out["installed"] = None
             out["problems"].append(
-                f"could not read the task (exit {r.returncode}"
-                + (f": {detail[0][:200]}" if detail else "")
-                + ")"
+                "installed, but its run history could not be read here"
+                + (f" ({reason[:120]})" if reason else "")
             )
             return out
         data = json.loads((r.stdout or "{}").strip() or "{}")

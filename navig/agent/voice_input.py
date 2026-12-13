@@ -57,6 +57,19 @@ class TranscriptionBackend(str, Enum):
     NONE = "none"
 
 
+def _whisper_source(audio_path: Path | str):  # noqa: ANN202 — ndarray or str
+    """What to hand faster-whisper: ffmpeg-decoded samples when navig-audio can make
+    them, else the path. faster-whisper's own PyAV decoder passes ``metadata_errors=``,
+    which PyAV 14+ rejects, so on a current PyAV the path alone fails every file."""
+    try:
+        from navig.voice.stt import decode_pcm16k  # noqa: PLC0415 — navig-audio plugin
+
+        samples = decode_pcm16k(audio_path)
+    except Exception:  # noqa: BLE001 — plugin absent or decode failed: old behaviour
+        samples = None
+    return str(audio_path) if samples is None else samples
+
+
 @dataclass
 class TranscriptionConfig:
     """Configuration for VoiceInputHandler."""
@@ -359,7 +372,7 @@ class VoiceInputHandler:
                     compute_type=compute_type,
                 )
                 segments_iter, info = model.transcribe(
-                    str(audio_path),
+                    _whisper_source(audio_path),
                     language=language,
                     beam_size=5,
                     vad_filter=True,

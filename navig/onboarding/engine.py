@@ -176,7 +176,11 @@ class OnboardingEngine:
                     bool(self._config.jump_to_step)
                     and step.id == self._config.jump_to_step
                 )
-                if not is_jump_target and self._already_completed(step.id):
+                # A resumed run skips what the operator already answered — a step they
+                # chose to skip included, or resuming at the final review re-asked all
+                # twelve optional questions. --reconfigure starts from a deleted
+                # artifact and --provider jumps, so both still ask again.
+                if not is_jump_target and self._already_handled(step.id):
                     continue
 
                 t0 = time.monotonic()
@@ -353,6 +357,11 @@ class OnboardingEngine:
     def _already_completed(self, step_id: str) -> bool:
         return any(
             r.id == step_id and r.status == "completed" for r in self._state.steps
+        )
+
+    def _already_handled(self, step_id: str) -> bool:
+        return any(
+            r.id == step_id and r.status in ("completed", "skipped") for r in self._state.steps
         )
 
     def _apply_retroactive_updates(self, result: StepResult) -> None:

@@ -811,10 +811,16 @@ class NavigGateway:
             _missions_module_on = get_registry().is_enabled("missions")
         except Exception:  # noqa: BLE001
             _missions_module_on = True
-        if self.mission_scheduler and _missions_module_on and self._missions_autonomous_enabled():
+        # The scheduler always runs its RECOVERY half: a restart during execution leaves
+        # missions RUNNING with nobody running them, and a node that disconnects leaves an
+        # expired claim — both are closed honestly (failed / timed out, with a receipt),
+        # never re-run. Re-driving queued work stays behind the autonomous flag.
+        if self.mission_scheduler:
+            _missions_autonomous = _missions_module_on and self._missions_autonomous_enabled()
             try:
-                await self.mission_scheduler.start()
-                _boot_step("mission scheduler", icon="brain")
+                await self.mission_scheduler.start(recovery_only=not _missions_autonomous)
+                if _missions_autonomous:
+                    _boot_step("mission scheduler", icon="brain")
             except Exception as e:  # noqa: BLE001
                 logger.warning("Mission scheduler failed to start: %s", e)
 
@@ -837,7 +843,7 @@ class NavigGateway:
 
             if _brain_guard.is_owner():
                 self._brain_heartbeat_task = asyncio.create_task(
-                    _brain_heartbeat.heartbeat_loop(),
+                    _brain_heartbeat.heartbeat_loop(on_lost=self._on_brain_ownership_lost),
                     name="brain-lease-heartbeat",
                 )
                 logger.info("brain lease heartbeat started")
@@ -1201,6 +1207,30 @@ class NavigGateway:
         self.config = GatewayConfig(raw_config)
         if self.config.auth_token != old_token:
             logger.info("Auth token updated via config reload")
+        self._reload_heartbeat_config(raw_config)
+
+    def _reload_heartbeat_config(self, raw_config: dict[str, Any] | None) -> None:
+        """Hand a changed ``heartbeat`` section to the running heartbeat.
+
+        The runner reads its config at every cycle, so a new interval applies from the
+        next heartbeat on. Without this the runner kept the values it was started with
+        until the daemon restarted.
+        """
+        runner = self.heartbeat_runner
+        if runner is None:
+            return
+        from navig.heartbeat import HeartbeatConfig  # noqa: PLC0415
+
+        section = (raw_config or {}).get("heartbeat") or {}
+        if not isinstance(section, dict):
+            return
+        new_config = HeartbeatConfig.from_dict(section)
+        if new_config != runner.config:
+            logger.info(
+                "Heartbeat config updated via config reload (interval: %sm)",
+                new_config.interval_minutes,
+            )
+            runner.config = new_config
 
     async def _start_http_server(self):
         """Start HTTP/WebSocket server."""
@@ -1635,6 +1665,54 @@ class NavigGateway:
         except Exception as e:  # noqa: BLE001
             logger.warning("Failed to create proactive mission: %s", e)
 
+    async def _on_brain_ownership_lost(self, reason: str) -> None:
+        """Another machine took the Brain over: stand down every singleton that would
+        otherwise keep competing with it, and say so.
+
+        Called by the lease heartbeat on a PROVEN takeover (stale epoch) only — an
+        authority outage never lands here. The process stays up so the deck can show
+        what happened; what stops is what must exist once per deployment:
+
+        * Telegram delivery — two pollers on one bot steal each other's updates;
+        * the mission scheduler — its recovery and re-drive belong to the new Brain;
+        * the mission executor refuses new work on its own (the fence is now stale),
+          and the cron tick already stops at its next fence check.
+
+        Idempotent; a restart of this gateway is refused by the ownership guard.
+        """
+        if getattr(self, "brain_ownership_lost", None):
+            return
+        self.brain_ownership_lost = reason or "stale epoch"
+        logger.error(
+            "This machine no longer owns the Brain (%s): standing down Telegram delivery "
+            "and the mission scheduler. Run `navig brain status` to see the owner.",
+            self.brain_ownership_lost,
+        )
+        try:
+            from navig.core import incidents  # noqa: PLC0415
+
+            incidents.record(
+                incidents.BRAIN_OWNERSHIP_REFUSED,
+                service="gateway",
+                reason="ownership lost to a takeover while running",
+                detail=self.brain_ownership_lost,
+            )
+        except Exception:  # noqa: BLE001 - the stand-down matters more than its record
+            logger.debug("ownership-lost incident not recorded", exc_info=True)
+        channel = getattr(self, "channels", {}).pop("telegram", None)
+        if channel is not None:
+            try:
+                # Local-only stop: the bot's webhook now belongs to the new Brain.
+                await channel.stop(release_webhook=False)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Telegram channel stop after a takeover raised: %s", exc)
+        scheduler = getattr(self, "mission_scheduler", None)
+        if scheduler is not None:
+            try:
+                await scheduler.stop()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Mission scheduler stop after a takeover raised: %s", exc)
+
     async def _start_heartbeat(self):
         """Start heartbeat runner if enabled."""
         if not self.config.heartbeat_enabled:
@@ -1956,23 +2034,6 @@ class NavigGateway:
 
         self.cron_service = CronService(self, storage_path, cron_config)
         await self.cron_service.start()
-
-    async def _on_config_reload(self, new_config: dict[str, Any]):
-        """Handle config file changes (hot reload)."""
-        logger.info("Config changed, reloading...")
-
-        # Reload gateway config
-        old_config = self.config
-        self.config = GatewayConfig(new_config)
-
-        # Restart heartbeat if interval changed
-        if self.heartbeat_runner:
-            old_interval = old_config.heartbeat_interval
-            new_interval = self.config.heartbeat_interval
-
-            if old_interval != new_interval:
-                logger.info("Heartbeat interval changed: %s → %s", old_interval, new_interval)
-                await self.heartbeat_runner.update_config()
 
     async def _partner_center_sync_loop(self) -> None:
         """Pull Partner Center marketplace data once a day when configured.
@@ -3299,27 +3360,6 @@ class NavigGateway:
         for key, value in cors_headers_for(request).items():
             response.headers[key] = value
         return response
-
-    async def _handle_message(self, request):
-        """Handle incoming message routing request."""
-        from aiohttp import web
-
-        try:
-            payload = await request.json()
-        except Exception:
-            return web.Response(status=400, text="Invalid JSON")
-        user_id = payload.get("user_id")
-        message = payload.get("message")
-        if not user_id or not message:
-            return web.Response(status=400, text="Missing required fields: user_id, message")
-        channel = payload.get("channel")
-        metadata = payload.get("metadata", {})
-        await self.router.route_message(
-            channel=channel, user_id=user_id, message=message, metadata=metadata
-        )
-        return web.json_response({"success": True})
-
-
 
     def get_queue_size(self) -> int:
         """Get current message queue size."""

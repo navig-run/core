@@ -182,3 +182,38 @@ def test_sync_never_writes_outside_the_agents_dir(tmp_path, monkeypatch):
     assert report["written"] == [] and report["missing"] == ["../../evil"]
     assert not (tmp_path / "evil.md").exists()
     assert not list(tmp_path.rglob("evil.md"))
+
+
+def test_sync_writes_the_agents_claude_model_and_drops_one_that_is_not_a_model(tmp_path):
+    """A subagent with no `model:` runs on the session's model — the dearest one.
+
+    `claude_model` in agent.json is how a formation says a role fits a cheaper model.
+    A value Claude Code would not accept is left out, not written.
+    """
+    fdir = _write_team(tmp_path)
+    for aid, model in (("reviewer", "sonnet"), ("worker", "sonnet; rm -rf")):
+        manifest = fdir / "agents" / aid / "agent.json"
+        spec = json.loads(manifest.read_text(encoding="utf-8"))
+        # The reviewer names it under `flags` (accepted by every released agent schema),
+        # the worker at the top level: both are read.
+        extra = {"flags": {"claude_model": model}} if aid == "reviewer" else {"claude_model": model}
+        manifest.write_text(json.dumps({**spec, **extra}), encoding="utf-8")
+    _activate(tmp_path)
+
+    res = runner.invoke(formation_app, ["sync", "--json"])
+    assert res.exit_code == 0, res.output
+
+    reviewer = (tmp_path / ".navig" / "agents" / "reviewer.md").read_text(encoding="utf-8")
+    assert "tools: Read, Grep, Bash\nmodel: sonnet\n---\n" in reviewer
+    worker = (tmp_path / ".navig" / "agents" / "worker.md").read_text(encoding="utf-8")
+    assert "model:" not in worker.split("---", 2)[1]
+
+
+def test_claude_model_line_accepts_aliases_and_full_ids_only():
+    from navig.commands.formation import _claude_model_line
+
+    assert _claude_model_line("haiku") == "model: haiku"
+    assert _claude_model_line(" inherit ") == "model: inherit"
+    assert _claude_model_line("claude-sonnet-5-5") == "model: claude-sonnet-5-5"
+    for bad in ("", "gpt-4", "sonnet\nfoo: bar", "SONNET", "claude-"):
+        assert _claude_model_line(bad) is None, bad

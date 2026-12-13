@@ -345,6 +345,17 @@ class BrainClient:
         op = tool.removeprefix("navig_agent_goal_")
         return self._post(f"/goals/{op}", dict(args or {}), tool=tool)
 
+    def standing_goal_files(self, goal_ref: str) -> dict[str, Any]:
+        """What a build goal on the Brain has made: its files, main page and last cycle."""
+        return self._post("/standing-goal/files", {"goal_id": goal_ref}, tool="goal_files")
+
+    def standing_goal_file(self, goal_id: str, path: str) -> bytes:
+        """One file from a Brain goal's folder."""
+        import base64
+
+        data = self._post("/standing-goal/file", {"goal_id": goal_id, "path": path}, tool="goal_file")
+        return base64.b64decode((data or {}).get("content_b64") or "")
+
     # ------------------------------------------------------------------ health
 
     def health(self) -> dict[str, Any]:

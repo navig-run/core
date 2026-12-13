@@ -1352,10 +1352,13 @@ async def _do_transcript(channel, chat_id: int, url: str) -> None:
             from navig.core.ocr import language_override
             from navig.gateway.channels.telegram_catalog_analyzer import analyze_video_file
 
-            # The feature's language key reaches frame OCR too, not only the speech.
+            # The feature's language key is the OUTPUT language, so it steers frame OCR
+            # but not the speech: the voice is the creator's, not the operator's, and
+            # pinning `ru` on an English clip garbled its first words. Speech detects.
             with language_override(_language()):
                 spoken, on_screen, note = await analyze_video_file(
-                    Path(clip.path), language=_language() or None, max_ocr_frames=_OCR_FRAMES
+                    Path(clip.path), language=_language() or None,
+                    max_ocr_frames=_OCR_FRAMES, auto_detect=True,
                 )
     except _NO_VIDEO:
         # A `/video/` link that is really a slideshow — the same reader applies.

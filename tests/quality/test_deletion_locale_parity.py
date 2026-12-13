@@ -49,3 +49,28 @@ def test_every_locale_carries_the_digest_copy():
         # The per-chat preview exists to say WHO: a row that lost its name says nothing.
         assert "{name}" in data["deletions.digest.row"], f"{f.name}: row lost {{name}}"
         assert "{k}" in data["deletions.digest.row_mine_some"], f"{f.name}: row lost {{k}}"
+
+
+def test_every_locale_carries_the_own_account_copy():
+    """The own-account alert (`navig telegram deletions`) speaks the same language.
+
+    Its copy lives in the same locale files as the business digest, so a key that
+    only exists in English would reach this Russian install as English — the exact
+    failure the source guard reports at the send site."""
+    import json
+    from pathlib import Path
+
+    keys = {
+        "deletions.own.head", "deletions.own.expired", "deletions.own.cleared",
+        "deletions.own.more", "deletions.own.next", "deletions.own.instant",
+    }
+    locales = Path(d.__file__).resolve().parents[1] / "locales"
+    for f in sorted(locales.glob("*.json")):
+        data = json.loads(f.read_text(encoding="utf-8"))
+        missing = sorted(keys - set(data))
+        assert not missing, f"{f.name} is missing {missing}"
+        # A dropped placeholder renders a bare "deleted" with no count, and a bare
+        # "deleted in" with no chat count — the two facts the alert exists to carry.
+        assert "{n}" in data["deletions.own.head"], f"{f.name}: head lost {{n}}"
+        assert "{chats}" in data["deletions.own.head"], f"{f.name}: head lost {{chats}}"
+        assert "{title}" in data["deletions.own.instant"], f"{f.name}: instant lost {{title}}"

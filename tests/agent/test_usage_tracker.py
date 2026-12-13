@@ -205,3 +205,38 @@ class TestCostTracker:
         tracker.record(self._event())
         tracker.reset()
         assert tracker.session_cost().total_tokens == 0
+
+
+# ── cached tokens, whichever way the provider reports them ───────────────────
+
+
+def test_an_openrouter_cached_call_is_not_billed_at_the_full_prompt_price():
+    """Measured on the brain: prompt 4023, cached 4010 → 0.0013 USD, not 0.0151."""
+    from types import SimpleNamespace
+
+    from navig.agent.usage_tracker import UsageEvent, split_prompt_usage
+
+    openrouter = {"prompt_tokens": 4023, "completion_tokens": 4,
+                  "prompt_tokens_details": {"cached_tokens": 4010, "cache_write_tokens": 0}}
+    assert split_prompt_usage(openrouter) == (13, 4010, 0)
+    first_call = {"prompt_tokens": 4023, "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 4010}}
+    assert split_prompt_usage(first_call) == (13, 0, 4010)
+
+    def cost(usage):
+        prompt, read, write = split_prompt_usage(usage)
+        # Priced from the built-in table (the OpenRouter list is a network cache).
+        return UsageEvent(turn=1, model="claude-sonnet-4-5", provider="anthropic",
+                          prompt_tokens=prompt, completion_tokens=usage.get("completion_tokens", 0),
+                          cache_read_tokens=read, cache_write_tokens=write).cost_usd()
+
+    assert cost(openrouter) < 0.002, "a cached call costs a tenth of an uncached one"
+    assert cost({"prompt_tokens": 4023, "completion_tokens": 4}) > 0.012
+
+    # Anthropic's own shape: the prompt count is already net of the cache, never subtract.
+    anthropic = SimpleNamespace(cache_read_input_tokens=4010, cache_creation_input_tokens=0)
+    assert split_prompt_usage({"prompt_tokens": 13}, anthropic) == (13, 4010, 0)
+    # Nothing cached, nothing reported, odd shapes: the prompt count is left alone.
+    assert split_prompt_usage({"prompt_tokens": 500}) == (500, 0, 0)
+    assert split_prompt_usage({"prompt_tokens": 500, "prompt_tokens_details": None}) == (500, 0, 0)
+    assert split_prompt_usage({"prompt_tokens": 10, "prompt_tokens_details": {"cached_tokens": 50}}) == (0, 50, 0)
+    assert split_prompt_usage(None) == (0, 0, 0)

@@ -151,10 +151,11 @@ DESCRIPTIONS: dict[str, str] = {
         "expect this much use; your Cloudflare free tier is what it protects"
     ),
     DECIDER_AUTH_FAILED: (
-        "Cloudflare refused the decision model (Clef) — your Cloudflare credential has no "
-        "Workers AI permission, so every decision fell back to the previous method. Re-run "
-        "`navig lighthouse login`, or add 'Workers AI: Read' to your API token, then "
-        "`navig decider test`"
+        "Cloudflare refused the decision model (Clef), so every decision fell back to the "
+        "previous method. HTTP 401 means the credential is expired or revoked (an OAuth "
+        "login whose refresh failed); HTTP 403 means it has no Workers AI permission. "
+        "`navig decider status` shows which. Re-run `navig lighthouse login`, or fix your "
+        "API token ('Workers AI: Read'), then `navig decider test`"
     ),
     DECIDER_BUDGET: (
         "the decision model (Clef) reached today's call cap, so decisions use the previous "

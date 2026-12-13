@@ -5,7 +5,12 @@ import re
 
 import pytest
 
+from navig.core.click_compat import click_module, is_group, is_option
 from navig.main import _fast_help_text
+
+# The click Typer runs on: Typer >= 0.26 vendors it (`typer._click`) and installs no
+# `click`, and a separately installed copy is a different class hierarchy anyway.
+click = click_module()
 
 pytestmark = pytest.mark.unit
 
@@ -14,11 +19,11 @@ def test_fast_help_has_required_sections():
     text = _fast_help_text("9.9.9")
     for section in (
         "  CORE",
+        "  WORKSPACE",
         "  CONNECTIONS",
         "  APPS & SERVICES",
         "  INFRASTRUCTURE",
         "  SECURITY",
-        "  ENVIRONMENT",
         "  MONITORING",
         "  DEVELOPER",
         "  EXAMPLES",
@@ -26,31 +31,114 @@ def test_fast_help_has_required_sections():
         assert section in text
 
 
-def test_fast_help_includes_requested_commands():
+def test_fast_help_includes_first_run_commands():
+    """A new user's first moves must be on the first screen they see."""
     text = _fast_help_text("9.9.9")
-    for command in (
-        "logs",
-        "stats",
-        "health",
-        "cert",
-        "key",
-        "firewall",
-        "dns",
-        "port",
-        "proxy",
-        "env",
-        "secret",
-        "cron",
-        "job",
-        "upgrade",
-        "plugin",
-        "alias",
-        "script",
-        "config",
-        "version",
-        "status",
-    ):
-        assert f"    {command}" in text
+    for command in ("init", "doctor", "space", "host", "vault", "logs", "upgrade"):
+        assert f"    {command} " in text
+
+
+# ---------------------------------------------------------------------------
+# The menu is hand-written text, so nothing else would see it rot. On 3.27.0 a fresh
+# install printed `navig cert renew` (no such verb), `navig logs api --tail 200` (no
+# such verb; --tail means follow) and advertised aliases by features their target
+# group never had: `cert` ran `web`, `stats` showed install statistics, `proxy` was an
+# SSH tunnel. So every listed name must be a real, non-alias command, and every
+# example must resolve — verbs AND flags — through the real Click tree.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def root():
+    from typer.main import get_command
+
+    from navig.cli import app
+    from navig.cli.registration import _register_external_commands
+
+    _register_external_commands(register_all=True, target_app=app)
+    return get_command(app)
+
+
+def _menu_commands() -> list[str]:
+    text = _fast_help_text("9.9.9")
+    body = text.split("  EXAMPLES")[0]
+    return [m.group(1) for m in re.finditer(r"^ {4}([a-z][a-z-]*) {2,}\S", body, re.M)]
+
+
+def _examples() -> list[str]:
+    tail = _fast_help_text("9.9.9").split("  EXAMPLES", 1)[1]
+    return [m.group(1) for m in re.finditer(r"^ {4}navig (.+?) {2,}\S", tail, re.M)]
+
+
+def _resolve(root, words: list[str]):
+
+    cur = root
+    for i, word in enumerate(words):
+        if not is_group(cur):
+            return cur, words[i:]
+        nxt = cur.get_command(click.Context(cur), word)
+        if nxt is None:
+            return None, words[i:]
+        cur = nxt
+    return cur, []
+
+
+def test_menu_parsers_find_entries():
+    """A parser that silently finds nothing looks exactly like a clean run."""
+    assert len(_menu_commands()) >= 25
+    assert len(_examples()) >= 5
+
+
+@pytest.mark.parametrize("name", _menu_commands())
+def test_menu_command_is_real_and_canonical(root, name: str) -> None:
+
+    from navig.cli.registration import _ALIAS_COMMANDS
+
+    assert root.get_command(click.Context(root), name) is not None, (
+        f"`navig --help` lists `{name}`, which is not a command"
+    )
+    assert name not in _ALIAS_COMMANDS, (
+        f"`navig --help` lists `{name}`, a compatibility alias — list its target instead, "
+        "described by what the target actually does"
+    )
+
+
+@pytest.mark.parametrize("example", _examples())
+def test_menu_example_resolves(root, example: str) -> None:
+    import shlex
+
+
+    argv = shlex.split(example)
+    flags = [t for t in argv if t.startswith("-")]
+    command, tail = _resolve(root, [t for t in argv if not t.startswith("-")])
+    assert command is not None, f"example `navig {example}`: `{tail[0]}` is not a command"
+    if is_group(command):
+        pytest.fail(f"example `navig {example}` stops at a group — `{tail or argv}` is no verb")
+
+    # Name what the words resolved to, so a red on a machine that cannot be inspected
+    # (the CI runner) says which object answered instead of only "too many arguments".
+    seen = (
+        f"resolved to {type(command).__name__} {command.name!r} from "
+        f"{getattr(getattr(command, 'callback', None), '__module__', '?')}, "
+        f"params={[p.name for p in command.params]}"
+    )
+    opts: dict[str, click.Parameter] = {}
+    for param in command.get_params(click.Context(command)):
+        for opt in getattr(param, "opts", []) or []:
+            opts[opt] = param
+    rejected = [f for f in flags if f not in opts]
+    assert not rejected, f"example `navig {example}` passes {rejected}, which it rejects ({seen})"
+    # Positional arguments must fit what the command declares — too few as much as too
+    # many: `navig host add` (no NAME) exited 2 from this very menu.
+    positional = [p for p in command.params if not is_option(p)]
+    values = len(tail) - sum(1 for f in flags if not opts[f].is_flag)
+    assert values <= sum(p.nargs if p.nargs > 0 else 99 for p in positional), (
+        f"example `navig {example}` passes more arguments than the command takes ({seen})"
+    )
+    required = sum(max(p.nargs, 1) for p in positional if p.required)
+    assert values >= required, (
+        f"example `navig {example}` omits a required argument {[p.name for p in positional]}"
+    )
 
 
 def test_fast_help_alignment_and_width():
@@ -74,6 +162,68 @@ def test_fast_help_alignment_and_width():
         desc_columns.append(17)
 
     assert len(set(desc_columns)) == 1
+
+
+def test_every_fast_help_verb_is_listed_in_the_shipped_manifest():
+    """Every verb `navig --help` advertises must appear in `core/generated/commands.json`.
+
+    The banner (`_fast_help_text`) is a hand-written promise; the manifest is the artifact
+    `navig help --schema` and the website's /commands page serve. They drift independently:
+    the manifest silently rotted before (PR #322 — registered commands absent from it), and a
+    verb added to the banner without a regen is advertised by the CLI but invisible in every
+    generated listing. The live-registry vs shipped-manifest guard in
+    `tests/commands/test_command_registry_export.py` covers the second half of the chain;
+    this closes the first: banner -> manifest.
+
+    Exemption: `_HIDDEN_COMMANDS` only (aliases / retired / unlisted). The manifest carries
+    ONE canonical path per capability, so `navig cert` rides along as `navig web` rather than
+    as a second entry — 11 of the 34 advertised verbs are aliases today. Anything else absent
+    from the manifest is the defect.
+
+    Both count floors exist so this cannot pass vacuously: a layout change that stops the
+    extraction, or an exemption wide enough to swallow real verbs, fails here.
+    """
+    from pathlib import Path
+
+    from navig.cli.registration import _HIDDEN_COMMANDS
+
+    advertised = {
+        line[4:17].strip()
+        for line in _fast_help_text("9.9.9").splitlines()
+        if re.match(r"^\s{4}[a-z][a-z\-\s&]*\s{2,}\S", line)
+        and not line.strip().startswith("navig ")
+    }
+    # The banner was trimmed to 27 verbs (proxy/port/cert/firewall/... folded into their
+    # canonical groups). The floor only proves the column extraction still works — a
+    # layout change makes it parse a handful, not 25.
+    assert len(advertised) >= 25, (
+        f"expected ~27 verbs from the banner, parsed {len(advertised)}: "
+        f"{sorted(advertised)} — the extraction no longer matches _format_cmd's layout"
+    )
+
+    manifest = json.loads(
+        (Path(__file__).resolve().parents[2] / "generated" / "commands.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    listed = {
+        row["path"].split()[1]
+        for row in manifest["commands"]
+        if row["path"].startswith("navig ") and len(row["path"].split()) > 1
+    }
+
+    missing = sorted(advertised - _HIDDEN_COMMANDS - listed)
+    assert not missing, (
+        f"navig --help advertises {missing} but core/generated/commands.json does not list "
+        "them — run `npm run regen` and stage core/generated with the change that added them"
+    )
+
+    direct = advertised & listed
+    assert len(direct) >= 20, (
+        f"only {len(direct)} of {len(advertised)} advertised verbs are listed directly; the "
+        "alias exemption should cover ~11, not the banner — check _HIDDEN_COMMANDS has not "
+        "grown to hide real verbs"
+    )
 
 
 def test_fast_help_status_bar_uses_env(monkeypatch):

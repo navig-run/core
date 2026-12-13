@@ -151,7 +151,8 @@ def _render_status(*, as_json: bool) -> None:
     if not st["credential"]:
         ch.dim("Next: connect Cloudflare with `navig lighthouse login`, then `navig decider test`.")
     elif last is not None and not last["ok"] and last["kind"] == "auth":
-        ch.dim(f"Next: {decide.grant_hint()}")
+        expired = "401" in str(last.get("detail") or "")
+        ch.dim(f"Next: {decide.renew_hint() if expired else decide.grant_hint()}")
     elif not st["enabled"]:
         ch.dim("Next: `navig decider test \"…\"` to try it, then `navig decider on`.")
     else:

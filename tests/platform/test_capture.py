@@ -155,6 +155,17 @@ def test_describe_reports_the_session_and_what_is_available(monkeypatch):
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.setattr("navig.platform.capture.shutil.which", lambda _p: None)
+
+    # `describe()` asks the platform seam which host it is on, so on macOS/Windows
+    # runners it answered "macos"/"windows" and never reached the wayland branch.
+    # Pin the seam to Linux and the display variables stay real.
+    real = capture.capabilities.display_session
+    monkeypatch.setattr(
+        capture.capabilities,
+        "display_session",
+        lambda os_name=None, environ=None: real("linux", environ),
+    )
+
     snapshot = capture.describe()
     assert snapshot["session"] == "wayland"
     assert "grim" in snapshot["backends"]

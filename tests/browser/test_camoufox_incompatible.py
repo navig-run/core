@@ -96,7 +96,11 @@ def test_only_a_dead_DRIVER_records_not_a_closed_window():
     """
     from pathlib import Path
 
-    source = Path(fx.__file__).parents[3] / "plugins" / "navig-download" / \
+    # The repo root from THIS file (core/tests/browser/ -> parents[3]). It used to come from
+    # `fx.__file__`, but navig.browser redirects to the standalone navig_browser
+    # distribution, so with that plugin installed the engine lives in site-packages and
+    # parents[3] was the Python install — FileNotFoundError on every such box.
+    source = Path(__file__).resolve().parents[3] / "plugins" / "navig-download" / \
         "navig_download" / "commands" / "download.py"
     text = source.read_text(encoding="utf-8")
     assert 'if engine == "camoufox" and "reading from the driver" in str(exc).lower():' in text, (

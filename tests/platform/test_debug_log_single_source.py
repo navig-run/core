@@ -26,6 +26,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 import navig
 
 PKG = Path(navig.__file__).resolve().parent
@@ -46,11 +48,13 @@ ALLOWED: dict[str, str] = {
 
 def _string_constants(tree: ast.AST) -> list[int]:
     """Line numbers of `"debug.log"` string literals — comments/docstrings excluded."""
-    return sorted({
-        node.lineno
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Constant) and node.value == "debug.log"
-    })
+    return sorted(
+        {
+            node.lineno
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and node.value == "debug.log"
+        }
+    )
 
 
 def _offenders() -> dict[str, list[int]]:
@@ -102,6 +106,15 @@ def test_every_reader_resolves_to_the_writers_file(tmp_path, monkeypatch) -> Non
     assert canonical == tmp_path / "logs" / "debug.log"
 
     # The blackbox diagnostics bundle must collect the file the logger actually writes.
+    # navig-blackbox is an optional extra (`pip install navig[blackbox]`): CI installs
+    # `.[dev]` only, so the import is a skip there rather than a red seam step.
+    # ``exc_type`` matters: pytest 9 only skips on ModuleNotFoundError by default, and a
+    # broken engine raises a plain ImportError from navig.blackbox.__init__.
+    pytest.importorskip(
+        "navig_blackbox",
+        exc_type=ImportError,
+        reason="optional extra: pip install navig[blackbox]",
+    )
     from navig.blackbox.bundle import _default_log_files
 
     assert canonical in _default_log_files(), (

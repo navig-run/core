@@ -198,7 +198,67 @@ async def _open_controller(stealth: bool, cdp_url: str | None = None) -> Any:
     return ctrl
 
 
-async def get_or_open(key: str, stealth: bool = False) -> BrowserSession:
+_STATE_FILE = "state.json"
+
+
+async def restore_state(ctrl: Any, state_dir: str | None) -> int:
+    """Put a goal's saved cookies back into a freshly opened browser. Returns how many.
+
+    A full-grant goal's logins have to survive from one cycle to the next. A
+    persistent Chromium profile would do it, but that launch path has never worked
+    (the controller passes Playwright a wrong argument name), and a profile folder is
+    locked by whichever browser opened it last. Cookies saved to one file and added
+    back need only the public context API, whatever the installed plugin is.
+    """
+    if not state_dir:
+        return 0
+    import json  # noqa: PLC0415
+    import os  # noqa: PLC0415
+
+    path = os.path.join(state_dir, _STATE_FILE)
+    try:
+        with open(path, encoding="utf-8") as fh:
+            cookies = (json.load(fh) or {}).get("cookies") or []
+        context = getattr(ctrl, "_context", None)
+        if not cookies or context is None:
+            return 0
+        await context.add_cookies(cookies)
+        return len(cookies)
+    except FileNotFoundError:
+        return 0
+    except Exception as exc:  # noqa: BLE001 — a bad state file must not stop the browser opening
+        logger.warning("[browser] could not restore the goal's cookies: %s", exc)
+        return 0
+
+
+async def save_state(ctrl: Any, state_dir: str | None) -> bool:
+    """Write the browser's cookies to the goal's state file (owner-readable only)."""
+    if not state_dir:
+        return False
+    import json  # noqa: PLC0415
+    import os  # noqa: PLC0415
+
+    try:
+        context = getattr(ctrl, "_context", None)
+        if context is None:
+            return False
+        state = await context.storage_state()
+        os.makedirs(state_dir, exist_ok=True)
+        path = os.path.join(state_dir, _STATE_FILE)
+        tmp = path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"cookies": state.get("cookies") or []}, fh)
+        os.replace(tmp, path)
+        return True
+    except Exception as exc:  # noqa: BLE001 — losing a login is a nuisance, not a failed call
+        logger.warning("[browser] could not save the goal's cookies: %s", exc)
+        return False
+
+
+async def get_or_open(
+    key: str, stealth: bool = False, state_dir: str | None = None
+) -> BrowserSession:
     """Return the live session for *key*, opening one (LRU-capped) if needed. On loop.
 
     If navig-os has registered a desktop CDP endpoint for *key*, attach to that
@@ -224,6 +284,8 @@ async def get_or_open(key: str, stealth: bool = False) -> BrowserSession:
 
         cdp_url = _DESKTOP_ENDPOINTS.get(key)
         ctrl = await _open_controller(stealth, cdp_url=cdp_url)
+        if state_dir and not cdp_url:
+            await restore_state(ctrl, state_dir)
         sess = BrowserSession(controller=ctrl)
         _SESSIONS[key] = sess
         logger.info(

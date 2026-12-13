@@ -204,6 +204,9 @@ _EXTERNAL_CMD_MAP: dict[str, tuple[str, str]] = {
     "deploy": ("navig.commands.deploy", "deploy_app"),
     "action": ("navig.commands.action", "action_app"),
     "cost": ("navig.commands.cost", "cost_app"),
+    # `navig serve` — the loopback OpenAI-compatible endpoint (gateway/routes/openai.py).
+    # A client list is a popularity contest; a provider endpoint is a dependency.
+    "serve": ("navig.commands.serve", "serve_app"),
     "output-style": ("navig.commands.output_style", "output_style_app"),
     # links: DEPRECATED alias of `navig bookmarks` (the navig-bookmarks plugin, mounted by its
     # `navig.commands` entry point). Forwards there, or prints the install hint and exits 1.

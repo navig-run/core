@@ -572,3 +572,21 @@ def test_credential_reads_are_single_flight_and_an_empty_read_is_not_cached(monk
     assert inside["calls"] == 2, "the good token must be cached after the first success"
     decide.reset_state_for_tests()
 
+
+
+@pytest.mark.parametrize(
+    ("status", "says", "never_says"),
+    [
+        (401, "expired or revoked", "no Workers AI permission"),
+        (403, "no Workers AI permission", "expired or revoked"),
+    ],
+)
+def test_a_401_is_reported_as_an_expired_credential_not_a_missing_permission(env, status, says, never_says):
+    """A lapsed OAuth login (refresh token dead) answers 401; telling the user to add a
+    permission sends them the wrong way — measured on the outpost brain, 2026-12-05."""
+    env["reply"] = _Resp(status, {"success": False})
+    with pytest.raises(decide.DecideError) as info:
+        decide.call("x", TIER_Q)
+    assert info.value.kind == "auth"
+    assert says in str(info.value)
+    assert never_says not in str(info.value)

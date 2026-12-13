@@ -3021,6 +3021,29 @@ def _gate_slot_dir() -> Path:
     return Path(env) if env else Path.home() / ".navig" / "slots" / "heavy"
 
 
+def _gate_dir_state(slot_dir: Path) -> str:
+    r"""Can the lane directory be listed? ``ok`` · ``missing`` · ``denied``.
+
+    ``Path.is_dir()`` is not the bare existence check it reads like: Python's
+    ``_ignore_error`` forgives ENOENT/ENOTDIR but NOT EACCES, so on a machine
+    where the lane directory sits behind an ACL it *raises* instead of answering
+    False. That is exactly this environment — ``NAVIG_SLOT_DIR`` points at
+    ``C:\ProgramData\navig\slots\heavy`` and a standard user gets WinError 5 —
+    and it crashed `navig repo gates` outright on 2026-10-26.
+
+    ``denied`` is deliberately NOT folded into ``missing``. A view that answers
+    "0 lanes busy" about a directory it was never allowed to open is a false
+    green — worse than no view at all, because the whole point of gates is to
+    stop you queueing a fifth job behind four that are already running.
+    """
+    try:
+        return "ok" if slot_dir.is_dir() else "missing"
+    except PermissionError:
+        return "denied"
+    except OSError:
+        return "missing"
+
+
 def _gate_capacity(var: str, default: int, lo: int, hi: int) -> int:
     try:
         n = int(os.environ.get(var, ""))
@@ -3098,6 +3121,7 @@ def collect_gates(
     *,
     now: float | None = None,
     pid_info=_gate_pid_info,
+    dir_state=_gate_dir_state,
 ) -> dict:
     """Every gate on the machine: lane holders and queued jobs, from any project.
 
@@ -3113,11 +3137,18 @@ def collect_gates(
     directory: run from a home directory it printed "0 queued" with 18 jobs waiting,
     and from inside the repo it still could not see another project's waiters. The
     markers remain a fallback for a navig gate that has no ticket.
+
+    ``slot_dir`` in the result is the *readability* of the lane directory
+    (``ok`` · ``missing`` · ``denied``), never its busy count — see
+    :func:`_gate_dir_state`. A caller that cannot read it must say so rather
+    than print zeros. ``dir_state`` is injectable so that case is testable
+    without forging an ACL, the same way ``pid_info`` fakes a process table.
     """
     now = time.time() if now is None else now
+    state = dir_state(slot_dir)
     rows: list[dict] = []
     holder_pids: set[int] = set()
-    for f in sorted(slot_dir.glob("*.json")) if slot_dir.is_dir() else []:
+    for f in sorted(slot_dir.glob("*.json")) if state == "ok" else []:
         m = _GATE_LANE_RE.match(f.name)
         if not m:
             continue
@@ -3160,7 +3191,7 @@ def collect_gates(
     # Read-only: the queue itself removes stale tickets; a view must not.
     queued: list[tuple[float, int, dict]] = []
     queued_pids: set[int] = set()
-    for f in sorted(slot_dir.glob("ticket-*.json")) if slot_dir.is_dir() else []:
+    for f in sorted(slot_dir.glob("ticket-*.json")) if state == "ok" else []:
         if not _GATE_TICKET_RE.match(f.name):
             continue
         try:
@@ -3237,6 +3268,7 @@ def collect_gates(
     busy = {"running", "slow", "reused"}
     return {
         "gates": rows,
+        "slot_dir": state,
         "lanes": lanes,
         "overflow": overflow,
         "express": express,
@@ -3439,12 +3471,25 @@ def _render_lanes(data: dict) -> None:
 
     express_part = f"express {data['express_busy']}/{data['express']} · " if data.get("express") else ""
     push_part = f"push {data.get('push_busy', 0)}/{data['push']} · " if data.get("push") else ""
-    lane_line = (
-        f"{data['lanes_busy']}/{data['lanes']} lanes busy · "
-        f"overflow {data['overflow_busy']}/{data['overflow']} · {express_part}{push_part}{data['queued']} queued"
-    )
+    if data.get("slot_dir") == "denied":
+        # Never print "0/4 lanes busy" for a directory we were not allowed to open:
+        # that reads as "the machine is free" precisely when we cannot see the gates.
+        lane_line = (
+            "lanes UNKNOWN — lane dir unreadable · "
+            f"{data['queued']} queued (repo markers only)"
+        )
+    else:
+        lane_line = (
+            f"{data['lanes_busy']}/{data['lanes']} lanes busy · "
+            f"overflow {data['overflow_busy']}/{data['overflow']} · {express_part}{push_part}{data['queued']} queued"
+        )
     if data.get("filter"):
         lane_line += f" · showing {data['filter']} ({len(data['gates'])})"
+    if data.get("slot_dir") == "denied":
+        ch.warning(
+            f"Lane directory unreadable: {_gate_slot_dir()}",
+            "ACL denied (WinError 5) — counts are UNKNOWN, not free. Re-run from an elevated shell to see real lanes.",
+        )
     if not data["gates"]:
         # The sentence already names the filter, so drop the trailing "· showing …" —
         # kept as it was, the project appeared twice and the line wrapped at 120 columns.
@@ -3510,6 +3555,79 @@ def _render_lanes(data: dict) -> None:
     elif data["queued"]:
         nudge += " · ETA ≈ typical lane time per gate · push with npm run push"
     ch.dim(nudge)
+
+
+@repo_app.command("ui-health")
+def ui_health_cmd(
+    mode: str = typer.Option("dark", "--mode", help="dark: pixels + contrast · light: contrast only"),
+    repo: str = typer.Option(None, "--repo", help="Checkout to measure (default: current directory)"),
+    out_dir: str = typer.Option(
+        None, "--out-dir", help="Report directory (default: <checkout>/.dev/reports/nightly)"
+    ),
+    no_wait: bool = typer.Option(
+        False, "--no-wait", help="Start now instead of waiting for the sweep-free HH:15 window"
+    ),
+    no_install: bool = typer.Option(
+        False, "--no-install", help="Skip `bun install` in apps/os (deps already current)"
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Machine-readable summary"),
+) -> None:
+    """Write the NAVIG OS interface-health report (pixel drift + contrast) for a checkout.
+
+    What the nightly scheduled task runs (``~/.navig/nightly/ui-health2.cmd`` is a shim
+    for it). Waits for the HH:15 window the hourly browser sweeps leave free, gives
+    ``apps/os`` its OWN ``bun install`` (removing a leftover node_modules junction to the
+    main checkout — that is what blanked all 183 surfaces on 2026-12-11), then runs
+    ``scripts/os-ui-health.mjs``. Exits with the report's exit code.
+    """
+    from navig import console_helper as ch
+    from navig.commands import repo_ui_health as uih
+
+    if mode not in uih.MODES:
+        ch.error(f"--mode must be one of {', '.join(uih.MODES)}, got {mode!r}")
+        raise typer.Exit(2)
+    from navig.platform.paths import resolve_user_path
+
+    root = _require_root(repo)
+    # A typed --out-dir resolves where the operator typed it, not in the active space
+    # navig chdir'd into (tests/quality/test_typed_paths_are_resolved.py).
+    out = resolve_user_path(out_dir) if out_dir else root / ".dev" / "reports" / "nightly"
+    summary: dict = {"mode": mode, "root": str(root), "out_dir": str(out), "waited_s": 0}
+
+    start = None if no_wait else uih.next_window_start(datetime.now())
+    if start is not None:
+        wait_s = max(0, int((start - datetime.now()).total_seconds()))
+        if not json_out:
+            ch.info(f"waiting for the sweep-free window until {start:%H:%M} ({wait_s}s)")
+        time.sleep(wait_s)
+        summary["waited_s"] = wait_s
+
+    if not no_install:
+        deps = uih.prepare_dependencies(root)
+        summary.update(deps)
+        if deps["error"] or deps["install_rc"] != 0:
+            msg = deps["error"] or f"bun install exited {deps['install_rc']}"
+            if json_out:
+                typer.echo(json.dumps({**summary, "report_rc": None}, indent=2))
+            else:
+                ch.error(f"apps/os dependencies not ready: {msg}", "Run `bun install` in apps/os and retry.")
+            raise typer.Exit(1)
+        if deps["junction_removed"] and not json_out:
+            ch.warning("removed a node_modules junction to another checkout (link only)")
+
+    try:
+        rc = uih.run_report(root, mode, out)
+    except FileNotFoundError as e:
+        ch.error(str(e), "This checkout predates the report script.")
+        raise typer.Exit(1) from None
+    summary["report_rc"] = rc
+    if json_out:
+        typer.echo(json.dumps(summary, indent=2))
+    elif rc == 0:
+        ch.success(f"ui-health {mode} report written → {out / 'ui.md'}")
+    else:
+        ch.error(f"ui-health {mode} report exited {rc}", f"Log above · report: {out / 'ui.md'}")
+    raise typer.Exit(rc)
 
 
 lock_app = typer.Typer(

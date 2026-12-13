@@ -30,7 +30,7 @@ class _Claimer:
 
 def _install(monkeypatch, outcome: ClaimOutcome) -> _Claimer:
     claimer = _Claimer(outcome)
-    monkeypatch.setattr(missions_cmd, "_transport", lambda url, token: object())
+    monkeypatch.setattr(missions_cmd, "_transport", lambda url, token, node_id="": object())
     monkeypatch.setattr(
         "navig.missions.claimer.MissionClaimer", lambda transport, node_id: claimer
     )

@@ -1,6 +1,6 @@
 # NAVIG Command Reference
 
-_Generated 2026-10-28T05:09:35.250748+00:00_
+_Generated 2026-12-12T16:38:18.221067+00:00_
 
 ## `navig action add`
 **Status:** `stable` · **Since:** 
@@ -1016,6 +1016,14 @@ Manage AI providers and API keys.
 **Examples:**
 ```sh
 navig ai providers
+```
+
+## `navig ai route`
+**Status:** `stable` · **Since:** 
+Dry-run the router — classify a prompt, show the slot it lands in, and price it.
+**Examples:**
+```sh
+navig ai route
 ```
 
 ## `navig ai run`
@@ -3092,7 +3100,7 @@ navig cdp eval
 
 ## `navig cdp inject`
 **Status:** `stable` · **Since:** 
-Inject a persistent userscript (runs at document-start on every navigation).
+Inject a userscript for this connection (document-start on its navigations).
 **Examples:**
 ```sh
 navig cdp inject
@@ -3336,6 +3344,14 @@ Type text into the focused element.
 **Examples:**
 ```sh
 navig cdp type
+```
+
+## `navig cdp vitals`
+**Status:** `stable` · **Since:** 
+Cold-load web vitals (FCP, LCP, CLS, TBT, load, heap, bytes) — median of N runs.
+**Examples:**
+```sh
+navig cdp vitals
 ```
 
 ## `navig chats`
@@ -3600,6 +3616,158 @@ Read your unread notifications aloud.
 **Examples:**
 ```sh
 navig companion brief
+```
+
+## `navig companion contacts add`
+**Status:** `stable` · **Since:** 
+Add or update a tagged contact.
+**Examples:**
+```sh
+navig companion contacts add
+```
+
+## `navig companion contacts list`
+**Status:** `stable` · **Since:** 
+List contacts and their channels.
+**Examples:**
+```sh
+navig companion contacts list
+```
+
+## `navig companion contacts remove`
+**Status:** `stable` · **Since:** 
+Run navig companion contacts remove
+**Examples:**
+```sh
+navig companion contacts remove
+```
+
+## `navig companion music next`
+**Status:** `stable` · **Since:** 
+Run navig companion music next
+**Examples:**
+```sh
+navig companion music next
+```
+
+## `navig companion music now`
+**Status:** `stable` · **Since:** 
+Run navig companion music now
+**Examples:**
+```sh
+navig companion music now
+```
+
+## `navig companion music pause`
+**Status:** `stable` · **Since:** 
+Run navig companion music pause
+**Examples:**
+```sh
+navig companion music pause
+```
+
+## `navig companion music play`
+**Status:** `stable` · **Since:** 
+Play a track/album/artist through YouTube Music.
+**Examples:**
+```sh
+navig companion music play
+```
+
+## `navig companion play debate`
+**Status:** `stable` · **Since:** 
+The orb takes a contrarian take; argue back, it will concede or hold.
+**Examples:**
+```sh
+navig companion play debate
+```
+
+## `navig companion play would-you-rather`
+**Status:** `stable` · **Since:** 
+One absurd would-you-rather, said out loud (and on stream).
+**Examples:**
+```sh
+navig companion play would-you-rather
+```
+
+## `navig companion proactive config`
+**Status:** `stable` · **Since:** 
+Show or merge config, e.g. --json '{"interval_minutes": 30}'.
+**Examples:**
+```sh
+navig companion proactive config
+```
+
+## `navig companion proactive disable`
+**Status:** `stable` · **Since:** 
+Run navig companion proactive disable
+**Examples:**
+```sh
+navig companion proactive disable
+```
+
+## `navig companion proactive enable`
+**Status:** `stable` · **Since:** 
+Run navig companion proactive enable
+**Examples:**
+```sh
+navig companion proactive enable
+```
+
+## `navig companion proactive install-cron`
+**Status:** `stable` · **Since:** 
+Register the Windows scheduled task that runs `proactive tick`.
+**Examples:**
+```sh
+navig companion proactive install-cron
+```
+
+## `navig companion proactive preview`
+**Status:** `stable` · **Since:** 
+Compose one line without waiting for the schedule (does not change state).
+**Examples:**
+```sh
+navig companion proactive preview
+```
+
+## `navig companion proactive remove-cron`
+**Status:** `stable` · **Since:** 
+Run navig companion proactive remove-cron
+**Examples:**
+```sh
+navig companion proactive remove-cron
+```
+
+## `navig companion proactive status`
+**Status:** `stable` · **Since:** 
+Show the proactive config and when it last spoke.
+**Examples:**
+```sh
+navig companion proactive status
+```
+
+## `navig companion proactive tick`
+**Status:** `stable` · **Since:** 
+Run one scheduled check (what cron calls). Silent when nothing is due.
+**Examples:**
+```sh
+navig companion proactive tick
+```
+
+## `navig companion quiz chats`
+**Status:** `stable` · **Since:** 
+List recent conversations a quiz can be based on.
+**Examples:**
+```sh
+navig companion quiz chats
+```
+
+## `navig companion quiz start`
+**Status:** `stable` · **Since:** 
+Ask AI-composed questions, grade A–D, and explain every answer.
+**Examples:**
+```sh
+navig companion quiz start
 ```
 
 ## `navig companion say`
@@ -4976,6 +5144,62 @@ Find near-duplicate photos/video/audio and exact-duplicate files.
 navig dedupe scan
 ```
 
+## `navig deliverable build`
+**Status:** `stable` · **Since:** 
+Render a spec to a document, spreadsheet or deck.
+**Examples:**
+```sh
+navig deliverable build
+```
+
+## `navig deliverable doctor`
+**Status:** `stable` · **Since:** 
+Which emitters are usable here, and exactly what to install for the rest.
+**Examples:**
+```sh
+navig deliverable doctor
+```
+
+## `navig deliverable inspect`
+**Status:** `stable` · **Since:** 
+Read a built file back and report what it actually contains.
+**Examples:**
+```sh
+navig deliverable inspect
+```
+
+## `navig deliverable recap`
+**Status:** `stable` · **Since:** 
+Build the monthly Operator Ledger — the ritual, as a document instead of a credit.
+**Examples:**
+```sh
+navig deliverable recap
+```
+
+## `navig deliverable spec`
+**Status:** `stable` · **Since:** 
+Print a starter spec you can edit, or write it to a file.
+**Examples:**
+```sh
+navig deliverable spec
+```
+
+## `navig deliverable templates`
+**Status:** `stable` · **Since:** 
+List the brand templates (colours, fonts, type scale) available to build with.
+**Examples:**
+```sh
+navig deliverable templates
+```
+
+## `navig deliverable validate`
+**Status:** `stable` · **Since:** 
+Check a spec without rendering it.
+**Examples:**
+```sh
+navig deliverable validate
+```
+
 ## `navig deploy check`
 **Status:** `stable` · **Since:** 
 Validate .navig/deploy.yaml and test connectivity — no deploy executed.
@@ -5054,14 +5278,6 @@ Show the stored design tokens (colors, type scale, spacing, radii).
 **Examples:**
 ```sh
 navig design tokens show
-```
-
-## `navig desktop`
-**Status:** `stable` · **Since:** 
-Run navig desktop
-**Examples:**
-```sh
-navig desktop
 ```
 
 ## `navig desktop ahk`
@@ -5520,6 +5736,94 @@ Measured outcomes — and explicit gaps where nothing was measured.
 navig distribution analytics
 ```
 
+## `navig distribution broadcast approve`
+**Status:** `stable` · **Since:** 
+Publish the frozen post through NAVIG — exactly the bytes that were reviewed.
+**Examples:**
+```sh
+navig distribution broadcast approve
+```
+
+## `navig distribution broadcast calendar`
+**Status:** `stable` · **Since:** 
+The cross-network grid: auto, hand-off, blocked or waiting, per post.
+**Examples:**
+```sh
+navig distribution broadcast calendar
+```
+
+## `navig distribution broadcast card`
+**Status:** `stable` · **Since:** 
+Re-send the review card for the waiting post.
+**Examples:**
+```sh
+navig distribution broadcast card
+```
+
+## `navig distribution broadcast due`
+**Status:** `stable` · **Since:** 
+Freeze the newest post that is due and send the review card.
+**Examples:**
+```sh
+navig distribution broadcast due
+```
+
+## `navig distribution broadcast edit`
+**Status:** `stable` · **Since:** 
+Replace the waiting post's caption and re-freeze it (a new version).
+**Examples:**
+```sh
+navig distribution broadcast edit
+```
+
+## `navig distribution broadcast freeze`
+**Status:** `stable` · **Since:** 
+Freeze one named post for review — the artifact is now fixed.
+**Examples:**
+```sh
+navig distribution broadcast freeze
+```
+
+## `navig distribution broadcast plan`
+**Status:** `stable` · **Since:** 
+What the channel will post, day by day, and what already shipped.
+**Examples:**
+```sh
+navig distribution broadcast plan
+```
+
+## `navig distribution broadcast regenerate`
+**Status:** `stable` · **Since:** 
+Rewrite the waiting post's body from the project's own context (NAVIG's LLM).
+**Examples:**
+```sh
+navig distribution broadcast regenerate
+```
+
+## `navig distribution broadcast send`
+**Status:** `stable` · **Since:** 
+Freeze and publish one named post in a single step (operator override).
+**Examples:**
+```sh
+navig distribution broadcast send
+```
+
+## `navig distribution broadcast skip`
+**Status:** `stable` · **Since:** 
+Abandon the waiting post — nothing is sent, the day is closed.
+**Examples:**
+```sh
+navig distribution broadcast skip
+```
+
+## `navig distribution broadcast status`
+**Status:** `stable` · **Since:** 
+Publication state: one content id, or the whole channel ledger.
+**Examples:**
+```sh
+navig distribution broadcast status
+```
+
 ## `navig distribution campaign delete`
 **Status:** `stable` · **Since:** 
 Delete an unused campaign; one that documents or publications use is archived instead.
@@ -5538,7 +5842,7 @@ navig distribution campaign list
 
 ## `navig distribution campaign new`
 **Status:** `stable` · **Since:** 
-Create a campaign.
+Create a campaign. A ``testing`` campaign is the only kind that may message a person.
 **Examples:**
 ```sh
 navig distribution campaign new
@@ -5554,7 +5858,7 @@ navig distribution campaign show
 
 ## `navig distribution campaign update`
 **Status:** `stable` · **Since:** 
-Edit a campaign's name, objective, status or channels.
+Edit a campaign's name, objective, kind, status or channels.
 **Examples:**
 ```sh
 navig distribution campaign update
@@ -5800,6 +6104,14 @@ The draft queue, with each draft's next step.
 navig distribution telegram drafts
 ```
 
+## `navig distribution telegram leads`
+**Status:** `stable` · **Since:** 
+The people side of the queue: each lead, its consent, and the last message.
+**Examples:**
+```sh
+navig distribution telegram leads
+```
+
 ## `navig distribution telegram log`
 **Status:** `stable` · **Since:** 
 The post journal: what went out, where, and whether it is still live.
@@ -5862,6 +6174,254 @@ Ask Telegram whether each journalled message is still live.
 **Examples:**
 ```sh
 navig distribution telegram verify
+```
+
+## `navig distribution testers add`
+**Status:** `stable` · **Since:** 
+Create or update an identity and enrol it in a campaign.
+**Examples:**
+```sh
+navig distribution testers add
+```
+
+## `navig distribution testers continuity`
+**Status:** `stable` · **Since:** 
+How long the opted-in floor has held, counted only from real readings.
+**Examples:**
+```sh
+navig distribution testers continuity
+```
+
+## `navig distribution testers import-journal`
+**Status:** `stable` · **Since:** 
+Import the outpost runner's send journal as history (idempotent).
+**Examples:**
+```sh
+navig distribution testers import-journal
+```
+
+## `navig distribution testers import-legacy`
+**Status:** `stable` · **Since:** 
+Import the outpost runner's adopted leads as identities (idempotent).
+**Examples:**
+```sh
+navig distribution testers import-legacy
+```
+
+## `navig distribution testers link-email`
+**Status:** `stable` · **Since:** 
+Attach an email to one identity: an explicit merge, never a guess.
+**Examples:**
+```sh
+navig distribution testers link-email
+```
+
+## `navig distribution testers list`
+**Status:** `stable` · **Since:** 
+List testers, filtered by campaign, platform, state, or suppression.
+**Examples:**
+```sh
+navig distribution testers list
+```
+
+## `navig distribution testers reading`
+**Status:** `stable` · **Since:** 
+Record a console's own count when it publishes a number and no list.
+**Examples:**
+```sh
+navig distribution testers reading
+```
+
+## `navig distribution testers set-field`
+**Status:** `stable` · **Since:** 
+Set one membership field (a 'verified' value requires --verified).
+**Examples:**
+```sh
+navig distribution testers set-field
+```
+
+## `navig distribution testers set-state`
+**Status:** `stable` · **Since:** 
+Move a membership's onboarding state, recording provenance.
+**Examples:**
+```sh
+navig distribution testers set-state
+```
+
+## `navig distribution testers show`
+**Status:** `stable` · **Since:** 
+One tester: memberships, verification evidence, and the trail of changes.
+**Examples:**
+```sh
+navig distribution testers show
+```
+
+## `navig distribution testers suppress`
+**Status:** `stable` · **Since:** 
+Stop (or resume) outreach to a person. Stopping needs no approval.
+**Examples:**
+```sh
+navig distribution testers suppress
+```
+
+## `navig distribution testers verify`
+**Status:** `stable` · **Since:** 
+Record a platform roster, and (with --apply) mark what it proves.
+**Examples:**
+```sh
+navig distribution testers verify
+```
+
+## `navig distribution vacation cap`
+**Status:** `stable` · **Since:** 
+Bound how many conversations a day can consume.
+**Examples:**
+```sh
+navig distribution vacation cap
+```
+
+## `navig distribution vacation config`
+**Status:** `stable` · **Since:** 
+The stored configuration, including defaults that were never written.
+**Examples:**
+```sh
+navig distribution vacation config
+```
+
+## `navig distribution vacation digest`
+**Status:** `stable` · **Since:** 
+What happened today, by intent and by state, from stored rows only.
+**Examples:**
+```sh
+navig distribution vacation digest
+```
+
+## `navig distribution vacation disable`
+**Status:** `stable` · **Since:** 
+Stop drafting. Messages already stored stay stored.
+**Examples:**
+```sh
+navig distribution vacation disable
+```
+
+## `navig distribution vacation doctor`
+**Status:** `stable` · **Since:** 
+Check the whole unattended stack and say plainly what is broken.
+**Examples:**
+```sh
+navig distribution vacation doctor
+```
+
+## `navig distribution vacation edit`
+**Status:** `stable` · **Since:** 
+Replace a draft's words; the edited text needs its own press before it sends.
+**Examples:**
+```sh
+navig distribution vacation edit
+```
+
+## `navig distribution vacation enable`
+**Status:** `stable` · **Since:** 
+Turn intake on. Drafting starts immediately; nothing is sent without approval.
+**Examples:**
+```sh
+navig distribution vacation enable
+```
+
+## `navig distribution vacation hand`
+**Status:** `stable` · **Since:** 
+Park a message on the owner's desk instead of answering it.
+**Examples:**
+```sh
+navig distribution vacation hand
+```
+
+## `navig distribution vacation install-jobs`
+**Status:** `stable` · **Since:** 
+Let the existing scheduler run the intake, so a closed laptop changes nothing.
+**Examples:**
+```sh
+navig distribution vacation install-jobs
+```
+
+## `navig distribution vacation intake`
+**Status:** `stable` · **Since:** 
+Store one inbound message and draft the reply it deserves.
+**Examples:**
+```sh
+navig distribution vacation intake
+```
+
+## `navig distribution vacation queue`
+**Status:** `stable` · **Since:** 
+Messages waiting for a decision, oldest first.
+**Examples:**
+```sh
+navig distribution vacation queue
+```
+
+## `navig distribution vacation quiet`
+**Status:** `stable` · **Since:** 
+Set the hours in which nothing is sent at all.
+**Examples:**
+```sh
+navig distribution vacation quiet
+```
+
+## `navig distribution vacation recover`
+**Status:** `stable` · **Since:** 
+Turn a send interrupted by a restart into a question, never a second message.
+**Examples:**
+```sh
+navig distribution vacation recover
+```
+
+## `navig distribution vacation send`
+**Status:** `stable` · **Since:** 
+Deliver one approved draft through the campaign gate. A refusal sends nothing.
+**Examples:**
+```sh
+navig distribution vacation send
+```
+
+## `navig distribution vacation sent`
+**Status:** `stable` · **Since:** 
+Record that the approved reply went out (the sender calls this, a human may too).
+**Examples:**
+```sh
+navig distribution vacation sent
+```
+
+## `navig distribution vacation show`
+**Status:** `stable` · **Since:** 
+One message with the draft that is waiting for it.
+**Examples:**
+```sh
+navig distribution vacation show
+```
+
+## `navig distribution vacation status`
+**Status:** `stable` · **Since:** 
+Whether it is on, whether it is quiet, and how much of today's allowance is left.
+**Examples:**
+```sh
+navig distribution vacation status
+```
+
+## `navig distribution vacation sync`
+**Status:** `stable` · **Since:** 
+Read recent personal messages from the campaign's own contacts (never sends).
+**Examples:**
+```sh
+navig distribution vacation sync
+```
+
+## `navig distribution vacation triage`
+**Status:** `stable` · **Since:** 
+Park drafts older than the window: history is not a conversation to answer.
+**Examples:**
+```sh
+navig distribution vacation triage
 ```
 
 ## `navig do`
@@ -6088,12 +6648,44 @@ Download a creator's whole profile — videos, slideshows images, audio, or just
 navig download profile
 ```
 
+## `navig ebay auth login`
+**Status:** `stable` · **Since:** 
+Run the eBay OAuth consent flow and store user tokens in the vault.
+**Examples:**
+```sh
+navig ebay auth login
+```
+
+## `navig ebay auth logout`
+**Status:** `stable` · **Since:** 
+Remove stored eBay OAuth tokens (app credentials are kept).
+**Examples:**
+```sh
+navig ebay auth logout
+```
+
+## `navig ebay auth status`
+**Status:** `stable` · **Since:** 
+Show connection state, environment, and token expiry.
+**Examples:**
+```sh
+navig ebay auth status
+```
+
 ## `navig ebay bulk`
 **Status:** `stable` · **Since:** 
 Draft (and optionally publish) every item YAML in a folder.
 **Examples:**
 ```sh
 navig ebay bulk
+```
+
+## `navig ebay creds set`
+**Status:** `stable` · **Since:** 
+Store the eBay keyset (Client ID / Secret / RuName) in the navig vault.
+**Examples:**
+```sh
+navig ebay creds set
 ```
 
 ## `navig ebay doctor`
@@ -6144,6 +6736,22 @@ List your inventory items.
 navig ebay list
 ```
 
+## `navig ebay location add`
+**Status:** `stable` · **Since:** 
+Create (or ensure) a merchant inventory location — required to publish.
+**Examples:**
+```sh
+navig ebay location add
+```
+
+## `navig ebay location list`
+**Status:** `stable` · **Since:** 
+List merchant inventory locations.
+**Examples:**
+```sh
+navig ebay location list
+```
+
 ## `navig ebay offers`
 **Status:** `stable` · **Since:** 
 Show listings eligible for a seller-initiated 'Offer to buyers'.
@@ -6158,6 +6766,14 @@ List your recent orders.
 **Examples:**
 ```sh
 navig ebay orders
+```
+
+## `navig ebay policies sync`
+**Status:** `stable` · **Since:** 
+Fetch payment/return/fulfillment business policies and optionally set defaults.
+**Examples:**
+```sh
+navig ebay policies sync
 ```
 
 ## `navig ebay price`
@@ -7920,6 +8536,22 @@ Extract a **briefing.md** from a video/audio/doc: frames + transcript + links + 
 navig generate analyze
 ```
 
+## `navig generate animate`
+**Status:** `stable` · **Since:** 
+🎞 Animated character GIF — the same character in several poses, keyed, aligned and looped.
+**Examples:**
+```sh
+navig generate animate
+```
+
+## `navig generate bg-swap`
+**Status:** `stable` · **Since:** 
+🏞 New background, the subject's own pixels kept in front.
+**Examples:**
+```sh
+navig generate bg-swap
+```
+
 ## `navig generate browse`
 **Status:** `stable` · **Since:** 
 Launch a local web gallery for any media folder (grid + preview, streams video).
@@ -7928,12 +8560,28 @@ Launch a local web gallery for any media folder (grid + preview, streams video).
 navig generate browse
 ```
 
+## `navig generate character`
+**Status:** `stable` · **Since:** 
+🧑 Same character, new scene — scored against the reference every time.
+**Examples:**
+```sh
+navig generate character
+```
+
 ## `navig generate contact-sheet`
 **Status:** `stable` · **Since:** 
 Montage variants into a review contact sheet (Pillow).
 **Examples:**
 ```sh
 navig generate contact-sheet
+```
+
+## `navig generate cover`
+**Status:** `stable` · **Since:** 
+🖼 Album art derived from the music: its key, tempo and spectrum pick the brief.
+**Examples:**
+```sh
+navig generate cover
 ```
 
 ## `navig generate dedupe-audio`
@@ -7978,7 +8626,7 @@ navig generate download
 
 ## `navig generate edit`
 **Status:** `stable` · **Since:** 
-Instruction-edit an image variant (OpenAI gpt-image).
+Instruction-edit an image variant (OpenAI gpt-image, or Gemini with --provider).
 **Examples:**
 ```sh
 navig generate edit
@@ -8048,6 +8696,14 @@ Search the voice library — or list your own voices with `--mine` (free GETs).
 navig generate eleven voices
 ```
 
+## `navig generate fix-text`
+**Status:** `stable` · **Since:** 
+🔤 Replace garbled text with the right words, then read it back to check.
+**Examples:**
+```sh
+navig generate fix-text
+```
+
 ## `navig generate frames`
 **Status:** `stable` · **Since:** 
 Extract keyframes from a video (ffmpeg scene-change or interval sampling).
@@ -8096,6 +8752,22 @@ List variants in THIS space, newest first (clickable). --all spans every space.
 navig generate list
 ```
 
+## `navig generate look-check`
+**Status:** `stable` · **Since:** 
+🎨 How far each image sits from a wanted palette — and move it closer.
+**Examples:**
+```sh
+navig generate look-check
+```
+
+## `navig generate loudnorm`
+**Status:** `stable` · **Since:** 
+Two-pass EBU R128 loudness match — one level for a set of cues (needs ffmpeg).
+**Examples:**
+```sh
+navig generate loudnorm
+```
+
 ## `navig generate palette`
 **Status:** `stable` · **Since:** 
 Extract a hex palette from reference frames.
@@ -8120,6 +8792,14 @@ LOCAL pixel pipeline → a game-ready sprite variant (Pillow).
 navig generate process
 ```
 
+## `navig generate product-set`
+**Status:** `stable` · **Since:** 
+📦 One product, many backdrops — the product's pixels protected and verified.
+**Examples:**
+```sh
+navig generate product-set
+```
+
 ## `navig generate redesign`
 **Status:** `stable` · **Since:** 
 Reference-based img2img redesign (Recraft).
@@ -8142,6 +8822,38 @@ Remove the background → transparent PNG (Recraft).
 **Examples:**
 ```sh
 navig generate rembg
+```
+
+## `navig generate remove`
+**Status:** `stable` · **Since:** 
+✂️ Take an object out — the rest of the picture is proven untouched.
+**Examples:**
+```sh
+navig generate remove
+```
+
+## `navig generate restore`
+**Status:** `stable` · **Since:** 
+🔎 4x super-resolution (Real-ESRGAN, local) — with a map of what it invented.
+**Examples:**
+```sh
+navig generate restore
+```
+
+## `navig generate sizes`
+**Status:** `stable` · **Since:** 
+📐 Every platform's size, cropped around what the picture is of.
+**Examples:**
+```sh
+navig generate sizes
+```
+
+## `navig generate stamp`
+**Status:** `stable` · **Since:** 
+🏷 Mark files as AI-generated (IPTC DigitalSourceType), with alt text when you give it.
+**Examples:**
+```sh
+navig generate stamp
 ```
 
 ## `navig generate statement`
@@ -8888,6 +9600,54 @@ Start a standing goal. Its first cycle runs at the first scheduled time.
 navig goal add
 ```
 
+## `navig goal build`
+**Status:** `stable` · **Since:** 
+Start a goal that builds on its own (full grant) and run its first cycle now.
+**Examples:**
+```sh
+navig goal build
+```
+
+## `navig goal edit`
+**Status:** `stable` · **Since:** 
+Change a goal's objective, name, schedule or cycle limit, keeping its history.
+**Examples:**
+```sh
+navig goal edit
+```
+
+## `navig goal files`
+**Status:** `stable` · **Since:** 
+What a build goal has made: the files in its folder, newest first.
+**Examples:**
+```sh
+navig goal files
+```
+
+## `navig goal grant`
+**Status:** `stable` · **Since:** 
+Show or change what the goal's cycles may do unattended.
+**Examples:**
+```sh
+navig goal grant
+```
+
+## `navig goal history`
+**Status:** `stable` · **Since:** 
+The goal's past cycles: when, how each ended, its receipt — and any one report.
+**Examples:**
+```sh
+navig goal history
+```
+
+## `navig goal link`
+**Status:** `stable` · **Since:** 
+Print a link to what a build goal made — open it from any device for 7 days.
+**Examples:**
+```sh
+navig goal link
+```
+
 ## `navig goal list`
 **Status:** `stable` · **Since:** 
 Your standing goals and where each one is.
@@ -8896,9 +9656,17 @@ Your standing goals and where each one is.
 navig goal list
 ```
 
+## `navig goal open`
+**Status:** `stable` · **Since:** 
+Open what a build goal made in your browser.
+**Examples:**
+```sh
+navig goal open
+```
+
 ## `navig goal pause`
 **Status:** `stable` · **Since:** 
-Stop scheduling cycles, keeping the goal's history.
+Stop scheduling cycles, keeping the goal's history. On a goal that is waiting on
 **Examples:**
 ```sh
 navig goal pause
@@ -8906,7 +9674,7 @@ navig goal pause
 
 ## `navig goal remove`
 **Status:** `stable` · **Since:** 
-Delete a goal and its schedule. Its mission receipts are kept.
+Delete a goal and its schedule. Its mission receipts are kept, and so is the folder
 **Examples:**
 ```sh
 navig goal remove
@@ -8914,7 +9682,7 @@ navig goal remove
 
 ## `navig goal resume`
 **Status:** `stable` · **Since:** 
-Start scheduling a paused goal again, from where it left off.
+Start scheduling a paused goal again — or one that stopped after failed cycles.
 **Examples:**
 ```sh
 navig goal resume
@@ -10147,6 +10915,54 @@ Show routing summary statistics from the inbox SQLite store.
 navig inbox stats
 ```
 
+## `navig inbox tg off`
+**Status:** `stable` · **Since:** 
+Stop posting triage cards. Nothing already filed is touched.
+**Examples:**
+```sh
+navig inbox tg off
+```
+
+## `navig inbox tg on`
+**Status:** `stable` · **Since:** 
+Turn the Telegram triage inbox on, bound to one space.
+**Examples:**
+```sh
+navig inbox tg on
+```
+
+## `navig inbox tg pending`
+**Status:** `stable` · **Since:** 
+List recent triage items (newest first).
+**Examples:**
+```sh
+navig inbox tg pending
+```
+
+## `navig inbox tg status`
+**Status:** `stable` · **Since:** 
+Show the switch, the target space, its destinations and recent items.
+**Examples:**
+```sh
+navig inbox tg status
+```
+
+## `navig inbox tg test`
+**Status:** `stable` · **Since:** 
+Dry-run the whole triage decision on a local file — no Telegram needed.
+**Examples:**
+```sh
+navig inbox tg test
+```
+
+## `navig inbox tg undo`
+**Status:** `stable` · **Since:** 
+Reverse a filing: remove the copy and its sidecar. Never touches Telegram.
+**Examples:**
+```sh
+navig inbox tg undo
+```
+
 ## `navig inbox ui`
 **Status:** `stable` · **Since:** 
 Interactive TUI review panel — inspect inbox files and approve routing.
@@ -10477,7 +11293,7 @@ navig kg status
 
 ## `navig kill`
 **Status:** `stable` · **Since:** 
-Kill processes by group or name (cross-platform).
+Kill processes by group, by name, or by exact PID (cross-platform).
 **Examples:**
 ```sh
 navig kill
@@ -10955,6 +11771,22 @@ List configured Matrix accounts from the vault.
 navig matrix accounts
 ```
 
+## `navig matrix admin user`
+**Status:** `stable` · **Since:** 
+Manage a specific user on the homeserver.
+**Examples:**
+```sh
+navig matrix admin user
+```
+
+## `navig matrix admin users`
+**Status:** `stable` · **Since:** 
+List registered users on the homeserver.
+**Examples:**
+```sh
+navig matrix admin users
+```
+
 ## `navig matrix bridge deploy`
 **Status:** `stable` · **Since:** 
 Pull and start all mautrix bridge containers via Docker.
@@ -11169,6 +12001,86 @@ Read recent messages from a room.
 **Examples:**
 ```sh
 navig matrix read
+```
+
+## `navig matrix registration`
+**Status:** `stable` · **Since:** 
+Check or toggle homeserver registration state.
+**Examples:**
+```sh
+navig matrix registration
+```
+
+## `navig matrix registration token create`
+**Status:** `stable` · **Since:** 
+Create an invite registration token.
+**Examples:**
+```sh
+navig matrix registration token create
+```
+
+## `navig matrix registration token list`
+**Status:** `stable` · **Since:** 
+List active registration tokens.
+**Examples:**
+```sh
+navig matrix registration token list
+```
+
+## `navig matrix registration token revoke`
+**Status:** `stable` · **Since:** 
+Revoke a registration token.
+**Examples:**
+```sh
+navig matrix registration token revoke
+```
+
+## `navig matrix room create`
+**Status:** `stable` · **Since:** 
+Create a new Matrix room.
+**Examples:**
+```sh
+navig matrix room create
+```
+
+## `navig matrix room invite`
+**Status:** `stable` · **Since:** 
+Invite a user to a Matrix room.
+**Examples:**
+```sh
+navig matrix room invite
+```
+
+## `navig matrix room join`
+**Status:** `stable` · **Since:** 
+Join a Matrix room.
+**Examples:**
+```sh
+navig matrix room join
+```
+
+## `navig matrix room leave`
+**Status:** `stable` · **Since:** 
+Leave a Matrix room.
+**Examples:**
+```sh
+navig matrix room leave
+```
+
+## `navig matrix room members`
+**Status:** `stable` · **Since:** 
+List members of a Matrix room.
+**Examples:**
+```sh
+navig matrix room members
+```
+
+## `navig matrix room topic`
+**Status:** `stable` · **Since:** 
+Set the topic for a Matrix room.
+**Examples:**
+```sh
+navig matrix room topic
 ```
 
 ## `navig matrix rooms`
@@ -12579,6 +13491,70 @@ Bring a moved NAVIG back on this (old) machine.
 navig move undo
 ```
 
+## `navig mstore addon create`
+**Status:** `stable` · **Since:** 
+Create an add-on and print its **Store ID** (what RequestPurchaseAsync needs).
+**Examples:**
+```sh
+navig mstore addon create
+```
+
+## `navig mstore addon delete`
+**Status:** `stable` · **Since:** 
+Delete an add-on. Refuses once a submission has ever been published.
+**Examples:**
+```sh
+navig mstore addon delete
+```
+
+## `navig mstore addon list`
+**Status:** `stable` · **Since:** 
+List every add-on defined for an app.
+**Examples:**
+```sh
+navig mstore addon list
+```
+
+## `navig mstore addon price-probe`
+**Status:** `stable` · **Since:** 
+Discover the valid price-tier IDs for this account.
+**Examples:**
+```sh
+navig mstore addon price-probe
+```
+
+## `navig mstore addon show`
+**Status:** `stable` · **Since:** 
+Show an add-on, including its pending/published submission ids.
+**Examples:**
+```sh
+navig mstore addon show
+```
+
+## `navig mstore addon status`
+**Status:** `stable` · **Since:** 
+Show an add-on submission's certification status and any errors.
+**Examples:**
+```sh
+navig mstore addon status
+```
+
+## `navig mstore addon submission-delete`
+**Status:** `stable` · **Since:** 
+Discard an add-on's **pending** submission, leaving the add-on itself intact.
+**Examples:**
+```sh
+navig mstore addon submission-delete
+```
+
+## `navig mstore addon submit`
+**Status:** `stable` · **Since:** 
+Build + commit an add-on submission (listing, price, optional launch sale).
+**Examples:**
+```sh
+navig mstore addon submit
+```
+
 ## `navig mstore auth`
 **Status:** `stable` · **Since:** 
 Configure the `msstore` CLI from credentials in the vault (or env).
@@ -12657,6 +13633,14 @@ Show an app's Store identity + latest built MSIX.
 **Examples:**
 ```sh
 navig mstore show
+```
+
+## `navig mstore signing`
+**Status:** `stable` · **Since:** 
+Read-only Windows signing status: publisher, certificate, package, Store readiness.
+**Examples:**
+```sh
+navig mstore signing
 ```
 
 ## `navig mstore status`
@@ -13243,12 +14227,220 @@ Connect target: flags > NAVIG_OBS_* env > navig obs.* config > local OBS file.
 navig obs
 ```
 
+## `navig obs air give`
+**Status:** `stable` · **Since:** 
+Stop OBS's stream and hand the air back to the VPS at once.
+**Examples:**
+```sh
+navig obs air give
+```
+
+## `navig obs air status`
+**Status:** `stable` · **Since:** 
+Who encodes the show's stream right now, and is this OBS on air.
+**Examples:**
+```sh
+navig obs air status
+```
+
+## `navig obs air take`
+**Status:** `stable` · **Since:** 
+Take the stream: lease → VPS stands down → OBS streams to the same ingest; renew while on air.
+**Examples:**
+```sh
+navig obs air take
+```
+
+## `navig obs air watch`
+**Status:** `stable` · **Since:** 
+Follow OBS's Start/Stop Streaming: take the air while OBS streams to the show, give it back on stop.
+**Examples:**
+```sh
+navig obs air watch
+```
+
+## `navig obs audio monitor`
+**Status:** `stable` · **Since:** 
+Read (default) or set who hears a source: nobody extra, the operator, or both.
+**Examples:**
+```sh
+navig obs audio monitor
+```
+
+## `navig obs camera auto`
+**Status:** `stable` · **Since:** 
+Give white balance and focus back to the camera.
+**Examples:**
+```sh
+navig obs camera auto
+```
+
+## `navig obs camera fx`
+**Status:** `stable` · **Since:** 
+Camera effects: `fx vhs on`, `fx glitch off`, `fx off` (all), `fx list`.
+**Examples:**
+```sh
+navig obs camera fx
+```
+
+## `navig obs camera grade`
+**Status:** `stable` · **Since:** 
+The show's colour grade + a light sharpen on the camera source in OBS.
+**Examples:**
+```sh
+navig obs camera grade
+```
+
+## `navig obs camera lock`
+**Status:** `stable` · **Since:** 
+Freeze white balance and focus where auto put them (no drifting, no hunting).
+**Examples:**
+```sh
+navig obs camera lock
+```
+
+## `navig obs camera mode`
+**Status:** `stable` · **Since:** 
+Switch the whole look for the light you have now: camera + grade.
+**Examples:**
+```sh
+navig obs camera mode
+```
+
+## `navig obs camera preset`
+**Status:** `stable` · **Since:** 
+Apply a look (the previous values are kept for `restore`).
+**Examples:**
+```sh
+navig obs camera preset
+```
+
+## `navig obs camera restore`
+**Status:** `stable` · **Since:** 
+Put back the values saved before the last preset / lock / set.
+**Examples:**
+```sh
+navig obs camera restore
+```
+
+## `navig obs camera set`
+**Status:** `stable` · **Since:** 
+One control: a value (manual) or `auto`.
+**Examples:**
+```sh
+navig obs camera set
+```
+
+## `navig obs camera status`
+**Status:** `stable` · **Since:** 
+Every control the camera exposes: value, auto/manual, range.
+**Examples:**
+```sh
+navig obs camera status
+```
+
+## `navig obs captions clear`
+**Status:** `stable` · **Since:** 
+Wipe the caption on screen now.
+**Examples:**
+```sh
+navig obs captions clear
+```
+
+## `navig obs captions dock`
+**Status:** `stable` · **Since:** 
+The URL to add in OBS → Docks → Custom Browser Docks (it follows the
+**Examples:**
+```sh
+navig obs captions dock
+```
+
+## `navig obs captions lang`
+**Status:** `stable` · **Since:** 
+Switch the spoken language live: the next phrase is read in LANG.
+**Examples:**
+```sh
+navig obs captions lang
+```
+
+## `navig obs captions off`
+**Status:** `stable` · **Since:** 
+Standard mode: the engine stops and the screen is cleared.
+**Examples:**
+```sh
+navig obs captions off
+```
+
+## `navig obs captions on`
+**Status:** `stable` · **Since:** 
+Turn captions on in LANG (starts the engine, or switches the running one).
+**Examples:**
+```sh
+navig obs captions on
+```
+
+## `navig obs captions restart`
+**Status:** `stable` · **Since:** 
+A fresh engine in the same language (recognition stuck, GPU recovered).
+**Examples:**
+```sh
+navig obs captions restart
+```
+
+## `navig obs captions status`
+**Status:** `stable` · **Since:** 
+What the engine is actually doing (from its own heartbeat, not a guess).
+**Examples:**
+```sh
+navig obs captions status
+```
+
+## `navig obs captions test`
+**Status:** `stable` · **Since:** 
+Play a recording through the live path at real-time speed; prints every
+**Examples:**
+```sh
+navig obs captions test
+```
+
 ## `navig obs clips`
 **Status:** `stable` · **Since:** 
-Cut the Grid Pigeon's moments from a recording into 9:16 clips, captions burned in.
+Cut the show character's moments from a recording into 9:16 clips, captions burned in.
 **Examples:**
 ```sh
 navig obs clips
+```
+
+## `navig obs collections create`
+**Status:** `stable` · **Since:** 
+Create AND switch to a new scene collection (OBS switches on create).
+**Examples:**
+```sh
+navig obs collections create
+```
+
+## `navig obs collections current`
+**Status:** `stable` · **Since:** 
+The active scene collection.
+**Examples:**
+```sh
+navig obs collections current
+```
+
+## `navig obs collections list`
+**Status:** `stable` · **Since:** 
+All scene collections; mark the current one.
+**Examples:**
+```sh
+navig obs collections list
+```
+
+## `navig obs collections use`
+**Status:** `stable` · **Since:** 
+Switch to another scene collection.
+**Examples:**
+```sh
+navig obs collections use
 ```
 
 ## `navig obs doctor`
@@ -13267,12 +14459,364 @@ Stream OBS events live (scene changes, output state, media, …).
 navig obs events
 ```
 
+## `navig obs filters add`
+**Status:** `stable` · **Since:** 
+Add a filter to a source.
+**Examples:**
+```sh
+navig obs filters add
+```
+
+## `navig obs filters enable`
+**Status:** `stable` · **Since:** 
+Enable or disable one filter.
+**Examples:**
+```sh
+navig obs filters enable
+```
+
+## `navig obs filters list`
+**Status:** `stable` · **Since:** 
+Filters on a source (audio/video effects, in order).
+**Examples:**
+```sh
+navig obs filters list
+```
+
+## `navig obs filters remove`
+**Status:** `stable` · **Since:** 
+Remove a filter from a source.
+**Examples:**
+```sh
+navig obs filters remove
+```
+
+## `navig obs filters settings`
+**Status:** `stable` · **Since:** 
+Read (default) or write a filter's settings.
+**Examples:**
+```sh
+navig obs filters settings
+```
+
+## `navig obs hotkeys list`
+**Status:** `stable` · **Since:** 
+Every hotkey OBS knows (names usable with `hotkeys send`).
+**Examples:**
+```sh
+navig obs hotkeys list
+```
+
+## `navig obs hotkeys send`
+**Status:** `stable` · **Since:** 
+Trigger a hotkey by name (same effect as pressing it in OBS).
+**Examples:**
+```sh
+navig obs hotkeys send
+```
+
+## `navig obs items duplicate`
+**Status:** `stable` · **Since:** 
+Duplicate a scene item (optionally into another scene).
+**Examples:**
+```sh
+navig obs items duplicate
+```
+
+## `navig obs items list`
+**Status:** `stable` · **Since:** 
+Scene items (sources placed in a scene) with id, visibility and kind.
+**Examples:**
+```sh
+navig obs items list
+```
+
+## `navig obs items remove`
+**Status:** `stable` · **Since:** 
+Remove a scene item from its scene (the source itself stays).
+**Examples:**
+```sh
+navig obs items remove
+```
+
+## `navig obs items transform`
+**Status:** `stable` · **Since:** 
+Set a scene item's transform (position/size/rotation/crop).
+**Examples:**
+```sh
+navig obs items transform
+```
+
+## `navig obs items visible`
+**Status:** `stable` · **Since:** 
+Show or hide a scene item.
+**Examples:**
+```sh
+navig obs items visible
+```
+
+## `navig obs layer audio`
+**Status:** `stable` · **Since:** 
+Show or hide the audio layer.
+**Examples:**
+```sh
+navig obs layer audio
+```
+
+## `navig obs layer bg`
+**Status:** `stable` · **Since:** 
+Show or hide the bg layer.
+**Examples:**
+```sh
+navig obs layer bg
+```
+
+## `navig obs layer cam`
+**Status:** `stable` · **Since:** 
+Show or hide the cam layer.
+**Examples:**
+```sh
+navig obs layer cam
+```
+
+## `navig obs layer cast`
+**Status:** `stable` · **Since:** 
+Show or hide the cast layer.
+**Examples:**
+```sh
+navig obs layer cast
+```
+
+## `navig obs layer hud`
+**Status:** `stable` · **Since:** 
+Show or hide the hud layer.
+**Examples:**
+```sh
+navig obs layer hud
+```
+
+## `navig obs layer list`
+**Status:** `stable` · **Since:** 
+The layers and what each one switches.
+**Examples:**
+```sh
+navig obs layer list
+```
+
+## `navig obs layer map`
+**Status:** `stable` · **Since:** 
+Show or hide the map layer.
+**Examples:**
+```sh
+navig obs layer map
+```
+
+## `navig obs layout set`
+**Status:** `stable` · **Since:** 
+Bind the layout slots to real windows (shared by every layout scene).
+**Examples:**
+```sh
+navig obs layout set
+```
+
+## `navig obs layout windows`
+**Status:** `stable` · **Since:** 
+Windows OBS can capture right now.
+**Examples:**
+```sh
+navig obs layout windows
+```
+
 ## `navig obs marker`
 **Status:** `stable` · **Since:** 
 Append a marker to the session's recording clock (OBS must be recording).
 **Examples:**
 ```sh
 navig obs marker
+```
+
+## `navig obs media pause`
+**Status:** `stable` · **Since:** 
+Pause a media source.
+**Examples:**
+```sh
+navig obs media pause
+```
+
+## `navig obs media play`
+**Status:** `stable` · **Since:** 
+Play a media source (a finished one plays again from the start).
+**Examples:**
+```sh
+navig obs media play
+```
+
+## `navig obs media restart`
+**Status:** `stable` · **Since:** 
+Restart a media source from the beginning.
+**Examples:**
+```sh
+navig obs media restart
+```
+
+## `navig obs media status`
+**Status:** `stable` · **Since:** 
+Media source state: playing/paused/stopped, duration, cursor.
+**Examples:**
+```sh
+navig obs media status
+```
+
+## `navig obs media stop`
+**Status:** `stable` · **Since:** 
+Stop a media source.
+**Examples:**
+```sh
+navig obs media stop
+```
+
+## `navig obs mic`
+**Status:** `stable` · **Since:** 
+The microphone on air and the ones available.
+**Examples:**
+```sh
+navig obs mic
+```
+
+## `navig obs mic hear`
+**Status:** `stable` · **Since:** 
+Hear yourself in the monitoring device (the headset). Adds a small delay.
+**Examples:**
+```sh
+navig obs mic hear
+```
+
+## `navig obs mic level`
+**Status:** `stable` · **Since:** 
+Talk now: the mic's loudest moment. Aim for -18 to -6 dBFS while speaking.
+**Examples:**
+```sh
+navig obs mic level
+```
+
+## `navig obs mic use`
+**Status:** `stable` · **Since:** 
+Put this microphone on air (live; the stream track stays on).
+**Examples:**
+```sh
+navig obs mic use
+```
+
+## `navig obs mic voice`
+**Status:** `stable` · **Since:** 
+The voice chain on the mic: noise removal, compressor, limiter.
+**Examples:**
+```sh
+navig obs mic voice
+```
+
+## `navig obs profiles current`
+**Status:** `stable` · **Since:** 
+The active profile.
+**Examples:**
+```sh
+navig obs profiles current
+```
+
+## `navig obs profiles list`
+**Status:** `stable` · **Since:** 
+All profiles; mark the current one.
+**Examples:**
+```sh
+navig obs profiles list
+```
+
+## `navig obs profiles use`
+**Status:** `stable` · **Since:** 
+Switch to another profile.
+**Examples:**
+```sh
+navig obs profiles use
+```
+
+## `navig obs record directory`
+**Status:** `stable` · **Since:** 
+Get (default) or set the recording output directory.
+**Examples:**
+```sh
+navig obs record directory
+```
+
+## `navig obs record pause`
+**Status:** `stable` · **Since:** 
+Pause an active recording.
+**Examples:**
+```sh
+navig obs record pause
+```
+
+## `navig obs record resume`
+**Status:** `stable` · **Since:** 
+Resume a paused recording.
+**Examples:**
+```sh
+navig obs record resume
+```
+
+## `navig obs record start`
+**Status:** `stable` · **Since:** 
+Start recording.
+**Examples:**
+```sh
+navig obs record start
+```
+
+## `navig obs record status`
+**Status:** `stable` · **Since:** 
+Recording state: active, duration, paused.
+**Examples:**
+```sh
+navig obs record status
+```
+
+## `navig obs record stop`
+**Status:** `stable` · **Since:** 
+Stop recording (returns the saved file path).
+**Examples:**
+```sh
+navig obs record stop
+```
+
+## `navig obs replay save`
+**Status:** `stable` · **Since:** 
+Save the replay buffer to disk now.
+**Examples:**
+```sh
+navig obs replay save
+```
+
+## `navig obs replay start`
+**Status:** `stable` · **Since:** 
+Start the replay buffer.
+**Examples:**
+```sh
+navig obs replay start
+```
+
+## `navig obs replay status`
+**Status:** `stable` · **Since:** 
+Replay buffer state (saved time, active).
+**Examples:**
+```sh
+navig obs replay status
+```
+
+## `navig obs replay stop`
+**Status:** `stable` · **Since:** 
+Stop the replay buffer.
+**Examples:**
+```sh
+navig obs replay stop
 ```
 
 ## `navig obs request`
@@ -13283,12 +14827,324 @@ Send any obs-websocket v5 request and print its responseData.
 navig obs request
 ```
 
+## `navig obs scenes activate`
+**Status:** `stable` · **Since:** 
+Switch the live program output to a scene.
+**Examples:**
+```sh
+navig obs scenes activate
+```
+
+## `navig obs scenes create`
+**Status:** `stable` · **Since:** 
+Create a scene.
+**Examples:**
+```sh
+navig obs scenes create
+```
+
+## `navig obs scenes current`
+**Status:** `stable` · **Since:** 
+The current program scene.
+**Examples:**
+```sh
+navig obs scenes current
+```
+
+## `navig obs scenes list`
+**Status:** `stable` · **Since:** 
+All scenes; mark the current program/preview scene.
+**Examples:**
+```sh
+navig obs scenes list
+```
+
+## `navig obs scenes remove`
+**Status:** `stable` · **Since:** 
+Delete a scene (asks first; OBS scene deletion is not undoable).
+**Examples:**
+```sh
+navig obs scenes remove
+```
+
 ## `navig obs screenshot`
 **Status:** `stable` · **Since:** 
 Capture a source/scene image from OBS and save it locally (proof shot).
 **Examples:**
 ```sh
 navig obs screenshot
+```
+
+## `navig obs session archive`
+**Status:** `stable` · **Since:** 
+Copy a closed session to the archive — verified by sha256 — and plan its clips.
+**Examples:**
+```sh
+navig obs session archive
+```
+
+## `navig obs session start`
+**Status:** `stable` · **Since:** 
+Open a session: anchor the recording clock with scene, collection and canvas.
+**Examples:**
+```sh
+navig obs session start
+```
+
+## `navig obs session stop`
+**Status:** `stable` · **Since:** 
+Close the session: endEpoch + the recording file, if one can be found.
+**Examples:**
+```sh
+navig obs session stop
+```
+
+## `navig obs show action`
+**Status:** `stable` · **Since:** 
+Call a named API action of the show profile — an operator's act, never automatic.
+**Examples:**
+```sh
+navig obs show action
+```
+
+## `navig obs show bubble`
+**Status:** `stable` · **Since:** 
+The character delivers your message, optionally with a code (a door's, e.g. EXAMPLE.COM/JOIN).
+**Examples:**
+```sh
+navig obs show bubble
+```
+
+## `navig obs show character`
+**Status:** `stable` · **Since:** 
+Cue the show's character by hand: one beat, one of its lines, or its temper.
+**Examples:**
+```sh
+navig obs show character
+```
+
+## `navig obs show control once`
+**Status:** `stable` · **Since:** 
+One control pass in this terminal: fetch pending intents, apply in OBS, ack.
+**Examples:**
+```sh
+navig obs show control once
+```
+
+## `navig obs show control status`
+**Status:** `stable` · **Since:** 
+Is the control channel on, where does it poll, and what did the running bridge last do?
+**Examples:**
+```sh
+navig obs show control status
+```
+
+## `navig obs show cue`
+**Status:** `stable` · **Since:** 
+Play one cue now (no cooldown) through the cue input.
+**Examples:**
+```sh
+navig obs show cue
+```
+
+## `navig obs show events`
+**Status:** `stable` · **Since:** 
+Read the event feed once: what the character WOULD react to (--fire sends it).
+**Examples:**
+```sh
+navig obs show events
+```
+
+## `navig obs show fx`
+**Status:** `stable` · **Since:** 
+Flash an overlay clip over the scene (black drops out: OBS Screen blend).
+**Examples:**
+```sh
+navig obs show fx
+```
+
+## `navig obs show opening`
+**Status:** `stable` · **Since:** 
+Rehearse the go-live opening: signal lost → opening title → back to the scene.
+**Examples:**
+```sh
+navig obs show opening
+```
+
+## `navig obs show outro`
+**Status:** `stable` · **Since:** 
+End the show: cut to the outro scene; the air watcher plays the outro and stops OBS.
+**Examples:**
+```sh
+navig obs show outro
+```
+
+## `navig obs show poll`
+**Status:** `stable` · **Since:** 
+Read the deploy feed once: what WOULD show (or, with --fire, show it).
+**Examples:**
+```sh
+navig obs show poll
+```
+
+## `navig obs show profile`
+**Status:** `stable` · **Since:** 
+The active show profile (no profile configured = the built-in compatibility one).
+**Examples:**
+```sh
+navig obs show profile
+```
+
+## `navig obs show profile check`
+**Status:** `stable` · **Since:** 
+Validate a show profile; exit 1 when it breaks the contract.
+**Examples:**
+```sh
+navig obs show profile check
+```
+
+## `navig obs show profile use`
+**Status:** `stable` · **Since:** 
+Store a show profile and make it the active one (obs.show.profile).
+**Examples:**
+```sh
+navig obs show profile use
+```
+
+## `navig obs show qr`
+**Status:** `stable` · **Since:** 
+Show a scannable QR card in every scene (or hide it with `off`).
+**Examples:**
+```sh
+navig obs show qr
+```
+
+## `navig obs show run`
+**Status:** `stable` · **Since:** 
+Run the show bridge here: deploy toasts, event-feed character beats, tally — no gateway needed.
+**Examples:**
+```sh
+navig obs show run
+```
+
+## `navig obs show say`
+**Status:** `stable` · **Since:** 
+Speak a line on stream: alert card + the character talks + the clip plays.
+**Examples:**
+```sh
+navig obs show say
+```
+
+## `navig obs show segment`
+**Status:** `stable` · **Since:** 
+Read one radio segment NOW (the show profile's `segments`), on air or not.
+**Examples:**
+```sh
+navig obs show segment
+```
+
+## `navig obs show setup`
+**Status:** `stable` · **Since:** 
+Create the one cue input and place it in the scenes that go on air.
+**Examples:**
+```sh
+navig obs show setup
+```
+
+## `navig obs show status`
+**Status:** `stable` · **Since:** 
+Settings, the cue book and the last feed position (no OBS needed).
+**Examples:**
+```sh
+navig obs show status
+```
+
+## `navig obs show toast`
+**Status:** `stable` · **Since:** 
+Show a toast on the overlay (what a deploy would show).
+**Examples:**
+```sh
+navig obs show toast
+```
+
+## `navig obs show voices`
+**Status:** `stable` · **Since:** 
+The character's voice per language: show it, sample candidates, keep one.
+**Examples:**
+```sh
+navig obs show voices
+```
+
+## `navig obs sources active`
+**Status:** `stable` · **Since:** 
+Whether the source is currently active (showing) in the program output.
+**Examples:**
+```sh
+navig obs sources active
+```
+
+## `navig obs sources add`
+**Status:** `stable` · **Since:** 
+Create a source; with --scene also add it to that scene.
+**Examples:**
+```sh
+navig obs sources add
+```
+
+## `navig obs sources defaults`
+**Status:** `stable` · **Since:** 
+A source's default settings (factory values for its kind).
+**Examples:**
+```sh
+navig obs sources defaults
+```
+
+## `navig obs sources kinds`
+**Status:** `stable` · **Since:** 
+All input kinds this OBS build supports (use with `sources add <kind>`).
+**Examples:**
+```sh
+navig obs sources kinds
+```
+
+## `navig obs sources list`
+**Status:** `stable` · **Since:** 
+Every input (source) known to OBS, with kind and uuid.
+**Examples:**
+```sh
+navig obs sources list
+```
+
+## `navig obs sources refresh`
+**Status:** `stable` · **Since:** 
+Reload a browser source without its cache (its "Refresh cache of current page").
+**Examples:**
+```sh
+navig obs sources refresh
+```
+
+## `navig obs sources remove`
+**Status:** `stable` · **Since:** 
+Delete a source everywhere it is used (asks first).
+**Examples:**
+```sh
+navig obs sources remove
+```
+
+## `navig obs sources settings`
+**Status:** `stable` · **Since:** 
+Read (default) or write a source's settings — e.g. repoint an image file.
+**Examples:**
+```sh
+navig obs sources settings
+```
+
+## `navig obs stage refresh`
+**Status:** `stable` · **Since:** 
+Give the live map a fresh door key (the key itself is never printed).
+**Examples:**
+```sh
+navig obs stage refresh
 ```
 
 ## `navig obs stats`
@@ -13305,6 +15161,158 @@ Live OBS state: version, current scene, stream/record/replay/vcam/studio.
 **Examples:**
 ```sh
 navig obs status
+```
+
+## `navig obs stream pause`
+**Status:** `stable` · **Since:** 
+Pause the stream output (RTMP pause support depends on the service).
+**Examples:**
+```sh
+navig obs stream pause
+```
+
+## `navig obs stream resume`
+**Status:** `stable` · **Since:** 
+Resume a paused stream.
+**Examples:**
+```sh
+navig obs stream resume
+```
+
+## `navig obs stream settings`
+**Status:** `stable` · **Since:** 
+Read (masked) or write the stream destination. Key never prints unless --reveal.
+**Examples:**
+```sh
+navig obs stream settings
+```
+
+## `navig obs stream start`
+**Status:** `stable` · **Since:** 
+Go live.
+**Examples:**
+```sh
+navig obs stream start
+```
+
+## `navig obs stream status`
+**Status:** `stable` · **Since:** 
+Live stream state: active, duration, frames, bitrate.
+**Examples:**
+```sh
+navig obs stream status
+```
+
+## `navig obs stream stop`
+**Status:** `stable` · **Since:** 
+Stop streaming.
+**Examples:**
+```sh
+navig obs stream stop
+```
+
+## `navig obs studio disable`
+**Status:** `stable` · **Since:** 
+Turn studio mode off.
+**Examples:**
+```sh
+navig obs studio disable
+```
+
+## `navig obs studio enable`
+**Status:** `stable` · **Since:** 
+Turn studio mode on.
+**Examples:**
+```sh
+navig obs studio enable
+```
+
+## `navig obs studio status`
+**Status:** `stable` · **Since:** 
+Studio mode state + preview/program scenes.
+**Examples:**
+```sh
+navig obs studio status
+```
+
+## `navig obs studio to-program`
+**Status:** `stable` · **Since:** 
+Transition the preview scene to program (studio mode).
+**Examples:**
+```sh
+navig obs studio to-program
+```
+
+## `navig obs tally`
+**Status:** `stable` · **Since:** 
+Open the light (stays until closed from the taskbar or Ctrl+C).
+**Examples:**
+```sh
+navig obs tally
+```
+
+## `navig obs tally status`
+**Status:** `stable` · **Since:** 
+The tally once: state, stream, recording, and whether the bridge is alive.
+**Examples:**
+```sh
+navig obs tally status
+```
+
+## `navig obs transitions current`
+**Status:** `stable` · **Since:** 
+The active scene transition and its settings.
+**Examples:**
+```sh
+navig obs transitions current
+```
+
+## `navig obs transitions list`
+**Status:** `stable` · **Since:** 
+Available scene transitions; mark the current one.
+**Examples:**
+```sh
+navig obs transitions list
+```
+
+## `navig obs transitions set`
+**Status:** `stable` · **Since:** 
+Switch the active scene transition.
+**Examples:**
+```sh
+navig obs transitions set
+```
+
+## `navig obs transitions settings`
+**Status:** `stable` · **Since:** 
+Set the current transition's settings (e.g. duration).
+**Examples:**
+```sh
+navig obs transitions settings
+```
+
+## `navig obs vcam start`
+**Status:** `stable` · **Since:** 
+Start the virtual camera.
+**Examples:**
+```sh
+navig obs vcam start
+```
+
+## `navig obs vcam status`
+**Status:** `stable` · **Since:** 
+Virtual camera state.
+**Examples:**
+```sh
+navig obs vcam status
+```
+
+## `navig obs vcam stop`
+**Status:** `stable` · **Since:** 
+Stop the virtual camera.
+**Examples:**
+```sh
+navig obs vcam stop
 ```
 
 ## `navig origin`
@@ -15451,6 +17459,14 @@ Return the MAIN checkout to the default branch and fast-forward it.
 navig repo sync
 ```
 
+## `navig repo ui-health`
+**Status:** `stable` · **Since:** 
+Write the NAVIG OS interface-health report (pixel drift + contrast) for a checkout.
+**Examples:**
+```sh
+navig repo ui-health
+```
+
 ## `navig router aliases`
 **Status:** `stable` · **Since:** 
 The names clients ask for, and the chain behind each of them.
@@ -15617,6 +17633,54 @@ Move plaintext host passwords into the vault (dry run unless --apply).
 **Examples:**
 ```sh
 navig security migrate-host-secrets
+```
+
+## `navig serve info`
+**Status:** `stable` · **Since:** 
+The exact settings to paste into each client.
+**Examples:**
+```sh
+navig serve info
+```
+
+## `navig serve start`
+**Status:** `stable` · **Since:** 
+Run the endpoint in the foreground (Ctrl-C to stop).
+**Examples:**
+```sh
+navig serve start
+```
+
+## `navig serve status`
+**Status:** `stable` · **Since:** 
+Is it running, who can connect, and what has been spent.
+**Examples:**
+```sh
+navig serve status
+```
+
+## `navig serve token list`
+**Status:** `stable` · **Since:** 
+List the scoped tokens (never the secrets).
+**Examples:**
+```sh
+navig serve token list
+```
+
+## `navig serve token new`
+**Status:** `stable` · **Since:** 
+Mint a scoped token. It is shown ONCE — only a hash-free copy is kept on disk.
+**Examples:**
+```sh
+navig serve token new
+```
+
+## `navig serve token revoke`
+**Status:** `stable` · **Since:** 
+Revoke one token immediately.
+**Examples:**
+```sh
+navig serve token revoke
 ```
 
 ## `navig server`
@@ -15883,6 +17947,46 @@ Sign a sample event and POST it to the local gateway to prove the round-trip.
 navig signals test
 ```
 
+## `navig signing guide`
+**Status:** `stable` · **Since:** 
+Where the project's enrollment guide lives, and the checklist.
+**Examples:**
+```sh
+navig signing guide
+```
+
+## `navig signing readiness`
+**Status:** `stable` · **Since:** 
+Run the project's signing-readiness report (enrollment, tools, certificate).
+**Examples:**
+```sh
+navig signing readiness
+```
+
+## `navig signing sign`
+**Status:** `stable` · **Since:** 
+Sign one artifact using the project's own policy-enforcing signer.
+**Examples:**
+```sh
+navig signing sign
+```
+
+## `navig signing status`
+**Status:** `stable` · **Since:** 
+Policy summary for a project: domain, enforcement, publisher, latest artifact.
+**Examples:**
+```sh
+navig signing status
+```
+
+## `navig signing verify`
+**Status:** `stable` · **Since:** 
+Read-only signature verification through the project's verifier.
+**Examples:**
+```sh
+navig signing verify
+```
+
 ## `navig skill`
 **Status:** `stable` · **Since:** 
 Skills management - run without subcommand for help.
@@ -16029,10 +18133,26 @@ navig social approve
 
 ## `navig social card`
 **Status:** `stable` · **Since:** 
-Send a post for review to your Telegram: the real image + text, ✅ Publish / ⏭ Skip.
+Send a post for review to your Telegram: the real image OR video + text, one card.
 **Examples:**
 ```sh
 navig social card
+```
+
+## `navig social card-runner`
+**Status:** `stable` · **Since:** 
+Handle review-card buttons without the NAVIG daemon (linked-brain installs).
+**Examples:**
+```sh
+navig social card-runner
+```
+
+## `navig social cards`
+**Status:** `stable` · **Since:** 
+The review index: cards waiting for you, with media, destination and queue position.
+**Examples:**
+```sh
+navig social cards
 ```
 
 ## `navig social connect`
@@ -16213,7 +18333,7 @@ navig social track
 
 ## `navig social upload`
 **Status:** `stable` · **Since:** 
-Upload a video to YouTube; select a connected channel with --account.
+Upload a video to YouTube, or as an Instagram Reel/Story; select a connected account with --account.
 **Examples:**
 ```sh
 navig social upload
@@ -16707,6 +18827,214 @@ Clean NAVIG caches and temporary files.
 navig system clean
 ```
 
+## `navig system context-menu apply`
+**Status:** `stable` · **Since:** 
+Snapshot, apply and verify a profile (requires --yes).
+**Examples:**
+```sh
+navig system context-menu apply
+```
+
+## `navig system context-menu audit`
+**Status:** `stable` · **Since:** 
+Discover every registration, including broken and duplicated ones.
+**Examples:**
+```sh
+navig system context-menu audit
+```
+
+## `navig system context-menu categories`
+**Status:** `stable` · **Since:** 
+Per-file-type menus: audio tools for audio, image tools for images.
+**Examples:**
+```sh
+navig system context-menu categories
+```
+
+## `navig system context-menu classic`
+**Status:** `stable` · **Since:** 
+Switch to the classic Windows context menu (reversible).
+**Examples:**
+```sh
+navig system context-menu classic
+```
+
+## `navig system context-menu diff`
+**Status:** `stable` · **Since:** 
+The before/after diff only (same planner as `plan`).
+**Examples:**
+```sh
+navig system context-menu diff
+```
+
+## `navig system context-menu disable`
+**Status:** `stable` · **Since:** 
+Hide the NAVIG Tools submenu without unregistering anything.
+**Examples:**
+```sh
+navig system context-menu disable
+```
+
+## `navig system context-menu enable`
+**Status:** `stable` · **Since:** 
+Show the NAVIG Tools submenu — the one switch, and it only removes a flag.
+**Examples:**
+```sh
+navig system context-menu enable
+```
+
+## `navig system context-menu exec`
+**Status:** `stable` · **Since:** 
+Run one catalogue tool exactly as its menu entry would.
+**Examples:**
+```sh
+navig system context-menu exec
+```
+
+## `navig system context-menu export`
+**Status:** `stable` · **Since:** 
+Write a portable configuration document (intents + inventory summary).
+**Examples:**
+```sh
+navig system context-menu export
+```
+
+## `navig system context-menu hide`
+**Status:** `stable` · **Since:** 
+Hide one command without uninstalling anything.
+**Examples:**
+```sh
+navig system context-menu hide
+```
+
+## `navig system context-menu history`
+**Status:** `stable` · **Since:** 
+Recorded changes, newest first.
+**Examples:**
+```sh
+navig system context-menu history
+```
+
+## `navig system context-menu import`
+**Status:** `stable` · **Since:** 
+Import a profile from another machine as a *custom* profile.
+**Examples:**
+```sh
+navig system context-menu import
+```
+
+## `navig system context-menu install`
+**Status:** `stable` · **Since:** 
+Install the menu policy. The same engine and gate as `apply`, under the name
+**Examples:**
+```sh
+navig system context-menu install
+```
+
+## `navig system context-menu list`
+**Status:** `stable` · **Since:** 
+List registrations, optionally filtered.
+**Examples:**
+```sh
+navig system context-menu list
+```
+
+## `navig system context-menu migrate`
+**Status:** `stable` · **Since:** 
+Copy the devtools deployment into NAVIG's own data directory.
+**Examples:**
+```sh
+navig system context-menu migrate
+```
+
+## `navig system context-menu plan`
+**Status:** `stable` · **Since:** 
+Dry run: show exactly what a profile would change, and why.
+**Examples:**
+```sh
+navig system context-menu plan
+```
+
+## `navig system context-menu profile`
+**Status:** `stable` · **Since:** 
+List profiles, or show one profile's policy.
+**Examples:**
+```sh
+navig system context-menu profile
+```
+
+## `navig system context-menu prune`
+**Status:** `stable` · **Since:** 
+Remove submenu items the current profile no longer declares.
+**Examples:**
+```sh
+navig system context-menu prune
+```
+
+## `navig system context-menu rename`
+**Status:** `stable` · **Since:** 
+Change only the label; the vendor's command line is untouched.
+**Examples:**
+```sh
+navig system context-menu rename
+```
+
+## `navig system context-menu restore-defaults`
+**Status:** `stable` · **Since:** 
+Return managed registrations to the captured originals.
+**Examples:**
+```sh
+navig system context-menu restore-defaults
+```
+
+## `navig system context-menu rollback`
+**Status:** `stable` · **Since:** 
+Restore the values a transaction replaced (requires --yes).
+**Examples:**
+```sh
+navig system context-menu rollback
+```
+
+## `navig system context-menu show`
+**Status:** `stable` · **Since:** 
+Show one registration in full.
+**Examples:**
+```sh
+navig system context-menu show
+```
+
+## `navig system context-menu status`
+**Status:** `stable` · **Since:** 
+Backup, rollback and inventory status.
+**Examples:**
+```sh
+navig system context-menu status
+```
+
+## `navig system context-menu tools`
+**Status:** `stable` · **Since:** 
+Every NAVIG tool in the menu: the devtools engine, the legacy submenus, ours.
+**Examples:**
+```sh
+navig system context-menu tools
+```
+
+## `navig system context-menu unhide`
+**Status:** `stable` · **Since:** 
+Re-enable a command NAVIG hid (only when the mechanism allows it).
+**Examples:**
+```sh
+navig system context-menu unhide
+```
+
+## `navig system context-menu verify`
+**Status:** `stable` · **Since:** 
+Re-read the registry and check that the change is still in place.
+**Examples:**
+```sh
+navig system context-menu verify
+```
+
 ## `navig system info`
 **Status:** `stable` · **Since:** 
 Show detailed system information.
@@ -17123,6 +19451,46 @@ Claim one active campaign and run ONE budgeted agent action.
 navig tasks worker
 ```
 
+## `navig telegram blocked check`
+**Status:** `stable` · **Since:** 
+Look at one private chat now: what is visible, and how much it suggests.
+**Examples:**
+```sh
+navig telegram blocked check
+```
+
+## `navig telegram blocked explain`
+**Status:** `stable` · **Since:** 
+What each signal means — and why none of them is proof.
+**Examples:**
+```sh
+navig telegram blocked explain
+```
+
+## `navig telegram blocked forget`
+**Status:** `stable` · **Since:** 
+Drop recorded evidence for one peer, or for all of them.
+**Examples:**
+```sh
+navig telegram blocked forget
+```
+
+## `navig telegram blocked ledger`
+**Status:** `stable` · **Since:** 
+Everything the ledger holds, scored — local read, no Telegram calls.
+**Examples:**
+```sh
+navig telegram blocked ledger
+```
+
+## `navig telegram blocked scan`
+**Status:** `stable` · **Since:** 
+Observe the people you talk to and keep the evidence (never a verdict).
+**Examples:**
+```sh
+navig telegram blocked scan
+```
+
 ## `navig telegram briefings`
 **Status:** `stable` · **Since:** 
 The morning and evening briefing cards: on/off, time, days.
@@ -17267,6 +19635,14 @@ Step 2 - complete login with the code (+ 2FA password if asked).
 navig telegram confirm
 ```
 
+## `navig telegram contacts exclude`
+**Status:** `stable` · **Since:** 
+Put people on the never-add-again list (writes nothing to Telegram).
+**Examples:**
+```sh
+navig telegram contacts exclude
+```
+
 ## `navig telegram contacts list`
 **Status:** `stable` · **Since:** 
 List your saved Telegram contacts (optionally only tagged ones).
@@ -17345,6 +19721,94 @@ Delete a whole chat/group/channel for everyone. Dry-run unless --confirm.
 **Examples:**
 ```sh
 navig telegram delete-chat
+```
+
+## `navig telegram deletions accounts`
+**Status:** `stable` · **Since:** 
+Which accounts can be watched, and which catalog each one uses.
+**Examples:**
+```sh
+navig telegram deletions accounts
+```
+
+## `navig telegram deletions days`
+**Status:** `stable` · **Since:** 
+How far back a sweep asks about messages.
+**Examples:**
+```sh
+navig telegram deletions days
+```
+
+## `navig telegram deletions deleted`
+**Status:** `stable` · **Since:** 
+What was deleted, when, and what it said (when the text is known).
+**Examples:**
+```sh
+navig telegram deletions deleted
+```
+
+## `navig telegram deletions mode`
+**Status:** `stable` · **Since:** 
+How loudly a deletion is reported.
+**Examples:**
+```sh
+navig telegram deletions mode
+```
+
+## `navig telegram deletions per-chat`
+**Status:** `stable` · **Since:** 
+The cost bound of one sweep, per chat.
+**Examples:**
+```sh
+navig telegram deletions per-chat
+```
+
+## `navig telegram deletions quiet`
+**Status:** `stable` · **Since:** 
+Which reasons are recorded but never announced.
+**Examples:**
+```sh
+navig telegram deletions quiet
+```
+
+## `navig telegram deletions record`
+**Status:** `stable` · **Since:** 
+Keep the record at all (mode=off turns detection off entirely).
+**Examples:**
+```sh
+navig telegram deletions record
+```
+
+## `navig telegram deletions scan`
+**Status:** `stable` · **Since:** 
+Ask the server which recorded messages are gone (safe to run from cron).
+**Examples:**
+```sh
+navig telegram deletions scan
+```
+
+## `navig telegram deletions status`
+**Status:** `stable` · **Since:** 
+What is watched, how loudly, and how much has been recorded.
+**Examples:**
+```sh
+navig telegram deletions status
+```
+
+## `navig telegram deletions target`
+**Status:** `stable` · **Since:** 
+Where a deletion alert is sent (default: the navig bot, in your DM).
+**Examples:**
+```sh
+navig telegram deletions target
+```
+
+## `navig telegram deletions watch`
+**Status:** `stable` · **Since:** 
+Listen live and reconcile on a timer (foreground; Ctrl-C stops it).
+**Examples:**
+```sh
+navig telegram deletions watch
 ```
 
 ## `navig telegram dialogs`
@@ -17569,6 +20033,14 @@ Show Telegram bot status.
 **Examples:**
 ```sh
 navig telegram status
+```
+
+## `navig telegram story`
+**Status:** `stable` · **Since:** 
+Post a story as a person (MTProto) — the bot API cannot. Dry-run unless --confirm.
+**Examples:**
+```sh
+navig telegram story
 ```
 
 ## `navig telegram tidy`
@@ -18283,6 +20755,22 @@ Classify every archive (volume sets joined, duplicates detected) into _manifest.
 navig unpack ingest
 ```
 
+## `navig unpack pak`
+**Status:** `stable` · **Since:** 
+Extract loose files (loc/config/json/text/images/audio) from Unreal .pak archives.
+**Examples:**
+```sh
+navig unpack pak
+```
+
+## `navig unpack relang`
+**Status:** `stable` · **Since:** 
+Re-file every extract/loc/und/ file whose content sniffing proves its language.
+**Examples:**
+```sh
+navig unpack relang
+```
+
 ## `navig unpack report`
 **Status:** `stable` · **Since:** 
 Batch status: every game, its state, method and languages.
@@ -18297,6 +20785,30 @@ Extract and export every pending game, one by one (resumable: re-run skips done 
 **Examples:**
 ```sh
 navig unpack run
+```
+
+## `navig unpack screenshot`
+**Status:** `stable` · **Since:** 
+Fetch a screenshot per done game (Steam first, Wikidata fallback) into each folder.
+**Examples:**
+```sh
+navig unpack screenshot
+```
+
+## `navig unpack ue`
+**Status:** `stable` · **Since:** 
+Convert cooked Unreal Engine 4 assets in .pak files: textures → png, Wwise → ogg.
+**Examples:**
+```sh
+navig unpack ue
+```
+
+## `navig unpack versions`
+**Status:** `stable` · **Since:** 
+Merge research + local versions → _catalog/catalog.json and the OUTDATED.md list.
+**Examples:**
+```sh
+navig unpack versions
 ```
 
 ## `navig update`
@@ -18939,12 +21451,28 @@ Workspace, engines and render verbs — one glance at what is wired.
 navig video status
 ```
 
+## `navig video take`
+**Status:** `stable` · **Since:** 
+🎙 One take → every network × language: words, translation, voice, look, captions, variants.
+**Examples:**
+```sh
+navig video take
+```
+
 ## `navig video tighten`
 **Status:** `stable` · **Since:** 
 ✂️ Cut fillers and long pauses from picture and sound together.
 **Examples:**
 ```sh
 navig video tighten
+```
+
+## `navig video variant`
+**Status:** `stable` · **Since:** 
+🎞 One master → a distinct, platform-passing file per destination.
+**Examples:**
+```sh
+navig video variant
 ```
 
 ## `navig vm console`

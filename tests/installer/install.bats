@@ -383,3 +383,60 @@ FRESH_EOF
     [[ "$output" != *"Profile"* ]]
     [[ "$output" == *"Dry run complete"* ]]
 }
+
+@test "the done block tells a terminal without ~/.local/bin how to reach navig" {
+    # Measured on a fresh Ubuntu 24.04 VM: `curl | bash` installed fine, then the
+    # suggested `navig --version` in the same terminal said "Command 'navig' not found"
+    # — ~/.local/bin did not exist at login, and a child shell cannot change its
+    # parent's PATH.
+    load_functions
+    _CALLER_PATH="/usr/local/bin:/usr/bin:/bin"
+    run print_done "9.9.9"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"This terminal started before navig was installed."* ]]
+    [[ "$output" == *'export PATH="$HOME/.local/bin:$PATH"'* ]]
+    [[ "$output" == *"navig --version"* ]]
+}
+
+@test "the done block stays quiet when the terminal already sees ~/.local/bin" {
+    load_functions
+    _CALLER_PATH="/usr/bin:$SHIM_DIR:/bin"
+    run print_done "9.9.9"
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"This terminal started before"* ]]
+    [[ "$output" == *"navig --version"* ]]
+}
+
+@test "uninstall removes only python links that point into the navig runtime" {
+    # Before --no-bin, `uv python install` linked python3.X into ~/.local/bin (first on
+    # PATH), shadowing the system python and dangling after an uninstall — measured on a
+    # clean Ubuntu 24.04 VM. The cleanup must never touch a python the operator put there.
+    load_functions
+    mkdir -p "$SHIM_DIR" "$RUNTIME_DIR/python/bin" "$HOME/system/bin"
+    touch "$RUNTIME_DIR/python/bin/python3.12" "$HOME/system/bin/python3"
+    ln -s "$RUNTIME_DIR/python/bin/python3.12" "$SHIM_DIR/python3.12"
+    # Git Bash without native symlinks makes a COPY — nothing to assert there.
+    [ -L "$SHIM_DIR/python3.12" ] || skip "this platform cannot create symlinks"
+    ln -s "$HOME/system/bin/python3" "$SHIM_DIR/python3"
+    printf '#!/bin/sh\n' > "$SHIM_DIR/python-mine"
+    run _remove_runtime_python_links
+    [ "$status" -eq 0 ]
+    [ ! -e "$SHIM_DIR/python3.12" ] && [ ! -L "$SHIM_DIR/python3.12" ]
+    [ -L "$SHIM_DIR/python3" ]
+    [ -f "$SHIM_DIR/python-mine" ]
+}
+
+@test "the runtime python is installed without links on the PATH" {
+    grep -q 'run_uv python install --no-bin "\$PYTHON_SERIES"' "$REPO_ROOT/install.sh"
+}
+
+@test "the uninstall prompt names the data it deletes" {
+    # A full uninstall removes ~/.navig — the encrypted vault, hosts and settings. The
+    # prompt must say so before the operator answers, not after.
+    load_functions
+    run uninstall_navig
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"delete $HOME/.navig"* ]]
+    [[ "$output" == *"vault"* ]]
+    [[ "$output" == *"Cancelled"* ]]
+}

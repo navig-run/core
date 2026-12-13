@@ -206,10 +206,25 @@ async def handle_room_post(request: "web.Request") -> "web.Response":
         return _err("telegram bot not running", status=503)
     try:
         reply_to = body.get("reply_to")
+        # Business rooms only accept sends made ON BEHALF OF the connection —
+        # a bare send is rejected ("bot can't initiate conversation") or lands
+        # in the bot's own dialog with the same user id. Ordinary rooms get
+        # None and behave exactly as before.
+        from navig.telegram import business as tg_business
+
+        bcid = tg_business.bcid_for_chat(cid)
         msg = await channel.send_message(
-            cid, text, reply_to_message_id=int(reply_to) if reply_to else None
+            cid, text, reply_to_message_id=int(reply_to) if reply_to else None,
+            business_connection_id=bcid,
         )
         message_id = (msg or {}).get("message_id") if isinstance(msg, dict) else getattr(msg, "message_id", None)
+        # Log the POST (not the text): a deck-originated send must leave a trace
+        # — the 12:06:38 incident had an as-owner post with no server-side
+        # record of where it came from.
+        logger.info(
+            "deck room post: chat=%s as_business=%s reply_to=%s chars=%d",
+            cid, bool(bcid), reply_to, len(text),
+        )
         return _ok({"sent": msg is not None, "message_id": message_id})
     except Exception as exc:
         logger.exception("telegram post failed")

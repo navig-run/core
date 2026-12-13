@@ -209,6 +209,17 @@ print_done() {
     printf "  %b%s%b %-$((_LW + 1))s%b%s%b\n" "$_GRN" "$vt" "$_RST" "$label" "$_GRN" "$vt" "$_RST"
     printf "  %b%s%s%s%b\n"  "$_GRN" "$bl" "$line" "$br" "$_RST"
     printf "\n"
+    # On a fresh Ubuntu ~/.local/bin does not exist at login, so the shell never put it
+    # on PATH and `navig --version` here answered "Command 'navig' not found".
+    case ":${_CALLER_PATH:-}:" in
+        *":$SHIM_DIR:"*) ;;
+        *)
+            printf "     %bThis terminal started before navig was installed.%b\n" "$_YLW" "$_RST"
+            printf "     Open a new terminal, or run this here first:\n"
+            # shellcheck disable=SC2016  # printed for the operator to paste, unexpanded
+            printf '     %bexport PATH="$HOME/.local/bin:$PATH"%b\n\n' "$_YLW" "$_RST"
+            ;;
+    esac
     printf "     %bnavig --version%b   confirm install\n"  "$_YLW" "$_RST"
     printf "     %bnavig --help%b      all commands\n"     "$_YLW" "$_RST"
     printf "     %bnavig init%b        first-time setup\n" "$_YLW" "$_RST"
@@ -274,6 +285,10 @@ RUNTIME_CACHE="$RUNTIME_DIR/cache"           # uv cache (self-contained)
 UV_EXE="$RUNTIME_DIR/uv"
 SHIM_DIR="$HOME/.local/bin"
 SHIM_PATH="$SHIM_DIR/navig"
+# The PATH of the terminal that ran us. `curl | bash` is a child shell: fix_path can
+# extend only our own PATH, never the caller's — so print_done needs this to know
+# whether the operator's next command (`navig --version`) will be found.
+_CALLER_PATH="$PATH"
 
 # Pinned Python series for the managed runtime.
 PYTHON_SERIES="3.12"
@@ -340,7 +355,10 @@ install_navig_runtime() {
     # Build (or rebuild) the isolated runtime: uv -> pinned CPython -> venv.
     install_navig_uv || return 1
     log_verbose "uv python install $PYTHON_SERIES"
-    run_uv python install "$PYTHON_SERIES" > /dev/null 2>&1 || { log_hint "uv python install failed"; return 1; }
+    # --no-bin: uv otherwise links `python3.X` into ~/.local/bin — first on PATH — so the
+    # operator's own `python3.12` silently became navig's private interpreter (measured on a
+    # clean Ubuntu 24.04 VM). The venv below needs no link; it resolves the install itself.
+    run_uv python install --no-bin "$PYTHON_SERIES" > /dev/null 2>&1 || { log_hint "uv python install failed"; return 1; }
     if [ ! -x "$RUNTIME_VENV_PY" ]; then
         log_verbose "uv venv $RUNTIME_VENV"
         run_uv venv "$RUNTIME_VENV" --python "$PYTHON_SERIES" > /dev/null 2>&1 || { log_hint "uv venv failed"; return 1; }
@@ -363,6 +381,61 @@ install_homebrew() {
 # NOTE: system-Python install paths were removed — NAVIG now ships an isolated
 # uv-managed CPython (see install_navig_runtime). No system Python is touched.
 
+# ── Login shell → the file that shell actually reads ─────────
+# Measured on a stock macOS 14 account: the login shell is zsh, a fresh home has no
+# `.zshrc` and no `.bashrc`, and the old loop (`for rc in .bashrc .zshrc .profile`) hit
+# `[ -f "$rc" ] || continue` on all three and persisted NOTHING — so the install
+# succeeded, `navig` worked in the installer's own session, and the next terminal said
+# "command not found". A zsh LOGIN shell reads `.zprofile`; an interactive one reads
+# `.zshrc`. Bash reads `.bash_profile` (login) before `.profile`, and `.bashrc` for
+# interactive shells. Fish reads its own `config.fish`.
+# The uninstall step must strip the same files, or a removal leaves the tagged lines
+# behind — one function, so the two cannot drift.
+_navig_shell_name() {
+    local sh="${SHELL:-}"
+    if [ -z "$sh" ] && command -v getent >/dev/null 2>&1; then
+        sh=$(getent passwd "$(id -un)" 2>/dev/null | cut -d: -f7)
+    fi
+    [ -z "$sh" ] && sh="/bin/sh"
+    printf '%s' "${sh##*/}"
+}
+
+# The files THIS shell reads, most-specific first. Only these are written to.
+_navig_rc_files() {
+    case "$(_navig_shell_name)" in
+        zsh)  printf '%s\n' "$HOME/.zprofile" "$HOME/.zshrc" ;;
+        bash) printf '%s\n' "$HOME/.bash_profile" "$HOME/.profile" "$HOME/.bashrc" ;;
+        fish) printf '%s\n' "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" ;;
+        *)    printf '%s\n' "$HOME/.profile" ;;
+    esac
+}
+
+# Everything uninstall should strip: this shell's files plus the ones an older NAVIG wrote
+# (`.bashrc`/`.zshrc`/`.profile` for everybody), so a removal cleans installs that predate
+# the login-shell rule.
+_navig_rc_cleanup_files() {
+    _navig_rc_files
+    printf '%s\n' "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"
+}
+
+# The file `fix_path` writes: the first of this shell's files that already exists,
+# otherwise the first one at all (created — a fresh macOS home has no `.zprofile`, and a
+# fresh fish home has no `config.fish`, which is exactly the case the old loop skipped).
+_navig_rc_target() {
+    local rc first_candidate=""
+    while IFS= read -r rc; do
+        [ -z "$rc" ] && continue
+        [ -z "$first_candidate" ] && first_candidate="$rc"
+        if [ -f "$rc" ]; then
+            printf '%s' "$rc"
+            return 0
+        fi
+    done <<EOF
+$(_navig_rc_files)
+EOF
+    [ -n "$first_candidate" ] && printf '%s' "$first_candidate"
+}
+
 # ── PATH management ───────────────────────────────────────────
 fix_path() {
     local bin_dir="${1:-}"
@@ -372,14 +445,23 @@ fix_path() {
         *":$bin_dir:"*) ;;
         *) export PATH="$bin_dir:$PATH"; _PATH_ADDED="$bin_dir" ;;
     esac
-    # Persist — tag lines with '# navig' so uninstall can remove them precisely
-    for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
-        [ -f "$rc" ] || continue
-        if ! grep -qF "$bin_dir" "$rc" 2>/dev/null; then
-            printf '\nexport PATH="%s:$PATH" # navig\n' "$bin_dir" >> "$rc"
-            log_verbose "Appended to $rc"
-        fi
-    done
+    # Persist — tag lines with '# navig' so uninstall can remove them precisely. The
+    # syntax follows the shell: fish does not read POSIX `export PATH=...`.
+    local rc; rc="$(_navig_rc_target)"
+    if [ -z "$rc" ]; then
+        row_warn "PATH" "no shell profile found — add $bin_dir to PATH yourself"
+        return 0
+    fi
+    if grep -qF "$bin_dir" "$rc" 2>/dev/null; then
+        return 0
+    fi
+    mkdir -p "$(dirname "$rc")" 2>/dev/null || true
+    if [ "$(_navig_shell_name)" = "fish" ]; then
+        printf '\nfish_add_path "%s" # navig\n' "$bin_dir" >> "$rc"
+    else
+        printf '\nexport PATH="%s:$PATH" # navig\n' "$bin_dir" >> "$rc"
+    fi
+    log_verbose "Appended to $rc"
 }
 
 # ── Install navig into the managed runtime ────────────────────
@@ -519,6 +601,20 @@ _stop_navig_background() {
     fi
 }
 
+# Installers before --no-bin left `python3.X` links in ~/.local/bin pointing into the
+# runtime; removing the runtime turned them into dangling links on the PATH. Remove ONLY
+# links that resolve into $RUNTIME_DIR — never a python the operator put there.
+_remove_runtime_python_links() {
+    local link target
+    for link in "$SHIM_DIR"/python*; do
+        [ -L "$link" ] || continue
+        target=$(readlink "$link" 2>/dev/null) || continue
+        case "$target" in
+            "$RUNTIME_DIR"/*) rm -f "$link" 2>/dev/null || true ;;
+        esac
+    done
+}
+
 # ── Uninstall ─────────────────────────────────────────────────
 uninstall_navig() {
     local preserve_data="${1:-0}"
@@ -528,7 +624,10 @@ uninstall_navig() {
 
     # Confirmation prompt (skip when -y/--yes or called for reinstall)
     if [ "${_YES:-0}" != "1" ] && [ "${preserve_data}" != "1" ]; then
-        printf "\n  %b%s%b  Really uninstall %s? [y/N] " "$_YLW" "$(_sym warn)" "$_RST" "$_nav_str"
+        # Name what goes: step 3 deletes ~/.navig, the encrypted vault included. The prompt
+        # used to ask only "Really uninstall NAVIG?" (measured on a clean Ubuntu VM).
+        printf "\n  %b%s%b  Uninstall %s and delete %s — your vault, hosts and settings? [y/N] " \
+            "$_YLW" "$(_sym warn)" "$_RST" "$_nav_str" "$HOME/.navig"
         read -r _uninst_reply < /dev/tty || _uninst_reply="n"
         case "$_uninst_reply" in
             [Yy]*) ;;
@@ -558,6 +657,7 @@ uninstall_navig() {
 
     # 2. Remove managed runtime + launcher shim (always, so reinstall is clean)
     rm -f "$SHIM_PATH" 2>/dev/null || true
+    _remove_runtime_python_links
     if [ -d "$RUNTIME_DIR" ]; then
         if rm -rf "$RUNTIME_DIR" 2>/dev/null; then
             row_ok  "runtime" "removed: $RUNTIME_DIR"
@@ -589,22 +689,24 @@ uninstall_navig() {
     rm -f "$HOME/.navig/install.marker" 2>/dev/null || true
 
     # 5. Clean PATH entries from shell profiles (only lines tagged '# navig')
-    local _rc_cleaned=0
-    for rc in "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
+    local _rc_cleaned=0 rc
+    while IFS= read -r rc; do
         [ -f "$rc" ] || continue
         if grep -q '# navig' "$rc" 2>/dev/null; then
             sed -i.bak '/# navig$/d' "$rc" 2>/dev/null || true
             _rc_cleaned=1
             log_verbose "Cleaned PATH entries from $rc"
         fi
-    done
+    done <<EOF
+$(_navig_rc_cleanup_files)
+EOF
     if [ "$_rc_cleaned" = "1" ]; then
-        row_ok  "Shell profiles" "PATH entries removed"
+        row_ok  "Profiles" "PATH entries removed from shell profiles"
         # Not in reinstall mode: fix_path re-adds the same lines a few steps later, so
         # telling the operator to open a new terminal would be advice against the truth.
         [ "$preserve_data" = "1" ] || row_warn "Note" "open a new terminal to apply PATH changes"
     else
-        row_warn "Shell profiles" "no tagged entries found — skipping"
+        row_warn "Profiles" "no navig PATH entries in shell profiles — skipping"
     fi
 
     # 6. Done

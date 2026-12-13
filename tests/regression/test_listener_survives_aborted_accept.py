@@ -17,6 +17,7 @@ import pytest
 windows_only = pytest.mark.skipif(sys.platform != "win32", reason="the proactor loop is Windows-only")
 
 WINERROR_NETNAME_DELETED = 64
+_IO_DEADLINE_S = 10
 
 
 def _aborted_accept_error() -> OSError:
@@ -56,10 +57,12 @@ async def _scenario() -> str:
         first["f"].set_exception(_aborted_accept_error())
         await asyncio.sleep(0.05)
         try:
-            reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), 3)
+            # Deadlines bound only the failure path (a closed port refuses at once, a served
+            # client replies at once); 3 s timed out on a starved CI box (2026-12-02).
+            reader, writer = await asyncio.wait_for(asyncio.open_connection("127.0.0.1", port), _IO_DEADLINE_S)
         except (ConnectionRefusedError, OSError):
             return "refused"
-        data = await asyncio.wait_for(reader.read(4), 3)
+        data = await asyncio.wait_for(reader.read(4), _IO_DEADLINE_S)
         writer.close()
         return "served" if data == b"pong" else f"wrong reply {data!r}"
     finally:
@@ -78,6 +81,12 @@ def _run_on_fresh_proactor(install_guard: bool, monkeypatch) -> str:
     monkeypatch.setattr(proactor_events.BaseProactorEventLoop, "_start_serving", stdlib)
     monkeypatch.setattr(accept_guard, "_installed", False)
     monkeypatch.setattr(accept_guard, "stdlib_start_serving", accept_guard.stdlib_start_serving)
+    # Restored afterwards, whatever install() does to them: a leaked accept wrapper broke
+    # every later proactor server in the worker (main-integration, 2026-12-02).
+    from asyncio.windows_events import IocpProactor
+
+    monkeypatch.setattr(IocpProactor, "accept", IocpProactor.accept)
+    monkeypatch.setattr(accept_guard, "stdlib_accept", accept_guard.stdlib_accept)
     if install_guard:
         assert accept_guard.install() is True
     loop = asyncio.ProactorEventLoop()
@@ -236,3 +245,21 @@ def test_the_wrapper_tags_the_helper_task_the_proactor_spawns(monkeypatch):
         assert len(tagged) == 1
     finally:
         loop.close()
+
+
+@windows_only
+def test_install_again_after_a_reset_does_not_wrap_its_own_wrapper(monkeypatch):
+    """The gateway installs the guard; resetting ``_installed`` and installing again must
+    leave ONE wrapper. It used to record the wrapper as ``stdlib_accept`` — every accept
+    then recursed forever and the server never accepted again."""
+    from asyncio.windows_events import IocpProactor
+
+    from navig.platform import accept_guard
+
+    monkeypatch.setattr(IocpProactor, "accept", IocpProactor.accept)
+    monkeypatch.setattr(accept_guard, "stdlib_accept", accept_guard.stdlib_accept)
+    assert accept_guard.install() is True  # what the gateway does first
+    monkeypatch.setattr(accept_guard, "_installed", False)
+    assert accept_guard.install() is True
+    assert not getattr(accept_guard.stdlib_accept, accept_guard._GUARD_MARK, False)
+    assert _run_on_fresh_proactor(True, monkeypatch) == "served"

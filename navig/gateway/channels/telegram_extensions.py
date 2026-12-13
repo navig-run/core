@@ -170,6 +170,26 @@ EXTENSIONS: tuple[TelegramExtension, ...] = (
             # module exists to close.
         ),
     ),
+    # -- Systems --------------------------------------------------------------
+    TelegramExtension(
+        id="inbox",
+        label="Inbox",
+        description="Tap-triage: a file you send the bot gets filed into the right project folder.",
+        group="Systems",
+        # No slash command: the surface is the card, and its buttons are the verbs.
+        commands=frozenset(),
+        callback_prefixes=("ib:",),
+        features=(
+            "auto-file when the answer is confident",
+            "one tap when it is not sure",
+        ),
+        about=(
+            "a file you send stops getting a triage card",
+            "the card's buttons stop answering",
+            "nothing already filed is moved or deleted",
+            "every triage record stays exactly as it is",
+        ),
+    ),
     # -- Life -----------------------------------------------------------------
     TelegramExtension(
         id="habits",
@@ -327,7 +347,9 @@ EXTENSIONS: tuple[TelegramExtension, ...] = (
             "send", "sms", "wa", "thread", "threads", "contact", "contacts",
             "reply", "messengers", "messenger",
         }),
-        callback_prefixes=("msg:", "open_messengers"),
+        # "tgdel:" is the own-account deletion alert's Full list / Delete / Stop
+        # buttons — Messaging owns `/deleted`, so it owns the card's buttons too.
+        callback_prefixes=("msg:", "open_messengers", "tgdel:"),
     ),
     TelegramExtension(
         id="business",

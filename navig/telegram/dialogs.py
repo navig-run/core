@@ -43,31 +43,41 @@ def _rename_rights(entity) -> tuple[bool, bool, bool]:
     return creator, admin, can_rename
 
 
-async def list_dialogs(*, kinds: list[str] | None = None, limit: int | None = None) -> list[dict]:
-    """Return every dialog with metadata. ``kinds`` filters (channel/supergroup/group/user)."""
+async def list_dialogs(*, kinds: list[str] | None = None, limit: int | None = None,
+                       client=None) -> list[dict]:
+    """Return every dialog with metadata. ``kinds`` filters (channel/supergroup/group/user).
+
+    *client* reuses an already-connected client (a named account) instead of opening
+    the vault account; omitted, the vault account is opened for this call."""
+    if client is None:
+        async with UserClient() as c:
+            return await _collect(c, kinds, limit)
+    return await _collect(client, kinds, limit)
+
+
+async def _collect(c, kinds: list[str] | None, limit: int | None) -> list[dict]:
     out: list[dict] = []
-    async with UserClient() as c:
-        async for d in c.iter_dialogs(limit=limit):
-            ent = d.entity
-            k = _kind(ent)
-            if kinds and k not in kinds:
-                continue
-            creator, admin, can_rename = _rename_rights(ent)
-            out.append({
-                "chat_id": d.id,
-                "raw_id": int(getattr(ent, "id", 0)),
-                "kind": k,
-                "title": d.name or "",
-                "username": getattr(ent, "username", None),
-                "url": _username_url(ent),
-                "is_forum": bool(getattr(ent, "forum", False)),
-                "unread": d.unread_count,
-                "members": getattr(ent, "participants_count", None),
-                "archived": getattr(d, "archived", False),
-                "creator": creator,
-                "admin": admin,
-                "can_rename": can_rename,
-            })
+    async for d in c.iter_dialogs(limit=limit):
+        ent = d.entity
+        k = _kind(ent)
+        if kinds and k not in kinds:
+            continue
+        creator, admin, can_rename = _rename_rights(ent)
+        out.append({
+            "chat_id": d.id,
+            "raw_id": int(getattr(ent, "id", 0)),
+            "kind": k,
+            "title": d.name or "",
+            "username": getattr(ent, "username", None),
+            "url": _username_url(ent),
+            "is_forum": bool(getattr(ent, "forum", False)),
+            "unread": d.unread_count,
+            "members": getattr(ent, "participants_count", None),
+            "archived": getattr(d, "archived", False),
+            "creator": creator,
+            "admin": admin,
+            "can_rename": can_rename,
+        })
     return out
 
 

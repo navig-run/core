@@ -43,6 +43,39 @@ def test_find_deck_dir_explicit_missing_package_json(tmp_path):
     assert m._find_deck_dir(str(empty)) != empty.resolve()
 
 
+def _operator_in_repo_process_in_space(tmp_path, monkeypatch):
+    """main.py chdir's into the active space and records where the operator stood
+    in NAVIG_INVOCATION_CWD. Reproduce that split: operator in a repo with
+    apps/deck, process cwd in an unrelated space dir."""
+    repo = tmp_path / "repo"
+    deck = repo / "apps" / "deck"
+    deck.mkdir(parents=True)
+    (deck / "package.json").write_text("{}", encoding="utf-8")
+    space = tmp_path / "space"
+    space.mkdir()
+    monkeypatch.delenv("NAVIG_DECK_DIR", raising=False)
+    monkeypatch.setenv("NAVIG_INVOCATION_CWD", str(repo))
+    monkeypatch.chdir(space)
+    return repo, deck
+
+
+def test_find_deck_dir_relative_dir_resolves_against_invocation_cwd(tmp_path, monkeypatch):
+    # Regression: `navig miniapp deploy --dir apps/deck` from the repo resolved
+    # against the SPACE cwd, missed the source, and silently deployed the stale
+    # prebuilt wheel bundle.
+    _repo, deck = _operator_in_repo_process_in_space(tmp_path, monkeypatch)
+    assert m._find_deck_dir("apps/deck") == deck.resolve()
+
+
+def test_find_deck_dir_walks_up_from_invocation_cwd(tmp_path, monkeypatch):
+    # Plain `navig miniapp deploy` from the repo root must find apps/deck too.
+    repo, deck = _operator_in_repo_process_in_space(tmp_path, monkeypatch)
+    sub = repo / "core"
+    sub.mkdir()
+    monkeypatch.setenv("NAVIG_INVOCATION_CWD", str(sub))
+    assert m._find_deck_dir("") == deck.resolve()
+
+
 # ── Prebuilt bundle resolution (end-user path: no source, no Node) ───────────
 
 

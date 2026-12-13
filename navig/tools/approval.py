@@ -69,6 +69,7 @@ import contextvars
 import enum
 import fnmatch
 import os
+import re
 import threading
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
@@ -96,6 +97,7 @@ __all__ = [
     "external_tool_needs_review",
     "external_tool_was_pre_authorised",
     "audit_auto_approval",
+    "MISSION_DATA_WRITE_TOOLS",
     "record_tool_safety",
     "forget_tool_safety",
 ]
@@ -217,6 +219,11 @@ DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
         "desktop_process_kill",
         "desktop_registry_set",
         "desktop_registry_delete",
+        # the context-menu manager writes the shell's registry through its own
+        # transaction engine — audit/plan/verify/status are read-only and stay out of
+        # this set, but apply/rollback change what every right-click menu shows
+        "desktop_context_menu_apply",
+        "desktop_context_menu_rollback",
         "navig_agent_service_install",
         "navig_agent_service_uninstall",
         "navig_agent_component_restart",
@@ -882,10 +889,22 @@ def audit_auto_approval(tool_name: str, *, enabled_by: str, parameters: dict | N
     Best-effort and never raises — a missing audit line is bad; a tool call that fails
     because logging it failed is worse.
     """
-    if _bound_audit_log is None:
-        return
+    audit_log = _bound_audit_log
+    if audit_log is None:
+        # Outside the gateway nothing binds a log. A mission running there (a cycle the
+        # CLI runs itself because no daemon is up) still acts unasked, so it still
+        # leaves the line — in the same file the gateway writes.
+        if current_mission_grant() is None:
+            return
+        try:
+            from navig.gateway.audit_log import AuditLog  # noqa: PLC0415
+
+            audit_log = AuditLog()
+        except Exception:  # noqa: BLE001 — see the docstring: never fail the call
+            logger.debug("approval: no audit log available for '{}'", tool_name)
+            return
     try:
-        _bound_audit_log.record(
+        audit_log.record(
             actor="agent:auto",
             action=f"tool.execute.{tool_name}",
             policy="auto_approved",
@@ -1094,6 +1113,61 @@ class MissionGrant:
     title: str = ""
     allowed_commands: tuple[str, ...] = ()  # fnmatch patterns, from missions.allowed_commands
     enabled_by: str = "missions.autonomous_enabled"
+    #: Which of :data:`MISSION_DATA_WRITE_TOOLS` the mission may call. ``None`` leaves
+    #: them as they are outside a mission (ungated); a set — even an empty one — makes
+    #: the grant the only thing that allows them. Standing goals always pass a set.
+    write_tools: frozenset[str] | None = None
+    #: A standing goal the operator gave the ``full`` grant: every gated tool runs
+    #: unasked (and is audited) except what :func:`protected_reason` names.
+    full_access: bool = False
+    #: Extra fnmatch patterns a full grant still refuses (``missions.denied_commands``).
+    denied_commands: tuple[str, ...] = ()
+    #: The goal's own folder, when it has one: where its browser profile and
+    #: screenshots live. The file and shell tools get it as their working directory.
+    workspace: str | None = None
+
+
+_HARNESS_OFF = "the DeepSeek Harness is hands-off"
+_BRAIN_OFF = "the brain is not stopped or restarted from inside one of its own cycles"
+
+#: What a full grant never does, whatever the goal decides. Each mirrors a standing
+#: operator rule: the DeepSeek Harness is production and hands-off; the brain is never
+#: stopped from inside its own process tree (it would kill the cycle doing it); and a
+#: goal does not hand out grants.
+_FULL_GRANT_PROTECTED: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"outpost-harness|harness-web|cordis\.patch\.yml"), _HARNESS_OFF),
+    (re.compile(r"(^|[\s;&|(/])dsh(\s|$)"), _HARNESS_OFF),
+    (re.compile(r"\b(systemctl|service)\b.*\bnavig-agent\b"), _BRAIN_OFF),
+    (re.compile(r"\bnavig\s+(service|gateway)\s+(stop|restart|start)\b"), _BRAIN_OFF),
+    (re.compile(r"\b(pkill|killall)\b.*\bnavig\b"), _BRAIN_OFF),
+    (re.compile(r"\bnavig\s+goals?\s+grant\b"), "a goal does not change a grant"),
+)
+
+
+#: Tool arguments that carry what is written, not where.
+_CONTENT_PARAMS = frozenset({"content", "new_string", "old_string", "text", "body", "value", "data"})
+
+
+def protected_reason(grant: MissionGrant, text: str) -> str | None:
+    """Why *text* (a command, or a tool's arguments) is refused even under a full grant."""
+    low = (text or "").lower().strip()
+    if not low:
+        return None
+    for pattern, why in _FULL_GRANT_PROTECTED:
+        if pattern.search(low):
+            return why
+    for glob in grant.denied_commands:
+        if fnmatch.fnmatch(low, glob.lower()):
+            return f"it matches missions.denied_commands ({glob})"
+    return None
+
+
+#: Agent tools that write the operator's own records (notes, wiki pages, tasks). The
+#: approval policy does not gate them — in a chat the operator is watching. Unattended,
+#: a mission whose grant carries ``write_tools`` may call only the ones it lists.
+MISSION_DATA_WRITE_TOOLS: frozenset[str] = frozenset(
+    {"memory_write", "memory_delete", "memory_store", "wiki_write", "task_add", "task_done"}
+)
 
 
 _mission_grant: contextvars.ContextVar[MissionGrant | None] = contextvars.ContextVar(
@@ -1129,7 +1203,21 @@ def _decide_under_grant(
         low = cmd.lower().strip()
         if any(fnmatch.fnmatch(low, p.lower()) for p in grant.allowed_commands):
             return True, "matches missions.allowed_commands"
+        if grant.full_access:
+            refused = protected_reason(grant, cmd)
+            if refused:
+                return False, f"protected even under a full grant: {refused}"
+            return True, "the goal holds a full grant"
         return False, why_not_read_only(cmd)
+    if grant.full_access:
+        # Where the call points (a path, a target), not what it writes: a page that
+        # merely mentions a protected name is not an attempt on it.
+        refused = protected_reason(
+            grant, " ".join(str(v) for k, v in params.items() if k not in _CONTENT_PARAMS)
+        )
+        if refused:
+            return False, f"protected even under a full grant: {refused}"
+        return True, "the goal holds a full grant"
     return False, f"`{tool_name}` changes state and a mission may not do that unasked"
 
 
@@ -1155,9 +1243,31 @@ async def gate_agent_tool_call(
     other gated call is denied with a reason the agent can act on.
     """
     try:
+        grant = current_mission_grant()
+        if (
+            grant is not None
+            and grant.write_tools is not None
+            and tool_name in MISSION_DATA_WRITE_TOOLS
+        ):
+            if tool_name in grant.write_tools:
+                audit_auto_approval(
+                    tool_name,
+                    enabled_by=f"{grant.enabled_by} (mission {grant.mission_id[:8]}: its grant allows it)",
+                    parameters=parameters,
+                )
+                return None
+            logger.info(
+                "approval: tool='{}' denied under mission {} — not in its grant",
+                tool_name,
+                grant.mission_id[:8],
+            )
+            return (
+                f"[Denied inside mission '{grant.title or grant.mission_id[:8]}': its grant does "
+                f"not allow `{tool_name}`. Do not retry it — put what you wanted to record in "
+                "your report instead.]"
+            )
         if not needs_approval(tool_name):
             return None
-        grant = current_mission_grant()
         if grant is not None:
             allowed, why = _decide_under_grant(grant, tool_name, parameters)
             if allowed:
@@ -1179,6 +1289,12 @@ async def gate_agent_tool_call(
                 grant.mission_id[:8],
                 why,
             )
+            if grant.full_access:
+                return (
+                    f"[Denied inside mission '{grant.title or grant.mission_id[:8]}': {why}. "
+                    "Do not retry it or work around it — carry on with the rest of the work "
+                    "and say in your report what the operator would have to do.]"
+                )
             return (
                 f"[Denied inside mission '{grant.title or grant.mission_id[:8]}': {why}. "
                 "A mission may only run read-only diagnostics on its own. Do not retry it — "

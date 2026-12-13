@@ -301,10 +301,17 @@ def get_memory_info() -> dict[str, Any]:
         return {"ram": None, "swap": None}
     try:
         vm = psutil.virtual_memory()
-        sw = psutil.swap_memory()
     except Exception as exc:
         logger.debug("memory probe failed: %s", exc)
         return {"ram": None, "swap": None}
+    # Swap is probed on its own: on Windows it reads the paging-file performance counter,
+    # which a service account (the CI runner's) may not be able to open. One shared
+    # try made that failure discard the RAM reading too — `mem_pct` vanished.
+    try:
+        sw = psutil.swap_memory()
+    except Exception as exc:
+        logger.debug("swap probe failed: %s", exc)
+        sw = None
 
     ram = {
         "total_gb": round(vm.total / (1024 ** 3), 2),
@@ -313,7 +320,7 @@ def get_memory_info() -> dict[str, Any]:
         "percent": round(vm.percent, 1),
     }
     swap: dict[str, Any] | None = None
-    if sw.total > 0:
+    if sw is not None and sw.total > 0:
         swap = {
             "total_gb": round(sw.total / (1024 ** 3), 2),
             "used_gb": round(sw.used / (1024 ** 3), 2),
@@ -326,6 +333,12 @@ def get_memory_info() -> dict[str, Any]:
 # and is the costliest part of the CPU section, yet only the System app shows it.
 # Refreshed at most every _TOP_TTL_S; the overall/per-core figures stay live.
 _TOP_TTL_S = 15.0
+# Wall-clock cap on one walk. On Windows, every process the caller may not open
+# (nearly all of them for a non-admin service account, e.g. the CI runner's) makes
+# psutil's cpu_percent fall back to proc_info, which snapshots the WHOLE process table
+# per process: the walk is quadratic and took over 30 s on a busy machine
+# (main-integration, 2026-12-02). A capped walk ranks the processes it reached.
+_TOP_WALK_BUDGET_S = 1.0
 _top_cache: tuple[float, int, list[dict[str, Any]]] | None = None
 _top_lock = threading.Lock()
 
@@ -338,8 +351,19 @@ def _top_processes(top_n: int) -> list[dict[str, Any]]:
             return [dict(p) for p in hit[2][:top_n]]
         top: list[dict[str, Any]] = []
         try:
+            reached = []
+            deadline = time.monotonic() + _TOP_WALK_BUDGET_S
+            for proc in psutil.process_iter(["pid", "name", "cpu_percent"]):
+                reached.append(proc)
+                if time.monotonic() >= deadline:
+                    logger.debug(
+                        "top processes: walk stopped at its %.1f s budget after %d processes",
+                        _TOP_WALK_BUDGET_S,
+                        len(reached),
+                    )
+                    break
             procs = sorted(
-                psutil.process_iter(["pid", "name", "cpu_percent"]),
+                reached,
                 key=lambda p: p.info.get("cpu_percent") or 0,
                 reverse=True,
             )[:top_n]

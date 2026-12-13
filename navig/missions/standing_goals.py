@@ -6,11 +6,16 @@ disk" --every 6h``) and NAVIG works it one CYCLE at a time:
   cron fires ``NAVIG_GOAL:<id>``  →  claim the cycle (atomic, in the goal's row)
   →  one Mission through the MissionExecutor, AUTO, under the read-only MissionGrant
   →  a signed ExecutionReceipt  →  a ``goal_digest`` notification (deck + Telegram)
-  →  the agent's closing ``STATUS: DONE | CONTINUE`` line decides whether it goes on.
+  →  the agent's closing ``STATUS: DONE | CONTINUE | BLOCKED`` line decides what follows.
 
 A goal ends on its own: DONE when the agent says the objective is met, STOPPED when it
-reaches ``max_cycles`` or fails ``FAIL_STREAK_LIMIT`` cycles in a row. Its cron job is
-removed at that point, so a finished goal costs nothing.
+reaches ``max_cycles`` or fails ``FAIL_STREAK_LIMIT`` cycles in a row. BLOCKED — nothing
+more can happen until the operator acts — PAUSES it, so a goal that is only waiting does
+not spend a cycle every week repeating itself. It is WAITING, not silent: the goal keeps
+its schedule, and each scheduled time re-sends what it needs (no mission, no LLM call, no
+cycle spent) until the operator resumes it — a goal that paused itself and said so once
+sat unnoticed for six weeks. ``navig goal pause`` (or done / remove) removes the schedule,
+so a goal the operator stopped costs nothing and says nothing.
 
 Why these pieces and not new ones: the goal is a ``board_goal`` row (so the deck's Goals
 view shows it), the schedule is an ordinary cron job (persistence, skip-on-crash and
@@ -25,12 +30,17 @@ The goal's own LLM work happens inside the MissionExecutor's agent loop
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 logger = logging.getLogger(__name__)
+
+#: Why a goal that ended on BLOCKED is paused, and why its reminder came.
+BLOCKED_WHY = "it is waiting on you — resume it once that is done (it reminds you each scheduled time)"
+REMINDER_WHY = "still waiting on you — a reminder, no cycle was spent; resume it once that is done"
 
 #: Cron command prefix the scheduler dispatches here (next to NAVIG_HABIT_REMINDER).
 GOAL_COMMAND_PREFIX = "NAVIG_GOAL:"
@@ -45,11 +55,163 @@ CLAIM_STALE_AFTER = timedelta(minutes=45)
 #: Cron timeout for one cycle — above the executor's default mission timeout (600s),
 #: so the mission's own timeout (which leaves a receipt) fires first.
 CYCLE_TIMEOUT_SECONDS = 900
-#: The only grant a goal can hold today. Wider grants are a deliberate future decision.
-GRANTS = ("readonly",)
+#: The cycle's mission never gets longer than this, whatever ``default_timeout_secs``
+#: was raised to: it must end (with its receipt) before cron's timeout cancels it.
+MISSION_TIMEOUT_SECONDS = CYCLE_TIMEOUT_SECONDS - 150
+#: A cancellation this close to cron's timeout IS that timeout (a failed cycle); an
+#: earlier one is a shutdown, which says nothing about the goal.
+_TIMEOUT_SLACK_SECONDS = 15
+#: A full-grant cycle builds (writes, runs, looks, fixes): it gets 45 minutes of
+#: mission time, a cron timeout above that, and a claim that outlives both.
+FULL_MISSION_TIMEOUT_SECONDS = 2700
+FULL_CYCLE_TIMEOUT_SECONDS = FULL_MISSION_TIMEOUT_SECONDS + 150
+FULL_CLAIM_STALE_AFTER = timedelta(minutes=60)
+#: What a goal's cycles may do unattended.
+#: ``readonly``  — look only: every change is refused.
+#: ``workspace`` — also write the operator's own records: notes (memory), wiki pages
+#:                 and tasks. Files and state-changing commands stay refused.
+#: ``full``      — build: write files, run commands and drive a browser, unasked, from
+#:                 the goal's own folder. Only a short protected list is still refused
+#:                 (``navig.tools.approval.protected_reason``). Opt-in per goal.
+GRANTS = ("readonly", "workspace", "full")
+GRANT_READONLY = "readonly"
+GRANT_FULL = "full"
 
+#: The record-writing agent tools each grant allows (see ``approval.MISSION_DATA_WRITE_TOOLS``).
+#: Nothing here deletes: a goal may add to the operator's records, not remove from them.
+GRANT_WRITE_TOOLS: dict[str, tuple[str, ...]] = {
+    "readonly": (),
+    "workspace": ("memory_write", "wiki_write", "task_add", "task_done"),
+    "full": ("memory_write", "wiki_write", "task_add", "task_done"),
+}
+#: The toolsets put in front of the agent, so the tools it may use are actually offered.
+GRANT_TOOLSETS: dict[str, tuple[str, ...]] = {
+    # Every grant can READ the operator's notes and wiki (see ``_sources_paragraph``);
+    # the write tools in those toolsets stay bounded by GRANT_WRITE_TOOLS.
+    "readonly": ("core", "memory", "wiki"),
+    "workspace": ("core", "memory", "wiki", "tasks"),
+    "full": ("core", "code", "search", "browser", "memory", "wiki", "tasks"),
+}
+#: One line per grant for a status view, a card footer or a warning.
+GRANT_LABELS: dict[str, str] = {
+    "readonly": "read-only",
+    "workspace": "may write notes, wiki, tasks",
+    "full": "may build, run commands and browse",
+}
+
+
+def is_full(goal: dict[str, Any]) -> bool:
+    return grant_of(goal) == GRANT_FULL
+
+
+def cycle_timeout_seconds(goal: dict[str, Any]) -> int:
+    """Cron's timeout for one cycle of *goal*."""
+    return FULL_CYCLE_TIMEOUT_SECONDS if is_full(goal) else CYCLE_TIMEOUT_SECONDS
+
+
+def claim_stale_after(goal: dict[str, Any]) -> timedelta:
+    return FULL_CLAIM_STALE_AFTER if is_full(goal) else CLAIM_STALE_AFTER
+
+
+def grant_of(goal: dict[str, Any]) -> str:
+    """The goal's grant; anything unknown is read-only (a typo never widens a grant)."""
+    name = str(goal.get("grant_scope") or GRANT_READONLY)
+    return name if name in GRANTS else GRANT_READONLY
+
+
+def _grant_paragraph(grant: str) -> str:
+    if grant == "full":
+        return (
+            "You hold a FULL grant: build what the objective asks for. You may write and "
+            "edit files (`write_file`, `edit_file`), run commands (`bash_exec`; one "
+            "command has about 100 seconds, so start anything longer in the background "
+            "and check on it), search and fetch the web, and drive a real browser "
+            "(`browser_tool`: navigate, snapshot, click, fill, submit, screenshot). Your "
+            "browser keeps its logins (cookies) between cycles. To look at a page you built, "
+            "`navigate` to its path in your folder (for example `navigate index.html`) "
+            "and take a `screenshot` — look at your work before you call it done. Nobody "
+            "is asked before your calls run, and each one is recorded against this goal. "
+            "A few things are refused whatever you do — the DeepSeek Harness, stopping "
+            "or restarting the NAVIG brain, changing a goal's grant: do not retry or "
+            "work around a refusal, report it. Keep what you build inside your folder "
+            "unless the objective names another place.\n\n"
+        )
+    if grant == "workspace":
+        return (
+            "You hold a WORKSPACE grant. You may write the operator's own records, and "
+            "nothing else: `memory_write` for notes you want to find next cycle, "
+            "`wiki_write` for a page worth keeping, `task_add` for a concrete next action "
+            "(give it a clear title; do not add one that already exists — list first) and "
+            "`task_done` for a task you verified is finished. Write little and only what "
+            "moves the objective: every write is recorded against this goal. Changing "
+            "files or running a command that changes state is still refused, so do not "
+            "attempt one and do not retry a refused call. If meeting the objective needs "
+            "a change you cannot make, say exactly what the operator should do.\n\n"
+        )
+    return (
+        "You hold a READ-ONLY grant: any command that changes state will be refused, so "
+        "do not attempt one and do not retry a refused command. If meeting the objective "
+        "needs a change you cannot make, say exactly what the operator should do.\n\n"
+    )
+
+def _sources_paragraph(grant: str) -> str:
+    """Where a cycle finds what it needs to know about the operator, before it asks.
+
+    A goal that stops to ask for something already written down on this machine wastes
+    a cycle and the operator's attention. Only places that exist are named.
+    """
+    lines: list[str] = []
+    try:
+        from navig.platform import paths
+
+        profile = paths.workspace_dir() / "USER.md"
+        if profile.is_file():
+            lines.append(f"- Who they are and how they work: read {profile} first.")
+        spaces = paths.spaces_dir()
+        names = sorted(p.name for p in spaces.iterdir() if p.is_dir())[:12] if spaces.is_dir() else []
+        if names:
+            lines.append(
+                f"- Their projects, documents and plans: the spaces under {spaces} "
+                f"({', '.join(names)}). List and read the files there."
+            )
+    except Exception:  # noqa: BLE001 — the pointers are a courtesy; the cycle runs without them
+        logger.warning("standing goal: could not list where the operator's information is", exc_info=True)
+    lines.append(
+        "- Facts and notes they or earlier cycles saved: `memory_read` and `kb_lookup`; "
+        "longer pages: `wiki_search` and `wiki_read`."
+    )
+    if grant in ("workspace", GRANT_FULL):
+        lines.append("- What is already planned or done: `task_list`.")
+    if grant == GRANT_FULL:
+        lines.append(
+            "- Their accounts, tokens and passwords: `navig vault list` shows which exist "
+            "(names only). To use one, hand it to a command without printing it: "
+            "`navig vault run -e NAME=vault://<provider>/<key> -- <command>`. Read a value "
+            "itself (`navig vault get <provider>/<key> --raw`) only when a web form needs it "
+            "typed in. Never put a secret in a file, a note, a task, a screenshot or your report."
+        )
+    return (
+        "What you need to know about the operator is already on this machine. Look it up "
+        "before you ask them:\n"
+        + "\n".join(lines)
+        + "\nPut under Needs you only what you looked for and did not find, and say where "
+        "you looked.\n\n"
+    )
+
+
+#: How much of a report the goal keeps (it is also the next cycle's memory), and how
+#: much the plain-text notification carries. Both are cut on a line, never mid-word.
+REPORT_KEEP_CHARS = 4000
+DIGEST_TEXT_CHARS = 1500
+
+# The verdict line. A trailing note is accepted — "STATUS: DONE (the objective is met)"
+# or "STATUS: CONTINUE — more cycles needed" — because the prompt once showed the line
+# with exactly such a note, and a model that copied it was read as CONTINUE forever.
+# The tail is horizontal whitespace only: a "\s" there would reach into the next line
+# and swallow a "- bullet" as if it were the note.
 _STATUS_RE = re.compile(
-    r"^[\s>*_`#-]*STATUS[\s*_`]*:[\s*_`]*(DONE|CONTINUE)\b[\s*_`.]*$",
+    r"^[\s>*_`#-]*STATUS[\s*_`]*:[ \t*_`]*(DONE|CONTINUE|BLOCKED)\b[ \t\r*_`.]*"
+    r"(?:[(—–-][^\n]*)?$",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -70,52 +232,108 @@ def _iso(dt: datetime) -> str:
 # ── Prompt + verdict ────────────────────────────────────────────────────────
 
 
+def clip(text: str, limit: int, note: str = "") -> str:
+    """*text* cut to *limit* characters on a line (else a word) boundary, saying so.
+
+    A raw slice ended the operator's report mid-word with nothing to show it had been
+    cut; the same slice was then handed to the next cycle as its whole memory.
+    """
+    text = (text or "").strip()
+    if len(text) <= limit:
+        return text
+    marker = f"\n… ({note})" if note else "\n…"
+    room = max(0, limit - len(marker))
+    head = text[:room]
+    cut = head.rfind("\n")
+    if cut < room // 2:
+        cut = head.rfind(" ")
+    if cut > 0:
+        head = head[:cut]
+    return head.rstrip() + marker
+
+
 def build_prompt(goal: dict[str, Any], cycle: int) -> str:
     previous = (goal.get("last_report") or "").strip()
     history = (
-        f"Your report from the previous cycle:\n{previous}"
+        f"Your latest report (from the last cycle that finished):\n{previous}"
         if previous
-        else "This is the first cycle; there is no previous report."
+        else "No cycle has produced a report yet."
     )
+    failure = (goal.get("last_error") or "").strip()
+    if failure:
+        history += (
+            f"\n\nThe previous cycle did not finish ({failure}). Do less this time: "
+            "survey briefly and report."
+        )
+    full = is_full(goal)
+    folder = ""
+    if full:
+        from navig.missions import goal_workspace
+
+        folder = goal_workspace.prompt_listing(str(goal.get("id"))) + "\n\n"
     return (
         "You are working on a STANDING GOAL for the operator, unattended, one cycle at "
         "a time.\n\n"
         f"Objective: {goal.get('objective') or goal.get('title')}\n"
         f"This is cycle {cycle} of at most {goal.get('max_cycles')}.\n\n"
         f"{history}\n\n"
-        "You hold a READ-ONLY grant: any command that changes state will be refused, so "
-        "do not attempt one and do not retry a refused command. If meeting the objective "
-        "needs a change you cannot make, say exactly what the operator should do.\n\n"
-        "Finish with a short report — what you checked, what you found, and what changed "
-        "since the previous cycle — then a last line that is exactly one of:\n"
-        "STATUS: DONE      (the objective is met, or nothing further is possible)\n"
-        "STATUS: CONTINUE  (more cycles are needed)"
+        f"{_grant_paragraph(grant_of(goal))}"
+        f"{folder}"
+        f"{_sources_paragraph(grant_of(goal))}"
+        "You have a limited number of tool turns. Write the report while you still have "
+        "turns left: a cycle that ends without one counts as failed.\n\n"
+        "Finish with a short report under these headings, each on its own line and "
+        "followed by short bullet points (leave out a heading that has nothing under it):\n"
+        "**Needs you** — what only the operator can do, most important first\n"
+        + ("**Built** — the files you made or changed, and what each is for\n" if full else "")
+        +
+        "**Found** — what is true now\n"
+        "**Changed** — what is different from the previous cycle\n"
+        "**Checked** — where you looked\n\n"
+        "Then end with one last line, with nothing after the word: STATUS: DONE when the "
+        "objective is met, STATUS: BLOCKED when nothing more can happen until the "
+        "operator does what is under Needs you (the goal then pauses and reminds them "
+        "each scheduled time until they resume it — do not use it while there is still something useful to look at), "
+        "STATUS: CONTINUE otherwise."
     )
 
 
-def parse_status(text: str) -> tuple[bool, str]:
-    """(done, report). The LAST status line wins; the report is the text without it.
+def parse_verdict(text: str) -> tuple[str, str]:
+    """(verdict, report): ``done`` | ``blocked`` | ``continue``.
 
-    No status line reads as CONTINUE: a goal that forgot to say it was done costs one
-    more cycle, while one wrongly read as done stops working silently.
+    The LAST status line wins; the report is the text without it. No status line
+    reads as ``continue``: a goal that forgot to say it was done costs one more
+    cycle, while one wrongly read as done stops working silently.
     """
     text = text or ""
     matches = list(_STATUS_RE.finditer(text))
     if not matches:
-        return False, text.strip()
+        return "continue", text.strip()
     last = matches[-1]
-    done = last.group(1).upper() == "DONE"
     report = (text[: last.start()] + text[last.end():]).strip()
-    return done, report
+    return last.group(1).lower(), report
 
 
-def next_state(goal: dict[str, Any], *, succeeded: bool, done: bool) -> tuple[str, str]:
+def parse_status(text: str) -> tuple[bool, str]:
+    """(done, report) — the two-way reading of :func:`parse_verdict`."""
+    verdict, report = parse_verdict(text)
+    return verdict == "done", report
+
+
+def next_state(
+    goal: dict[str, Any], *, succeeded: bool, done: bool, blocked: bool = False
+) -> tuple[str, str]:
     """(run_state, why) after a cycle, given the goal as it was BEFORE the cycle."""
-    from navig.store.board import PURSUIT_ACTIVE, PURSUIT_DONE, PURSUIT_STOPPED
+    from navig.store.board import PURSUIT_ACTIVE, PURSUIT_DONE, PURSUIT_PAUSED, PURSUIT_STOPPED
 
     cycles = int(goal.get("cycles_run") or 0) + 1
     if succeeded and done:
         return PURSUIT_DONE, "the objective is met"
+    if succeeded and blocked:
+        # Paused, not stopped: the goal is fine, it is the operator's move. Checked
+        # before the cycle limit so a goal blocked on its last cycle is still shown
+        # as waiting (resume refuses only when no cycle is left).
+        return PURSUIT_PAUSED, BLOCKED_WHY
     if not succeeded and int(goal.get("fail_streak") or 0) + 1 >= FAIL_STREAK_LIMIT:
         return PURSUIT_STOPPED, f"{FAIL_STREAK_LIMIT} cycles in a row failed"
     if cycles >= int(goal.get("max_cycles") or 0):
@@ -137,7 +355,7 @@ def schedule(goal: dict[str, Any]) -> dict[str, Any]:
         name=cron_name(goal["id"]),
         schedule=goal["every"],
         command=cron_command(goal["id"]),
-        timeout_seconds=CYCLE_TIMEOUT_SECONDS,
+        timeout_seconds=cycle_timeout_seconds(goal),
         replace=True,
         space=goal.get("space"),
     )
@@ -154,6 +372,249 @@ def find_job(goal_id: str) -> dict[str, Any] | None:
 
     name = cron_name(goal_id)
     return next((j for j in habit_store.list_jobs() if j.get("name") == name), None)
+
+
+def next_run_of(goal_id: str) -> str | None:
+    """When the goal's next cycle is due (ISO), or None. Informational — never raises."""
+    try:
+        return (find_job(goal_id) or {}).get("next_run") or None
+    except Exception:  # noqa: BLE001 — a card without a date is still a card
+        logger.debug("standing goal %s: next run unknown", goal_id, exc_info=True)
+        return None
+
+
+# ── Operator controls (one implementation for the CLI and the Telegram card) ──
+
+
+def set_grant(goal_id: str, grant: str, *, store: Any = None) -> tuple[dict[str, Any] | None, str]:
+    """Change what the goal's cycles may do. ``(goal, "")`` or ``(None, why)``.
+
+    Takes effect from the next cycle; a running cycle keeps the grant it started with.
+    """
+    from navig.store.board import get_board_store
+
+    if grant not in GRANTS:
+        return None, f"unknown grant '{grant}' (available: {', '.join(GRANTS)})"
+    store = store or get_board_store()
+    goal = store.get_goal(goal_id)
+    if goal is None or not goal.get("objective"):
+        return None, "no such standing goal"
+    updated = store.set_pursuit_grant(goal_id, grant)
+    if updated and find_job(goal_id) is not None:
+        # The cron job carries the cycle's timeout, and that depends on the grant.
+        schedule(updated)
+    return updated, ""
+
+
+def edit_goal(
+    goal_id: str,
+    *,
+    objective: str | None = None,
+    title: str | None = None,
+    every: str | None = None,
+    max_cycles: int | None = None,
+    store: Any = None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Change what a goal pursues or when, keeping its history. ``(goal, "")`` or ``(None, why)``.
+
+    The next cycle reads the new objective. A new schedule replaces the cron job only
+    when the goal has one (active, or waiting on the operator); a goal the operator
+    paused stays unscheduled. The grant has its own verb (``set_grant``); the cycle
+    count and the failure streak are the engine's record and are never edited.
+    """
+    from navig.store.board import get_board_store
+
+    store = store or get_board_store()
+    goal = _pursuit(store, goal_id)
+    if goal is None:
+        return None, "no such standing goal"
+    fields: dict[str, Any] = {}
+    if objective is not None:
+        if not objective.strip():
+            return None, "the objective is empty"
+        fields["objective"] = objective.strip()
+    if title is not None:
+        if not title.strip():
+            return None, "the title is empty"
+        fields["title"] = title.strip()
+    if every is not None:
+        from navig.scheduler.cron_service import CronParser
+
+        ok, why = CronParser.validate(every)
+        if not ok:
+            return None, f"can't schedule '{every}': {why}"
+        fields["every"] = every
+    if max_cycles is not None:
+        done_cycles = int(goal.get("cycles_run") or 0)
+        if max_cycles < max(1, done_cycles):
+            return None, f"the limit can't be below the {done_cycles} cycles already run"
+        fields["max_cycles"] = int(max_cycles)
+    if not fields:
+        return None, "nothing to change"
+    edited = store.update_pursuit(goal_id, fields) or goal
+    if "every" in fields and find_job(goal_id) is not None:
+        job = schedule(edited) or {}
+        edited = {**edited, "next_run": job.get("next_run")}
+    return edited, ""
+
+
+def _pursuit(store: Any, goal_id: str) -> dict[str, Any] | None:
+    goal = store.get_goal(goal_id)
+    return goal if goal and goal.get("objective") else None
+
+
+def pause_goal(goal_id: str, *, store: Any = None) -> tuple[dict[str, Any] | None, str]:
+    """Stop scheduling cycles. ``(goal, "")`` on success, ``(None, why)`` otherwise."""
+    from navig.store.board import PURSUIT_ACTIVE, PURSUIT_PAUSED, get_board_store
+
+    store = store or get_board_store()
+    goal = _pursuit(store, goal_id)
+    if goal is None:
+        return None, "this goal no longer exists"
+    if goal.get("run_state") == PURSUIT_PAUSED:
+        # Waiting on the operator (it paused itself on BLOCKED and kept its schedule
+        # to remind them): pausing it now means "stop reminding me".
+        if unschedule(goal_id):
+            return goal, ""
+        return None, "goal is already paused"
+    if goal.get("run_state") != PURSUIT_ACTIVE:
+        return None, f"goal is {goal.get('run_state')}, not active"
+    paused = store.set_pursuit_state(goal_id, PURSUIT_PAUSED) or goal
+    unschedule(goal_id)
+    return paused, ""
+
+
+def can_resume(goal: dict[str, Any]) -> bool:
+    """A paused goal, or a STOPPED one with cycles left (i.e. stopped by failures).
+
+    A goal that failed three cycles in a row used to be dead for good: the only way
+    on was a new goal, without its history. The failures were usually the engine's
+    (a turn limit, a provider outage), not the objective's.
+    """
+    left = int(goal.get("cycles_run") or 0) < int(goal.get("max_cycles") or 0)
+    return left and goal.get("run_state") in ("paused", "stopped")
+
+
+def resume_goal(goal_id: str, *, store: Any = None) -> tuple[dict[str, Any] | None, str]:
+    """Schedule a paused (or failure-stopped) goal again, with a clean failure count.
+
+    The returned goal carries ``next_run``.
+    """
+    from navig.store.board import PURSUIT_ACTIVE, get_board_store
+
+    store = store or get_board_store()
+    goal = _pursuit(store, goal_id)
+    if goal is None:
+        return None, "this goal no longer exists"
+    state = str(goal.get("run_state"))
+    if state not in ("paused", "stopped"):
+        return None, f"goal is {state}, not paused"
+    if not can_resume(goal):
+        return None, f"goal used all {goal.get('max_cycles')} of its cycles"
+    resumed = store.set_pursuit_state(goal_id, PURSUIT_ACTIVE, reset_failures=True) or goal
+    try:
+        job = schedule(resumed) or {}
+    except Exception:
+        # An active goal with no schedule is one nothing will ever run.
+        store.set_pursuit_state(goal_id, state)
+        raise
+    return {**resumed, "next_run": job.get("next_run")}, ""
+
+
+def cycle_running(goal: dict[str, Any], *, now: datetime | None = None) -> bool:
+    """True while a cycle of *goal* holds a fresh claim."""
+    started = str(goal.get("cycle_started_at") or "")
+    if not started:
+        return False
+    return started >= _iso((now or datetime.now(UTC)) - claim_stale_after(goal))
+
+
+def history(goal_id: str, *, limit: int = 20, store: Any = None) -> list[dict[str, Any]]:
+    """The goal's cycles still in the mission store, newest first.
+
+    Each cycle is an ordinary mission tagged with the goal's id, so this is a read of
+    what already exists — the goal row itself keeps only the latest report.
+    """
+    if store is None:
+        from navig.contracts.store import get_runtime_store
+
+        store = get_runtime_store()
+    rows: list[dict[str, Any]] = []
+    for mission in store.list_missions(limit=100_000):
+        meta = getattr(mission, "metadata", None) or {}
+        if meta.get("goal_id") != goal_id:
+            continue
+        status = getattr(mission.status, "value", str(mission.status))
+        verdict, report = "", ""
+        if status == "succeeded":
+            verdict, report = parse_verdict(str(mission.result or ""))
+        receipts = store.list_receipts(mission_id=mission.mission_id, limit=1)
+        rows.append({
+            "cycle": meta.get("cycle"),
+            "mission_id": mission.mission_id,
+            "status": status,
+            "verdict": verdict,
+            "started_at": mission.started_at or mission.created_at,
+            "completed_at": mission.completed_at,
+            "receipt_id": receipts[0].receipt_id if receipts else None,
+            "error": mission.error or "",
+            "report": report,
+        })
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def finish_goal(goal_id: str, *, store: Any = None) -> tuple[dict[str, Any] | None, str]:
+    """The operator says the goal is met: mark it done and remove its schedule."""
+    from navig.store.board import PURSUIT_ACTIVE, PURSUIT_DONE, PURSUIT_PAUSED, get_board_store
+
+    store = store or get_board_store()
+    goal = _pursuit(store, goal_id)
+    if goal is None:
+        return None, "this goal no longer exists"
+    if goal.get("run_state") not in (PURSUIT_ACTIVE, PURSUIT_PAUSED):
+        return None, f"goal is already {goal.get('run_state')}"
+    done = store.set_pursuit_state(goal_id, PURSUIT_DONE) or goal
+    unschedule(goal_id)
+    return done, ""
+
+
+def run_via_daemon(goal: dict[str, Any]) -> str | None:
+    """Ask the running gateway to run one cycle now (its scheduler owns the mission store).
+
+    Returns the cycle's one-line outcome, or None when there is no reachable daemon.
+    Blocking — a cycle takes minutes — so an async caller runs it in a thread.
+    """
+    import json
+    import urllib.request
+
+    from navig.scheduler import habit_store
+
+    base = habit_store._gateway_url()
+    if not base or not habit_store.daemon_reachable():
+        return None
+    job = find_job(goal["id"])
+    if job is None:
+        # Active but unscheduled (e.g. the job was deleted by hand). Re-create it rather
+        # than falling back to an in-process run, which would write the mission store
+        # underneath the running daemon.
+        job = schedule(goal)
+    req = urllib.request.Request(
+        f"{base}/api/deck/schedule/crons/{job['id']}/run",
+        data=b"{}",
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=cycle_timeout_seconds(goal) + 60) as resp:  # noqa: S310 — loopback URL from our own handshake file
+            body = json.loads(resp.read().decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        return f"the daemon could not run it: {exc}"
+    data = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(data, dict):
+        return "the daemon returned no result"
+    return str(data.get("output") or data.get("error") or "done")
 
 
 # ── One cycle ───────────────────────────────────────────────────────────────
@@ -181,83 +642,287 @@ async def run_goal_cycle(
     Never raises for a failed cycle — that is recorded on the goal (and counts toward
     the failure cap). Raising would make cron retry in five minutes, i.e. run extra
     cycles the operator never scheduled.
+
+    The one exception is cancellation (cron's own timeout, or shutdown): the cycle is
+    recorded as failed, reported, and the cancellation is passed on. It used to skip
+    all of that — no record, no report, and a claim left held for 45 minutes while
+    cron's retry answered "already running" and logged success.
     """
     from navig.contracts.mission import Mission, MissionStatus
-    from navig.store.board import PURSUIT_ACTIVE, get_board_store
+    from navig.store.board import PURSUIT_ACTIVE, PURSUIT_PAUSED, get_board_store
 
     store = store or get_board_store()
     goal = store.get_goal(goal_id)
     if goal is None or not goal.get("objective"):
         unschedule(goal_id)
         return f"skipped: standing goal {goal_id} no longer exists (its schedule was removed)"
+    if goal.get("run_state") == PURSUIT_PAUSED:
+        # Only a goal that paused itself on BLOCKED keeps its schedule, so a fire here
+        # means it is waiting on the operator: remind them, spend nothing.
+        if notify:
+            await _digest(
+                goal, cycle=int(goal.get("cycles_run") or 0), state=PURSUIT_PAUSED,
+                why=REMINDER_WHY, report=str(goal.get("last_report") or ""),
+                receipt_id=goal.get("last_receipt_id"), succeeded=True,
+            )
+        return "reminded: the goal is still waiting on you (no cycle spent)"
     if goal.get("run_state") != PURSUIT_ACTIVE:
         return f"skipped: goal is {goal.get('run_state')}"
 
     now = datetime.now(UTC)
-    if not store.claim_pursuit_cycle(goal_id, now=_iso(now), stale_before=_iso(now - CLAIM_STALE_AFTER)):
+    if not store.claim_pursuit_cycle(goal_id, now=_iso(now), stale_before=_iso(now - claim_stale_after(goal))):
         return "skipped: a cycle of this goal is already running"
 
     cycle = int(goal.get("cycles_run") or 0) + 1
+    full = is_full(goal)
+    cycle_timeout = cycle_timeout_seconds(goal)
+    workspace, before = None, {}
+    if full:
+        from navig.missions import goal_workspace
+
+        workspace = goal_workspace.goal_dir(goal_id, create=True)
+        before = goal_workspace.scan(workspace)
     receipt_id: str | None = None
+    cancelled = False
+    verdict = "continue"
     try:
         ex = executor or _executor_for(gateway)
         mission = Mission(
             title=f"Goal: {goal['title']} (cycle {cycle})",
             capability=CAPABILITY,
             payload={"message": build_prompt(goal, cycle)},
-            metadata={"autonomy": "auto", "goal_id": goal_id, "cycle": cycle},
+            metadata={
+                "autonomy": "auto", "goal_id": goal_id, "cycle": cycle,
+                "grant": grant_of(goal),
+                "toolset": list(GRANT_TOOLSETS[grant_of(goal)]),
+                "write_tools": list(GRANT_WRITE_TOOLS[grant_of(goal)]),
+                **({"full_access": True, "workspace": str(workspace)} if full else {}),
+            },
             tags=["goal"],
+        )
+        # The mission's own timeout leaves a receipt; cron's cancels with nothing.
+        default = getattr(ex, "default_timeout", None)
+        usable = isinstance(default, (int, float)) and default > 0
+        mission.timeout_secs = (
+            float(FULL_MISSION_TIMEOUT_SECONDS)
+            if full
+            else min(float(default) if usable else MISSION_TIMEOUT_SECONDS, MISSION_TIMEOUT_SECONDS)
         )
         mission = await ex.run_to_completion(mission)
         succeeded = mission.status == MissionStatus.SUCCEEDED
         if succeeded:
-            done, report = parse_status(str(mission.result or ""))
+            verdict, report = parse_verdict(str(mission.result or ""))
+            if not report:
+                # "STATUS: CONTINUE" and nothing else is not a report: recording it
+                # would replace the goal's memory with an empty string.
+                succeeded, verdict = False, "continue"
+                report = "the cycle ended without a report"
         else:
-            done, report = False, f"cycle {mission.status.value}: {mission.error or 'no detail'}"
+            report = f"cycle {mission.status.value}: {mission.error or 'no detail'}"
         receipts = ex.store.list_receipts(mission_id=mission.mission_id, limit=1)
         receipt_id = receipts[0].receipt_id if receipts else None
+    except asyncio.CancelledError:
+        elapsed = (datetime.now(UTC) - now).total_seconds()
+        if elapsed < cycle_timeout - _TIMEOUT_SLACK_SECONDS:
+            # A shutdown or restart, not the goal's doing: give the cycle back rather
+            # than counting a failure toward the cap for something the goal never did.
+            logger.warning("standing goal %s cycle %s interrupted after %.0fs; not counted", goal_id, cycle, elapsed)
+            try:
+                store.release_pursuit_claim(goal_id)
+            except Exception:  # noqa: BLE001 — the claim goes stale by itself
+                logger.warning("standing goal %s: the claim could not be released", goal_id, exc_info=True)
+            raise
+        logger.warning("standing goal %s cycle %s hit the cycle timeout", goal_id, cycle)
+        succeeded = False
+        report = f"cycle timed out after {cycle_timeout // 60} minutes before it reported"
+        cancelled = True
     except Exception as exc:  # noqa: BLE001 — a crashed cycle is a failed cycle, not a cron retry
         logger.warning("standing goal %s cycle %s crashed: %s", goal_id, cycle, exc)
-        succeeded, done, report = False, False, f"cycle crashed: {exc}"
+        succeeded, report = False, f"cycle crashed: {exc}"
 
-    run_state, why = next_state(goal, succeeded=succeeded, done=done)
-    finished = store.finish_pursuit_cycle(
-        goal_id,
-        succeeded=succeeded,
-        report=report[:4000],
-        receipt_id=receipt_id,
-        run_state=run_state,
-        finished_at=_iso(datetime.now(UTC)),
-    ) or goal
+    if full:
+        # Only a full-grant goal can read a credential, so only its report is scrubbed:
+        # the report is stored, fed to the next cycle and sent to Telegram.
+        report = _scrub(report)
+    built: list[str] = []
+    if workspace is not None:
+        try:
+            built = goal_workspace.changed(before, goal_workspace.scan(workspace))
+            goal_workspace.record_cycle(goal_id, cycle, built)
+        except Exception:  # noqa: BLE001 — the file list is a courtesy, the cycle is the record
+            logger.warning("standing goal %s: could not list what cycle %s built", goal_id, cycle, exc_info=True)
+
+    run_state, why = next_state(
+        goal, succeeded=succeeded, done=verdict == "done", blocked=verdict == "blocked"
+    )
+    cut_note = f"cut — the full text is on receipt {receipt_id}" if receipt_id else "cut"
+    try:
+        finished = store.finish_pursuit_cycle(
+            goal_id,
+            succeeded=succeeded,
+            report=clip(report, REPORT_KEEP_CHARS, cut_note),
+            receipt_id=receipt_id,
+            run_state=run_state,
+            finished_at=_iso(datetime.now(UTC)),
+        ) or goal
+    except Exception:
+        # The cycle could not be recorded. Without this the claim stayed held and the
+        # goal answered "already running" for 45 minutes.
+        logger.warning("standing goal %s cycle %s could not be recorded", goal_id, cycle, exc_info=True)
+        try:
+            store.release_pursuit_claim(goal_id)
+        except Exception:  # noqa: BLE001 — the original error is the one to raise
+            logger.warning("standing goal %s: the claim could not be released", goal_id, exc_info=True)
+        raise
     final_state = finished.get("run_state") or run_state
-    if final_state != PURSUIT_ACTIVE:
+    waiting = final_state == PURSUIT_PAUSED and verdict == "blocked" and succeeded
+    if final_state != PURSUIT_ACTIVE and not waiting:
         unschedule(goal_id)
 
     if notify:
-        await _digest(finished, cycle=cycle, state=final_state, why=why, report=report, receipt_id=receipt_id)
-    return f"cycle {cycle}: {final_state} — {why}" + (f" · receipt {receipt_id}" if receipt_id else "")
+        await _digest(
+            finished, cycle=cycle, state=final_state, why=why, report=report,
+            receipt_id=receipt_id, succeeded=succeeded, built=built,
+        )
+        if built:
+            await _send_screenshot(gateway, finished, cycle, built)
+    if cancelled:
+        raise asyncio.CancelledError
+    return (
+        f"cycle {cycle}: {final_state} — {why}"
+        + (f" · built {len(built)} file(s)" if built else "")
+        + (f" · receipt {receipt_id}" if receipt_id else "")
+    )
+
+
+def _scrub(report: str) -> str:
+    """*report* with anything secret-shaped replaced. Never raises."""
+    try:
+        from navig.core.security import redact_sensitive_text
+
+        return redact_sensitive_text(report)
+    except Exception:  # noqa: BLE001 — an unscrubbed report must not be the fallback
+        logger.warning("standing goal: the report could not be scrubbed; withholding it", exc_info=True)
+        return "(the report was withheld: it could not be checked for secrets)"
+
+
+async def _send_screenshot(gateway: Any, goal: dict[str, Any], cycle: int, built: list[str]) -> bool:
+    """Send the newest screenshot a cycle took to the goal's Telegram chat. Best-effort.
+
+    A build goal's report says "the page looks right"; the picture is the evidence, and
+    a mission has no chat for the browser tool to show it in.
+    """
+    shots = sorted(p for p in built if p.startswith("screenshots/"))
+    channel = getattr(gateway, "channels", {}).get("telegram") if gateway is not None else None
+    if not shots:
+        return False
+    if channel is None:
+        # A cycle the CLI ran itself has no gateway; the picture stays in the folder.
+        logger.info("standing goal %s: no Telegram channel here; the screenshot was not sent", goal.get("id"))
+        return False
+    try:
+        from navig.missions import goal_workspace
+        from navig.notify import telegram_routes
+
+        folder = goal_workspace.goal_dir(str(goal.get("id")))
+        target = goal_workspace.resolve_inside(folder, shots[-1])
+        route = telegram_routes.get_route("goal_digest")
+        chat = route.chat_id if route else telegram_routes.default_chat_id()
+        if not chat:
+            # No route and no target setting is the usual case: the report card goes
+            # to the operator's direct message, so the picture does too.
+            from navig.messaging.notify_operator import resolve_operator_chat_id
+
+            chat = resolve_operator_chat_id()
+        if target is None or not target.is_file():
+            return False
+        if not chat:
+            logger.warning("standing goal %s: no Telegram chat to send the screenshot to", goal.get("id"))
+            return False
+        from html import escape
+
+        caption = f"{escape(str(goal.get('title') or 'Goal'))} — cycle {cycle}, what it saw"
+        sent = await channel.send_photo(int(chat), target.read_bytes(), caption=caption)
+        # Said either way: "did the picture go out?" was unanswerable from the brain's
+        # logs, so a delivery could only be confirmed by asking the operator.
+        if sent:
+            logger.info("standing goal %s: cycle %s screenshot sent (%s)", goal.get("id"), cycle, shots[-1])
+        else:
+            logger.warning("standing goal %s: Telegram did not take the cycle %s screenshot", goal.get("id"), cycle)
+        return bool(sent)
+    except Exception:  # noqa: BLE001 — a picture must never fail the cycle
+        logger.warning("standing goal %s: the screenshot was not sent", goal.get("id"), exc_info=True)
+        return False
 
 
 async def _digest(
-    goal: dict[str, Any], *, cycle: int, state: str, why: str, report: str, receipt_id: str | None
+    goal: dict[str, Any],
+    *,
+    cycle: int,
+    state: str,
+    why: str,
+    report: str,
+    receipt_id: str | None,
+    succeeded: bool = True,
+    built: list[str] | None = None,
 ) -> None:
-    """One ``goal_digest`` per cycle (deck + Telegram by default). Best-effort."""
+    """One ``goal_digest`` per cycle (deck + Telegram by default). Best-effort.
+
+    Telegram gets a card with the goal's controls (``navig.telegram.goal_cards``); the
+    plain *body* is what the deck feed shows and what a transport without cards sends.
+    """
     try:
         from navig.notify.router import dispatch
 
-        label = {"active": "continuing", "done": "done", "stopped": "stopped", "paused": "paused"}
+        label = {"active": "continuing", "done": "done", "stopped": "stopped", "paused": "waiting on you"}
         title = f"{goal.get('title')} — cycle {cycle}/{goal.get('max_cycles')}: {label.get(state, state)}"
-        body = (report or "(no report)").strip()[:1500]
+        body = clip(
+            report or "(no report)",
+            DIGEST_TEXT_CHARS,
+            f"cut — full report: navig goal show {goal.get('id')}",
+        )
         if state != "active":
             body += f"\n\nThis goal is {state}: {why}."
+        if built:
+            shown = ", ".join(built[:8]) + (f" and {len(built) - 8} more" if len(built) > 8 else "")
+            body += f"\n\nBuilt this cycle: {shown}\nSee them: navig goal files {goal.get('id')}"
         if receipt_id:
             body += f"\nReceipt: {receipt_id}"
+
+        card, keyboard = None, None
+        # A report that asks nothing of the operator is yesterday's news tomorrow and
+        # is tidied with the other digests. One that failed, changed the goal's state
+        # or lists something only the operator can do stays until they deal with it.
+        keep = (not succeeded) or state != "active"
+        try:
+            from navig.telegram import goal_cards
+
+            card, keyboard = goal_cards.digest(
+                goal, cycle=cycle, state=state, why=why, report=report,
+                receipt_id=receipt_id, succeeded=succeeded,
+                next_run=next_run_of(str(goal.get("id"))) if state in ("active", "paused") else None,
+            )
+            keep = keep or goal_cards.needs_operator(report)
+        except Exception:  # noqa: BLE001 — the plain body still carries the report
+            logger.warning("goal_digest card did not build for %s", goal.get("id"), exc_info=True)
+
+        data: dict[str, Any] = {
+            "source": "navig", "goal_id": goal.get("id"), "receipt_id": receipt_id, "state": state,
+        }
+        if built:
+            data["built"] = built[:50]
+        if keep:
+            data["tidy"] = False
         await dispatch(
             "goal_digest",
             title,
             body,
             priority="normal",
-            data={"source": "navig", "goal_id": goal.get("id"), "receipt_id": receipt_id, "state": state},
+            data=data,
+            keyboard=keyboard,
+            card=card,
         )
     except Exception:  # noqa: BLE001 — a report must never fail the cycle
-        logger.debug("goal_digest dispatch failed for %s", goal.get("id"), exc_info=True)
+        # WARNING, not debug: a goal whose reports stopped arriving looks exactly like
+        # a goal that stopped working.
+        logger.warning("goal_digest dispatch failed for %s", goal.get("id"), exc_info=True)

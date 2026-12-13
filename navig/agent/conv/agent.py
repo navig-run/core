@@ -1130,8 +1130,14 @@ class ConversationalAgent:
         effort: str = "",
         session_key: str = "",
         plan_mode: bool = False,
+        finalize_on_exhaustion: bool = False,
     ) -> str:
         """Native ReAct multi-step tool-calling loop (see :meth:`_run_agentic_turn`).
+
+        ``finalize_on_exhaustion=True`` (unattended callers such as missions):
+        when the loop stops on the duplicate-call guard or its turn budget after
+        gathering tool results, one extra no-tools call asks for the final answer
+        from what was gathered instead of returning a half-sentence.
 
         Runs the turn inside :func:`navig.memory.controls.incognito_scope`, so the
         memory tools the model calls mid-turn honour this conversation's incognito
@@ -1156,7 +1162,45 @@ class ConversationalAgent:
                 effort=effort,
                 session_key=session_key,
                 plan_mode=plan_mode,
+                finalize_on_exhaustion=finalize_on_exhaustion,
             )
+
+    _WRAP_UP_PROMPT = (
+        "Stop using tools. Write your final answer now from what you have already "
+        "gathered, in the format you were asked for. Say plainly what you could "
+        "not check."
+    )
+
+    async def _wrap_up_answer(
+        self,
+        client: Any,
+        working_messages: list,
+        *,
+        model: str,
+        temperature: float,
+        max_tokens: int,
+        timeout: float,
+    ) -> str:
+        """One no-tools completion asking for the final answer. ``""`` on any failure."""
+        from navig.providers import CompletionRequest, Message
+
+        request = CompletionRequest(
+            messages=[*working_messages, Message(role="user", content=self._WRAP_UP_PROMPT)],
+            model=model,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            tools=None,
+            tool_choice=None,
+        )
+        try:
+            response = await asyncio.wait_for(client.complete(request), timeout=timeout)
+        except Exception as exc:  # noqa: BLE001 — a failed wrap-up leaves the run incomplete
+            logger.warning("run_agentic: wrap-up call failed: %s", exc)
+            return ""
+        if getattr(response, "tool_calls", None):
+            # Asked for prose, got another tool call: not an answer.
+            return ""
+        return (getattr(response, "content", None) or "").strip()
 
     async def _run_agentic_turn(
         self,
@@ -1170,6 +1214,7 @@ class ConversationalAgent:
         effort: str = "",
         session_key: str = "",
         plan_mode: bool = False,
+        finalize_on_exhaustion: bool = False,
     ) -> str:
         """Native ReAct multi-step tool-calling loop.
 
@@ -1497,6 +1542,7 @@ class ConversationalAgent:
             )
         except Exception as exc:
             logger.error("run_agentic: could not create LLM client: %s", exc)
+            self.last_run_incomplete = "llm_error"
             return f"Couldn't connect to the LLM provider ({provider_name}): {exc}"
 
         self._last_user_message = message
@@ -2567,6 +2613,7 @@ class ConversationalAgent:
                     _fell_back = True
                     response = _fb
                 else:
+                    self.last_run_incomplete = "llm_timeout"
                     final_response = (
                         f"LLM timed out after {_client_timeout:.0f}s — "
                         "provider may be unavailable."
@@ -2620,6 +2667,7 @@ class ConversationalAgent:
                 if _fb is not None:
                     response = _fb
                 else:
+                    self.last_run_incomplete = "llm_error"
                     final_response = f"Error during agentic execution (turn {turn}): {exc}"
                     _close_model_clock()  # a failed dial still cost the turn its time
                     break
@@ -2647,20 +2695,21 @@ class ConversationalAgent:
                 except Exception:  # noqa: BLE001
                     pass  # estimate is best-effort; never block the turn
             try:
+                from navig.agent.usage_tracker import split_prompt_usage
+
+                # Cached tokens arrive in the provider's own shape (attributes on an
+                # Anthropic response, `prompt_tokens_details` on an OpenAI-compatible
+                # one) and must not also be billed at the full prompt price.
+                _prompt, _cache_r, _cache_w = split_prompt_usage(usage, response)
                 tracker.record(
                     UsageEvent(
                         turn=turn,
                         model=model_name,
                         provider=provider_name,
-                        prompt_tokens=usage.get("prompt_tokens", 0),
+                        prompt_tokens=_prompt,
                         completion_tokens=usage.get("completion_tokens", 0),
-                        # Cache tokens live on CompletionResponse attributes, not
-                        # in the usage dict — read them directly (usage.get(...)
-                        # always returned 0 here, hiding cache savings).
-                        cache_read_tokens=getattr(response, "cache_read_input_tokens", 0)
-                        or usage.get("cache_read_input_tokens", 0),
-                        cache_write_tokens=getattr(response, "cache_creation_input_tokens", 0)
-                        or usage.get("cache_creation_input_tokens", 0),
+                        cache_read_tokens=_cache_r,
+                        cache_write_tokens=_cache_w,
                     )
                 )
             except Exception as exc:
@@ -2676,6 +2725,12 @@ class ConversationalAgent:
                 logger.warning(
                     "Duplicate tool calls detected in recent history. Breaking to prevent infinite loop."
                 )
+                # The text riding on a repeated call is a preamble ("Good, X
+                # exists. Let me check…"), not an answer. Flag the run so an
+                # unattended caller (a standing-goal cycle) never files that
+                # half-sentence as a successful report — the 2026-12-06 Master
+                # mission did exactly that. Chat callers still show the text.
+                self.last_run_incomplete = "duplicate_loop"
                 final_response = response.content or "[Agent halted to prevent duplicate tool call loop]"
                 break
             past_tool_calls_this_turn.append(current_calls)
@@ -2815,6 +2870,31 @@ class ConversationalAgent:
         # Last turn's stages (the loop writes a turn when the NEXT one starts,
         # so the final turn is flushed here — including runs that broke early).
         _flush_stage()
+
+        # Wrap-up turn (unattended callers only). A run that stopped on the
+        # duplicate guard or used its whole budget has usually READ a lot —
+        # a standing-goal cycle can spend 15 turns gathering real evidence —
+        # and then ends with nothing to show for it. Give the model one call
+        # with NO tools to turn what it already has into the answer. Only a
+        # non-empty reply clears the incomplete flag; anything else leaves the
+        # run failed, honestly.
+        if finalize_on_exhaustion and any(
+            getattr(m, "role", None) == "tool" for m in working_messages
+        ) and (
+            self.last_run_incomplete == "duplicate_loop"
+            or (not final_response and budget.is_exhausted())
+        ):
+            _wrapped = await self._wrap_up_answer(
+                client,
+                working_messages,
+                model=model_name,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                timeout=_client_timeout,
+            )
+            if _wrapped:
+                final_response = _wrapped
+                self.last_run_incomplete = None
 
         if not final_response:
             # Two unrelated failures used to share one message, and only one of

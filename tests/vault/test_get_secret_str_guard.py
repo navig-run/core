@@ -15,8 +15,11 @@ Scope / precision:
   method's receiver is the ``.reveal()`` call, not ``get_secret``).
 - The Credential object's own ``get_secret()`` returns ``str | None`` (a different
   API), so a ``cred``/``credential`` receiver is allowlisted.
-- It catches the *direct* footgun (a str-method on the raw result). It does not try to
-  track a SecretStr assigned to a variable and used later — those were fixed by hand.
+- It catches the *direct* footgun (a str-method on the raw result) and the one-hop
+  variable form: ``value = vault.get_secret(label)`` followed, in the same function, by
+  ``value.strip()`` or ``(value or "").strip()`` before ``value`` is rebound to
+  something else. That second shape is how the Telegram token and user id lookups in
+  ``navig/messaging/secrets.py`` stayed broken after the direct sites were fixed.
 """
 
 from __future__ import annotations
@@ -108,6 +111,61 @@ def _scan_source(source: str, *, label: str = "<src>") -> list[str]:
         if recv is None or recv in _ALLOWED_RECEIVERS:
             continue
         violations.append(f"{label}:{node.lineno} .{node.func.attr}() on raw get_secret()")
+    for func in ast.walk(tree):
+        if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            violations.extend(_scan_assigned_secrets(func, label=label))
+    return violations
+
+
+def _names_in_receiver(value: ast.AST) -> list[str]:
+    """Names a str-method is being called on: ``x`` or the operands of ``(x or "")``."""
+    if isinstance(value, ast.Name):
+        return [value.id]
+    if isinstance(value, ast.BoolOp) and isinstance(value.op, ast.Or):
+        return [v.id for v in value.values if isinstance(v, ast.Name)]
+    return []
+
+
+def _scan_assigned_secrets(func: ast.AST, *, label: str) -> list[str]:
+    """Flag a str-method on a name still holding a raw ``get_secret()`` result.
+
+    A name is tainted from the line that assigns it a raw get_secret() result until the
+    line that first rebinds it to anything else. The rebinding line itself is still
+    checked, so ``value = (value or "").strip()`` is caught.
+    """
+    tainted_from: dict[str, int] = {}
+    rebound_at: dict[str, int] = {}
+    assigns = sorted(
+        (n for n in ast.walk(func) if isinstance(n, ast.Assign)), key=lambda n: n.lineno
+    )
+    for node in assigns:
+        targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        recv = _unrevealed_secret_receiver(node.value)
+        raw = recv is not None and recv not in _ALLOWED_RECEIVERS
+        for name in targets:
+            if raw:
+                tainted_from.setdefault(name, node.lineno)
+            elif name in tainted_from and name not in rebound_at:
+                rebound_at[name] = node.lineno
+
+    violations: list[str] = []
+    for node in ast.walk(func):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in _STR_METHODS
+        ):
+            continue
+        for name in _names_in_receiver(node.func.value):
+            start = tainted_from.get(name)
+            if start is None or node.lineno < start:
+                continue
+            if node.lineno > rebound_at.get(name, node.lineno):
+                continue
+            violations.append(
+                f"{label}:{node.lineno} .{node.func.attr}() on '{name}', "
+                "a raw get_secret() result"
+            )
     return violations
 
 
@@ -141,6 +199,9 @@ def test_guard_flags_the_anti_pattern() -> None:
         'flag = bool((v.get_secret(key) or "").strip())',
         'x = self.get_secret(k).lower()',
         'parts = vault.get_secret(k).split(",")',
+        # one-hop variable form — the shape that hid the Telegram token lookup
+        'def f():\n    value = vault.get_secret(label)\n    value = (value or "").strip()',
+        'def f():\n    tok = vault.get_secret(label)\n    return tok.strip()',
     ]
     for sample in bad_samples:
         assert _scan_source(sample), f"guard failed to flag: {sample!r}"
@@ -158,6 +219,10 @@ def test_guard_allows_correct_usage() -> None:
         # Credential API (returns str | None) is a different get_secret
         'tok = str(cred.get_secret("token") or "").strip()',
         '(cred.get_secret(name) or "").strip()',
+        # a name that was unwrapped before any string method touches it
+        'def f():\n    value = vault.get_secret(label)\n    value = value.reveal()\n    return value.strip()',
+        'def f():\n    tok = cred.get_secret("token")\n    return (tok or "").strip()',
+        'def f():\n    value = reveal_secret(vault, label)\n    return value.strip()',
     ]
     for sample in good_samples:
         assert not _scan_source(sample), f"guard false-positived on: {sample!r}"

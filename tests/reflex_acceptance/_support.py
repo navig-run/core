@@ -98,6 +98,21 @@ def require_path(relative: str) -> Path:
 # --------------------------------------------------------------------------- #
 # CLI / payload helpers
 # --------------------------------------------------------------------------- #
+_CLICK_COMMANDS: dict[int, object] = {}
+
+
+def _click_command(app):
+    """The app's Click command, built once: ``app(...)`` rebuilds the whole command tree
+    on every call (~1 s each), and a test that loops over the reflex tools spent its
+    entire 30 s budget on that under CI load (main-integration, 2026-12-02)."""
+    import typer.main
+
+    cmd = _CLICK_COMMANDS.get(id(app))
+    if cmd is None:
+        cmd = _CLICK_COMMANDS[id(app)] = typer.main.get_command(app)
+    return cmd
+
+
 def invoke_cli(args, capsys):
     """Invoke the real Typer app in-process (idiom of tests/cli/test_cli_ask_alias.py)."""
     require("navig.cli")
@@ -105,7 +120,7 @@ def invoke_cli(args, capsys):
 
     exit_code = 0
     try:
-        result = app(list(args), standalone_mode=False)
+        result = _click_command(app).main(list(args), standalone_mode=False)
     except SystemExit as exc:  # Typer exits for usage errors / typer.Exit
         code = exc.code
         exit_code = int(code) if isinstance(code, int) else 1

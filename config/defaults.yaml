@@ -299,6 +299,10 @@ missions:
   default_timeout_secs: 600
   # Max ReAct iterations for an agentic mission.
   max_iterations: 8
+  # A standing-goal cycle (navig goal) gets its own, larger turn budget: it has to
+  # survey before it can report. Any capability can be overridden the same way.
+  goal:
+    max_iterations: 16
   # MissionScheduler sweep interval (seconds) — re-drives orphaned QUEUED
   # missions after a restart.
   scheduler_interval_secs: 300

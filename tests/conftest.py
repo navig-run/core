@@ -21,6 +21,16 @@ from unittest.mock import MagicMock, Mock
 import pytest
 import yaml
 
+# ── Forced colour ──────────────────────────────────────────────────────────
+# Typer forces a colour terminal for help and usage output when GITHUB_ACTIONS,
+# FORCE_COLOR or PY_COLORS is set, and it decides once, at import time
+# (typer.rich_utils.FORCE_TERMINAL). Every Actions job sets GITHUB_ACTIONS, so on
+# the self-hosted runners `--help` came back full of ANSI codes and every
+# `assert "--heal" in result.output` failed there while passing locally. Clear them
+# before anything imports typer; tests that need colour set it themselves.
+for _forced_colour in ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS"):
+    os.environ.pop(_forced_colour, None)
+
 # ── Console width ──────────────────────────────────────────────────────────
 # Rich hard-wraps to the console width, and when stdout is not a tty it assumes
 # **80** — a width the operator never actually uses (CLAUDE.md: "piping to a
@@ -46,6 +56,61 @@ import yaml
 # `test_help_md_pages.py` (120) and `test_doctor_heal.py` (`_WIDE` = 160)
 # already do exactly that, and still work because each builds a fresh Console.
 os.environ["COLUMNS"] = "200"
+
+# ── Timeouts fail the test, not the worker ───────────────────────────────────
+# pytest-timeout's thread method os._exit()s the whole xdist worker, and under
+# `--dist loadgroup` the replaced worker deadlocked main-integration at 99% until its
+# 60-minute cap (2026-12-01). The soft timer fails just the slow test, by name; see
+# `_timeout_soft.py`. Loaded by path because `--import-mode=importlib` keeps `tests/`
+# off sys.path; conftest hooks are found by name, so re-exporting them registers them.
+def _load_timeout_soft():
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "navig_tests_timeout_soft", Path(__file__).with_name("_timeout_soft.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+try:
+    import pytest_timeout as _pytest_timeout  # noqa: F401 - the hook only exists with it
+except ImportError:  # pragma: no cover - the plugin is a declared test dependency
+    pass
+else:
+    pytest_timeout_set_timer = _load_timeout_soft().pytest_timeout_set_timer
+
+
+@pytest.fixture(autouse=True)
+def _brain_process_lease_does_not_leak():
+    """Forget any Brain lease a test acquired: the token is process-global.
+
+    A test that acquires one (directly, or by booting a gateway) and keeps it fences every
+    later mission on the same xdist worker out as "no longer owns the Brain" — three
+    missions tests went red that way on main-integration (2026-12-02). Only touches the
+    module when a test already imported it.
+    """
+    yield
+    import sys
+
+    guard = sys.modules.get("navig.brain.guard")
+    if guard is not None:
+        guard.reset_process_lease()
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_handlecrashitem(crashitem, report, sched):
+    """Name the test a worker died on the moment it dies (xdist controller side).
+
+    xdist only names it in the final summary, which a run that then hangs or hits its
+    step cap never prints: main-integration lost two workers ("node down: Not properly
+    terminated") and said nothing about which tests (2026-12-02).
+    """
+    import sys
+
+    sys.stderr.write(f"\n[xdist] a worker crashed while running {crashitem}\n")
+    sys.stderr.flush()
 
 
 @pytest.fixture(scope="session", autouse=True)

@@ -1,0 +1,1 @@
+- **`navig upgrade` works on installs made by the one-line installer.** It looked for `uv` only on PATH, fell back to `python -m pip`, and failed with "No module named pip" — the installer keeps uv beside its own venv, which has no pip. It now uses that uv, and when neither tool exists it tells you to re-run the installer.

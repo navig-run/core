@@ -139,6 +139,15 @@ dev = [
   # The Discord bot glue tests (tests/discord_manager/test_gateway_bot.py) build the real
   # slash-command tree; without the library they skip.
   "discord.py>=2.4,<3",
+  # Windows ships no IANA database: ZoneInfo("Europe/Paris") in tests/checkins
+  # raises ZoneInfoNotFoundError on a naked interpreter, so the tz data travels
+  # with the dev install exactly like the libraries above.
+  "tzdata>=2024.1",
+  # The telethon-backed telegram tests (tests/telegram/test_contacts_*.py,
+  # test_resolve_handles.py) import telethon at module level, so collection fails
+  # without it. The `navig-telegram` plugin stays out of dev: tests that need the
+  # plugin skip instead (see tests/commands/test_triggers_telegram_notify.py).
+  "telethon>=1.43.2",
 ]
 # Voice (TTS/STT) now lives in the navig-audio plugin; core keeps thin
 # `navig.voice.*` compat shims. `navig[voice]`/`navig[audio]` pull the plugin.

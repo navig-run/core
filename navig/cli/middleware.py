@@ -11,7 +11,6 @@ and keeping ``__init__.py`` from growing into a monolith.
 Entry points (called from main() in cli/__init__.py):
     init_operation_recorder(ctx, host, app, verbose)
     init_debug_logger(ctx, debug_log, host, app, verbose, quiet, dry_run)
-    register_fact_extraction()
     init_proactive_assistant(ctx, quiet)
 """
 
@@ -140,10 +139,6 @@ _SKIP_RECORD_FLAGS: frozenset[str] = frozenset(["--help"])
 #: subcommand `-v` is that command's own option: `navig stack down -v` is `--volumes`
 #: (data loss), and skipping it left the ledger and in-flight marker blind to it.
 _SKIP_RECORD_ROOT_FLAGS: frozenset[str] = frozenset(["--version", "-v"])
-_SKIP_FACT_CMDS: frozenset[str] = frozenset([
-    "memory", "kg", "index", "history", "version", "help",
-    "--help", "--version",
-])
 
 # ---------------------------------------------------------------------------
 # Operation-type classification tables (used by _classify_operation_type).
@@ -549,80 +544,7 @@ def _resolve_debug_log_flag(flag: bool) -> tuple[bool, dict | None]:
 
 
 # =============================================================================
-# 3. FACT EXTRACTION
-# =============================================================================
-
-
-def register_fact_extraction() -> None:
-    """Register an atexit daemon thread that extracts CLI facts into memory.
-
-    Skips meta-commands (memory, kg, index, history, version, help).
-    Never surfaces errors to the user.
-
-    ⚠⚠ **NOT WIRED — this records nothing today, for four independent reasons.**
-    Pinned by ``tests/cli/test_fact_extraction_is_dormant.py``; do not "tidy" this note away
-    without making the decision it describes.
-
-    1. **Wrong object.** The worker asks ``get_memory_manager()`` — a ``MemoryManager`` — for
-       ``record_command``. That method exists only on ``UserProfile``
-       (``navig/memory/user_profile.py``), and ``middleware`` is its sole external caller.
-       ``fact_extractor`` and ``store_facts`` do not exist on either.
-    2. **The ``hasattr`` guard turns that mismatch into a silent skip** rather than an error,
-       so nothing ever reports the miss.
-    3. **The thread cannot finish.** It is a *daemon* thread started inside an ``atexit``
-       handler, and the interpreter does not wait for one: measured, such a thread completes
-       only if its work fits in **~5 ms** (0/1/5 ms landed, 50 ms did not). Its first
-       statement — ``from navig.memory.manager import get_memory_manager`` — costs **229 ms**.
-    4. **Every exception is swallowed** to ``_log.debug``.
-
-    ``tests/cli/test_cli_middleware.py`` asserts only that an atexit handler was
-    **registered** — never that a fact is recorded — so the suite currently certifies this
-    green. That is why the dormancy is asserted separately rather than merely written down.
-
-    **The decision is the owner's, and it is a product/privacy one, not a bug fix:** should
-    every CLI command a user runs be written into their profile? Either wire it deliberately
-    (which also needs a redesign — an atexit daemon thread cannot do 229 ms of work) or delete
-    it. As it stands it spawns a thread on every CLI exit to do nothing.
-    """
-    non_global = extract_non_global_tokens(sys.argv[1:])
-    first_cmd = non_global[0] if non_global else ""
-
-    if first_cmd in _SKIP_FACT_CMDS or not first_cmd:
-        return
-
-    def _on_exit() -> None:
-        def _extract() -> None:
-            try:
-                command_str = " ".join(sys.argv[1:]).strip()
-                if not command_str:
-                    return
-                # Re-check skip using the normalised token list (guards against
-                # prefixed global flags hiding the actual command).
-                tokens = extract_non_global_tokens(sys.argv[1:])
-                if (tokens[0] if tokens else "") in _SKIP_FACT_CMDS:
-                    return
-
-                from navig.memory.manager import get_memory_manager
-
-                mgr = get_memory_manager()
-                if hasattr(mgr, "record_command"):
-                    mgr.record_command(command_str)
-                elif hasattr(mgr, "fact_extractor") and mgr.fact_extractor:
-                    result = mgr.fact_extractor.extract_from_text(
-                        f"User ran: {command_str}", source="cli"
-                    )
-                    if result and hasattr(mgr, "store_facts"):
-                        mgr.store_facts(result)
-            except Exception as exc:
-                _log.debug("fact extraction failed: %s", exc)
-
-        threading.Thread(target=_extract, daemon=True).start()
-
-    atexit.register(_on_exit)
-
-
-# =============================================================================
-# 4. PROACTIVE ASSISTANT
+# 3. PROACTIVE ASSISTANT
 # =============================================================================
 
 

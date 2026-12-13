@@ -110,6 +110,10 @@ AGENT_SCHEMA: dict[str, Any] = {
             "items": {"type": "string"},
             "default": [],
         },
+        "claude_model": {
+            "type": "string",
+            "description": "Claude Code model for this agent as a subagent (formation sync)",
+        },
     },
     "additionalProperties": False,
 }

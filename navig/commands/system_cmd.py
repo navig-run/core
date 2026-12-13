@@ -13,6 +13,23 @@ system_app = typer.Typer(help="System information and maintenance", no_args_is_h
 console = get_console()
 
 
+def _register_context_menu() -> None:
+    """Mount ``navig system context-menu`` (Windows context-menu manager).
+
+    Registered from ``system_app`` rather than as a top-level group so the manager
+    sits where Windows management already lives; the import is lazy so a broken
+    optional dependency can never stop ``navig system info`` from working.
+    """
+    try:
+        from navig.commands.context_menu_cmd import context_menu_app
+    except Exception:  # noqa: BLE001 — a missing sub-app must not break `navig system`
+        return
+    system_app.add_typer(context_menu_app, name="context-menu")
+
+
+_register_context_menu()
+
+
 def _render_system_overview() -> None:
     """Print the system overview table.
 

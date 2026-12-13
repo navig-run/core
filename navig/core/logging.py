@@ -130,7 +130,11 @@ class NavigConsoleFormatter(logging.Formatter):
     _COMP_WIDTH = 13
 
     def __init__(self, use_color: bool) -> None:
-        super().__init__(datefmt="%H:%M:%S")
+        # Full date, not time-only: under the supervisor this formatter IS the
+        # file (gateway.log / systemd journal stdout), and a forensic log
+        # without dates has repeatedly made same-time-of-day lines from
+        # different days indistinguishable (incident forensics, 2026-10-20/27).
+        super().__init__(datefmt=DATE_FORMAT)
         self.use_color = use_color
 
     def _paint(self, code: str, text: str) -> str:

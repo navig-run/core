@@ -41,6 +41,21 @@ __all__ = [
 REQUIRED_CAPABILITIES: tuple[str, ...] = ("telegram", "scheduler", "mail_watcher", "api")
 
 
+def resolved_telegram_token() -> str:
+    """The token the channel itself would use: vault, environment, ``.env``, config.
+
+    The config and environment are read first by the callers; this covers the stores
+    they skip, so a token kept only in the vault or in ``~/.navig/.env`` is not
+    reported as "not configured" while the bot is running on it.
+    """
+    try:
+        from navig.messaging.secrets import resolve_telegram_bot_token  # noqa: PLC0415
+
+        return str(resolve_telegram_bot_token() or "").strip()
+    except Exception:  # noqa: BLE001 - a broken store must read as "no token", not crash a status view
+        return ""
+
+
 @dataclass(frozen=True)
 class CapabilityReport:
     """One capability: verified, deliberately-unused, or unverified (with a reason)."""
@@ -133,6 +148,7 @@ class LocalCapabilityProbe:
         token = (
             str(_section(cfg, "telegram").get("bot_token") or "").strip()
             or str(os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+            or resolved_telegram_token()
         )
         if not token:
             return CapabilityReport(

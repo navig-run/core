@@ -58,6 +58,9 @@ stdlib_accept = None
 # against. Checked before wrapping, so a future Python that changes it is left untouched.
 _EXPECTED_ACCEPT_PARAMS = ("self", "listener")
 
+# Set on both wrappers, so install() never wraps its own wrapper.
+_GUARD_MARK = "_navig_accept_guard"
+
 
 def is_transient_accept_error(exc: BaseException) -> bool:
     return isinstance(exc, OSError) and getattr(exc, "winerror", None) in TRANSIENT_ACCEPT_WINERRORS
@@ -105,6 +108,12 @@ def install() -> bool:
     except ImportError:  # pragma: no cover — every supported Python has these
         return False
     base = proactor_events.BaseProactorEventLoop
+    if getattr(base._start_serving, _GUARD_MARK, False):
+        # Already wrapped (``_installed`` was reset, e.g. by a test): wrapping again would
+        # record the wrapper as the "standard library" method.
+        _install_accept_helper_guard()
+        _installed = True
+        return True
     params = tuple(inspect.signature(base._start_serving).parameters)
     if params != _EXPECTED_PARAMS:
         logger.warning(
@@ -185,6 +194,7 @@ def install() -> bool:
 
     global stdlib_start_serving
     stdlib_start_serving = base._start_serving
+    setattr(_start_serving, _GUARD_MARK, True)
     base._start_serving = _start_serving
 
     _install_accept_helper_guard()
@@ -211,6 +221,12 @@ def _install_accept_helper_guard() -> None:
         )
         return
 
+    if getattr(IocpProactor.accept, _GUARD_MARK, False):
+        # Already wrapped. Wrapping the wrapper made ``stdlib_accept`` point at the wrapper
+        # itself — unbounded recursion on every accept: the server never accepted again and
+        # the next proactor server in the process overflowed the stack (main-integration,
+        # 2026-12-02, when a test re-ran install() after the gateway had already called it).
+        return
     stdlib_accept = IocpProactor.accept
 
     def accept(self, listener):
@@ -234,4 +250,5 @@ def _install_accept_helper_guard() -> None:
             helper_task.add_done_callback(_consume_accept_helper_error)
         return future
 
+    setattr(accept, _GUARD_MARK, True)
     IocpProactor.accept = accept

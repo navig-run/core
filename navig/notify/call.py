@@ -195,7 +195,7 @@ def place_call(text: str, *, to: str | None = None, origin: str | None = None) -
         import requests
 
         resp = requests.post(
-            f"{API}/2010-04-01/Accounts/{sid}/Calls.json",
+            f"{API}/Accounts/{sid}/Calls.json",
             data={"To": called, "From": sending, "Twiml": _twiml(text)},
             auth=(sid, tok),
             timeout=_TIMEOUT,

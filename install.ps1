@@ -357,7 +357,9 @@ function Install-NavigRuntime {
     if (-not (Install-NavigUv)) { return $false }
 
     Write-NavVerbose "uv python install $PYTHON_SERIES"
-    $r = Invoke-NavigUv -UvArgs @("python", "install", $PYTHON_SERIES)
+    # --no-bin: uv otherwise links python.exe shims into ~/.local/bin, ahead of the
+    # operator's own Python on PATH (measured on Linux, where the same default applies).
+    $r = Invoke-NavigUv -UvArgs @("python", "install", "--no-bin", $PYTHON_SERIES)
     if (-not $r.Ok) { $r.Tail | ForEach-Object { Write-NavHint $_ }; return $false }
 
     if (-not (Test-Path $RUNTIME_VENV_PY)) {
@@ -621,7 +623,17 @@ function Remove-NavigServiceArtifacts {
         catch { Add-UninstallFailure "Remove service" $_.Exception.Message }
     }
     if (Test-NavigScheduledTask) {
-        try { schtasks /delete /tn $WINDOWS_TASK_NAME /f 2>$null | Out-Null; Write-NavVerbose "Removed task" }
+        # schtasks reports failure through its exit code, not by throwing: without this
+        # check a delete that was refused (no elevation, task locked) passed silently and
+        # the uninstall claimed success while the task survived.
+        try {
+            schtasks /delete /tn $WINDOWS_TASK_NAME /f 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                Add-UninstallFailure "Remove scheduled task" "schtasks /delete exited $LASTEXITCODE"
+            } else {
+                Write-NavVerbose "Removed task"
+            }
+        }
         catch { Add-UninstallFailure "Remove scheduled task" $_.Exception.Message }
     }
 }
@@ -703,7 +715,7 @@ function Main {
     try { $normalizedAction = Normalize-NavigAction $Action }
     catch {
         Print-Failure "Invalid argument" $_.Exception.Message "Use: install, uninstall, reinstall" ".\install.ps1 -Action install"
-        exit 1
+        $script:NavigExitCode = 1; return
     }
 
     $installState = Get-NavigInstallState
@@ -729,7 +741,7 @@ function Main {
     if ($normalizedAction -eq "uninstall") {
         $ver = $installState.Metadata.Version
         $result = Invoke-NavigUninstall -Version $ver
-        exit $(if ($result.Success) { 0 } else { 1 })
+        $script:NavigExitCode = $(if ($result.Success) { 0 } else { 1 }); return
     }
 
     # ── Already-installed menu ────────────────────────────────
@@ -752,7 +764,7 @@ function Main {
 
     if ($normalizedAction -eq "uninstall") {
         $result = Invoke-NavigUninstall -Version $ver
-        exit $(if ($result.Success) { 0 } else { 1 })
+        $script:NavigExitCode = $(if ($result.Success) { 0 } else { 1 }); return
     }
 
     if ($normalizedAction -eq "reinstall" -and $installState.IsInstalled) {
@@ -780,7 +792,7 @@ function Main {
             "Failed to fetch uv or build the isolated Python $PYTHON_SERIES environment." `
             "Check your network / proxy and re-run. Your system Python is never touched." `
             "iwr -useb https://navig.run/install.ps1 | iex"
-        exit 1
+        $script:NavigExitCode = 1; return
     }
     Write-Ok "Python" "$PYTHON_SERIES $(sym 'bullet') isolated (~/.navig/runtime)"
 
@@ -795,7 +807,7 @@ function Main {
             "uv exited with a non-zero code while installing navig into the runtime." `
             "Run the command below manually to see the full error output." `
             "$UV_EXE pip install --python `"$RUNTIME_VENV_PY`" --upgrade navig[interactive]"
-        exit 1
+        $script:NavigExitCode = 1; return
     }
     Write-Ok "navig" "installed"
 
@@ -843,7 +855,7 @@ function Main {
             "navig installed into the runtime but is not resolving on PATH in this session." `
             "Open a new terminal (PATH was just updated) and run 'navig --version'." `
             "& `"$RUNTIME_VENV\Scripts\navig.exe`" --version"
-        exit 1
+        $script:NavigExitCode = 1; return
     }
     Write-Ok "navig" $navVer
 
@@ -878,7 +890,7 @@ function Main {
                 "navig init --profile $NavigProfile exited non-zero (unknown profile, or a step failed)." `
                 "Valid names are printed by init above; preview with the dry run." `
                 "navig init --profile full --dry-run"
-            exit 1
+            $script:NavigExitCode = 1; return
         }
         Write-Ok "profile" "$NavigProfile applied"
     } else {
@@ -901,7 +913,17 @@ function Main {
 }
 
 # ── Entry point ───────────────────────────────────────────────
-if ($env:NAVIG_INSTALL_PS1_NO_RUN -ne "1") { Main }
+if ($env:NAVIG_INSTALL_PS1_NO_RUN -ne "1") {
+    $script:NavigExitCode = 0
+    Main
+    # `exit` ends the session that RAN this script. As a file (powershell -File) that is
+    # the installer's own process, so exit hands callers the code. Through `iwr | iex` it
+    # is the operator's terminal: an uninstall or a failure closed the window before its
+    # message could be read (measured on a clean Windows 11 VM) -- report via
+    # $LASTEXITCODE instead and leave their session open.
+    if ($PSCommandPath) { exit $script:NavigExitCode }
+    $global:LASTEXITCODE = $script:NavigExitCode
+}
 
 # ── Dev sync (set NAVIG_DEV_SYNC=1) ──────────────────────────
 if ($env:NAVIG_DEV_SYNC -eq "1") {

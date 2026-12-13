@@ -42,6 +42,13 @@ import functools
 import re
 from pathlib import Path
 
+import pytest
+
+# A whole-tree parse (~1,600 files, two AST walks each): 31.5 s on a loaded box, past the
+# gate's 30 s thread-method ceiling, which killed the xdist worker and hung the run
+# (main-integration, 2026-12-01). One lane also lets every test share the cached scan.
+pytestmark = [pytest.mark.xdist_group("whole_tree_ast_1"), pytest.mark.timeout(300)]
+
 ROOT = Path(__file__).resolve().parents[3]
 CORE = ROOT / "core" / "navig"
 PLUGINS = ROOT / "plugins"

@@ -6,6 +6,7 @@ Handles package updates, cache cleaning, log rotation, and system cleanup
 import json
 import time
 
+import typer
 from rich.panel import Panel
 from rich.progress import Progress, SpinnerColumn, TextColumn
 from rich.table import Table
@@ -13,9 +14,29 @@ from rich.table import Table
 from navig.cli.recovery import require_active_server
 from navig.config import get_config_manager
 from navig.console_helper import get_console
+from navig.platform import packages, sysinfo
 from navig.remote import RemoteOperations
 
 console = get_console()
+
+
+def _package_manager(remote_ops, server_config, *, json_output: bool):
+    """Which package manager the ACTIVE host has, or None after saying what was missing.
+
+    The host decides: the same command runs against a Debian box, a Fedora box, a Mac and
+    a Windows host, and ``apt-get`` is only correct on the first. Detection is a read-only
+    probe, so it happens before the host lock is claimed and before any mutation.
+    """
+    platform = remote_ops.target_platform(server_config)
+
+    def _run(cmd: str) -> tuple[int, str]:
+        result = remote_ops.execute_command(cmd, server_config)
+        return (result.returncode, result.stdout or "")
+
+    manager = packages.detect(platform, _run)
+    if manager is None and not json_output:
+        console.print(f"[red]✗ {packages.unsupported_reason(platform)}[/red]")
+    return manager
 
 
 def update_packages(options: dict) -> None:
@@ -23,7 +44,7 @@ def update_packages(options: dict) -> None:
     Update package lists and upgrade packages.
 
     Features:
-    - Updates apt package lists
+    - Updates the host's package lists (apt, dnf, pacman, zypper, brew or winget)
     - Checks for upgradable packages
     - Performs system upgrade with confirmation
     - Shows count of upgraded packages
@@ -38,14 +59,40 @@ def update_packages(options: dict) -> None:
 
     dry_run = options.get("dry_run", False)
 
+    json_output = options.get("json", False)
+
+    # Which manager this host has is a read-only question, and every command below needs
+    # the answer, so it comes first — the lock is claimed for the manager that will run.
+    manager = _package_manager(remote_ops, server_config, json_output=json_output)
+    if manager is None:
+        if json_output:
+            console.print(
+                json.dumps(
+                    {
+                        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "action": "update-packages",
+                        "supported": False,
+                        "reason": packages.unsupported_reason(
+                            remote_ops.target_platform(server_config)
+                        ),
+                    },
+                    indent=2,
+                )
+            )
+        raise typer.Exit(1)
+
     # Multi-agent safety: claim the host before mutating it (navig.core.host_lock).
     # Only on the real path — a --dry-run touches nothing, so it must not contend
-    # for the lock. This family runs apt/logrotate, which is the incident #1099 exists for.
+    # for the lock. This family runs a package manager upgrade/logrotate, which is the
+    # incident #1099 exists for.
     if not dry_run:
         from navig.core import host_lock  # noqa: PLC0415
 
-        host_lock.guard_remote(config_manager, active_server, "navig maintenance update-packages (apt)")
-    json_output = options.get("json", False)
+        host_lock.guard_remote(
+            config_manager,
+            active_server,
+            f"navig maintenance update-packages ({manager.name})",
+        )
 
     result_data = {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -62,16 +109,16 @@ def update_packages(options: dict) -> None:
         if not json_output:
             console.print("📦 Updating package lists...")
 
-        update_cmd = "sudo apt-get update"
+        update_cmd = manager.update
         if dry_run:
             if not json_output:
                 console.print(f"[yellow][DRY RUN] Would execute: {update_cmd}[/yellow]")
-            result_data["tasks"].append({"task": "apt-update", "dry_run": True})
+            result_data["tasks"].append({"task": f"{manager.name}-update", "dry_run": True})
         else:
             result = remote_ops.execute_command(update_cmd, server_config)
             success = result.returncode == 0
             result_data["tasks"].append(
-                {"task": "apt-update", "success": success, "output": result.stdout}
+                {"task": f"{manager.name}-update", "success": success, "output": result.stdout}
             )
 
             if success:
@@ -87,7 +134,11 @@ def update_packages(options: dict) -> None:
         if not json_output:
             console.print("\n🔍 Checking for upgradable packages...")
 
-        check_cmd = "apt list --upgradable 2>/dev/null | grep -v 'Listing' | wc -l"
+        check_cmd = (
+            f"{manager.list_upgradable} 2>/dev/null | grep -v 'Listing' | wc -l"
+            if manager.list_upgradable
+            else "echo 0"
+        )
         if not dry_run:
             result = remote_ops.execute_command(check_cmd, server_config)
             upgradable_count = int(result.stdout.strip())
@@ -97,7 +148,7 @@ def update_packages(options: dict) -> None:
                     console.print(f"[yellow]Found {upgradable_count} upgradable packages[/yellow]")
 
                 # Get list of upgradable packages
-                list_cmd = "apt list --upgradable 2>/dev/null | grep -v 'Listing'"
+                list_cmd = manager.list_upgradable or "true"
                 list_result = remote_ops.execute_command(list_cmd, server_config)
                 upgradable_packages = list_result.stdout.strip().split("\n")
 
@@ -114,7 +165,7 @@ def update_packages(options: dict) -> None:
                 if not json_output:
                     console.print("\n⬆️  Upgrading packages...")
 
-                upgrade_cmd = "DEBIAN_FRONTEND=noninteractive sudo apt-get upgrade -y"
+                upgrade_cmd = manager.upgrade
 
                 with Progress(
                     SpinnerColumn(),
@@ -128,7 +179,7 @@ def update_packages(options: dict) -> None:
                 success = upgrade_result.returncode == 0
                 result_data["tasks"].append(
                     {
-                        "task": "apt-upgrade",
+                        "task": f"{manager.name}-upgrade",
                         "success": success,
                         "packages_upgraded": upgradable_count,
                     }
@@ -158,7 +209,7 @@ def update_packages(options: dict) -> None:
                 console.print(
                     "[yellow][DRY RUN] Would check for upgradable packages and upgrade[/yellow]"
                 )
-            result_data["tasks"].append({"task": "apt-upgrade", "dry_run": True})
+            result_data["tasks"].append({"task": f"{manager.name}-upgrade", "dry_run": True})
 
         if json_output:
             console.print(json.dumps(result_data, indent=2))
@@ -176,7 +227,7 @@ def clean_packages(options: dict) -> None:
     Clean package cache and remove orphaned packages.
 
     Features:
-    - Cleans apt package cache (apt-get clean)
+    - Cleans the package cache with whatever manager the host has
     - Removes unused/orphaned packages (apt-get autoremove)
     - Shows disk space freed
     - Confirmation before removal
@@ -190,14 +241,38 @@ def clean_packages(options: dict) -> None:
 
     dry_run = options.get("dry_run", False)
 
+    json_output = options.get("json", False)
+
+    manager = _package_manager(remote_ops, server_config, json_output=json_output)
+    if manager is None:
+        if json_output:
+            console.print(
+                json.dumps(
+                    {
+                        "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
+                        "action": "clean-packages",
+                        "supported": False,
+                        "reason": packages.unsupported_reason(
+                            remote_ops.target_platform(server_config)
+                        ),
+                    },
+                    indent=2,
+                )
+            )
+        raise typer.Exit(1)
+
     # Multi-agent safety: claim the host before mutating it (navig.core.host_lock).
     # Only on the real path — a --dry-run touches nothing, so it must not contend
-    # for the lock. This family runs apt/logrotate, which is the incident #1099 exists for.
+    # for the lock. This family runs a package manager clean/logrotate, which is the
+    # incident #1099 exists for.
     if not dry_run:
         from navig.core import host_lock  # noqa: PLC0415
 
-        host_lock.guard_remote(config_manager, active_server, "navig maintenance clean-packages (apt)")
-    json_output = options.get("json", False)
+        host_lock.guard_remote(
+            config_manager,
+            active_server,
+            f"navig maintenance clean-packages ({manager.name})",
+        )
 
     result_data = {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -214,15 +289,23 @@ def clean_packages(options: dict) -> None:
         if not json_output:
             console.print("🧹 Cleaning package cache...")
 
-        clean_cmd = "sudo apt-get clean"
-        if dry_run:
+        clean_cmd = manager.clean
+        if clean_cmd is None:
+            if not json_output:
+                console.print(
+                    f"[yellow]· {manager.name} has no cache-clean step NAVIG drives; skipped[/yellow]"
+                )
+            result_data["tasks"].append(
+                {"task": f"{manager.name}-clean", "skipped": "not supported by this manager"}
+            )
+        elif dry_run:
             if not json_output:
                 console.print(f"[yellow][DRY RUN] Would execute: {clean_cmd}[/yellow]")
-            result_data["tasks"].append({"task": "apt-clean", "dry_run": True})
+            result_data["tasks"].append({"task": f"{manager.name}-clean", "dry_run": True})
         else:
             result = remote_ops.execute_command(clean_cmd, server_config)
             success = result.returncode == 0
-            result_data["tasks"].append({"task": "apt-clean", "success": success})
+            result_data["tasks"].append({"task": f"{manager.name}-clean", "success": success})
 
             if success:
                 if not json_output:
@@ -235,15 +318,23 @@ def clean_packages(options: dict) -> None:
         if not json_output:
             console.print("\n🗑️  Removing unused packages...")
 
-        autoremove_cmd = "sudo apt-get autoremove -y"
-        if dry_run:
+        autoremove_cmd = manager.autoremove
+        if autoremove_cmd is None:
+            if not json_output:
+                console.print(
+                    f"[yellow]· {manager.name} has no orphan-removal step NAVIG drives; skipped[/yellow]"
+                )
+            result_data["tasks"].append(
+                {"task": f"{manager.name}-autoremove", "skipped": "not supported by this manager"}
+            )
+        elif dry_run:
             if not json_output:
                 console.print(f"[yellow][DRY RUN] Would execute: {autoremove_cmd}[/yellow]")
             result_data["tasks"].append({"task": "apt-autoremove", "dry_run": True})
         else:
             result = remote_ops.execute_command(autoremove_cmd, server_config)
             success = result.returncode == 0
-            result_data["tasks"].append({"task": "apt-autoremove", "success": success})
+            result_data["tasks"].append({"task": f"{manager.name}-autoremove", "success": success})
 
             if success:
                 if not json_output:
@@ -288,7 +379,9 @@ def rotate_logs(options: dict) -> None:
     if not dry_run:
         from navig.core import host_lock  # noqa: PLC0415
 
-        host_lock.guard_remote(config_manager, active_server, "navig maintenance rotate-logs (logrotate -f)")
+        host_lock.guard_remote(
+            config_manager, active_server, "navig maintenance rotate-logs (logrotate -f)"
+        )
     json_output = options.get("json", False)
 
     result_data = {
@@ -342,7 +435,7 @@ def cleanup_temp(options: dict) -> None:
 
     Features:
     - Removes files from /tmp older than 7 days
-    - Cleans apt cache
+    - Cleans the package cache (when this host has a manager NAVIG drives)
     - Shows disk space freed
     - Safe deletion (ignores errors for locked files)
     """
@@ -392,23 +485,40 @@ def cleanup_temp(options: dict) -> None:
             if not json_output:
                 console.print("[green]✓ Temporary files cleaned[/green]")
 
-        # Clean apt cache
-        if not json_output:
-            console.print("\n🧹 Cleaning apt cache...")
-
-        apt_cmd = "sudo apt-get clean"
-        if dry_run:
+        # Clean the package cache in whatever manager this host has. This used to run
+        # `sudo apt-get clean` unconditionally, so a Mac or Windows target logged a
+        # failed task for a step that has nothing to do with it.
+        platform = remote_ops.target_platform(server_config)
+        manager = packages.detect(
+            platform,
+            lambda cmd: (lambda r: (r.returncode, r.stdout or ""))(
+                remote_ops.execute_command(cmd, server_config)
+            ),
+        )
+        cache_cmd = manager.clean if manager is not None else None
+        if cache_cmd is None:
             if not json_output:
-                console.print(f"[yellow][DRY RUN] Would execute: {apt_cmd}[/yellow]")
-            result_data["tasks"].append({"task": "apt-clean", "dry_run": True})
+                label = manager.name if manager is not None else "this host"
+                console.print(f"\n🧹 No package-cache step for {label}; skipped")
+            result_data["tasks"].append(
+                {"task": "package-cache", "skipped": "no cache-clean step for this host"}
+            )
         else:
-            result = remote_ops.execute_command(apt_cmd, server_config)
-            success = result.returncode == 0
-            result_data["tasks"].append({"task": "apt-clean", "success": success})
+            if not json_output:
+                console.print(f"\n🧹 Cleaning {manager.name} cache...")
 
-            if success:
+            if dry_run:
                 if not json_output:
-                    console.print("[green]✓ Apt cache cleaned[/green]")
+                    console.print(f"[yellow][DRY RUN] Would execute: {cache_cmd}[/yellow]")
+                result_data["tasks"].append({"task": f"{manager.name}-clean", "dry_run": True})
+            else:
+                result = remote_ops.execute_command(cache_cmd, server_config)
+                success = result.returncode == 0
+                result_data["tasks"].append({"task": f"{manager.name}-clean", "success": success})
+
+                if success:
+                    if not json_output:
+                        console.print(f"[green]✓ {manager.name} cache cleaned[/green]")
 
         if json_output:
             console.print(json.dumps(result_data, indent=2))
@@ -622,20 +732,16 @@ def system_info(options: dict) -> None:
 
     try:
         # Gather system info via SSH
-        info_commands = {
-            "hostname": "hostname -f 2>/dev/null || hostname",
-            "os": "cat /etc/os-release 2>/dev/null | grep PRETTY_NAME | cut -d'\"' -f2 || uname -s",
-            "kernel": "uname -r",
-            "arch": "uname -m",
-            "uptime": "uptime -p 2>/dev/null || uptime | awk -F'up ' '{print $2}' | awk -F',' '{print $1}'",
-            "load": "cat /proc/loadavg 2>/dev/null | awk '{print $1, $2, $3}'",
-            "cpu_model": "cat /proc/cpuinfo 2>/dev/null | grep 'model name' | head -1 | cut -d':' -f2 || echo 'Unknown'",
-            "cpu_cores": "nproc 2>/dev/null || echo '?'",
-            "memory_total": "free -h 2>/dev/null | awk '/^Mem:/ {print $2}'",
-            "memory_used": "free -h 2>/dev/null | awk '/^Mem:/ {print $3}'",
-            "memory_free": "free -h 2>/dev/null | awk '/^Mem:/ {print $4}'",
-            "disk_root": 'df -h / 2>/dev/null | awk \'NR==2 {print $3"/"$2" ("$5" used)"}\'',
-        }
+        # Each row is asked in the host's own dialect: /proc and `free` do not exist on
+        # macOS, and neither (nor `nproc`) exists on Windows under OpenSSH — the old
+        # Linux-only table silently rendered "N/A" for most of a Mac's report.
+        platform = remote_ops.target_platform(server_config)
+        info_commands = sysinfo.commands(platform)
+        if not info_commands:
+            raise RuntimeError(
+                f"the host's operating system was not recognised, so NAVIG does not know "
+                f"which system commands it speaks (asked {platform!r})"
+            )
 
         info_data = {}
         for key, cmd in info_commands.items():

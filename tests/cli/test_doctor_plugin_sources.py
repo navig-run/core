@@ -46,6 +46,11 @@ def _in_checkout(monkeypatch, tmp_path):
     monkeypatch.setattr(
         "navig.commands.repo.repo_root", lambda cwd=None: root, raising=False
     )
+    # The "dead installs" audit reads THIS interpreter's real installed packages. On a
+    # machine with an editable install whose worktree was removed (measured 2026-12-11:
+    # four of them) every case built on this fake checkout gained a live ✗ row and failed —
+    # these tests passed only on a machine with none. Present an empty machine instead.
+    monkeypatch.setattr("navig.plugins.sources.installed_navig_records", lambda: {})
     return root
 
 

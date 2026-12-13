@@ -5,6 +5,7 @@ Tables
 ------
 inbox_events        — one row per file/URL that enters the inbox
 routing_decisions   — one row per routing action applied to an event
+triage_items        — one row per Telegram file offered to the tap-triage card
 """
 
 from __future__ import annotations
@@ -62,6 +63,39 @@ class RoutingDecision:
     classifier: str = "bm25"  # bm25 | llm | manual
 
 
+@dataclass
+class TriageItem:
+    """One file the Telegram triage surface has seen.
+
+    The row is the whole state of a card: it survives a gateway restart, so a
+    button pressed three days later still resolves, and ``undo`` can prove what
+    it is about to remove. ``card_*`` is where the message lives, never a second
+    copy of the content.
+    """
+
+    id: int | None = None
+    created_at: float = field(default_factory=time.time)
+    updated_at: float = field(default_factory=time.time)
+    status: str = "pending"  # pending | filed | kept | undone | error
+    chat_id: int = 0
+    message_id: int | None = None
+    media_id: int | None = None
+    source_path: str = ""
+    filename: str = ""
+    space: str = ""
+    kind: str = ""
+    destination: str = ""  # space-relative label, e.g. ".media/branding"
+    confidence: float = 0.0
+    method: str = ""  # rule | clef | llm | heuristic | manual
+    reason: str = ""
+    alternatives: str = "[]"  # JSON [[kind, score], …]
+    result_path: str | None = None
+    card_chat_id: int | None = None
+    card_message_id: int | None = None
+    error: str | None = None
+    meta: str = "{}"  # JSON: sha256, original name, provenance snapshot
+
+
 # ── Schema SQL ───────────────────────────────────────────────
 
 _DDL = [
@@ -98,6 +132,33 @@ _DDL = [
     "CREATE INDEX IF NOT EXISTS idx_events_status    ON inbox_events(status)",
     "CREATE INDEX IF NOT EXISTS idx_events_created   ON inbox_events(created_at)",
     "CREATE INDEX IF NOT EXISTS idx_decisions_event  ON routing_decisions(event_id)",
+    """
+    CREATE TABLE IF NOT EXISTS triage_items (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        created_at      REAL    NOT NULL DEFAULT (unixepoch('now')),
+        updated_at      REAL    NOT NULL DEFAULT (unixepoch('now')),
+        status          TEXT    NOT NULL DEFAULT 'pending',
+        chat_id         INTEGER NOT NULL DEFAULT 0,
+        message_id      INTEGER,
+        media_id        INTEGER,
+        source_path     TEXT    NOT NULL DEFAULT '',
+        filename        TEXT    NOT NULL DEFAULT '',
+        space           TEXT    NOT NULL DEFAULT '',
+        kind            TEXT    NOT NULL DEFAULT '',
+        destination     TEXT    NOT NULL DEFAULT '',
+        confidence      REAL    NOT NULL DEFAULT 0.0,
+        method          TEXT    NOT NULL DEFAULT '',
+        reason          TEXT    NOT NULL DEFAULT '',
+        alternatives    TEXT    NOT NULL DEFAULT '[]',
+        result_path     TEXT,
+        card_chat_id    INTEGER,
+        card_message_id INTEGER,
+        error           TEXT,
+        meta            TEXT    NOT NULL DEFAULT '{}'
+    )
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_triage_status ON triage_items(status)",
+    "CREATE INDEX IF NOT EXISTS idx_triage_msg    ON triage_items(chat_id, message_id)",
 ]
 
 
@@ -243,6 +304,116 @@ class InboxStore:
         )
         return [_row_to_decision(r) for r in rows]
 
+    # ── Triage CRUD ──────────────────────────────────
+
+    #: Columns ``update_triage`` may write (a whitelist, so **fields can never
+    #: become SQL — the caller passes keyword arguments, not a query).
+    _TRIAGE_WRITABLE = frozenset(
+        {
+            "status",
+            "message_id",
+            "media_id",
+            "source_path",
+            "filename",
+            "space",
+            "kind",
+            "destination",
+            "confidence",
+            "method",
+            "reason",
+            "alternatives",
+            "result_path",
+            "card_chat_id",
+            "card_message_id",
+            "error",
+            "meta",
+        }
+    )
+
+    def insert_triage(self, item: TriageItem) -> int:
+        conn = self._connect()
+        cur = conn.execute(
+            """
+            INSERT INTO triage_items
+                (created_at, updated_at, status, chat_id, message_id, media_id,
+                 source_path, filename, space, kind, destination, confidence,
+                 method, reason, alternatives, result_path, card_chat_id,
+                 card_message_id, error, meta)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                item.created_at,
+                item.created_at,
+                item.status,
+                item.chat_id,
+                item.message_id,
+                item.media_id,
+                item.source_path,
+                item.filename,
+                item.space,
+                item.kind,
+                item.destination,
+                item.confidence,
+                item.method,
+                item.reason,
+                item.alternatives,
+                item.result_path,
+                item.card_chat_id,
+                item.card_message_id,
+                item.error,
+                item.meta,
+            ),
+        )
+        conn.commit()
+        item.id = cur.lastrowid
+        return cur.lastrowid  # type: ignore[return-value]
+
+    def update_triage(self, item_id: int, **fields: Any) -> None:
+        """Update whitelisted columns; an unknown keyword is a programming error."""
+        unknown = set(fields) - self._TRIAGE_WRITABLE
+        if unknown:
+            raise ValueError(f"update_triage: unknown field(s) {sorted(unknown)}")
+        if not fields:
+            return
+        columns = ", ".join(f"{name} = ?" for name in fields)
+        conn = self._connect()
+        conn.execute(
+            f"UPDATE triage_items SET {columns}, updated_at = ? WHERE id = ?",  # noqa: S608 — columns are whitelisted above
+            (*fields.values(), time.time(), item_id),
+        )
+        conn.commit()
+
+    def get_triage(self, item_id: int) -> TriageItem | None:
+        row = (
+            self._connect()
+            .execute("SELECT * FROM triage_items WHERE id = ?", (item_id,))
+            .fetchone()
+        )
+        return _row_to_triage(row) if row else None
+
+    def list_triage(self, status: str | None = None, limit: int = 50) -> list[TriageItem]:
+        q = "SELECT * FROM triage_items"
+        params: tuple[Any, ...] = ()
+        if status:
+            q += " WHERE status = ?"
+            params = (status,)
+        q += " ORDER BY created_at DESC LIMIT ?"
+        rows = self._connect().execute(q, (*params, max(1, limit))).fetchall()
+        return [_row_to_triage(r) for r in rows]
+
+    def triage_for_message(self, chat_id: int, message_id: int) -> TriageItem | None:
+        """The card row for one Telegram message, if the triage saw it."""
+        row = (
+            self._connect()
+            .execute(
+                "SELECT * FROM triage_items WHERE chat_id = ? AND message_id = ? "
+                "ORDER BY id DESC LIMIT 1",
+                (chat_id, message_id),
+            )
+            .fetchone()
+        )
+        return _row_to_triage(row) if row else None
+
     # ── Stats ────────────────────────────────────────
 
     def stats(self) -> dict[str, Any]:
@@ -284,3 +455,7 @@ def _row_to_decision(row: sqlite3.Row) -> RoutingDecision:
     d = dict(row)
     d["executed"] = bool(d["executed"])
     return RoutingDecision(**d)
+
+
+def _row_to_triage(row: sqlite3.Row) -> TriageItem:
+    return TriageItem(**dict(row))

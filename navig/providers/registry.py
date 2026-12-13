@@ -216,6 +216,47 @@ ALL_PROVIDERS: list[ProviderManifest] = [
         ],
         emoji="🟠",
     ),
+    # ── Cloud: DeepSeek ───────────────────────────────────────────────────────
+    ProviderManifest(
+        id="deepseek",
+        display_name="DeepSeek",
+        description="DeepSeek Flash (V4.1, vision) and V4 Pro — 1M context, Anthropic shape too.",
+        tier="cloud",
+        env_vars=["DEEPSEEK_API_KEY", "DEEPSEEK_KEY"],
+        vault_keys=["deepseek/api-key", "deepseek/api_key"],
+        # Ids and limits from api-docs.deepseek.com/quick_start/pricing (read
+        # 2026-10-18). `deepseek-chat` and `deepseek-r1` are RETIRED names that
+        # the API still accepts and serves from Flash — the substitute-and-probe
+        # head must be a live id, so Flash leads. DeepSeek also exposes an
+        # Anthropic-shape path at /anthropic for Claude-Code-shaped clients; this
+        # manifest drives the OpenAI shape at the host root.
+        models=[
+            "deepseek-flash",
+            "deepseek-v4-pro",
+        ],
+        emoji="🐋",
+    ),
+    # ── Cloud: Z.AI / Zhipu (GLM Coding Plan) ─────────────────────────────────
+    ProviderManifest(
+        id="zai",
+        display_name="Z.AI (GLM)",
+        description="GLM-5.3 / 5.3-Flash / FlashX — one key for the Coding Plan and the model API.",
+        tier="cloud",
+        env_vars=["ZAI_API_KEY", "GLM_API_KEY", "ZHIPUAI_API_KEY"],
+        vault_keys=["zai/api-key", "zai/api_key", "glm/api-key"],
+        # Declared from z.ai's public docs (docs.z.ai/devpack/quick-start,
+        # /guides/overview/pricing) — NOT yet audited by calling each id the way
+        # mimo/groq were. `models[0]` is the credential probe and the routing
+        # substitution default, so the headline model leads; Flash is the cheap
+        # tier an operator reaches for on bulk work. Audit with a live probe
+        # before this list is trusted for substitution.
+        models=[
+            "glm-5.3",
+            "glm-5.3-flash",
+            "glm-5.3-flashx",
+        ],
+        emoji="🟣",
+    ),
     # ── Cloud: Groq ───────────────────────────────────────────────────────────
     ProviderManifest(
         id="groq",

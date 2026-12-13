@@ -4,8 +4,13 @@ Composes facts from every available subsystem (finance, life, system, inbox,
 spaces) into category sections, then polishes each with the LLM into a crisp
 narrative.
 
-    GET  /api/deck/briefing             → latest briefing (builds if stale/absent)
-    POST /api/deck/briefing/regenerate  → rebuild now and return it
+    GET  /api/deck/briefing             → latest briefing (refreshes if stale/absent)
+    POST /api/deck/briefing/regenerate  → start a rebuild; returns the current one
+
+Every response carries ``refreshing: bool`` — true while a rebuild (the slow LLM
+polish) is in flight. Clients show the briefing they got and poll GET until it
+clears, so no request ever waits on the model (the desktop proxy cuts at 15s;
+the polish has been measured past 4 minutes).
 
 **Freshness:** the cache used to have NO expiry — `_load_cache()` returned the
 file forever, so the "Daily" briefing was frozen at whenever it was first built
@@ -268,6 +273,13 @@ def _gather(gw) -> list[dict]:
 # ── LLM polish ────────────────────────────────────────────────
 
 
+def _facts_only(sections: list[dict]) -> str:
+    """Headline + per-section summaries straight from the facts (no LLM)."""
+    for s in sections:
+        s["summary"] = " · ".join(s["items"][:3])
+    return next((s["items"][0] for s in sections if s["items"]), "Here's where things stand.")
+
+
 def _polish(sections: list[dict]) -> tuple[str, bool]:
     """Return (headline, ai_polished). Writes section['summary'] in place."""
     facts = {s["id"]: {"title": s["title"], "items": s["items"]} for s in sections}
@@ -304,15 +316,15 @@ def _polish(sections: list[dict]) -> tuple[str, bool]:
         logger.debug("briefing polish failed", exc_info=True)
 
     # Fallback — no LLM: derive headline + per-section summary from the facts.
-    for s in sections:
-        s["summary"] = " · ".join(s["items"][:3])
-    headline = next((s["items"][0] for s in sections if s["items"]), "Here's where things stand.")
-    return headline, False
+    return _facts_only(sections), False
 
 
-def _build(gw) -> dict:
+def _build(gw, polish: bool = True) -> dict:
     sections = _gather(gw)
-    headline, polished = _polish(sections)
+    if polish:
+        headline, polished = _polish(sections)
+    else:
+        headline, polished = _facts_only(sections), False
     briefing = {
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "greeting": _greeting(),
@@ -359,6 +371,24 @@ async def _rebuild_in_background(gw) -> None:
             logger.debug("background briefing rebuild failed", exc_info=True)
 
 
+def _is_refreshing() -> bool:
+    """A rebuild is queued or running (read by clients to keep polling)."""
+    return bool(_BG_TASKS) or _build_lock().locked()
+
+
+def _schedule_rebuild(gw) -> None:
+    """Kick a background rebuild. Registered synchronously, so a response built
+    right after this call already reports ``refreshing: true``."""
+    task = asyncio.create_task(_rebuild_in_background(gw))
+    # Keep a reference so the task isn't garbage-collected mid-flight.
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+
+
+def _serve(briefing: dict) -> "web.Response":
+    return _ok({**briefing, "refreshing": _is_refreshing()})
+
+
 async def handle_deck_briefing(request: "web.Request") -> "web.Response":
     """Return the latest briefing; refresh it when stale.
 
@@ -369,34 +399,37 @@ async def handle_deck_briefing(request: "web.Request") -> "web.Response":
     The card renders "as of <time>", so a stale read is visible, and the next
     load shows the fresh one.
     """
-    cached = _load_cache()
+    cached = await asyncio.to_thread(_load_cache)
     if cached is not None:
-        if _is_stale(cached):
-            task = asyncio.create_task(_rebuild_in_background(_gateway(request)))
-            # Keep a reference so the task isn't garbage-collected mid-flight.
-            _BG_TASKS.add(task)
-            task.add_done_callback(_BG_TASKS.discard)
-        return _ok(cached)
+        if _is_stale(cached) and not _is_refreshing():
+            _schedule_rebuild(_gateway(request))
+        return _serve(cached)
 
-    # Nothing cached at all — there is nothing to serve but a fresh build.
+    # Nothing cached at all (first run). Serve the facts now — gathering is quick —
+    # and let the LLM polish replace it in the background. Building the polished
+    # one here held the request for the whole model call, which the desktop proxy
+    # cut at 15s, so a first-run dashboard showed "couldn't load" instead.
     async with _build_lock():
         fresh = _load_cache()
         if fresh is not None:
-            return _ok(fresh)
+            return _serve(fresh)
         try:
-            briefing = await asyncio.to_thread(_build, _gateway(request))
+            briefing = await asyncio.to_thread(_build, _gateway(request), False)
         except Exception as exc:
             logger.exception("briefing build failed")
             return _err(str(exc))
-    return _ok(briefing)
+    _schedule_rebuild(_gateway(request))
+    return _serve(briefing)
 
 
 async def handle_deck_briefing_regenerate(request: "web.Request") -> "web.Response":
-    """Rebuild the briefing now (the dashboard regenerate button)."""
-    async with _build_lock():
-        try:
-            briefing = await asyncio.to_thread(_build, _gateway(request))
-        except Exception as exc:
-            logger.exception("briefing regenerate failed")
-            return _err(str(exc))
-    return _ok(briefing)
+    """Start a rebuild (the dashboard Regenerate button) and return at once.
+
+    Waiting for it here held the request through the LLM call; and a press during
+    a background refresh queued a SECOND model call behind the first. Now a press
+    joins whatever rebuild is already running.
+    """
+    if not _is_refreshing():
+        _schedule_rebuild(_gateway(request))
+    cached = await asyncio.to_thread(_load_cache)
+    return _ok({**(cached or {}), "refreshing": True}, status=202)

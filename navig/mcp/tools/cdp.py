@@ -114,6 +114,7 @@ def _tool_cdp_screenshot(server: Any, args: dict[str, Any]) -> Any:  # noqa: ARG
         full_page=bool(args.get("full_page", False)),
         as_base64=bool(args.get("as_base64", False)),
         tab=args.get("tab"), url=args.get("url"),
+        allow_desktop=args.get("desktop") is True,
     ))
 
 
@@ -147,6 +148,7 @@ def _tool_cdp_click(server: Any, args: dict[str, Any]) -> Any:  # noqa: ARG001
         y=args.get("y"),
         button=args.get("button", "left"),
         tab=args.get("tab"), url=args.get("url"),
+        allow_os=args.get("desktop") is True,
     ))
 
 
@@ -154,14 +156,16 @@ def _tool_cdp_type(server: Any, args: dict[str, Any]) -> Any:  # noqa: ARG001
     from navig.browser import cdp_actions
 
     return _run(cdp_actions.type_text(int(args.get("port", 9222)), args.get("text", ""),
-                                      tab=args.get("tab"), url=args.get("url")))
+                                      tab=args.get("tab"), url=args.get("url"),
+                                      allow_os=args.get("desktop") is True))
 
 
 def _tool_cdp_key(server: Any, args: dict[str, Any]) -> Any:  # noqa: ARG001
     from navig.browser import cdp_actions
 
     return _run(cdp_actions.key(int(args.get("port", 9222)), args.get("combo", "Enter"),
-                                tab=args.get("tab"), url=args.get("url")))
+                                tab=args.get("tab"), url=args.get("url"),
+                                allow_os=args.get("desktop") is True))
 
 
 def _tool_cdp_switch(server: Any, args: dict[str, Any]) -> Any:  # noqa: ARG001
@@ -238,6 +242,10 @@ def _tool_cdp_tabs(server: Any, args: dict[str, Any]) -> Any:  # noqa: ARG001
 
 # ────────────────────────── registration ──────────────────────────
 
+# Desktop input is opt-in: with no browser, click/type/key used to drive the operator's real
+# keyboard and mouse into whatever window had focus.
+_DESKTOP_INPUT_PROP = {"type": "boolean", "default": False,
+                       "description": "No browser attached: use the OS keyboard/mouse instead of failing."}
 _PORT_PROP = {"type": "integer", "description": "CDP debug port (default 9222).", "default": 9222}
 _TAB_PROP = {"type": "integer", "description": "Tab index from cdp_tabs to act on."}
 _URL_PROP = {"type": "string", "description": "Pick the tab whose URL contains this substring."}
@@ -287,13 +295,19 @@ def register(server: Any) -> None:
         },
         "cdp_screenshot": {
             "name": "cdp_screenshot",
-            "description": "Screenshot the attached page (to a file, or base64 with as_base64=true).",
+            "description": (
+                "Screenshot the attached page (to a file, or base64 with as_base64=true). With no "
+                "browser attached it fails and captures nothing, unless desktop=true asks for the "
+                "whole screen (every window on it)."
+            ),
             "inputSchema": {
                 "type": "object",
                 "properties": {"port": _PORT_PROP,
                                 "out": {"type": "string", "description": "Output filename."},
                                 "full_page": {"type": "boolean", "default": False},
                                 "as_base64": {"type": "boolean", "default": False},
+                                "desktop": {"type": "boolean", "default": False,
+                                            "description": "No browser attached: capture the whole screen instead of failing."},
                                 "tab": _TAB_PROP, "url": _URL_PROP},
                 "required": [],
             },
@@ -327,6 +341,7 @@ def register(server: Any) -> None:
                 "properties": {"port": _PORT_PROP,
                                 "ref": {"type": "integer", "description": "a11y ref id."},
                                 "x": {"type": "number"}, "y": {"type": "number"},
+                                "desktop": _DESKTOP_INPUT_PROP,
                                 "button": {"type": "string", "enum": ["left", "right", "middle"],
                                             "default": "left"},
                                 "tab": _TAB_PROP, "url": _URL_PROP},
@@ -339,6 +354,7 @@ def register(server: Any) -> None:
             "inputSchema": {
                 "type": "object",
                 "properties": {"port": _PORT_PROP, "text": {"type": "string"},
+                                "desktop": _DESKTOP_INPUT_PROP,
                                 "tab": _TAB_PROP, "url": _URL_PROP},
                 "required": ["text"],
             },
@@ -349,6 +365,7 @@ def register(server: Any) -> None:
             "inputSchema": {
                 "type": "object",
                 "properties": {"port": _PORT_PROP, "combo": {"type": "string", "default": "Enter"},
+                                "desktop": _DESKTOP_INPUT_PROP,
                                 "tab": _TAB_PROP, "url": _URL_PROP},
                 "required": ["combo"],
             },
@@ -422,10 +439,11 @@ def register(server: Any) -> None:
         "cdp_inject": {
             "name": "cdp_inject",
             "description": (
-                "Register a persistent userscript on the attached browser (CDP "
+                "Register a userscript on the attached browser (CDP "
                 "Page.addScriptToEvaluateOnNewDocument) — re-runs at document-start "
-                "on every navigation, current and future pages. Unlike cdp_eval "
-                "(one-shot)."
+                "on navigations made while THIS connection stays attached. Not stored: "
+                "a new connection does not have it (install a Lens for that). Unlike "
+                "cdp_eval (one-shot)."
             ),
             "inputSchema": {
                 "type": "object",

@@ -68,9 +68,29 @@ def _path_rows() -> list[tuple[str, Path]]:
 
 
 @paths_app.callback(invoke_without_command=True)
-def paths_default(ctx: typer.Context):
+def paths_default(
+    ctx: typer.Context,
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable JSON"),
+):
     """Show key NAVIG directory paths."""
     if ctx.invoked_subcommand:
+        return
+
+    # `navig --json paths` (the global flag) and `navig paths --json` both land here.
+    if json_output or (isinstance(ctx.obj, dict) and ctx.obj.get("json")):
+        import json
+
+        typer.echo(
+            json.dumps(
+                {
+                    "paths": [
+                        {"key": key, "path": str(path), "exists": path.exists()}
+                        for key, path in _path_rows()
+                    ]
+                },
+                indent=2,
+            )
+        )
         return
 
     table = Table(title="NAVIG Paths")

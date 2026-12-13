@@ -289,6 +289,26 @@ _WRITE_FLAGS_FOR: dict[str, re.Pattern[str]] = {
         re.I,
     ),
 }
+#: Verbs whose own grammar reuses a generic write flag for something harmless. `find`'s
+#: `-o` is its logical OR and `-d` its depth-first switch; read as curl's `-o FILE` and
+#: `-d DATA`, `find . -name a -o -name b` was refused as "carries a flag that writes" —
+#: which stopped an unattended agent searching files by more than one name. `find`'s
+#: real writers (`-delete`, `-exec`, `-fprint…`) are in ``_WRITE_FLAGS_FOR``. Exact,
+#: case-sensitive spellings only.
+_NOT_A_WRITE_FLAG_FOR: dict[str, frozenset[str]] = {
+    "find": frozenset({"-o", "-d"}),
+}
+
+
+def _has_write_flag(verb: str, rest: list[str]) -> bool:
+    """True when *rest* carries a flag that makes *verb* write."""
+    harmless = _NOT_A_WRITE_FLAG_FOR.get(verb, frozenset())
+    if any(_WRITE_FLAGS_RE.match(a) for a in rest if a not in harmless):
+        return True
+    per_verb = _WRITE_FLAGS_FOR.get(verb)
+    return per_verb is not None and any(per_verb.match(a) for a in rest)
+
+
 #: Shell composition and redirection — `bash_exec` has no shell, but a model that
 #: writes these wanted one, and composition can write.
 _COMPOSITION_RE = re.compile(r"(\|\||&&|;|\||>|<|`|\$\()")
@@ -553,10 +573,7 @@ def _segment_is_read_only(segment: str, _depth: int = 0) -> bool:
     verb, rest = parts
     if verb in _MUTATING_VERBS:
         return False
-    if any(_WRITE_FLAGS_RE.match(a) for a in rest):
-        return False
-    per_verb = _WRITE_FLAGS_FOR.get(verb)
-    if per_verb is not None and any(per_verb.match(a) for a in rest):
+    if _has_write_flag(verb, rest):
         return False
     if verb == "navig":
         return _navig_is_read(rest)
@@ -700,10 +717,7 @@ def _single_reason(segment: str, _depth: int = 0) -> str:
     verb, rest = parts
     if verb in _MUTATING_VERBS:
         return f"`{verb}` changes state"
-    per_verb = _WRITE_FLAGS_FOR.get(verb)
-    if any(_WRITE_FLAGS_RE.match(a) for a in rest) or (
-        per_verb is not None and any(per_verb.match(a) for a in rest)
-    ):
+    if _has_write_flag(verb, rest):
         return "carries a flag that writes"
     if verb == "navig":
         return "not a read-only navig verb (status/list/show/doctor/…)"

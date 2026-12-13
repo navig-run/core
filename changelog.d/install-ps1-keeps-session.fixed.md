@@ -1,0 +1,1 @@
+- **The Windows installer no longer closes your PowerShell window.** Run as `iwr … | iex`, it executes inside your own session, and its `exit` on uninstall or on any failure closed the window (or Windows Terminal tab) before the message could be read. It now reports through `$LASTEXITCODE` there, and still exits with the code when run as a file.

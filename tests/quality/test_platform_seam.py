@@ -133,5 +133,10 @@ def test_the_seam_owns_the_platform_question():
     assert capabilities.os_name() in ("windows", "macos", "linux", "wsl")
     assert capabilities.is_windows() is (capabilities.os_name() == "windows")
     assert capabilities.executable_suffix() in ("", ".exe")
-    assert capabilities.launcher_name().endswith(capabilities.executable_suffix())
+    # The launcher is NOT the executable suffix: on Windows it is `navig.cmd`, because
+    # CreateProcess appends only `.exe` while searching (see launcher_name's docstring).
+    # `.endswith(executable_suffix())` held only off Windows, so this ran red on every
+    # Windows gate.
+    expected = "navig.cmd" if capabilities.is_windows() else "navig"
+    assert capabilities.launcher_name() == expected
     assert capabilities.service_manager() in ("systemd", "launchd", "nssm", "schtasks")

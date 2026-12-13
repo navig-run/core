@@ -37,14 +37,14 @@ def _config_value(key: str, default: str = "") -> str:
     return text or default
 
 
-def _transport(url: str, token: str):
+def _transport(url: str, token: str, node_id: str = ""):
     from navig.missions.claimer import HttpTransport, StoreTransport
 
     if url:
-        return HttpTransport(url, token)
+        return HttpTransport(url, token, node_id=node_id)
     from navig.contracts.store import get_runtime_store
 
-    return StoreTransport(get_runtime_store())
+    return StoreTransport(get_runtime_store(), node_id=node_id)
 
 
 @missions_app.command("work")
@@ -78,7 +78,9 @@ def missions_work(
     resolved_node = node_id or socket.gethostname()
     resolved_url = url or _config_value("remote_dev.brain_url")
     resolved_token = token or _config_value("gateway.auth.token")
-    claimer = MissionClaimer(_transport(resolved_url, resolved_token), node_id=resolved_node)
+    claimer = MissionClaimer(
+        _transport(resolved_url, resolved_token, resolved_node), node_id=resolved_node
+    )
 
     if not json_output:
         from navig import console_helper as ch

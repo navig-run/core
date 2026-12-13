@@ -7,30 +7,47 @@ everywhere:
 
     session pin → NAVIG_SPACE → active_space_dir.txt → find_app_root() → cwd
 
-⚠ **The session pin is a seam, not a live mechanism: `set_session_cwd` has NO callers.**
-Today the active space is *process-global* — `navig space switch` and the deck's
-set-active-space route both write the one `active_space_dir.txt`, and every concurrent
-conversation resolves through it. Per-session spaces would need a product decision first
-(which chat operates in which space; nothing in a session key encodes one), so the pin is
-kept as the correct place to bind that when it exists — and is described here as unused
-rather than as isolation you can rely on.
+⚠ **The session pin has ONE caller: a standing goal with the ``full`` grant** (the mission
+executor wraps the cycle in :func:`pinned_cwd`, so the goal's files and commands land in
+its own folder). For everything else the active space is *process-global* —
+`navig space switch` and the deck's set-active-space route both write the one
+`active_space_dir.txt`, and every concurrent conversation resolves through it. Per-session
+spaces for chats would need a product decision first (which chat operates in which space;
+nothing in a session key encodes one), so do not read the pin as isolation chats have.
 """
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
 from navig.platform import paths
 
-# Per-request/session logical cwd. Currently set by NOTHING (see the module docstring):
-# it is the seam a future per-session space binding would use, and until then every
-# lookup falls straight through to the process-global sources below.
+# Per-request/session logical cwd. Set only around a full-grant goal cycle (see the
+# module docstring); otherwise every lookup falls through to the process-global sources.
 _SESSION_CWD: ContextVar[str | None] = ContextVar("navig_session_cwd", default=None)
 
 
 def set_session_cwd(path: str | Path | None) -> None:
     _SESSION_CWD.set(str(path) if path else None)
+
+
+def session_cwd() -> Path | None:
+    """The directory pinned for this task, or ``None`` when nothing pinned one."""
+    pin = _SESSION_CWD.get()
+    return Path(pin) if pin and Path(pin).is_dir() else None
+
+
+@contextmanager
+def pinned_cwd(path: str | Path) -> Iterator[None]:
+    """Pin *path* as the working directory for this task and the tasks it starts."""
+    token = _SESSION_CWD.set(str(path))
+    try:
+        yield
+    finally:
+        _SESSION_CWD.reset(token)
 
 
 def _active_space_dir_file() -> Path:

@@ -343,8 +343,9 @@ def test_committed_manifest_reflects_this_tree_not_a_drifted_installed_plugin():
     # ``navig email otp …`` is part of THIS tree now, so the committed manifest must carry it:
     # the artifact follows the checkout, which is the whole point of the test.
     assert "navig email otp fill" in paths
-    # Same class of contamination, still absent: a command from a newer navig_social build.
-    assert not [p for p in paths if p.startswith("navig social cards")]
+    # `navig social cards` was once the example of a newer, uninstalled navig_social build
+    # leaking in; the review-card work landed it in THIS tree, so the artifact carries it.
+    assert "navig social cards" in paths
 
 
 # ---------------------------------------------------------------------------
@@ -358,7 +359,7 @@ def test_committed_manifest_reflects_this_tree_not_a_drifted_installed_plugin():
 # from this repository's command surface, therefore absent from the committed manifest.
 _UNTRACKED_PLUGIN_MODULES = (
     "navig_display",
-    "navig_signing",
+    # navig_signing left this list when the feat/windows-signing merge committed the plugin.
     "navig_leaks",
     "navig_disk",
     "navig_exif",
@@ -412,10 +413,49 @@ def test_entry_point_scope_filters_only_the_command_group(monkeypatch):
         kept = importlib.metadata.entry_points(group="navig.commands")
         untouched = importlib.metadata.entry_points(group="other.group")
 
-    assert [ep.name for ep in kept] == ["core"]
+    kept_names = {ep.name for ep in kept}
+    # The install's in-tree entry stays, the foreign one goes, and the plugins the TREE declares
+    # are present even though this fake install knows none of them.
+    assert "core" in kept_names
+    assert "pytest" not in kept_names
+    assert "obs" in kept_names
     assert [ep.name for ep in untouched] == ["other"]
     assert any(entry.startswith("pytest -> ") for entry in dropped)
     assert importlib.metadata.entry_points is fake_entry_points
+
+
+def test_tree_declared_entry_points_make_the_group_independent_of_the_install(tmp_path):
+    """A plugin in the commit but not pip-installed here, or installed at a stale value, still
+    lands in the manifest group with the TREE's value - a regen is a function of the commit."""
+    module = _load_export_module()
+    plugin = tmp_path / "plugins" / "navig-demo"
+    plugin.mkdir(parents=True)
+    (plugin / "pyproject.toml").write_text(
+        "\n".join(
+            [
+                '[project.entry-points."navig.commands"]',
+                'demo = "navig_demo.cli:demo_app"',
+                'renamed = "navig_demo.cli:new_target"',
+            ]
+        ),
+        encoding="utf-8",
+    )
+    tracked = {"plugins/navig-demo/pyproject.toml", "plugins/navig-demo/README.md", "core/x.py"}
+
+    declared = module.tree_declared_entry_points(tmp_path, tracked)
+    assert declared == {
+        "demo": "navig_demo.cli:demo_app",
+        "renamed": "navig_demo.cli:new_target",
+    }
+
+    stale = _entry_point("renamed", "navig_demo.cli:old_target")
+    toplevels: dict[str, str | None] = {}
+    dropped: list[str] = []
+    merged = module._scoped(
+        importlib.metadata.EntryPoints((stale,)), [stale], tracked, toplevels, dropped, declared
+    )
+    assert {ep.name: ep.value for ep in merged} == declared
+    assert dropped == []
 
 
 def test_committed_manifest_names_no_untracked_plugin_module():

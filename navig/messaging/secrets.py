@@ -22,15 +22,14 @@ _TELEGRAM_VAULT_LABELS = (
 
 def _resolve_telegram_token_from_vault() -> str:
     try:
-        from navig.vault.core import get_vault
+        from navig.vault.core import get_vault, reveal_secret
 
         vault = get_vault()
         for label in _TELEGRAM_VAULT_LABELS:
-            try:
-                value = vault.get_secret(label)
-            except Exception:
-                continue
-            value = (value or "").strip()
+            # reveal_secret unwraps the SecretStr that get_secret returns. The old
+            # `(vault.get_secret(label) or "").strip()` raised AttributeError, the outer
+            # handler swallowed it, and a token stored in the vault was never found.
+            value = reveal_secret(vault, label)
             if value:
                 return value
     except Exception:
@@ -194,15 +193,11 @@ _TELEGRAM_UID_VAULT_LABELS = (
 
 def _resolve_telegram_uid_from_vault() -> str | None:
     try:
-        from navig.vault.core import get_vault
+        from navig.vault.core import get_vault, reveal_secret
 
         vault = get_vault()
         for label in _TELEGRAM_UID_VAULT_LABELS:
-            try:
-                value = vault.get_secret(label)
-            except Exception:
-                continue
-            value = (value or "").strip()
+            value = reveal_secret(vault, label)
             if value:
                 return value
     except Exception:

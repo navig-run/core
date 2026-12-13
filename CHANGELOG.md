@@ -4718,7 +4718,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   identical `git -C "$WT"` shape was exempt.
 - **The agent lock let `cd /e/<repo> && git checkout -b …` through while another session held
   it.** A `cd` in git-bash form was never converted to a Windows path: `Path("/e/x")` has a root
-  and no drive, so joining it to the cwd kept only the drive (`E:\e\x`), which reads as
+  and no drive, so joining it to the cwd kept only the drive (`<drive>:\e\x`), which reads as
   "outside the repo" and exempted the command. It was the live cause of a commit landing on a
   foreign branch (2026-09-26): another session ran exactly that from the repo's `core/`
   directory, moved HEAD under the lock holder, and the holder's next commit went onto it. The

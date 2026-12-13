@@ -73,7 +73,7 @@ def test_a_v5_database_migrates_and_keeps_everything(tmp_path: Path) -> None:
     _v5_db(path)
     store = BoardStore(path)
 
-    assert store.get_schema_version() == 6
+    assert store.get_schema_version() == BoardStore.SCHEMA_VERSION
     rdv = store.get_todo("rdv1")
     assert rdv is not None
     assert rdv["kind"] == KIND_APPOINTMENT
@@ -105,7 +105,7 @@ def test_opening_twice_changes_nothing(tmp_path: Path) -> None:
 
 def test_a_fresh_database_is_seeded(tmp_path: Path) -> None:
     store = BoardStore(tmp_path / "board.db")
-    assert store.get_schema_version() == 6
+    assert store.get_schema_version() == BoardStore.SCHEMA_VERSION
     assert [c["name"] for c in store.list_categories()] == ["work", "project", "life", "business"]
     assert [lst["id"] for lst in store.list_lists()] == [PERSONAL_LIST_ID]
 

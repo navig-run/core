@@ -367,12 +367,6 @@ def main(
         ctx, debug_log=debug_log, host=host, app=app, verbose=verbose, quiet=quiet, dry_run=dry_run
     )
 
-    # Register fact extraction handler — runs silently after every CLI invocation.
-    # void: every command is a signal. we harvest meaning from routine.
-    from navig.cli.middleware import register_fact_extraction
-
-    register_fact_extraction()
-
     # Initialize proactive assistant if enabled
     # void: we built an AI to watch our systems. now who watches the AI?
     from navig.cli.middleware import init_proactive_assistant
@@ -1018,6 +1012,16 @@ def procs_command(
         False, "--idle", help="Classify Claude Code sessions as idle / active / unknown (ignores TARGET)"
     ),
     idle_hours: float = typer.Option(24.0, "--idle-hours", help="With --idle: hours without activity that count as idle"),
+    orphans: bool = typer.Option(
+        False,
+        "--orphans",
+        help="Leftovers: parentless and/or suspended processes, CPU-sampled (ignores TARGET)",
+    ),
+    sample: float = typer.Option(
+        3.0,
+        "--sample",
+        help="With --orphans: seconds to measure each tree's CPU before judging it (0 = don't sample)",
+    ),
     by: str = typer.Option("project", "--by", help="Group by 'project' (default) or 'role' (CI gate, TypeScript, dev server, ...)"),
     watch: float = typer.Option(0, "--watch", "-w", help="Redraw every N seconds until Ctrl-C (0 = once)"),
     json_output: bool = typer.Option(False, "--json", help="Output raw JSON"),
@@ -1042,6 +1046,8 @@ def procs_command(
       navig procs python --flat        # every python process, one row each
       navig procs claude --top 10      # the 10 biggest agent sessions
       navig procs --idle               # which Claude sessions are leftovers
+      navig procs --orphans            # parentless/suspended leftovers, CPU-sampled
+      navig procs --orphans --sample 5 # judge them on 5s of measured burn
       navig procs --by role            # node processes by job: CI gate, TypeScript, dev server
       navig procs --watch 5            # live view, redrawn every 5 s
       navig procs node --json
@@ -1054,6 +1060,76 @@ def procs_command(
     import json as _json
 
     from navig.commands import processes
+
+    if orphans:
+        rows = processes.find_orphan_processes()
+        if not rows:
+            typer.echo("No parentless processes found.")
+            raise typer.Exit(0)
+        # Enrich BEFORE sampling: describe_processes can drop a pid that exited
+        # between list and read, so sampling it later would burn time on nothing.
+        rows = processes.describe_processes(rows)
+        if sample > 0:
+            typer.echo(f"Sampling CPU for {sample:g}s across {len(rows)} leftover(s)…")
+            processes.sample_cpu_delta(rows, seconds=sample)
+        rows = processes.classify_phantoms(rows)
+        # leftover first (the kill candidates), unknown next (never assume safe),
+        # then working and app so the safe rows sit at the bottom of the list.
+        order = {"leftover": 0, "unknown": 1, "working": 2, "app": 3}
+        rows.sort(key=lambda r: (order.get(r.get("verdict", "unknown"), 1),
+                                 -(r.get("mem_mb") or 0)))
+        if json_output:
+            typer.echo(_json.dumps(rows, indent=2, default=str))
+            raise typer.Exit(0)
+        from navig import console_helper as ch
+        from navig.console_helper import Table
+
+        tone = {"leftover": "red", "unknown": "yellow", "working": "green", "app": "dim"}
+        t = Table(box=None, show_header=True, padding=(0, 2))
+        for col, just in (("PID", "right"), ("Verdict", "left"), ("Suspend", "left"),
+                          ("RAM", "right"), ("CPU Δ", "right"), ("Parent", "right"),
+                          ("Role", "left"), ("What", "left")):
+            t.add_column(col, justify=just, no_wrap=col in ("PID", "RAM", "CPU Δ", "Parent"))
+        for r in rows[:top] if top else rows:
+            delta = f"{r['cpu_delta']:.2f}s" if "cpu_delta" in r else "—"
+            t.add_row(
+                str(r["pid"]),
+                f"[{tone.get(r['verdict'], 'dim')}]{r['verdict']}[/]",
+                "[yellow]yes[/]" if r.get("suspended") else "—",
+                f"{(r.get('mem_mb') or 0) / 1024:.2f} GB",
+                delta,
+                str(r.get("ppid") or "—"),
+                r.get("kind") or "—",
+                r.get("project") or r.get("name") or "",
+            )
+        ch.console.print(t)
+        counts = {v: sum(1 for r in rows if r.get("verdict") == v) for v in order}
+        left = [r for r in rows if r.get("verdict") == "leftover"]
+        left_mb = sum(r.get("mem_mb") or 0 for r in left)
+        working = [r for r in rows if r.get("verdict") == "working"]
+        ch.console.print(
+            f"\n{len(rows)} parentless: [red]{counts['leftover']} leftover[/red] "
+            f"(~{left_mb / 1024:.1f} GB, shell/tool, idle) · "
+            f"[green]{counts['working']} working[/green] · "
+            f"{counts['app']} desktop app(s) that outlived their launcher · "
+            f"[yellow]{counts['unknown']} unsampled[/yellow]"
+        )
+        if working:
+            ch.console.print(
+                "[dim]working = parent gone but the job still burns CPU — a live gate "
+                "from a closed session. Do NOT kill it.[/dim]"
+            )
+        if counts["app"]:
+            ch.console.print(
+                "[dim]app = normal on Windows: the launcher exited, the program is fine. "
+                "Closing it is your choice, not cleanup.[/dim]"
+            )
+        if left:
+            pids = ",".join(str(r["pid"]) for r in left)
+            ch.console.print(f"[dim]Reap the leftovers: navig kill --pid {pids} --dry-run  (drop -n to kill)[/dim]")
+        if counts["unknown"]:
+            ch.console.print("[dim]Judge the unsampled ones: navig procs --orphans --sample 5[/dim]")
+        raise typer.Exit(0)
 
     if idle:
         sessions = processes.describe_processes(processes.find_processes_by_name(["claude"]))
@@ -1223,7 +1299,9 @@ def _render_procs(processes: Any, target: str, flat: bool, by: str, snapshot: An
 @app.command("kill")
 def kill_command(
     ctx: typer.Context,
-    target: str = typer.Argument(..., help="Group (node/python/chrome-tabs/...) or process-name substring"),
+    target: str = typer.Argument(
+        "", help="Group (node/python/chrome-tabs/...) or process-name substring"
+    ),
     force: bool = typer.Option(False, "--force", "-f", help="Use SIGKILL instead of graceful terminate"),
     dry_run: bool = typer.Option(False, "--dry-run", "-n", help="Show what would be killed without killing"),
     include_self: bool = typer.Option(
@@ -1232,8 +1310,14 @@ def kill_command(
     idle_hours: float = typer.Option(
         24.0, "--idle-hours", help="claude-idle only: hours without activity that count as idle"
     ),
+    pid: str = typer.Option(
+        "",
+        "--pid",
+        "-p",
+        help="Exact PID(s), comma-separated — kills ONLY these, never a name match",
+    ),
 ):
-    """Kill processes by group or name (cross-platform).
+    """Kill processes by group, by name, or by exact PID (cross-platform).
 
     \b
     Built-in groups:
@@ -1242,17 +1326,61 @@ def kill_command(
       claude-idle (Claude Code sessions `navig procs --idle` calls idle)
 
     \b
+    `--pid` is the safe primitive: name matching is a pattern, and a pattern has
+    killed another session's CI gate before. Take PIDs from
+    `navig procs --orphans`, which measures each tree's CPU before you judge it.
+    A group and --pid together is an error, not a union.
+
+    \b
     Examples:
       navig kill node                  # graceful terminate all node procs
       navig kill chrome-tabs           # kill Chrome tab renderers (keeps browser + extensions)
       navig kill esbuild --force       # SIGKILL all esbuild
       navig kill node --dry-run        # list what would be killed
+      navig kill --pid 2224,44160      # exactly these two, nothing else
+      navig kill -p 2224 --dry-run     # show it before you drop it
       navig kill claude-idle -n        # preview leftover Claude sessions, then drop -n
     """
     from navig.commands import processes
 
     # `navig --dry-run kill …` puts the flag on the root; honour it, never kill on it.
     dry_run = dry_run or bool((ctx.obj or {}).get("dry_run"))
+
+    # `target` is now optional so `--pid` can stand alone, which makes these two
+    # guards mandatory: an empty target falls through to find_processes_by_name(""),
+    # and a substring match WOULD match everything. Never let that path run blind.
+    if not target.strip() and not pid.strip():
+        typer.echo("Nothing to kill — give a group/name or --pid.  (navig kill --help)")
+        raise typer.Exit(2)
+    if pid.strip() and target.strip():
+        # Explicit PIDs are a precise act; unioning them with a name pattern would
+        # kill processes the operator never named.
+        typer.echo("Give either a group/name or --pid, not both.")
+        raise typer.Exit(2)
+
+    if pid.strip():
+        cands, bad = processes.processes_by_pid(pid)
+        for tok in bad:
+            typer.echo(f"  not a PID: {tok!r} (use digits, comma-separated)")
+        if not cands:
+            typer.echo("No matching PIDs.")
+            raise typer.Exit(2 if bad else 0)
+        if dry_run:
+            rows = sorted(processes.describe_processes(cands), key=lambda r: -r["mem_mb"])
+            total = sum(r["mem_mb"] for r in rows)
+            typer.echo(f"Would kill {len(rows)} process(es) by explicit PID (~{total / 1024:.2f} GB):")
+            for r in rows:
+                where = r["project"] or ("<unreadable>" if not r["readable"] else "")
+                typer.echo(f"  pid={r['pid']:>6}  {r['mem_mb']:>8.0f} MB  {where:<28}  {r['name']}")
+            raise typer.Exit(0)
+        report = processes.kill_processes(cands, force=force, exclude_self=not include_self)
+        k, fcount, skipped = len(report["killed"]), len(report["failed"]), len(report["skipped"])
+        typer.echo(f"Killed {k}, failed {fcount}, skipped {skipped} (explicit PID).")
+        for x in report["failed"]:
+            typer.echo(f"  pid={x.get('pid')}  failed: {x.get('reason', '')}")
+        for x in report["skipped"]:
+            typer.echo(f"  pid={x.get('pid')}  skipped: {x.get('reason', '')}")
+        raise typer.Exit(1 if fcount else 0)
 
     if target.strip().lower() == "claude-idle":
         cands = processes.find_idle_claude_sessions(idle_hours)

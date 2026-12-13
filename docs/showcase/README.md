@@ -7,6 +7,12 @@ nothing is edited out — see [How these were recorded](#how-these-were-recorded
 Videos (MP4 + WebM per scene, plus a 90-second trailer) are attached to the
 [NAVIG 3.25.0 release](https://github.com/navig-run/core/releases/tag/v3.25.0).
 
+## The short proof
+
+Four read-only commands, no key and no network: `navig doctor`, `navig ai providers`, `navig serve status`, `navig serve info`. Made for READMEs and launch posts; rendered from [`demo.tape`](../../tools/showcase/tapes/demo.tape) with `tools/showcase/render-one.sh`.
+
+![navig doctor reporting the install's health, navig ai providers listing the configured model providers, then navig serve status and navig serve info describing the local OpenAI-compatible endpoint](demo.gif)
+
 ## The 20-second pitch
 
 `navig host list` → a real `navig run` over SSH → `navig apply safe-deployment --dry-run`.

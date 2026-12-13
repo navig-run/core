@@ -37,7 +37,7 @@ def _screen(
     *,
     kind: str = cards.SUMMARY,
 ) -> Screen:
-    body = body or "· Reply to Sam (Telegram 1000001) — overdue\n· Reply to Sam (Telegram 1000001) — overdue"
+    body = body or "· Reply to the supplier (Telegram 1000001) — overdue\n· Reply to the supplier (Telegram 1000001) — overdue"
     return Screen(
         title=title,
         body=body,

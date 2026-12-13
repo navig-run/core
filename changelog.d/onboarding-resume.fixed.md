@@ -1,0 +1,1 @@
+- **`navig init` resumes an interrupted setup instead of calling it done.** Closing the terminal mid-wizard left `onboarding.json` behind, and `navig init` then said "NAVIG is already configured" and never offered the remaining steps. It now continues where setup stopped, without re-asking questions you already answered or chose to skip; `--reconfigure` still asks everything.

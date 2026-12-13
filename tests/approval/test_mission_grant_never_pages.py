@@ -238,3 +238,43 @@ async def test_remote_execute_is_denied_inside_a_mission_even_for_a_read_only_co
     assert denial and "Denied inside mission" in denial
     assert "report this command" in denial
     assert _prompting_backend == []
+
+
+# ── a grant bounds the record-writing tools the policy does not gate ─────────
+
+
+async def test_a_grant_with_no_write_tools_refuses_a_note_a_page_and_a_task(_prompting_backend, audited):
+    grant = ap.MissionGrant(mission_id="aa11bb22cc33", title="Goal: x", write_tools=frozenset())
+
+    with ap.mission_grant(grant):
+        denials = [
+            await ap.gate_agent_tool_call(name, parameters={})
+            for name in ("memory_write", "wiki_write", "task_add", "task_done", "memory_delete")
+        ]
+
+    assert all(d and "grant does not allow" in d for d in denials)
+    assert _prompting_backend == [] and audited == []
+
+
+async def test_a_grant_allows_exactly_the_write_tools_it_lists_and_audits_them(
+    _prompting_backend, audited
+):
+    grant = ap.MissionGrant(
+        mission_id="aa11bb22cc33", title="Goal: x", write_tools=frozenset({"memory_write", "task_add"})
+    )
+
+    with ap.mission_grant(grant):
+        allowed = await ap.gate_agent_tool_call("memory_write", parameters={"key": "k"})
+        refused = await ap.gate_agent_tool_call("memory_delete", parameters={"key": "k"})
+        file_write = await ap.gate_agent_tool_call("write_file", parameters={"path": "x"})
+
+    assert allowed is None
+    assert refused and "memory_delete" in refused
+    assert file_write and "Denied inside mission" in file_write, "a write grant never covers files"
+    assert [row["action"] for row in audited] == ["tool.execute.memory_write"]
+    assert _prompting_backend == []
+
+
+async def test_a_grant_that_says_nothing_about_write_tools_leaves_them_as_they_were(_prompting_backend):
+    with ap.mission_grant(GRANT):
+        assert await ap.gate_agent_tool_call("task_add", parameters={"title": "t"}) is None

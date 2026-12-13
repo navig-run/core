@@ -99,7 +99,26 @@ def supports_caching(model: str) -> bool:
     # so a bare "claude" or "claude-opus" read as cacheable.
     from navig.agent.usage_tracker import model_price_key
 
-    return model_price_key(model.lower(), _CACHEABLE_MODELS) is not None
+    return model_price_key(canonical_claude_id(model), _CACHEABLE_MODELS) is not None
+
+
+def canonical_claude_id(model: str) -> str:
+    """*model* as Anthropic spells it: no route or vendor prefix, dashes for dots.
+
+    A gateway names the same model differently — ``openrouter:anthropic/claude-sonnet-4.5``
+    is ``claude-sonnet-4-5``. Matched literally, every model reached through such a
+    route read as "cannot cache", so a brain configured that way paid full price for
+    its whole standing prompt on every turn. Only a ``claude…`` name is rewritten;
+    anything else comes back lower-cased and otherwise untouched.
+    """
+    name = str(model or "").strip().lower()
+    name = name.rsplit(":", 1)[-1] if name.split(":", 1)[0] in _ROUTE_PREFIXES else name
+    name = name.rsplit("/", 1)[-1]
+    return name.replace(".", "-") if name.startswith("claude") else name
+
+
+#: Route prefixes NAVIG puts before a model id (``<route>:<model>``).
+_ROUTE_PREFIXES = frozenset({"openrouter", "anthropic", "bedrock", "vertex", "litellm"})
 
 
 def apply_anthropic_cache_control(

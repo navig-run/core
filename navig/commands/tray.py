@@ -71,8 +71,8 @@ def tray_start(
     Launch the NAVIG system tray app.
 
     Starts a system tray icon that lets you control NAVIG services
-    (gateway, agent) from the Windows taskbar. Right-click the icon
-    for the menu.
+    (gateway, agent) from the desktop's status area — the Windows notification
+    area, the macOS menu bar, or the Linux status-notifier.
 
     Examples:
         navig tray start              # Launch in background (silent)
@@ -87,7 +87,23 @@ def tray_start(
         ch.error(f"Tray script not found: {TRAY_SCRIPT}")
         raise typer.Exit(1)
 
-    # Check dependencies
+    # A tray is a drawing surface: without a desktop session pystray raises
+    # Xlib.error.DisplayNameError('Bad display name ""') from inside Icon creation, and
+    # the background launch hides that in /dev/null — so the command used to claim it had
+    # launched a tray that never appeared.
+    from navig.platform import capabilities
+
+    if not capabilities.has_display():
+        ch.error("No desktop session here (DISPLAY and WAYLAND_DISPLAY are both unset)")
+        ch.info(
+            "The tray needs a graphical login. Use `navig deck` for the web UI, "
+            "or `navig gateway status` / the CLI elsewhere on this host."
+        )
+        raise typer.Exit(1)
+
+    # Check dependencies. ``pystray`` connects to the display while it imports, so this
+    # sits after the session check — and catches more than ImportError because the
+    # failure mode off a desktop is an Xlib error, not a missing module.
     try:
         import pystray  # noqa: F401
         from PIL import Image  # noqa: F401
@@ -95,6 +111,13 @@ def tray_start(
         ch.error("Missing dependencies: pystray, Pillow")
         ch.info("Install with: pip install pystray Pillow")
         raise typer.Exit(1) from _exc
+    except Exception as _backend_exc:  # noqa: BLE001 — the OS backend refused to start
+        ch.error(f"The tray backend could not start here: {_backend_exc}")
+        ch.info(
+            "On Linux a status-notifier host is required (GNOME needs the "
+            "AppIndicator extension); try `navig deck` instead."
+        )
+        raise typer.Exit(1) from _backend_exc
 
     python = sys.executable
 
@@ -125,7 +148,11 @@ def tray_start(
             **popen_kwargs,
         )
         ch.success("NAVIG Tray launched in background")
-        ch.info("Right-click the tray icon (near clock) for the menu")
+        where = {
+            "windows": "the notification area, near the clock",
+            "macos": "the menu bar, top right",
+        }.get(capabilities.os_name(), "the status area")
+        ch.info(f"Right-click the tray icon in {where} for the menu")
 
 
 @tray_app.command("stop")

@@ -274,3 +274,96 @@ class TestCacheBreakpointPlacer:
         result = placer.annotate_messages(msgs, cfg)
         # No breakpoints placed — content stays string
         assert isinstance(result[0]["content"], str)
+
+
+# ── a model reached through a gateway is still the same model ────────────────
+
+
+def test_a_gateway_spelling_of_a_cacheable_model_is_cacheable():
+    """The brain's model id is `openrouter:anthropic/claude-sonnet-4.5`; caching was off for it."""
+    from navig.agent.prompt_caching import canonical_claude_id, supports_caching
+
+    for spelling in (
+        "claude-sonnet-4-5",
+        "anthropic/claude-sonnet-4.5",
+        "openrouter:anthropic/claude-sonnet-4.5",
+        "OpenRouter:Anthropic/Claude-Sonnet-4.5",
+    ):
+        assert canonical_claude_id(spelling) == "claude-sonnet-4-5", spelling
+        assert supports_caching(spelling), spelling
+    # Not everything behind a gateway is Anthropic, and a dot in another vendor's
+    # version is not a dash.
+    assert canonical_claude_id("openrouter:openai/gpt-4.1") == "gpt-4.1"
+    for other in ("openrouter:openai/gpt-4.1", "openai/gpt-4o", "meta-llama/llama-3.3-70b", "claude", ""):
+        assert not supports_caching(other), other
+
+
+def test_the_openrouter_route_marks_the_system_prompt_for_anthropic_models_only():
+    from navig.providers.clients import _openrouter_prompt_cache
+
+    def wire():
+        return [
+            {"role": "system", "content": "You are NAVIG."},
+            {"role": "user", "content": "hello"},
+            {"role": "system", "content": "a later system note"},
+        ]
+
+    marked = _openrouter_prompt_cache(
+        wire(), model="anthropic/claude-sonnet-4.5", base_url="https://openrouter.ai/api/v1"
+    )
+    assert marked[0]["content"] == [
+        {"type": "text", "text": "You are NAVIG.", "cache_control": {"type": "ephemeral"}}
+    ]
+    assert marked[1]["content"] == [
+        {"type": "text", "text": "hello", "cache_control": {"type": "ephemeral"}}
+    ], "the newest user message carries the moving breakpoint"
+    assert marked[2]["content"] == "a later system note", "only the first system message is the prefix"
+
+    untouched = wire()
+    for model, base in (
+        ("openai/gpt-4.1", "https://openrouter.ai/api/v1"),           # not an Anthropic model
+        ("anthropic/claude-sonnet-4.5", "https://api.openai.com/v1"),  # not OpenRouter
+        ("anthropic/claude-sonnet-4.5", ""),
+    ):
+        assert _openrouter_prompt_cache(wire(), model=model, base_url=base) == untouched, (model, base)
+    already = [{"role": "system", "content": [{"type": "text", "text": "x"}]}]
+    assert _openrouter_prompt_cache(already, model="anthropic/claude-sonnet-4.5",
+                                    base_url="https://openrouter.ai/api/v1") == already
+
+
+def test_the_newest_message_carries_a_second_breakpoint_so_the_conversation_is_cached_too():
+    """Tools + system were cached; the growing pile of tool results was paid in full every turn."""
+    from navig.providers.clients import _openrouter_prompt_cache
+
+    route = {"model": "anthropic/claude-sonnet-4.5", "base_url": "https://openrouter.ai/api/v1"}
+    block = lambda text: [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]  # noqa: E731
+
+    loop = _openrouter_prompt_cache(
+        [
+            {"role": "system", "content": "You are NAVIG."},
+            {"role": "user", "content": "list /tmp"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "a.txt b.txt"},
+        ],
+        **route,
+    )
+    assert loop[0]["content"] == block("You are NAVIG.")
+    assert loop[1]["content"] == "list /tmp", "the marker moves; it is not left on every message"
+    assert loop[3]["content"] == block("a.txt b.txt") and loop[3]["tool_call_id"] == "c1"
+    marked = sum(1 for m in loop if isinstance(m["content"], list))
+    assert marked == 2, "two breakpoints, well under the provider's limit of four"
+
+    # A trailing assistant turn with no text is skipped for the message before it.
+    tail = _openrouter_prompt_cache(
+        [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "question"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "c1"}]},
+        ],
+        **route,
+    )
+    assert tail[1]["content"] == block("question") and tail[2]["content"] == ""
+    # Nothing markable near the end: only the system breakpoint, and no crash.
+    only_system = _openrouter_prompt_cache([{"role": "system", "content": "s"}], **route)
+    assert only_system == [{"role": "system", "content": block("s")}]
+    assert _openrouter_prompt_cache([], **route) == []

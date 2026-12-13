@@ -29,8 +29,30 @@ def _make_maint_mocks(server_name: str = "prod"):
     mock_cfg = MagicMock()
     mock_cfg.load_server_config.return_value = {"host": server_name}
     mock_remote = MagicMock()
+    # The manager detection asks the host what it has before running anything, so the
+    # fake host has to answer like a Debian box.
+    mock_remote.target_platform.return_value = "linux"
+    mock_remote.execute_command.return_value = _ok_result(stdout="10")
     mock_require = MagicMock(return_value=server_name)
     return mock_cfg, mock_remote, mock_require
+
+
+def _assert_no_mutation(remote: MagicMock) -> None:
+    """A --dry-run may PROBE the host; it must not send a command that changes it.
+
+    Manager detection asks ``command -v <manager>``, which is a read, so the old
+    "execute_command was never called" assertion is no longer the honest invariant.
+    """
+    for call in remote.execute_command.call_args_list:
+        command = call.args[0] if call.args else ""
+        assert command.startswith("command -v "), f"a --dry-run sent {command!r}"
+
+
+def _manager_patch():
+    """Pin the detected manager: these tests are about the flow, not the probe."""
+    from navig.platform import packages
+
+    return patch("navig.commands.maintenance._package_manager", return_value=packages.APT)
 
 
 def _maint_patches(mock_cfg, mock_remote, mock_require):
@@ -52,13 +74,13 @@ class TestUpdatePackages:
         cfg, remote, req = _make_maint_mocks()
         with _maint_patches(cfg, remote, req)[0], _maint_patches(cfg, remote, req)[1], _maint_patches(cfg, remote, req)[2]:
             _maint.update_packages({"dry_run": True, "json": False})
-        remote.execute_command.assert_not_called()
+        _assert_no_mutation(remote)
 
     def test_dry_run_json_output(self, capsys):
         cfg, remote, req = _make_maint_mocks()
         with patch("navig.commands.maintenance.get_config_manager", return_value=cfg), \
              patch("navig.commands.maintenance.RemoteOperations", return_value=remote), \
-             patch("navig.commands.maintenance.require_active_server", req):
+             patch("navig.commands.maintenance.require_active_server", req), _manager_patch():
             _maint.update_packages({"dry_run": True, "json": True})
         # No exception
 
@@ -67,7 +89,7 @@ class TestUpdatePackages:
         remote.execute_command.return_value = _ok_result(stdout="10")
         with patch("navig.commands.maintenance.get_config_manager", return_value=cfg), \
              patch("navig.commands.maintenance.RemoteOperations", return_value=remote), \
-             patch("navig.commands.maintenance.require_active_server", req):
+             patch("navig.commands.maintenance.require_active_server", req), _manager_patch():
             _maint.update_packages({"dry_run": False, "json": False})
 
     def test_failure_path_returns_early(self):
@@ -75,10 +97,16 @@ class TestUpdatePackages:
         remote.execute_command.return_value = _fail_result()
         with patch("navig.commands.maintenance.get_config_manager", return_value=cfg), \
              patch("navig.commands.maintenance.RemoteOperations", return_value=remote), \
-             patch("navig.commands.maintenance.require_active_server", req):
+             patch("navig.commands.maintenance.require_active_server", req), _manager_patch():
             _maint.update_packages({"dry_run": False, "json": False})
-        # Should return after first failure without raising
-        assert remote.execute_command.call_count == 1
+        # Should return after the first real failure without raising: the probes run
+        # first, then exactly one mutating command.
+        mutating = [
+            c.args[0]
+            for c in remote.execute_command.call_args_list
+            if c.args and not str(c.args[0]).startswith("command -v ")
+        ]
+        assert mutating == ["sudo apt-get update"]
 
     def test_exception_handling(self):
         cfg, remote, req = _make_maint_mocks()
@@ -98,14 +126,14 @@ class TestCleanPackages:
              patch("navig.commands.maintenance.RemoteOperations", return_value=remote), \
              patch("navig.commands.maintenance.require_active_server", req):
             _maint.clean_packages({"dry_run": True, "json": False})
-        remote.execute_command.assert_not_called()
+        _assert_no_mutation(remote)
 
     def test_success_path(self):
         cfg, remote, req = _make_maint_mocks()
         remote.execute_command.return_value = _ok_result()
         with patch("navig.commands.maintenance.get_config_manager", return_value=cfg), \
              patch("navig.commands.maintenance.RemoteOperations", return_value=remote), \
-             patch("navig.commands.maintenance.require_active_server", req):
+             patch("navig.commands.maintenance.require_active_server", req), _manager_patch():
             _maint.clean_packages({"dry_run": False, "json": False})
 
 
@@ -149,14 +177,14 @@ class TestCleanupTemp:
              patch("navig.commands.maintenance.RemoteOperations", return_value=remote), \
              patch("navig.commands.maintenance.require_active_server", req):
             _maint.cleanup_temp({"dry_run": True, "json": False})
-        remote.execute_command.assert_not_called()
+        _assert_no_mutation(remote)
 
     def test_success(self):
         cfg, remote, req = _make_maint_mocks()
         remote.execute_command.return_value = _ok_result()
         with patch("navig.commands.maintenance.get_config_manager", return_value=cfg), \
              patch("navig.commands.maintenance.RemoteOperations", return_value=remote), \
-             patch("navig.commands.maintenance.require_active_server", req):
+             patch("navig.commands.maintenance.require_active_server", req), _manager_patch():
             _maint.cleanup_temp({"dry_run": False, "json": False})
 
 

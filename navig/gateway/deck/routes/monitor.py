@@ -1,7 +1,8 @@
 """System monitoring handlers for the Deck API.
 
 Wraps navig.commands.monitor (pure psutil collection) and exposes:
-- GET /api/deck/monitor          — full snapshot (used by the Deck UI Monitor tab)
+- GET /api/deck/monitor          — full snapshot (used by the Deck UI Monitor tab);
+                                   ?scope=vitals = cpu/mem/disk/uptime only (dashboards)
 - GET /api/deck/monitor/disk     — individual section endpoints
 - GET /api/deck/monitor/memory
 - GET /api/deck/monitor/cpu
@@ -116,6 +117,9 @@ async def handle_deck_monitor_all(request: "web.Request") -> "web.Response":
         # ?services=all → every installed service with its real status (the
         # System app's "Show all services" setting). Separate cache key — the
         # two variants must not serve each other's payload.
+        # ?scope=vitals → cpu/mem/disk/uptime only, for the dashboards' 5s poll.
+        if request.query.get("scope") == "vitals":
+            return _ok(await _cached("vitals", monitor.get_vitals))
         if request.query.get("services") == "all":
             return _ok(await _cached(
                 "all_full", lambda: monitor.get_all_monitoring(all_services=True),

@@ -56,7 +56,11 @@ def test_detection_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sm.shutil, "which", lambda name: "x" if name == "nssm" else None)
     assert sm.has_nssm() is True
 
+    # `has_systemd` is not a PATH question alone: it also asks whether systemd is
+    # PID 1 of this boot, which no macOS or Windows runner is. Pin the factored-out
+    # probe (that is why it exists) instead of assuming the host boots systemd.
     monkeypatch.setattr(sm.shutil, "which", lambda name: "x" if name == "systemctl" else None)
+    monkeypatch.setattr(sm, "_systemd_is_running", lambda: True)
     assert sm.has_systemd() is True
 
 

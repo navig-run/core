@@ -127,8 +127,13 @@ class NotificationRouter:
         only_channels: list[str] | None = None,
         keyboard: list[list[dict[str, str]]] | None = None,
         dedupe_key: str | None = None,
+        card: Any = None,
     ) -> dict[str, Any]:
         """Fan a notification out to its enabled channels.
+
+        ``card`` (a :class:`navig.telegram.card_doc.Card`) is the producer's own
+        Telegram layout, used instead of the one guessed from *body*. Telegram-only,
+        like ``keyboard``; *body* stays what every other channel shows.
 
         ``keyboard`` (inline-button rows) is Telegram-only and optional; every
         other channel ignores it, so a producer can offer a one-tap action without
@@ -228,6 +233,7 @@ class NotificationRouter:
                     data or {},
                     keyboard=keyboard,
                     dedupe_key=dedupe_key,
+                    card=card,
                 )
             except Exception as exc:  # noqa: BLE001 — isolate per-channel failures
                 logger.debug("notify channel %s failed: %s", ch, exc)
@@ -293,6 +299,7 @@ class NotificationRouter:
         *,
         keyboard: list[list[dict[str, str]]] | None = None,
         dedupe_key: str | None = None,
+        card: Any = None,
     ) -> tuple[bool, str]:
         if channel == "deck":
             item = feed.append(type_key, title, body, priority=priority, data=data)
@@ -318,7 +325,13 @@ class NotificationRouter:
                 # no caller). The Bot API itself needs none of that. A type with its own
                 # chat or sound setting always takes this path too: the channel object
                 # only knows the one bound chat.
-                if ch_obj is None or telegram_routes.wants_direct_delivery(type_key):
+                # A producer's own card takes this path as well: the channel object's
+                # send_alert knows a title and a body, not a card.
+                if (
+                    ch_obj is None
+                    or card is not None
+                    or telegram_routes.wants_direct_delivery(type_key)
+                ):
                     import asyncio
                     import contextlib
 
@@ -333,7 +346,8 @@ class NotificationRouter:
                     # gets the whole notification.
                     from navig.notify import notify_card
 
-                    card = notify_card.build(type_key, title, body)
+                    if card is None:
+                        card = notify_card.build(type_key, title, body)
                     ack_key, resolved = _alert_resolution(type_key, title, body)
                     if resolved:
                         return True, "resolved"

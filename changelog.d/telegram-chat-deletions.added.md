@@ -1,0 +1,1 @@
+- **Telegram**: the deletion record and the block evidence ledger answer in the bot chat — `/deleted`, `/sweep`, `/blocked`, `/blockcheck`, plus plain wording such as "what was deleted" or "who blocked me".

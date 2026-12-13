@@ -69,7 +69,7 @@ class Ingestor:
 
     def run(self, adapters: Iterable[str] = ADAPTERS, *, project: str | None = None, limit: int | None = None,
             progress: Progress | None = None, claude_homes: list[Path] | None = None,
-            codex_home: Path | None = None) -> IngestReport:
+            codex_home: Path | None = None, paths: Iterable[Path] | None = None) -> IngestReport:
         rep = IngestReport()
         adapters = list(adapters)
         if "session_audit" in adapters:
@@ -99,6 +99,25 @@ class Ingestor:
             from navig.recall.sources import codex  # noqa: PLC0415
 
             jobs += [(r, codex.parse) for r in codex.discover(codex_home)]
+        if paths is not None:
+            # Ingest ONLY these transcripts. A finish hand-off knows exactly which sessions
+            # wrote during the run; without this the run re-reads the whole corpus (955 MB
+            # of real transcripts measured on this machine) to pick up a handful of files.
+            #
+            # Discovery is rebuilt FROM the given paths (their home is `<home>/projects/
+            # <slug>/<id>.jsonl`) instead of filtering the default scan: the transcripts a
+            # caller hands us may live under a home that is not on the default list at all
+            # (an isolated data dir in a test, a second profile), and filtering alone would
+            # silently ingest nothing.
+            wanted = {str(Path(p)) for p in paths}
+            if "claude_code" in adapters:
+                from navig.recall.sources import claude_code  # noqa: PLC0415
+
+                # <home>/projects/<slug>/<session>.jsonl — the home is THREE levels up.
+                homes = sorted({Path(p).parent.parent.parent for p in wanted
+                                if Path(p).parent.parent.parent.exists()})
+                jobs += [(r, claude_code.parse) for r in claude_code.discover(homes)]
+            jobs = [(r, parse) for (r, parse) in jobs if str(Path(r.path)) in wanted]
         if limit:
             jobs = jobs[:limit]
         for i, (ref, parser) in enumerate(jobs, 1):

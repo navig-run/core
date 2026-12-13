@@ -43,8 +43,9 @@ class FakeChannel:
             return {"status": "administrator", "can_delete_messages": True, "can_post_messages": True}
         return None
 
-    async def send_message(self, chat_id, text, parse_mode="HTML", reply_to_message_id=None, keyboard=None):
-        self.calls.append(("send", chat_id, text))
+    async def send_message(self, chat_id, text, parse_mode="HTML", reply_to_message_id=None, keyboard=None,
+                           business_connection_id=None):
+        self.calls.append(("send", chat_id, text, business_connection_id))
         return {"message_id": 555}
 
     async def edit_message(self, chat_id, message_id, text, parse_mode="HTML", keyboard=None):

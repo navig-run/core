@@ -55,12 +55,26 @@ made: **[docs/showcase](docs/showcase/README.md)** · videos (and a 90-second tr
 
 ---
 
-## Prerequisites
+## Requirements
 
-NAVIG CLI uses [Nerd Font](https://www.nerdfonts.com/) glyphs for Powerline-style status bars and icons. Install once per machine:
+- **Linux, macOS or Windows** and an internet connection for the install.
+- **Nothing else.** The one-line installer below brings its own Python into `~/.navig/runtime`;
+  your system Python is not used or changed.
+- **Optional:** some views draw icons from a [Nerd Font](https://www.nerdfonts.com/). Every
+  command works and reads fine without one.
+
+**Optional:** NAVIG CLI uses [Nerd Font](https://www.nerdfonts.com/) glyphs for Powerline-style
+status bars and icons. Every command works and reads fine without one. Install once per machine:
 
 ```powershell
-pwsh navig/builtin/scripts/Install-NerdFont.ps1
+# 1. print the script path inside your installed package
+python -c "import pathlib,navig;print(pathlib.Path(navig.__file__).parent/'builtin'/'scripts'/'Install-NerdFont.ps1')"
+
+# 2. run the path it printed
+pwsh -File <that path>
+
+# from a git checkout instead
+pwsh core/navig/builtin/scripts/Install-NerdFont.ps1
 ```
 
 | Platform | Recommended terminal | Additional step |
@@ -108,7 +122,7 @@ module and all of Harbor Bay. See [navig.run/buy](https://navig.run/buy)
 for the plans.
 
 **What's free, forever, no matter what**:
-- The entire CLI — unlimited `navig ssh`, unlimited hosts you connect to
+- The entire CLI — unlimited `navig run`, unlimited hosts you connect to
 - Telegram text bot (`/start`, `/run`, `/status`, all commands)
 - Agent runtime (`navig ask`, conversation memory, missions)
 - VS Code MCP integration
@@ -161,10 +175,19 @@ NAVIG is not a configuration management tool (not Ansible). It is not a deployme
 
 ## Install
 
+**Recommended: the one-line installer.** It needs no Python of yours, adds `navig` to your
+PATH, and starts the NAVIG background service. Run it again any time to repair or uninstall.
+
 ### Linux / macOS / WSL
 
 ```bash
 curl -fsSL https://navig.run/install.sh | bash
+```
+
+Then **open a new terminal** (or run the `export PATH=…` line the installer prints) and check:
+
+```bash
+navig --version
 ```
 
 ### Windows (PowerShell)
@@ -173,17 +196,16 @@ curl -fsSL https://navig.run/install.sh | bash
 iwr -useb https://navig.run/install.ps1 | iex
 ```
 
-### pipx
+### pipx / pip (for Python developers)
 
 ```bash
 pipx install navig
 ```
 
-### pip
-
-```bash
-pip install navig
-```
+`pip install navig` works inside a virtual environment. On Ubuntu 23.04+ and Debian 12+ the
+system `pip` refuses to install outside one (PEP 668), and Ubuntu ships without `pip` — use the
+installer above. These routes install the CLI only; run `navig service install` for the
+background service.
 
 ### Install options
 
@@ -233,10 +255,7 @@ navig --help
 If you don't have a remote server available yet, NAVIG works on localhost too:
 
 ```bash
-# Install
-pip install navig
-
-# Discover your local machine as a host
+# Discover your local machine as a host (answer "y" to save it)
 navig host discover-local
 
 # Run your first command (on this machine)
@@ -245,11 +264,13 @@ navig run "echo hello from NAVIG && uname -a"
 # Explore files
 navig file list ~ --tree --depth 2
 
-# Ask the AI operator layer something
+# Connect an AI provider (or a local one such as Ollama), then ask something
+navig init --provider
 navig ask "what process is using the most CPU right now?"
 ```
 
-That's a complete first run — no remote server required.
+That's a complete first run — no remote server required. Without an AI provider, `navig ask`
+says so and sends nothing anywhere.
 
 ---
 
@@ -259,8 +280,8 @@ That's a complete first run — no remote server required.
 # 1. Initialize — creates ~/.navig/, runs setup wizard
 navig init
 
-# 2. Add a remote host
-navig host add
+# 2. Add a remote host (asks for its address, user and key)
+navig host add web-01
 
 # 3. Test the connection
 navig host test
@@ -283,11 +304,11 @@ No server yet? [`examples/quickdemo.sh`](examples/quickdemo.sh) walks the same p
 
 | Command | What it does |
 |---|---|
-| `navig host add` | Add more hosts |
-| `navig vault set KEY=value` | Store secrets encrypted |
+| `navig host add <name>` | Add more hosts |
+| `navig vault set openai/api_key <key>` | Store a secret encrypted (`provider/key`, then the value) |
 | `navig db query "SELECT 1"` | Connect to a remote database |
-| `navig tunnel 5432` | Open an SSH tunnel to a port |
-| `navig flow run deploy.yaml` | Run a multi-step workflow |
+| `navig tunnel run` | Open the SSH tunnel for the active host |
+| `navig flow run deploy` | Run a saved multi-step workflow by name (`navig flow list`) |
 | `navig ask "..."` | Ask the AI operator layer anything |
 
 ---
@@ -365,6 +386,7 @@ navig install at all. Source and per-plugin docs: [navig-run/plugins](https://gi
 | [**navig-contacts**](https://github.com/navig-run/plugins/tree/main/navig-contacts) | `navig contacts`: the address book and the alias-to-route table dispatch resolves against, in one store | ✅ `navig-contacts` | `pip install navig-contacts` |
 | [**navig-debrief**](https://github.com/navig-run/plugins/tree/main/navig-debrief) | Visual presentation of a work session: a slide deck from transcript facts (navig debrief), plus the full HTML report… | ✅ `navig-debrief` | `pip install navig-debrief` (with navig: `navig[debrief]`) |
 | [**navig-dedupe**](https://github.com/navig-run/plugins/tree/main/navig-dedupe) | A free, standalone perceptual duplicate finder for photos, video, audio & any file | ✅ `navig-dedupe` · `ndup` | `pip install navig-dedupe` (with navig: `navig[dedupe]`) |
+| [**navig-deliverables**](https://github.com/navig-run/plugins/tree/main/navig-deliverables) | Turn one ReportSpec into a .docx, .xlsx or .pptx that opens cleanly in Word, Excel or PowerPoint | ✅ `navig-deliverables` · `navig-deliverable` | from source (not on PyPI yet) |
 | [**navig-devhost**](https://github.com/navig-run/plugins/tree/main/navig-devhost) | Give any local dev server a real .test domain over trusted HTTPS in one command (hosts + mkcert + raw TLS relay),… | ✅ `navig-devhost` | `pip install navig-devhost` |
 | [**navig-devnet**](https://github.com/navig-run/plugins/tree/main/navig-devnet) | Developer/ops network inspection: DNS/WHOIS/SSL lookups and an SSRF-guarded HTTP repeater — its own navig-devnet… | ✅ `navig-devnet` | `pip install navig-devnet` (with navig: `navig[devnet]`) |
 | [**navig-distribution**](https://github.com/navig-run/plugins/tree/main/navig-distribution) | Distribution for NAVIG OS: project-scoped channel research, eligibility, campaigns, block-level content, identities,… | — adds `navig distribution` | from source (not on PyPI yet) |
@@ -393,6 +415,7 @@ navig install at all. Source and per-plugin docs: [navig-run/plugins](https://gi
 | [**navig-pipeline**](https://github.com/navig-run/plugins/tree/main/navig-pipeline) | The content assembly line: short vertical clips cut to the beat, narrated reels, captions and hooks, and download →… | ✅ `navig-pipeline` · `navig-content` | `pip install navig-pipeline` |
 | [**navig-router**](https://github.com/navig-run/plugins/tree/main/navig-router) | NAVIG Router: one native OpenAI- and Anthropic-compatible LLM endpoint over every provider you already have keys for —… | — adds `navig router` | from source (not on PyPI yet) |
 | [**navig-sessions**](https://github.com/navig-run/plugins/tree/main/navig-sessions) | Read and finish the Claude Code sessions open in VS Code over CDP: one finishing prompt per idle session, working… | ✅ `navig-sessions` | from source (not on PyPI yet) |
+| [**navig-signing**](https://github.com/navig-run/plugins/tree/main/navig-signing) | Drive a project's Windows signing policy, verifier and release gate from NAVIG (read-only by default) | ✅ `navig-signing` | from source (not on PyPI yet) |
 | [**navig-social**](https://github.com/navig-run/plugins/tree/main/navig-social) | Compose, schedule & publish across social networks (Studio + one-call fan-out) | ✅ `navig-social` | `pip install navig-social` (with navig: `navig[social]`) |
 | [**navig-tasks**](https://github.com/navig-run/plugins/tree/main/navig-tasks) | Navig-tasks: project-scoped tasks, triggers, actions and a Telegram review loop for NAVIG | — adds `navig tasks` | from source (not on PyPI yet) |
 | [**navig-telegram**](https://github.com/navig-run/plugins/tree/main/navig-telegram) | Telegram surface for navig — bot management, sessions, status and the MTProto user-account verbs, as its own plugin | — a Deck surface | `pip install "navig[telegram]"` |

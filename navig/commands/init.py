@@ -702,13 +702,20 @@ def show_init_status(*, render: bool = True) -> dict[str, Any]:
     except (ImportError, RuntimeError, ValueError, OSError):
         vault_status = "empty"
 
-    telegram_active = (navig_dir / ".telegram_configured").exists() or bool(
+    def _marker_configured(name: str) -> bool:
+        # Skipping a step writes its marker with "skipped" (onboarding/steps.py reads it
+        # that way), so existence alone said "on": a fresh Windows 11 install that left
+        # Matrix and SMTP blank reported `matrix=on, email=on`.
+        content = _read_marker_text(navig_dir / name)
+        return bool(content) and content != "skipped"
+
+    telegram_active = _marker_configured(".telegram_configured") or bool(
         cfg.global_config.get("telegram", {}).get("bot_token")
     )
-    matrix_active = (navig_dir / ".matrix_configured").exists() or bool(
+    matrix_active = _marker_configured(".matrix_configured") or bool(
         cfg.global_config.get("matrix", {}).get("homeserver_url")
     )
-    email_active = (navig_dir / ".email_configured").exists() or bool(
+    email_active = _marker_configured(".email_configured") or bool(
         cfg.global_config.get("email", {}).get("smtp_host")
     )
 
@@ -1119,11 +1126,15 @@ def _persist_telegram_bootstrap_token(token: str, navig_dir: Path | None = None)
     except Exception:
         pass  # best-effort: config manager unavailable; try next storage path
 
-    try:
-        atomic_write_text(base / ".telegram_configured", "1")
-        wrote = True
-    except Exception:
-        pass  # best-effort: flag file unwritable; token still set in environment
+    # The marker says "a token is stored", so it is written only after one of the
+    # stores above took the token, and it never counts as a store itself. It used to
+    # set ``wrote`` on its own, so a run where every store failed still reported
+    # success and left a marker claiming Telegram was configured.
+    if wrote:
+        try:
+            atomic_write_text(base / ".telegram_configured", "1")
+        except Exception:
+            pass  # best-effort: flag file unwritable; the token itself is stored
 
     os.environ["NAVIG_TELEGRAM_BOT_TOKEN"] = token
     os.environ["TELEGRAM_BOT_TOKEN"] = token
@@ -1190,10 +1201,17 @@ def run_chat_first_handoff(
         except Exception:
             entered = ""
         if entered:
-            _persist_telegram_bootstrap_token(entered)
+            saved = _persist_telegram_bootstrap_token(entered)
             token = entered
             if not quiet:
-                ch.success("Telegram token saved")
+                if saved:
+                    ch.success("Telegram token saved")
+                else:
+                    ch.warning(
+                        "Telegram token could not be saved (vault, .env and config were "
+                        "all unwritable). It is active for this run only; store it with "
+                        "`navig vault set telegram/token`."
+                    )
 
     if not token:
         write_chat_onboarding_handoff_state(

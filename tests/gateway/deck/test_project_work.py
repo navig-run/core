@@ -51,7 +51,7 @@ def store(tmp_path):
 async def test_work_rollup_returns_only_the_projects_rows(monkeypatch, store, tmp_path) -> None:
     gaze_goal = store.create_goal("GAZE release", space="gaze")
     gaze_card = store.create_card("prepare production", space="gaze")
-    gaze_todo = store.create_todo("reply to Sam", space="gaze")
+    gaze_todo = store.create_todo("reply to the supplier", space="gaze")
     store.create_card("other project", space="elsewhere")
     store.create_todo("elsewhere todo", space="elsewhere")
 

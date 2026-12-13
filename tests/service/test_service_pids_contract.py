@@ -26,11 +26,18 @@ runner = CliRunner()
 pytest.importorskip("psutil")
 
 
+# The base interpreter, not the venv's: on Windows a venv python.exe is a launcher that
+# re-spawns the base interpreter as its CHILD, so a "python that spawns a python" was four
+# processes on the CI runner (2026-12-02) and two on a machine without a venv. The script
+# below uses only the standard library.
+_PYTHON = getattr(sys, "_base_executable", None) or sys.executable
+
+
 def _sleeper_with_child():
     """A process tree: a python that spawns a python that sleeps."""
     code = "import subprocess, sys, time\np = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(45)'])\ntime.sleep(45)"
     return subprocess.Popen(
-        [sys.executable, "-c", code], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+        [_PYTHON, "-c", code], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
     )
 
 

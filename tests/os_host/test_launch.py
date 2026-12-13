@@ -103,6 +103,14 @@ def sock() -> Path:
         shutil.rmtree(d, ignore_errors=True)
 
 
+def test_a_platform_without_unix_sockets_gets_a_clear_error(monkeypatch) -> None:
+    """CPython on Windows has no AF_UNIX: say so instead of crashing on the attribute."""
+    monkeypatch.delattr(launch.socket, "AF_UNIX", raising=False)
+    with pytest.raises(launch.LaunchError, match="unix socket"):
+        launch.mint_code("/run/navig-os/launch.sock")
+
+
+@unix_only
 class TestMintOverASocket:
     def test_reads_the_code_the_server_hands_out(self, sock: Path) -> None:
         path = str(sock)

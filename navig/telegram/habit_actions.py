@@ -236,7 +236,7 @@ def _human_day(day: str) -> str:
         return day
 
 
-def word(label: str) -> str:
+def word(label: str, *, lang: str | None = None) -> str:
     """The human word for a tracker label, in the operator's global language.
 
     Every card, button, stats grid and pause-menu row renders labels through
@@ -249,7 +249,7 @@ def word(label: str) -> str:
         from navig.core import i18n  # noqa: PLC0415
 
         key = f"habit.label.{label}"
-        translated = i18n.t(key)
+        translated = i18n.t(key) if lang is None else i18n.t_in(lang, key)
         return fallback if translated == key else translated
     except Exception:  # noqa: BLE001 — a label is never worth an exception
         return fallback

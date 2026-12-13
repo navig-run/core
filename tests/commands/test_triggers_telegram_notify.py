@@ -21,8 +21,17 @@ in test_commands_triggers.py.
 
 from __future__ import annotations
 
-import navig.commands.telegram as tg_mod
-from navig.commands.triggers import Trigger, TriggerEvent, TriggerManager, TriggerType
+import pytest
+
+# `navig.commands.telegram` re-exports the navig-telegram plugin, which is an
+# optional extra (`pip install navig[telegram]`); without it the import below
+# raises, so skip the file rather than erroring at collection on a plain CI box.
+pytest.importorskip(
+    "navig_telegram", exc_type=ImportError, reason="optional extra: pip install 'navig[telegram]'"
+)
+
+import navig.commands.telegram as tg_mod  # noqa: E402
+from navig.commands.triggers import Trigger, TriggerEvent, TriggerManager, TriggerType  # noqa: E402
 
 
 def _mgr() -> TriggerManager:

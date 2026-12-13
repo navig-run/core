@@ -42,6 +42,13 @@ class MissionPriority(int, Enum):
     LOW = 100
 
 
+# ── Metadata keys owned by the runtime ─────────────────────────────────────────
+
+#: Monotonic transition counter — the merge key between processes.
+REVISION_KEY = "revision"
+#: ``{token, claimant, claimed_at, deadline, completed}`` — written by a claim.
+CLAIM_KEY = "claim"
+
 # ── Terminal states ────────────────────────────────────────────────────────────
 
 TERMINAL_STATES = frozenset(
@@ -136,6 +143,24 @@ class Mission:
                 f"(allowed: {[s.value for s in allowed]})"
             )
         self.status = target
+        # Every transition bumps the revision, so two processes holding the same
+        # mission can tell which copy is further along (RuntimeStore merges on it).
+        # It lives in ``metadata`` so an older reader still parses the row.
+        self.metadata[REVISION_KEY] = self.revision + 1
+
+    @property
+    def revision(self) -> int:
+        """How many transitions this copy has seen (0 for a row written before revisions)."""
+        try:
+            return int(self.metadata.get(REVISION_KEY) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    @property
+    def claim(self) -> dict[str, Any]:
+        """The claim that moved this mission to ``running`` — ``{}`` when there is none."""
+        claim = self.metadata.get(CLAIM_KEY)
+        return dict(claim) if isinstance(claim, dict) else {}
 
     def start(self) -> None:
         """Begin execution."""
@@ -169,6 +194,9 @@ class Mission:
     def retry(self) -> None:
         """Re-queue a failed or timed-out mission."""
         self._transition(MissionStatus.QUEUED)
+        # A retried mission is a new attempt: the old claim (and its token) is void,
+        # so a late completion from the previous claimant is refused as stale.
+        self.metadata.pop(CLAIM_KEY, None)
         self.error = None
         self.result = None
         self.started_at = None

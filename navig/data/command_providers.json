@@ -104,6 +104,12 @@
       "pip": "navig-dedupe",
       "description": "NAVIG Dedupe — a free, standalone perceptual duplicate finder for photos, video, audio & any file. Non-destructive (quarantine, never delete). Installs without navig; also wired into `navig dedupe`."
     },
+    "deliverable": {
+      "plugin": "navig-deliverables",
+      "module": null,
+      "pip": "navig-deliverables",
+      "description": "navig deliverable -- turn one ReportSpec into a .docx, .xlsx or .pptx that opens cleanly in Word, Excel or PowerPoint. The operator already reads every source; this is the final mile that hands back a file instead of prose."
+    },
     "design": {
       "plugin": "navig-text",
       "module": null,
@@ -274,6 +280,12 @@
       "module": null,
       "pip": "navig-sessions",
       "description": "Read and finish the Claude Code sessions open in VS Code over CDP: one finishing prompt per idle session, working sessions never interrupted."
+    },
+    "signing": {
+      "plugin": "navig-signing",
+      "module": null,
+      "pip": "navig-signing",
+      "description": "NAVIG signing — drive a project's Windows signing policy, verifier and release gate from NAVIG (read-only by default)."
     },
     "social": {
       "plugin": "navig-social",

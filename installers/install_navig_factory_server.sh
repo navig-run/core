@@ -20,7 +20,7 @@ SERVICE_NAME="navig-factory"
 
 if [[ ! -d "$SRC_DIR" ]]; then
   echo "Source dir not found: $SRC_DIR" >&2
-  echo "Run this from navig-core root or set SRC_DIR=/path/to/deploy/operational-factory" >&2
+  echo "Run this from the core/ directory (where deploy/operational-factory lives) or set SRC_DIR=/path/to/core/deploy/operational-factory" >&2
   exit 1
 fi
 

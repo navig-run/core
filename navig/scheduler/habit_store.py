@@ -110,7 +110,25 @@ def _gateway_json(method: str, path: str, body: dict | None = None) -> dict | No
 
 
 def daemon_reachable() -> bool:
-    return _gateway_json("GET", _STATUS_ROUTE) is not None
+    """Is the gateway named in the handshake file answering?
+
+    The status route answers a plain JSON object, not the ``{"ok", "data"}`` envelope
+    ``_gateway_json`` unwraps — so this used to be False against every live daemon, and
+    each caller fell back to its "no daemon" path beside a running one (a manual goal
+    cycle ran in the CLI process: unaudited, and writing the daemon's mission store).
+    Any 200 carrying a JSON object is the daemon.
+    """
+    base = _gateway_url()
+    if not base:
+        return False
+    try:
+        import urllib.request  # noqa: PLC0415 — lazy: not on the help path
+
+        req = urllib.request.Request(f"{base}{_STATUS_ROUTE}", method="GET")
+        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:  # noqa: S310 — loopback URL from our own handshake file
+            return resp.status == 200 and isinstance(json.loads(resp.read().decode("utf-8")), dict)
+    except Exception:  # noqa: BLE001 — refused, timed out, not JSON: not reachable
+        return False
 
 
 # ── Legacy migration ───────────────────────────────────────────────────────────

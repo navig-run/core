@@ -149,6 +149,39 @@ def test_remove_names_a_deliberate_lock_instead_of_blaming_uncommitted_changes(r
     assert by_name["held"]["locked"] == "reviewing on the laptop", "the lock must be left alone"
 
 
+def _link_dir(link: Path, target: Path) -> None:
+    """A directory link the way the gate makes one: a junction on Windows, a symlink elsewhere."""
+    link.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                       capture_output=True, check=True)
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def test_remove_deletes_links_into_other_checkouts_but_never_their_targets(repo: Path) -> None:
+    """The land gate links a worktree's node_modules INTO the main checkout. Removing the
+    worktree must drop the links and leave the main checkout's dependencies alone —
+    measured 2026-12-12: git leaves the junction entries behind and the leftover delete
+    finishes them without following. A remover that recursed through one would wipe
+    every dependency the main checkout has."""
+    shared = repo.parent / "main-node_modules"
+    (shared / "pkg").mkdir(parents=True)
+    (shared / "pkg" / "index.js").write_text("keep\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("node_modules\n", encoding="utf-8")
+    _run("add", ".gitignore", cwd=repo)
+    _run("commit", "-m", "ignore deps", cwd=repo)
+    wt = _worktree(repo, "linked")
+    _link_dir(wt / "node_modules", shared)
+    _link_dir(wt / "apps" / "deck" / "node_modules", shared)
+
+    result = runner.invoke(repo_app, ["remove", "linked", "--repo", str(repo)])
+
+    assert result.exit_code == 0, result.output
+    assert not wt.exists()
+    assert (shared / "pkg" / "index.js").read_text(encoding="utf-8") == "keep\n"
+
+
 def test_remove_still_protects_uncommitted_work_after_unlocking(repo: Path) -> None:
     """Clearing the dead lock must not weaken the dirty-tree refusal."""
     wt = _worktree(repo, "dirty-dead")

@@ -1661,8 +1661,20 @@ class NavigDaemon:
             return []
         out: list[tuple[int, float]] = []
         pids = candidates if candidates is not None else NavigDaemon._enumerate_navig_pids()
+        # Our own launcher chain is never a sibling. A Windows venv's pythonw.exe is a
+        # redirector that starts the base interpreter as a CHILD with the same command
+        # line, so the parent looked like "another daemon that started just before us
+        # and is still booting": every daemon yielded to its own launcher and exited.
+        # Measured on a clean Windows 11 VM (uv venv) — no daemon ever stayed up. The
+        # kill sweep already protects ancestors for the same reason (_kill_orphan_daemons).
+        try:
+            from navig.daemon.single_instance import ancestor_pids
+
+            ancestors = ancestor_pids()
+        except Exception:  # noqa: BLE001 — no ancestry is no exclusion, as before
+            ancestors = set()
         for pid in pids:
-            if pid == os.getpid():
+            if pid == os.getpid() or pid in ancestors:
                 continue
             try:
                 proc = psutil.Process(pid)

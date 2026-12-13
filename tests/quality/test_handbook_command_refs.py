@@ -110,13 +110,18 @@ def _resolve(root, words: list[str]):
     return cur, []
 
 
-def _unresolvable(root) -> set[str]:
-    """Command paths in the handbook that the real CLI cannot run."""
+def _references() -> list[str]:
+    """Every `navig …` reference the handbook makes, inline or in a code block."""
     text = _handbook().read_text(encoding="utf-8", errors="replace")
     raws = [m.group(1) for m in _BACKTICKED.finditer(text)]
     raws += [m.group(1) for m in _FENCED.finditer(text)]
+    return raws
+
+
+def _unresolvable(root) -> set[str]:
+    """Command paths in the handbook that the real CLI cannot run."""
     out: set[str] = set()
-    for raw in raws:
+    for raw in _references():
         words, flags = _parse(raw)
         if not words:
             continue
@@ -147,7 +152,14 @@ def _recorded() -> set[str]:
 def test_the_handbook_and_debt_file_are_both_present():
     """A guard over a missing file, or an empty debt list, would pass vacuously."""
     assert _handbook().exists(), "HANDBOOK.md moved — update this guard"
-    assert len(_recorded()) > 100, "the recorded debt shrank implausibly — regenerate it"
+    assert _DEBT_FILE.exists(), "the debt file moved — update this guard"
+    # The floor is on what the guard SCANS, not on the debt: a floor on the debt list has to
+    # be lowered every time the debt is paid down (105 → 90 → 40 → 0, SE-106), and would forbid
+    # reaching zero. A regex that stopped matching is what makes this guard vacuous.
+    assert len(_references()) > 2000, (
+        "the handbook scan found implausibly few `navig …` references — the patterns no "
+        "longer match the document"
+    )
 
 
 def test_no_new_unresolvable_command_in_the_handbook(root) -> None:

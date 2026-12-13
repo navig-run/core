@@ -354,3 +354,41 @@ def test_older_fakes_without_the_enumeration_still_work(fast):
     d = types.SimpleNamespace(is_running=lambda: True, read_pid=lambda: 1)
 
     assert svc._launch_daemon(d) == (True, "scheduled task")
+
+
+# ── our own launcher is never a sibling ──────────────────────────────────────
+# Measured on a clean Windows 11 VM: a uv venv's pythonw.exe is a redirector that starts
+# the base interpreter as a CHILD with the same command line. The daemon in the child saw
+# that parent as "another daemon that started just before us and is still booting",
+# yielded, and exited — four launches in the log, no daemon ever stayed up. Reproduced
+# here with a real parent → child pair carrying the supervisor marker.
+
+_CHILD = (
+    "import json, os, sys\n"
+    "from pathlib import Path\n"
+    "from navig.daemon import supervisor as sup\n"
+    "found = sup.NavigDaemon.booting_supervisor_pids(\n"
+    "    config_dir=Path(os.environ['NAVIG_CONFIG_DIR']), candidates=[os.getppid()])\n"
+    "print(json.dumps([pid for pid, _ in found]))\n"
+)
+_PARENT = (
+    "import subprocess, sys\n"
+    "r = subprocess.run([sys.executable, '-c', sys.argv[1], 'navig.daemon.entry'],\n"
+    "                   capture_output=True, text=True)\n"
+    "sys.stdout.write(r.stdout); sys.stderr.write(r.stderr)\n"
+)
+
+
+def test_a_daemon_never_yields_to_its_own_launcher(tmp_path):
+    env = {**os.environ, "NAVIG_CONFIG_DIR": str(tmp_path)}
+    r = subprocess.run(
+        [sys.executable, "-c", _PARENT, _CHILD, "navig.daemon.entry"],
+        env=env, capture_output=True, text=True, timeout=120,
+    )
+    assert r.returncode == 0, r.stderr
+    import json
+
+    assert json.loads(r.stdout.strip().splitlines()[-1]) == [], (
+        "the daemon listed its own launcher (parent) as a booting sibling — it would "
+        f"yield to it and exit: {r.stdout!r} {r.stderr[-400:]!r}"
+    )

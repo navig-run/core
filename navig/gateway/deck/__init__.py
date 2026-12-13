@@ -11,6 +11,7 @@ Splits logic into:
 """
 
 import logging
+import sys
 from typing import Any
 
 try:
@@ -80,9 +81,12 @@ from navig.gateway.deck.routes.board import (
     handle_board_get,
     handle_board_goal_create,
     handle_board_goal_delete,
+    handle_board_goal_file,
+    handle_board_goal_files,
     handle_board_goal_generate,
     handle_board_goal_run,
     handle_board_goal_update,
+    handle_board_goal_view,
     handle_board_settings_get,
     handle_board_settings_post,
     handle_board_subtask_add,
@@ -605,6 +609,18 @@ def register_deck_routes(
         app.router.add_get("/api/deck/modules", handle_deck_modules)
         app.router.add_post("/api/deck/modules/toggle", handle_deck_modules_toggle)
 
+        # Windows context menus (NAVIG OS › Settings › Developer › Windows context
+        # menus). Mounted from its own module so this list does not grow another
+        # eight lines; that module also restricts mutations to local callers.
+        try:
+            from navig.gateway.deck.routes.contextmenu import (
+                register_contextmenu_routes,
+            )
+
+            register_contextmenu_routes(app)
+        except Exception:  # noqa: BLE001 — a menu route must never block boot
+            logger.warning("deck: context-menu routes unavailable", exc_info=True)
+
         # The Store — one hub over everything connectable (supersedes /modules
         # for the Store page; /modules stays for os tiles).
         app.router.add_get("/api/deck/store", handle_deck_store)
@@ -887,6 +903,9 @@ def register_deck_routes(
         app.router.add_delete("/api/deck/board/goals/{id}", handle_board_goal_delete)
         app.router.add_post("/api/deck/board/goals/{id}/generate", handle_board_goal_generate)
         app.router.add_post("/api/deck/board/goals/{id}/run", handle_board_goal_run)
+        app.router.add_get("/api/deck/board/goals/{id}/files", handle_board_goal_files)
+        app.router.add_get("/api/deck/board/goals/{id}/files/{path:.+}", handle_board_goal_file)
+        app.router.add_get("/api/deck/board/goals/{id}/view/{token}/{path:.+}", handle_board_goal_view)
         app.router.add_post("/api/deck/board/cards", handle_board_card_create)
         app.router.add_patch("/api/deck/board/cards/{id}", handle_board_card_update)
         app.router.add_delete("/api/deck/board/cards/{id}", handle_board_card_delete)
@@ -1012,10 +1031,16 @@ def register_deck_routes(
         app.router.add_get("/api/deck/monitor/services", handle_deck_monitor_services)
         app.router.add_get("/api/deck/monitor/ports", handle_deck_monitor_ports)
         # The dashboard's first poll after a start must not pay for a cold collection.
-        try:
-            app.on_startup.append(warm_monitor_cache)
-        except RuntimeError:  # app already frozen: the first poll warms it instead
-            logger.debug("deck: monitor warm-up not registered (app frozen)")
+        # Never under pytest: every test that starts the deck app would scan the REAL
+        # machine (services, ports, process names) in the default executor, and the
+        # loop's teardown waits for it. On the CI runner's service account that scan
+        # outran the 30 s test ceiling and killed workers (main-integration,
+        # 2026-12-01). `test_monitor_warm_up_runs_on_startup` registers it directly.
+        if "pytest" not in sys.modules:
+            try:
+                app.on_startup.append(warm_monitor_cache)
+            except RuntimeError:  # app already frozen: the first poll warms it instead
+                logger.debug("deck: monitor warm-up not registered (app frozen)")
 
         # Context Engine — memory bank + indexed files + spaces.
         # NOTE: /api/deck/context returns the MEMORY-BANK OVERVIEW (stats / by-source /

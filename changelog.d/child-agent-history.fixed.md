@@ -1,0 +1,1 @@
+- **Sub-agents no longer read or write the shared chat history.** A coordinator worker or a delegated child was built on the one persisted `default` conversation, so it started with the last lines of whatever ran before it and appended its own task for the next reader. Each now gets a private, unsaved history, as missions already do.

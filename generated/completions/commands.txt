@@ -125,6 +125,7 @@ navig ai memory set
 navig ai memory show
 navig ai models
 navig ai providers
+navig ai route
 navig ai run
 navig ai show
 navig ai suggest
@@ -415,6 +416,7 @@ navig cdp switch
 navig cdp tabs
 navig cdp targets
 navig cdp type
+navig cdp vitals
 navig chats
 navig chats export
 navig chats folders add
@@ -448,6 +450,25 @@ navig cloud key
 navig cloud status
 navig cloud tailscale
 navig companion brief
+navig companion contacts add
+navig companion contacts list
+navig companion contacts remove
+navig companion music next
+navig companion music now
+navig companion music pause
+navig companion music play
+navig companion play debate
+navig companion play would-you-rather
+navig companion proactive config
+navig companion proactive disable
+navig companion proactive enable
+navig companion proactive install-cron
+navig companion proactive preview
+navig companion proactive remove-cron
+navig companion proactive status
+navig companion proactive tick
+navig companion quiz chats
+navig companion quiz start
 navig companion say
 navig companion send
 navig companion share
@@ -619,6 +640,13 @@ navig deck open
 navig dedupe
 navig dedupe restore
 navig dedupe scan
+navig deliverable build
+navig deliverable doctor
+navig deliverable inspect
+navig deliverable recap
+navig deliverable spec
+navig deliverable templates
+navig deliverable validate
 navig deploy check
 navig deploy history
 navig deploy init
@@ -629,7 +657,6 @@ navig design check
 navig design edit
 navig design tokens save
 navig design tokens show
-navig desktop
 navig desktop ahk
 navig desktop click
 navig desktop crash-chrome
@@ -687,6 +714,17 @@ navig dispatch status
 navig dispatch threads
 navig distribution adapters
 navig distribution analytics
+navig distribution broadcast approve
+navig distribution broadcast calendar
+navig distribution broadcast card
+navig distribution broadcast due
+navig distribution broadcast edit
+navig distribution broadcast freeze
+navig distribution broadcast plan
+navig distribution broadcast regenerate
+navig distribution broadcast send
+navig distribution broadcast skip
+navig distribution broadcast status
 navig distribution campaign delete
 navig distribution campaign list
 navig distribution campaign new
@@ -722,6 +760,7 @@ navig distribution telegram accounts
 navig distribution telegram approve
 navig distribution telegram draft
 navig distribution telegram drafts
+navig distribution telegram leads
 navig distribution telegram log
 navig distribution telegram post
 navig distribution telegram reject
@@ -730,6 +769,37 @@ navig distribution telegram status
 navig distribution telegram target-add
 navig distribution telegram targets
 navig distribution telegram verify
+navig distribution testers add
+navig distribution testers continuity
+navig distribution testers import-journal
+navig distribution testers import-legacy
+navig distribution testers link-email
+navig distribution testers list
+navig distribution testers reading
+navig distribution testers set-field
+navig distribution testers set-state
+navig distribution testers show
+navig distribution testers suppress
+navig distribution testers verify
+navig distribution vacation cap
+navig distribution vacation config
+navig distribution vacation digest
+navig distribution vacation disable
+navig distribution vacation doctor
+navig distribution vacation edit
+navig distribution vacation enable
+navig distribution vacation hand
+navig distribution vacation install-jobs
+navig distribution vacation intake
+navig distribution vacation queue
+navig distribution vacation quiet
+navig distribution vacation recover
+navig distribution vacation send
+navig distribution vacation sent
+navig distribution vacation show
+navig distribution vacation status
+navig distribution vacation sync
+navig distribution vacation triage
 navig do
 navig dock status
 navig dock unpair
@@ -758,15 +828,22 @@ navig download logout
 navig download music-links
 navig download post
 navig download profile
+navig ebay auth login
+navig ebay auth logout
+navig ebay auth status
 navig ebay bulk
+navig ebay creds set
 navig ebay doctor
 navig ebay draft
 navig ebay edit
 navig ebay end
 navig ebay env
 navig ebay list
+navig ebay location add
+navig ebay location list
 navig ebay offers
 navig ebay orders
+navig ebay policies sync
 navig ebay price
 navig ebay publish
 navig ebay relist
@@ -987,8 +1064,12 @@ navig gateway test
 navig generate
 navig generate analyse
 navig generate analyze
+navig generate animate
+navig generate bg-swap
 navig generate browse
+navig generate character
 navig generate contact-sheet
+navig generate cover
 navig generate dedupe-audio
 navig generate dedupe-files
 navig generate dedupe-images
@@ -1003,18 +1084,26 @@ navig generate eleven stems
 navig generate eleven subscription
 navig generate eleven transcribe
 navig generate eleven voices
+navig generate fix-text
 navig generate frames
 navig generate gen
 navig generate ingest
 navig generate keep
 navig generate license
 navig generate list
+navig generate look-check
+navig generate loudnorm
 navig generate palette
 navig generate probe
 navig generate process
+navig generate product-set
 navig generate redesign
 navig generate reject
 navig generate rembg
+navig generate remove
+navig generate restore
+navig generate sizes
+navig generate stamp
 navig generate statement
 navig generate style list
 navig generate style show
@@ -1108,7 +1197,14 @@ navig glass status
 navig glass where
 navig gmail compose
 navig goal add
+navig goal build
+navig goal edit
+navig goal files
+navig goal grant
+navig goal history
+navig goal link
 navig goal list
+navig goal open
 navig goal pause
 navig goal remove
 navig goal resume
@@ -1265,6 +1361,12 @@ navig inbox process-current
 navig inbox promote
 navig inbox reroute
 navig inbox stats
+navig inbox tg off
+navig inbox tg on
+navig inbox tg pending
+navig inbox tg status
+navig inbox tg test
+navig inbox tg undo
 navig inbox ui
 navig inbox watch
 navig index drop
@@ -1366,6 +1468,8 @@ navig mailroom secrets
 navig mailroom status
 navig matrix
 navig matrix accounts
+navig matrix admin user
+navig matrix admin users
 navig matrix bridge deploy
 navig matrix bridge logs
 navig matrix bridge restart
@@ -1393,6 +1497,16 @@ navig matrix login
 navig matrix logout
 navig matrix notice
 navig matrix read
+navig matrix registration
+navig matrix registration token create
+navig matrix registration token list
+navig matrix registration token revoke
+navig matrix room create
+navig matrix room invite
+navig matrix room join
+navig matrix room leave
+navig matrix room members
+navig matrix room topic
 navig matrix rooms
 navig matrix send
 navig matrix status
@@ -1569,6 +1683,14 @@ navig move in
 navig move out
 navig move status
 navig move undo
+navig mstore addon create
+navig mstore addon delete
+navig mstore addon list
+navig mstore addon price-probe
+navig mstore addon show
+navig mstore addon status
+navig mstore addon submission-delete
+navig mstore addon submit
 navig mstore auth
 navig mstore configure
 navig mstore creds
@@ -1579,6 +1701,7 @@ navig mstore package
 navig mstore publish
 navig mstore sales
 navig mstore show
+navig mstore signing
 navig mstore status
 navig music attach
 navig music autoplay
@@ -1652,14 +1775,142 @@ navig notify route test
 navig notify send
 navig notify types
 navig obs
+navig obs air give
+navig obs air status
+navig obs air take
+navig obs air watch
+navig obs audio monitor
+navig obs camera auto
+navig obs camera fx
+navig obs camera grade
+navig obs camera lock
+navig obs camera mode
+navig obs camera preset
+navig obs camera restore
+navig obs camera set
+navig obs camera status
+navig obs captions clear
+navig obs captions dock
+navig obs captions lang
+navig obs captions off
+navig obs captions on
+navig obs captions restart
+navig obs captions status
+navig obs captions test
 navig obs clips
+navig obs collections create
+navig obs collections current
+navig obs collections list
+navig obs collections use
 navig obs doctor
 navig obs events
+navig obs filters add
+navig obs filters enable
+navig obs filters list
+navig obs filters remove
+navig obs filters settings
+navig obs hotkeys list
+navig obs hotkeys send
+navig obs items duplicate
+navig obs items list
+navig obs items remove
+navig obs items transform
+navig obs items visible
+navig obs layer audio
+navig obs layer bg
+navig obs layer cam
+navig obs layer cast
+navig obs layer hud
+navig obs layer list
+navig obs layer map
+navig obs layout set
+navig obs layout windows
 navig obs marker
+navig obs media pause
+navig obs media play
+navig obs media restart
+navig obs media status
+navig obs media stop
+navig obs mic
+navig obs mic hear
+navig obs mic level
+navig obs mic use
+navig obs mic voice
+navig obs profiles current
+navig obs profiles list
+navig obs profiles use
+navig obs record directory
+navig obs record pause
+navig obs record resume
+navig obs record start
+navig obs record status
+navig obs record stop
+navig obs replay save
+navig obs replay start
+navig obs replay status
+navig obs replay stop
 navig obs request
+navig obs scenes activate
+navig obs scenes create
+navig obs scenes current
+navig obs scenes list
+navig obs scenes remove
 navig obs screenshot
+navig obs session archive
+navig obs session start
+navig obs session stop
+navig obs show action
+navig obs show bubble
+navig obs show character
+navig obs show control once
+navig obs show control status
+navig obs show cue
+navig obs show events
+navig obs show fx
+navig obs show opening
+navig obs show outro
+navig obs show poll
+navig obs show profile
+navig obs show profile check
+navig obs show profile use
+navig obs show qr
+navig obs show run
+navig obs show say
+navig obs show segment
+navig obs show setup
+navig obs show status
+navig obs show toast
+navig obs show voices
+navig obs sources active
+navig obs sources add
+navig obs sources defaults
+navig obs sources kinds
+navig obs sources list
+navig obs sources refresh
+navig obs sources remove
+navig obs sources settings
+navig obs stage refresh
 navig obs stats
 navig obs status
+navig obs stream pause
+navig obs stream resume
+navig obs stream settings
+navig obs stream start
+navig obs stream status
+navig obs stream stop
+navig obs studio disable
+navig obs studio enable
+navig obs studio status
+navig obs studio to-program
+navig obs tally
+navig obs tally status
+navig obs transitions current
+navig obs transitions list
+navig obs transitions set
+navig obs transitions settings
+navig obs vcam start
+navig obs vcam status
+navig obs vcam stop
 navig origin
 navig os account
 navig os account link
@@ -1928,6 +2179,7 @@ navig repo remove
 navig repo stale
 navig repo sweep
 navig repo sync
+navig repo ui-health
 navig router aliases
 navig router keys init
 navig router keys revoke
@@ -1949,6 +2201,12 @@ navig script run
 navig search
 navig security
 navig security migrate-host-secrets
+navig serve info
+navig serve start
+navig serve status
+navig serve token list
+navig serve token new
+navig serve token revoke
 navig server
 navig server list
 navig server run
@@ -1982,6 +2240,11 @@ navig signals presets
 navig signals remove
 navig signals rotate
 navig signals test
+navig signing guide
+navig signing readiness
+navig signing sign
+navig signing status
+navig signing verify
 navig skill
 navig skill auto
 navig skill benchmark
@@ -2001,6 +2264,8 @@ navig skill tree
 navig skill validate
 navig social approve
 navig social card
+navig social card-runner
+navig social cards
 navig social connect
 navig social disconnect
 navig social discord channels
@@ -2085,6 +2350,32 @@ navig sync instructions
 navig sync status
 navig system
 navig system clean
+navig system context-menu apply
+navig system context-menu audit
+navig system context-menu categories
+navig system context-menu classic
+navig system context-menu diff
+navig system context-menu disable
+navig system context-menu enable
+navig system context-menu exec
+navig system context-menu export
+navig system context-menu hide
+navig system context-menu history
+navig system context-menu import
+navig system context-menu install
+navig system context-menu list
+navig system context-menu migrate
+navig system context-menu plan
+navig system context-menu profile
+navig system context-menu prune
+navig system context-menu rename
+navig system context-menu restore-defaults
+navig system context-menu rollback
+navig system context-menu show
+navig system context-menu status
+navig system context-menu tools
+navig system context-menu unhide
+navig system context-menu verify
 navig system info
 navig tailscale ip
 navig tailscale ping
@@ -2137,6 +2428,11 @@ navig tasks triggers enable
 navig tasks triggers list
 navig tasks triggers remove
 navig tasks worker
+navig telegram blocked check
+navig telegram blocked explain
+navig telegram blocked forget
+navig telegram blocked ledger
+navig telegram blocked scan
 navig telegram briefings
 navig telegram business alerts
 navig telegram business deleted
@@ -2155,6 +2451,7 @@ navig telegram business ping
 navig telegram business rights
 navig telegram business status
 navig telegram confirm
+navig telegram contacts exclude
 navig telegram contacts list
 navig telegram contacts missing
 navig telegram contacts prune
@@ -2165,6 +2462,17 @@ navig telegram contacts undo
 navig telegram dedupe
 navig telegram delete
 navig telegram delete-chat
+navig telegram deletions accounts
+navig telegram deletions days
+navig telegram deletions deleted
+navig telegram deletions mode
+navig telegram deletions per-chat
+navig telegram deletions quiet
+navig telegram deletions record
+navig telegram deletions scan
+navig telegram deletions status
+navig telegram deletions target
+navig telegram deletions watch
 navig telegram dialogs
 navig telegram download-media
 navig telegram extensions disable
@@ -2193,6 +2501,7 @@ navig telegram sessions prune
 navig telegram sessions show
 navig telegram setup
 navig telegram status
+navig telegram story
 navig telegram tidy
 navig telegram topics
 navig telegram-exports audit
@@ -2282,8 +2591,13 @@ navig undo
 navig unpack doctor
 navig unpack game
 navig unpack ingest
+navig unpack pak
+navig unpack relang
 navig unpack report
 navig unpack run
+navig unpack screenshot
+navig unpack ue
+navig unpack versions
 navig update
 navig update check
 navig update history
@@ -2364,7 +2678,9 @@ navig video recap
 navig video reframe
 navig video stabilize
 navig video status
+navig video take
 navig video tighten
+navig video variant
 navig vm console
 navig vm create
 navig vm destroy

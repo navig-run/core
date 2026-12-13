@@ -109,13 +109,6 @@ KNOWN_UNWIRED: dict[str, str] = {
     "_pin_message": "Bot API wrapper kept ahead of a caller",
     "_unpin_message": "Bot API wrapper kept ahead of a caller",
     "_answer_inline_query": "Bot API wrapper kept ahead of a caller",
-    # Left in place rather than deleted, unlike the 11 superseded route handlers removed
-    # alongside this: neither is a stale copy of live logic.
-    #   _on_config_reload would hot-reload gateway config (restarting the heartbeat when
-    #   the interval changes). `config_watcher` emits a `config_reloaded` EVENT and
-    #   nothing hooks this method to it. Wiring it would change what the daemon does at
-    #   runtime, which is a behaviour decision, not a cleanup.
-    "_on_config_reload": "hot-reload handler never hooked to the config_watcher event",
     # Reaction Intelligence, retired on purpose: `_process_update` now does
     # `if update.get("message_reaction"): return` with "replaced by reply keywords
     # (see navig.telegram.reply_actions)". The module's own header asserted both
@@ -147,9 +140,6 @@ KNOWN_UNWIRED: dict[str, str] = {
     # ── masked by a same-named method on another class (per-family references) ──
     # Keyed `Class._name` so the exemption covers this one definition, not the live
     # same-named methods that hid it.
-    "NavigGateway._handle_message": (
-        "superseded POST /message handler; routes/core.py registers _message(gateway)"
-    ),
     "PlanExtractor._extract_plan": (
         "wrapper around extract() with no caller; the legacy agent has its own _extract_plan"
     ),

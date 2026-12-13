@@ -467,7 +467,9 @@ def service_install(
         ch.console.print("  navig service logs")
     else:
         ch.error(msg)
-        if "admin" in msg.lower() or "nssm" in msg.lower():
+        # Offer the no-admin method only when another method failed — the task method is
+        # the no-admin method, so suggesting it after it failed was circular.
+        if chosen != "task" and ("admin" in msg.lower() or "nssm" in msg.lower()):
             ch.console.print()
             ch.info("Tip: Use --method task to install without admin privileges")
             ch.console.print("  navig service install --method task")
@@ -1258,6 +1260,46 @@ def service_restart(
 # =========================================================================
 # reachability helper — shared by `service status` + onboarding; NOT a command
 # =========================================================================
+def deck_ui_installed() -> bool:
+    """True when this machine has a Deck UI bundle the gateway can serve.
+
+    A cheap stand-in for ``gateway/deck/routes/static_assets._find_deck_static_dir`` —
+    importing that pulls the whole deck package. Measured on a fresh PyPI install: no
+    bundle (``navig-deck`` is not published), the gateway logged "API only, no SPA", yet
+    setup and `navig service status` said "(the Deck API + UI)" and `navig deck open`
+    promised the gateway "already serves it".
+    """
+    import importlib.util
+    from pathlib import Path
+
+    try:
+        if importlib.util.find_spec("navig_deck") is not None:
+            return True
+    except (ImportError, ValueError):
+        pass
+    try:
+        from navig.config import get_config_manager
+
+        gc = get_config_manager().global_config or {}
+        override = str(((gc.get("deck") or {}) if isinstance(gc, dict) else {}).get("static_dir") or "")
+        if override and (Path(override).expanduser() / "index.html").is_file():
+            return True
+    except Exception:  # noqa: BLE001
+        pass
+    import navig
+
+    repo = Path(navig.__file__).resolve().parent.parent.parent  # a monorepo checkout
+    return any(
+        (d / "index.html").is_file()
+        for d in (repo / "core" / "deck-static", repo / "apps" / "deck" / "out", repo / "apps" / "deck" / "dist")
+    )
+
+
+def gateway_label() -> str:
+    """What the gateway URL serves here — said once, for setup and `service status`."""
+    return "the Deck API + UI" if deck_ui_installed() else "the Deck API; no Deck UI installed"
+
+
 def reachability_summary() -> dict[str, str]:
     """How this brain is reached + where to open the deck — a single source of
     truth shared by ``navig service status`` and the onboarding final dashboard.
@@ -1294,6 +1336,28 @@ def reachability_summary() -> dict[str, str]:
         deck_public = str((deck or {}).get("public_url") or "").strip().rstrip("/")
     except Exception:  # noqa: BLE001
         pass
+    if enabled and not lighthouse and not public:
+        # A tunnel exists only where NavigGateway.start() runs _start_cloud_manager: the
+        # daemon's `gateway` child (daemon/config.json, default OFF — the default
+        # telegram-bot worker serves the deck but opens no tunnel), and only when the
+        # relay gate allows it. Measured on a fresh install: the final setup screen said
+        # "Reachability: tunnel" right after the operator chose "Local-only", while
+        # nothing but SSH listened beyond loopback.
+        try:
+            from navig.daemon.entry import _as_bool
+            from navig.daemon.entry import _load_config as _daemon_config
+
+            enabled = _as_bool(_daemon_config().get("gateway", False), False)
+        except Exception:  # noqa: BLE001
+            pass
+        if enabled:
+            try:
+                from navig.license import current_status
+                from navig.license.relay_gate import evaluate_relay_access
+
+                enabled = evaluate_relay_access(current_status()).allowed
+            except Exception:  # noqa: BLE001 — the gateway degrades open too
+                pass
     mode = (
         "lighthouse"
         if lighthouse
@@ -1371,7 +1435,7 @@ def service_status(
     # Reachability + how to open the deck (P4) — answer "what's running / what next".
     s = reachability_summary()
     ch.console.print()
-    ch.console.print(f"  Gateway:      {s['gateway_url']}  (the Deck API + UI)")
+    ch.console.print(f"  Gateway:      {s['gateway_url']}  ({gateway_label()})")
     ch.console.print(f"  Reachability: {s['mode']}  ({s['reach_url']})")
     ch.console.print(f"  Deck URL:     {s['deck_url']}")
     ch.console.print(f"  Open the deck: [bold]navig deck open[/bold]   (or browse the URL above)")

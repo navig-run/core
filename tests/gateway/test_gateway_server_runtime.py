@@ -334,28 +334,13 @@ async def test_cors_and_core_handlers(gateway, monkeypatch: pytest.MonkeyPatch):
     assert payload["config"]["port"] == gw.config.port
 
 
-async def test_message_event_session_and_ws_handlers(gateway):
+async def test_event_session_and_ws_handlers(gateway):
     gw, sv = gateway
 
-    bad_json = DummyRequest(json_exc=json.JSONDecodeError("bad", "x", 0))
-    resp = await gw._handle_message(bad_json)
-    assert resp.status == 400
-
-    missing = DummyRequest(payload={"channel": "telegram"})
-    resp = await gw._handle_message(missing)
-    assert resp.status == 400
-
-    gw.router.route_message = AsyncMock(return_value="routed")
-    ok = DummyRequest(
-        payload={
-            "channel": "telegram",
-            "user_id": "u",
-            "message": "hi",
-            "metadata": {"a": 1},
-        }
-    )
-    resp = await gw._handle_message(ok)
-    assert response_json(resp)["success"] is True
+    # No `gw._handle_message` here: it was an unauthenticated, never-registered
+    # copy of the `/message` route that called route_message with the ungated
+    # `navig …` passthrough on. The live `/message` is routes/core.py (bearer-guarded).
+    assert not hasattr(gw, "_handle_message")
 
     evt_missing = await gw._handle_event(DummyRequest(payload={"agent_id": "x"}))
     assert evt_missing.status == 400

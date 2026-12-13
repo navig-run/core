@@ -89,6 +89,8 @@ def extract_cmd(
     source: list[str] = typer.Option(None, "--source", "-s", help="Only these source ids (repeatable)."),
     sessions: int = typer.Option(None, "--sessions", "-n", help="At most N sessions."),
     budget: float = typer.Option(None, "--budget", help="Stop before spending more than this (USD) in this run."),
+    include_live: bool = typer.Option(False, "--include-live",
+                                      help="Also extract sessions written in the last 15 minutes (a just-finished session); its tail may need a later run."),
     day_cap: float = typer.Option(None, "--day-cap", help="Daily spending cap across runs (USD)."),
     focus: str = typer.Option("all", "--focus", help="all = one combined pass · split = three focused passes."),
     no_recovery: bool = typer.Option(False, "--no-recovery", help="Skip the second look at uncited cue turns."),
@@ -106,6 +108,7 @@ def extract_cmd(
     opts.project = _project(project, here)
     opts.source_ids = tuple(source or ())
     opts.max_sessions = sessions
+    opts.include_live = include_live
     opts.workers = max(1, min(16, workers))
 
     def _progress(i: int, n: int, sid: str) -> None:

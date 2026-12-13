@@ -1,0 +1,1 @@
+- **Setup, `navig service status` and `navig deck open` no longer promise a Deck UI that is not installed.** A PyPI install has no Deck UI bundle, so the gateway serves only its status page, yet setup said "(the Deck API + UI)" and the status page blamed a missing Telegram token. They now say "no Deck UI installed", and `navig deck open` warns before opening the browser.

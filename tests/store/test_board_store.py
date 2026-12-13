@@ -236,7 +236,7 @@ def test_chain_carries_the_project_and_promoted_todos_keep_their_origin(store):
     assert [c["space"] for c in chain] == ["gaze", "gaze"]
 
     todo = store.create_todo(
-        "reply to Sam",
+        "reply to the supplier",
         space="gaze",
         origin="project",
         origin_ref="gaze:.navig/plans/TASKS.md:3",

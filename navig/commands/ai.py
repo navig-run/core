@@ -718,6 +718,192 @@ def _report_unpriced(console, rows: list[dict]) -> None:
         )
 
 
+def _usd(value: float) -> str:
+    """A per-million price: two decimals from a cent up, below that as many as it takes."""
+    if not value:
+        return "$0.00"
+    if abs(value) >= 0.01:
+        return f"${value:.2f}"
+    return f"${value:.6f}".rstrip("0").rstrip(".") or "$0.00"
+
+
+@ai_app.command("route")
+def ai_route(
+    ctx: typer.Context,
+    prompt: list[str] = typer.Argument(
+        ..., help="Prompt to classify and price (the words are joined)."
+    ),
+    explain: bool = typer.Option(
+        False,
+        "--explain",
+        help="Add every signal, the slot's reason, and where the price came from.",
+    ),
+    json_output: bool = typer.Option(False, "--json", help="Machine-readable output."),
+):
+    """Dry-run the router — classify a prompt, show the slot it lands in, and price it.
+
+    Two independent, offline readings of the same prompt:
+
+    * **class** — `routing_strategy.classify_request`: SIMPLE → AGENTIC with a score,
+      a confidence and the signals that earned it (the rule pass that decides ~70–80%
+      of routing without a network call).
+    * **slot** — `model_router.HybridRouter.route`: which configured model
+      (small / big / coder_big) the rules would actually pick, and the tokens that
+      made it pick that one.
+
+    The price is the meter's own lookup (`_lookup_price`), so this can never quote
+    less than `navig cost` will bill for the same model. Neither path calls a model.
+
+    Examples:
+        navig ai route "fix the flaky login test"
+        navig ai route --explain "write a migration for the sessions table"
+        navig ai route "summarize this log" --json
+    """
+    from navig.agent.model_router import HybridRouter
+    from navig.agent.routing_strategy import classify_request
+    from navig.agent.usage_tracker import PRICE_TABLE, _lookup_price, model_price_key
+    from navig.console_helper import Table
+
+    text = " ".join(prompt).strip()
+    if not text:
+        ch.error("empty prompt", "give the router something to classify")
+        raise typer.Exit(2)
+
+    result = classify_request([{"role": "user", "content": text}])
+    router = HybridRouter.from_config(dict(_get_config().global_config or {}))
+    decision = router.route(text)
+
+    model = decision.model or ""
+    price = _lookup_price(model, decision.provider or None) if model else (0.0, 0.0, 0.0, 0.0)
+    price_key = model_price_key(model, PRICE_TABLE) if model else None
+
+    try:
+        from navig.providers.registry import ALL_PROVIDERS
+
+        manifest = next((p for p in ALL_PROVIDERS if p.id == (decision.provider or "")), None)
+    except Exception:  # noqa: BLE001 — a registry read must never break a dry run
+        manifest = None
+
+    payload: dict[str, Any] = {
+        "prompt": text,
+        "class": {
+            "tier": result.tier,
+            "score": round(result.score, 4),
+            "confidence": round(result.confidence, 4),
+            "agentic_score": round(result.agentic_score, 4),
+            "signals": list(result.signals),
+            "profile": result.profile,
+        },
+        "slot": {
+            "tier": decision.tier,
+            "provider": decision.provider,
+            "model": decision.model,
+            "reason": decision.reason,
+            "max_tokens": decision.max_tokens,
+            "temperature": decision.temperature,
+            "routing_enabled": router.is_active,
+            "mode": router.cfg.mode,
+        },
+        "price": {
+            "key": price_key,
+            "input_per_m": price[0],
+            "output_per_m": price[1],
+            "cache_read_per_m": price[2],
+            "cache_write_per_m": price[3],
+        },
+        "provider": (
+            {
+                "id": manifest.id,
+                "display_name": manifest.display_name,
+                "tier": manifest.tier,
+                "requires_key": manifest.requires_key,
+                "env_vars": list(manifest.env_vars),
+            }
+            if manifest
+            else None
+        ),
+    }
+
+    if json_output:
+        ch.emit_json(payload)
+        return
+
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("Field", style="bold", no_wrap=True)
+    table.add_column("Value")
+
+    tier_label = result.tier or "MEDIUM (ambiguous — below the confidence floor)"
+    table.add_row(
+        "class",
+        f"{tier_label} · confidence [bold]{result.confidence:.2f}[/bold]"
+        f" · score {result.score:+.2f}",
+    )
+
+    if model:
+        table.add_row(
+            "slot",
+            f"[cyan]{decision.tier}[/cyan] → {decision.provider or 'unconfigured'}:{model}",
+        )
+    else:
+        table.add_row(
+            "slot",
+            f"[yellow]no model configured for the {decision.tier} slot[/yellow]",
+        )
+
+    priced = price_key is not None or any(price)
+    table.add_row(
+        "price",
+        (
+            f"{_usd(price[0])} in · {_usd(price[1])} out · {_usd(price[2])} cache"
+            " [dim]per 1M tokens[/dim]"
+            if priced
+            else "[yellow]unpriced — this call reads $0.00[/yellow]"
+        ),
+    )
+
+    if explain:
+        table.add_row(
+            "signals",
+            ", ".join(result.signals) or "[dim]none above the floor[/dim]",
+        )
+        table.add_row("reason", decision.reason or "[dim]—[/dim]")
+        table.add_row(
+            "price from",
+            (
+                f"PRICE_TABLE\\[{price_key!r}]"
+                if price_key
+                else "[dim]no row — add it from the provider's pricing page[/dim]"
+            ),
+        )
+        if manifest:
+            key_hint = f" · key {manifest.env_vars[0]}" if manifest.env_vars else ""
+            table.add_row(
+                "provider",
+                f"{manifest.display_name} · {manifest.tier}{key_hint}",
+            )
+        else:
+            table.add_row("provider", "[dim]not in providers/registry[/dim]")
+        table.add_row(
+            "config",
+            f"routing {'on' if router.is_active else 'off'} · mode {router.cfg.mode}"
+            f" · prefer_local {'yes' if router.cfg.prefer_local else 'no'}",
+        )
+
+    ch.console.print(table)
+
+    if not priced:
+        ch.warning(
+            f"no price row for {decision.provider}:{model}" if model else "no model to price",
+            "add it to navig/agent/usage_tracker.py::PRICE_TABLE from the provider's pricing page",
+        )
+
+    ch.info(
+        "Next: `navig mode route show` lists the slots this picked from."
+        if explain
+        else "Next: add --explain to see every signal, or `navig mode route show` for the slots."
+    )
+
+
 @ai_app.command("providers")
 def ai_providers(
     ctx: typer.Context,

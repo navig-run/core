@@ -591,6 +591,29 @@ async def handle_business_connection(channel, conn: dict) -> None:
         logger.info("telegram business connection %s removed", cid)
 
 
+#: chat_id → the business connection id seen on its most recent message.
+#: Populated live by :func:`handle_business_message`; an in-memory map is enough
+#: because a room that has never spoken since this process started has no fresh
+#: send to make either — callers treat a miss as "ordinary room" (None).
+_CHAT_BCID: dict[int, str] = {}
+
+
+def bcid_for_chat(chat_id: int | None) -> str | None:
+    """The ``business_connection_id`` to send INTO *chat_id* with, or None.
+
+    Business rooms only accept sends made on behalf of the connection; without
+    the id Telegram either rejects the send ("bot can't initiate conversation")
+    or diverts it to the bot's own dialog with the same user id. Deck sends
+    (room post) resolve it here instead of silently sending bare.
+    """
+    if chat_id is None:
+        return None
+    try:
+        return _CHAT_BCID.get(int(chat_id))
+    except (TypeError, ValueError):  # noqa: BLE001 — a bad id means "no mapping"
+        return None
+
+
 async def handle_business_message(channel, msg: dict, *, edited: bool = False) -> None:
     """Catalog one business-conversation message (DATA only — never a command)."""
     if not permissions.business_enabled():
@@ -620,6 +643,13 @@ async def handle_business_message(channel, msg: dict, *, edited: bool = False) -
     is_other_bot = bool(frm.get("is_bot"))
     owner_id = resolve_owner(msg.get("business_connection_id"))
     is_owner = bool(owner_id and sender_id == owner_id)
+    if bcid := msg.get("business_connection_id"):
+        # Remember per room: later sends into this chat (deck room post, …)
+        # need the connection id, and this is the only place it is observed.
+        try:
+            _CHAT_BCID[int(chat_id)] = str(bcid)
+        except (TypeError, ValueError):  # noqa: BLE001 — never block the pipeline
+            pass
     text = msg.get("text") or msg.get("caption") or ""
     # Media descriptor (photo/video/voice/sticker/…): the file_id is what lets the
     # deletion alert re-send the actual content to the owner instead of a
@@ -689,7 +719,10 @@ async def handle_business_message(channel, msg: dict, *, edited: bool = False) -
             raw=raw,
         )
     except Exception:  # noqa: BLE001
-        logger.debug("business message catalog failed", exc_info=True)
+        # WARNING: a swallowed catalog write is invisible data loss — the
+        # deletion alert later reports "(not cached)" with nothing in the log
+        # explaining why (same silent-catch class as the enrichment fixes).
+        logger.warning("business message catalog failed", exc_info=True)
     if is_other_bot:
         return  # cataloged as DATA; a bot never reaches the action pipeline below
     # Owner pro-mode control ("role … on/off") — owner-only; deletes the command

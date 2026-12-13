@@ -85,6 +85,8 @@ def test_not_running_is_a_hard_failure(monkeypatch, reachable):
 
 
 def test_older_daemon_without_events_field_warns_not_fails(monkeypatch, reachable):
+    # A daemon that runs its gateway child yet exposes no events IS an older core.
+    monkeypatch.setattr("navig.daemon.entry._load_config", lambda: {"gateway": True})
     _mock_status(monkeypatch, {"avatar_state": "calm"})  # pre-upgrade daemon
     icon, ok, line = check_event_processor(port=1)[0]
     assert ok is False
@@ -111,3 +113,15 @@ def test_request_exception_never_crashes_doctor(monkeypatch, reachable):
     assert ok is False
     assert icon == "⚠"
     assert "COULD NOT VERIFY" in line
+
+
+def test_default_daemon_without_a_gateway_child_reports_off_not_older_core(monkeypatch, reachable):
+    """Every fresh install (Ubuntu 24.04 + Windows 11 VMs, 3.27.0) read "older core;
+    restart after upgrading": the default daemon runs no gateway child, and the event
+    processor starts only inside it. That is a verified, by-design state."""
+    monkeypatch.setattr("navig.daemon.entry._load_config", lambda: {"gateway": False})
+    _mock_status(monkeypatch, {"avatar_state": "calm"})
+    icon, ok, line = check_event_processor(port=1)[0]
+    assert ok is True
+    assert "older core" not in line
+    assert "off" in line

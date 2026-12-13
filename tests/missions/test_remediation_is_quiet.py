@@ -44,6 +44,11 @@ async def test_the_agent_runs_under_a_grant_naming_the_mission(tmp_path, monkeyp
     seen: dict = {}
 
     class _Agent:
+
+        def __init__(self, **kw):
+
+            self.built_with = kw
+
         async def run_agentic(self, **kw):
             seen["grant"] = ap.current_mission_grant()
             return "diagnosed"
@@ -77,6 +82,11 @@ async def test_inside_the_run_a_mutating_tool_is_denied_not_prompted(tmp_path, m
         results: dict = {}
 
         class _Agent:
+
+            def __init__(self, **kw):
+
+                self.built_with = kw
+
             async def run_agentic(self, **kw):
                 results["read"] = await ap.gate_agent_tool_call(
                     "bash_exec", parameters={"command": "navig service status"}
@@ -238,6 +248,11 @@ async def test_a_turn_capped_run_is_a_failed_mission_not_a_success(tmp_path, mon
     ex.store.create_mission(mission)
 
     class _Agent:
+
+        def __init__(self, **kw):
+
+            self.built_with = kw
+
         last_run_incomplete = None
 
         async def run_agentic(self, **kw):
@@ -268,6 +283,11 @@ async def test_a_real_answer_is_a_success(tmp_path, monkeypatch):
     ex.store.create_mission(mission)
 
     class _Agent:
+
+        def __init__(self, **kw):
+
+            self.built_with = kw
+
         last_run_incomplete = None
 
         async def run_agentic(self, **kw):
@@ -301,4 +321,102 @@ def test_the_agent_sets_the_structured_signal_on_both_incomplete_paths():
         and any(isinstance(t, ast.Attribute) and t.attr == "last_run_incomplete" for t in n.targets)
         and isinstance(n.value, ast.Constant)
     }
-    assert {"turn_limit", "empty_response"} <= values, values
+    # duplicate_loop / llm_timeout / llm_error: each of those exits used to return
+    # a sentence with no flag, and a standing goal filed it as a successful report.
+    assert {
+        "turn_limit",
+        "empty_response",
+        "duplicate_loop",
+        "llm_timeout",
+        "llm_error",
+    } <= values, values
+
+
+@pytest.mark.parametrize("reason", ["duplicate_loop", "llm_timeout", "llm_error"])
+async def test_every_no_answer_exit_is_a_failed_mission(tmp_path, monkeypatch, reason):
+    """The 2026-12-06 standing-goal report read "Good, company space exists. Let me
+    check…" and was filed SUCCEEDED. Any flagged exit is a failure."""
+    from navig.contracts.mission import MissionStatus
+
+    ex = _executor(tmp_path)
+    mission = Mission(title="Goal: Master mission", capability="goal", metadata={"autonomy": "auto"})
+    ex.store.create_mission(mission)
+
+    class _Agent:
+
+        def __init__(self, **kw):
+
+            self.built_with = kw
+
+        last_run_incomplete = None
+
+        async def run_agentic(self, **kw):
+            self.last_run_incomplete = reason
+            return "Good, company space exists. Let me check for revenue/product information there:"
+
+    monkeypatch.setattr("navig.agent.conv.ConversationalAgent", _Agent)
+    monkeypatch.setattr(ex, "_verify_mission", _no_verdict)
+
+    result = await ex._execute(mission)
+
+    assert result.status == MissionStatus.FAILED
+    assert reason in (result.error or "")
+
+
+async def test_missions_ask_the_loop_for_a_wrap_up(tmp_path, monkeypatch):
+    """Nobody watches a mission, so it opts in to the no-tools wrap-up turn."""
+    ex = _executor(tmp_path)
+    mission = Mission(title="r", capability="goal", metadata={"autonomy": "auto"})
+    ex.store.create_mission(mission)
+    seen: dict = {}
+
+    class _Agent:
+
+        def __init__(self, **kw):
+
+            self.built_with = kw
+
+        last_run_incomplete = None
+
+        async def run_agentic(self, **kw):
+            seen.update(kw)
+            return "done"
+
+    monkeypatch.setattr("navig.agent.conv.ConversationalAgent", _Agent)
+    monkeypatch.setattr(ex, "_verify_mission", _no_verdict)
+
+    await ex._execute(mission)
+
+    assert seen.get("finalize_on_exhaustion") is True
+
+
+async def test_each_mission_gets_its_own_unsaved_conversation(tmp_path, monkeypatch):
+    """A mission built its agent on the shared, persisted "default" history.
+
+    Seen on the brain (2026-12-12): the first request of a run carried the previous
+    runs' prompts and answers — another goal's whole cycle — and added its own for
+    the next. A mission starts clean and leaves nothing in the operator's chat history.
+    """
+    ex = _executor(tmp_path, {})
+    seen: list = []
+
+    class _Agent:
+        def __init__(self, **kw):
+            seen.append(kw.get("history"))
+
+        async def run_agentic(self, **kw):
+            return "ok"
+
+    monkeypatch.setattr("navig.agent.conv.ConversationalAgent", _Agent)
+    first = Mission(title="one", capability="goal", payload={"message": "a"})
+    second = Mission(title="two", capability="remediate", payload={"issues": ["x"]})
+
+    await ex._run_agent(first)
+    await ex._run_agent(second)
+
+    assert all(h is not None for h in seen), "never the agent's default shared history"
+    assert seen[0] is not seen[1]
+    for history, mission in zip(seen, (first, second)):
+        assert history.persist is False and history.get_messages() == []
+        assert mission.mission_id.replace("-", "_") in history._user_id.replace("-", "_")
+        assert history._user_id != "default"

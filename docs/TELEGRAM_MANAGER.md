@@ -136,6 +136,100 @@ navig telegram business alerts on|off                  # deletion alerts on (dig
    only recorded from the moment the catcher is on — nothing can recover a message
    NAVIG never saw.
 
+### Your own account (non-business chats)
+
+The section above listens on a **business bot**, and a bot only ever receives
+deletions for the account it is attached to. Your everyday chats are on the
+**user account** instead, and no webhook tells you about them: Telegram does not
+always push a deletion, and for a private chat it does not even say *which* chat
+the deleted ids belonged to. So here the **catalog is the witness** and the server
+is asked:
+
+```bash
+navig telegram history sync --all                  # once: the rows to compare against
+navig telegram deletions status                    # mode, window, target, counts
+navig telegram deletions scan                      # ask the server what is gone (cron-safe)
+navig telegram deletions watch                     # listen live + reconcile on a timer
+navig telegram deletions deleted                   # what went, and what it said
+navig telegram deletions accounts                  # which account, which catalog
+```
+
+`scan` is the source of truth: it reads every cataloged row inside the window and
+asks `messages.getMessages` for it in batches of 100. What does not come back is
+gone, and it is classified the same way the business catcher classifies its own
+deletions — a whole-day anniversary is the chat's **auto-delete timer** (⏱), and a
+mass disappearance (10+ ids, or a chat emptied) is a **clear** (🧹). Everything else
+is an ordinary deletion, and those are the ones that get announced. `--dry-run`
+reports without writing. A `FLOOD_WAIT` stops the sweep instead of deepening it.
+
+`watch` is the fast path, not the truth: it marks the ids a live `MessageDeleted`
+update names, attributes them through the catalog when the update carries no peer
+(a single owning chat is required — with two possible owners it says so and leaves
+them to the next sweep), and still reconciles on the timer, because a listener-only
+watcher silently misses everything Telegram never pushed.
+
+| Switch | What it decides |
+|---|---|
+| `record on\|off` | whether a deletion is written down at all |
+| `mode instant\|digest\|record\|off` | per-event DM · one summary per sweep · record silently · stop detecting |
+| `days <n>` | look-back window per sweep (default 14) |
+| `per-chat <n>` | ids asked per chat, per sweep — the cost bound (default 300) |
+| `target <chat id>\|me` | where alerts go (default: your own Saved Messages) |
+| `quiet expired\|wipes [on\|off]` | record timers/clears without announcing them (both quiet by default) |
+
+**One account, one catalog.** Chat and message ids are per-account, so mixing two
+accounts in one database would mix two conversations' history. The vault account
+keeps `telegram_catalog.db`; any other account gets
+`telegram_catalog-<slug>.db`. Select one from the accounts the distribution plugin
+already registered (`navig distribution telegram accounts`), or point at a session
+file directly:
+
+```bash
+navig telegram deletions scan --account indecline
+navig telegram deletions scan --session ~/campaign/sessions/indecline.session
+```
+
+Continuous watching is a foreground process on purpose — you see the log, and Ctrl-C
+stops it. Keep it under systemd (or `nohup … &`); `scan` under cron covers the rest.
+Nothing is recovered that NAVIG never saw: the record starts at the first sync.
+
+**In the bot chat** the same record is four slash commands, each one CLI line whose
+output returns as a card: `/deleted [count]`, `/sweep [days]`, `/blocked [count]` and
+`/blockcheck [chats]`. They are registry entries with a `cli_template` and no handler,
+so the CLI stays the single implementation; plain wording ("what was deleted",
+"who blocked me") resolves to them through the natural-language aliases. Telegram
+learns bot commands when the daemon starts, so a restart publishes a new one.
+
+### Who blocked you — evidence, not a verdict
+
+MTProto has no "this peer blocked me" field. `userFull.blocked` means **you** blocked
+**them**, `updatePeerBlocked` reports **your** own blocklist, and the two things that
+do look different — the "last seen a long time ago" bucket and refused read times —
+are exactly what a privacy setting produces. So `navig telegram blocked` keeps an
+**evidence ledger** and scores it; it never prints "blocked":
+
+```bash
+navig telegram blocked scan            # observe private chats with history, record evidence
+navig telegram blocked ledger          # local read: who, how strong, since when
+navig telegram blocked check @user     # one chat, now
+navig telegram blocked explain         # what each signal means and why none is proof
+navig telegram blocked forget [CHAT]   # drop the evidence (--yes)
+```
+
+| Signal | Weight | What it means |
+|---|---|---|
+| `last_seen_gone` | +2 | a block shows this — and so does last-seen privacy "Nobody" |
+| `read_receipts_restricted` | +2 | read times refused — a block does this, privacy does too |
+| `last_seen_ok` | −2 | a real status came back: argues against a block |
+| `read_receipts_ok` | −2 | a read date came back: not hiding reads |
+| `account_deleted` / `chat_unresolvable` | — | ends the question; not a block |
+
+Two independent fresh signals (score ≥ 3) read **likely**, one reads **possible**, a
+single weak one **weak**, and counter-evidence cancels. Evidence older than 30 days
+is reported as last confirmed, not current. A scan only observes chats the catalog
+already has history with — a verdict over every dialog would be a flood-prone crawl
+for an answer that is never more than a confidence.
+
 ---
 
 ## Config keys (non-secret; global `~/.navig/config.yaml`)
@@ -154,6 +248,12 @@ navig telegram business alerts on|off                  # deletion alerts on (dig
 | `telegram.boot_greeting.enabled` / `.dedupe_sec` | greet on boot; one greeting per window across processes (default 6 h, so a day of restarts stays quiet) |
 | `telegram.business.tools.<tool>.who` | `owner` \| `both` \| `off` |
 | `telegram.business.emoji.<emoji>` | remap a reaction emoji → tool |
+| `telegram.user.deletions.record` | write own-account deletions down at all (default on) |
+| `telegram.user.deletions.mode` | `digest` (default) \| `instant` \| `record` \| `off` |
+| `telegram.user.deletions.days` | look-back window per sweep (default 14, 1–365) |
+| `telegram.user.deletions.per_chat` | ids asked per chat per sweep (default 300, 10–5000) |
+| `telegram.user.deletions.target` | alert chat id, empty = your Saved Messages |
+| `telegram.user.deletions.quiet_expired` / `.quiet_wipes` | record timers/clears without announcing (default on) |
 
 **Vault (encrypted):** `telegram_user_api_id`, `telegram_user_api_hash`,
 `telegram_user_session`, `telegram_user_2fa_password`.
@@ -170,6 +270,9 @@ navig-core/navig/telegram/            ← MTProto engine (owner's account)
   permissions                          (per-tool rights: owner|both|off)
   ai_actions                           (no-tools sandbox: translate/summarize/…)
   business                             (catch business msgs, deletion→DM alert)
+  accounts                             (which account a reader watches → its own catalog)
+  user_deletions                       (own-account: sweep·watch·digest·record)
+  blocked                              (evidence ledger, confidence — never a verdict)
 navig-core/navig/commands/telegram.py + _telegram_mtproto.py   ← CLI
 navig-core/navig/gateway/channels/
   telegram.py                          ← business_* updates wired into _process_update

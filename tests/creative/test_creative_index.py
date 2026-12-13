@@ -205,7 +205,10 @@ def test_real_build_has_a_meaningful_floor(isolated_index, monkeypatch):
     counts = snap["source_fingerprints"]
     assert counts["commands"] >= 1000, counts
     counts_no_cmds = {k: v for k, v in counts.items() if k != "commands"}
-    assert all(v >= 5 for v in counts_no_cmds.values()), counts
+    # Named, not the whole dict: pytest truncates a long dict, and on main-integration
+    # (2026-12-02) the truncation hid exactly the source that came up short.
+    short = {k: v for k, v in counts_no_cmds.items() if v < 5}
+    assert not short, f"readers below the floor of 5: {short}"
     assert len(snap["entries"]) >= 1000
     for entry in snap["entries"]:
         assert entry["provenance"] in ("source", "runtime")

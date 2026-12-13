@@ -677,18 +677,6 @@ class AutoHealMixin:
             f"<pre>{html.escape(ctx.stderr[:600])}</pre>",
         ]
 
-        # Optionally enrich with ErrorResolution analysis
-        try:
-            from navig.proactive.error_resolution import analyze_error
-
-            solutions = analyze_error(ctx.original_cmd, ctx.exit_code, ctx.stderr)
-            if solutions:
-                lines += ["", "─── <b>Suggested solutions</b> ───"]
-                for sol in solutions[:3]:
-                    lines.append(f"• {html.escape(getattr(sol, 'description', str(sol)))}")
-        except Exception:
-            pass  # Best-effort enrichment — never block the report
-
         # Append TCP probe for SSH classes
         if (
             ctx.failure_class

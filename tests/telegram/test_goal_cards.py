@@ -1,0 +1,368 @@
+"""The standing-goal card: a cycle report laid out with the goal's controls.
+
+Pins what the plain-text digest got wrong (a report cut mid-word, nothing to press)
+and what makes the buttons safe: every press reads the goal from the store, runs the
+same functions the CLI runs, and redraws the card with the buttons that fit the new
+state.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from navig.missions import standing_goals as sg
+from navig.store.board import BoardStore
+from navig.telegram import cards, goal_cards
+from navig.telegram.card_doc import CLASSIC_LIMIT, RICH_LIMIT, utf16_len
+
+#: The report the operator received on 2026-11-09, as the model wrote it. It reached
+#: Telegram as one block ending "• **Proje".
+CYCLE_3 = """Cycle 3 report
+
+Read-only. Nothing written. Nothing changed.
+
+Checked: Task list, wiki, memory, human-space habits/health, project trees, Store plans, revenue paths, goal hierarchy.
+
+**Found (new vs cycle 2)**
+
+- **Task list now visible.** 8 open tasks (all inbox, no dates):
+- 4 x human-space ops (barbershop, phone battery, weight log, habits log)
+- 2 x SCHEMA (tests, polish)
+- 1 x Grabnite (healer agent)
+- 1 x Store (screensaver revival)
+- **Wiki still empty.** No goal hierarchy. No single-writer declaration. No revenue plan.
+- **Memory still empty.** No durable facts about health baseline, revenue target, or decision log.
+- **Health data stale.** Last weight: 123 kg (25 Oct, 14 days ago). Habits last filled August.
+
+**Needs you**
+
+- Resolve the conflict: SCHEMA polish runs until 1 Jan 2027, the goal says freeze unshipped projects.
+- Point to the Store listing URL and the Pro purchase flow <on E: or V:>.
+"""
+
+
+@pytest.fixture
+def board(tmp_path, monkeypatch):
+    store = BoardStore(tmp_path / "board.db")
+    monkeypatch.setattr(goal_cards, "_store", lambda: store)
+    monkeypatch.setattr(goal_cards, "_next_run", lambda goal: None)
+    return store
+
+
+@pytest.fixture
+def cron(monkeypatch):
+    rec: dict[str, list] = {"unschedule": [], "schedule": []}
+    # Goals made by _goal() count as scheduled, as they are after `navig goal add`.
+    unscheduled: set[str] = set()
+
+    def fake_unschedule(gid):
+        rec["unschedule"].append(gid)
+        had = gid not in unscheduled
+        unscheduled.add(gid)
+        return int(had)
+
+    def fake_schedule(goal):
+        rec["schedule"].append(goal["id"])
+        unscheduled.discard(goal["id"])
+        return {"id": "j", "next_run": "2026-12-06T18:00:00"}
+
+    monkeypatch.setattr(sg, "unschedule", fake_unschedule)
+    monkeypatch.setattr(sg, "schedule", fake_schedule)
+    return rec
+
+
+def _goal(board, **kw):
+    kw.setdefault("objective", "make verified revenue real")
+    kw.setdefault("every", "0 18 * * 0")
+    kw.setdefault("max_cycles", 200)
+    return board.create_pursuit(kw.pop("title", "Master mission"), **kw)
+
+
+def _press(name: str, goal_id: str) -> cards.Action:
+    return cards.Action(prefix=goal_cards.PREFIX, action=name, key=goal_id, chat_id=1, message_id=2)
+
+
+def _buttons(keyboard) -> dict[str, str]:
+    return {b["text"]: b["callback_data"] for row in keyboard for b in row}
+
+
+# ── reading the report ───────────────────────────────────────────────────────
+
+
+def test_the_report_is_read_as_headed_sections():
+    sections = goal_cards.parse_report(CYCLE_3)
+    titles = [s.title for s in sections]
+
+    assert titles == ["", "Checked", "Found (new vs cycle 2)", "Needs you"]
+    assert sections[0].lines == [("p", "Read-only. Nothing written. Nothing changed.")]
+    found = sections[2]
+    assert len([kind for kind, _ in found.lines if kind == "li"]) == 8
+    assert sections[1].lines == [
+        ("p", "Task list, wiki, memory, human-space habits/health, project trees, Store plans, revenue paths, goal hierarchy.")
+    ]
+
+
+def test_a_report_with_no_structure_is_still_a_card(board):
+    goal = _goal(board)
+    card, keyboard = goal_cards.digest(
+        goal, cycle=1, state="active", why="continuing", report="Disk at 41%, nothing to do.", receipt_id=None
+    )
+    assert "Disk at 41%, nothing to do." in card.classic_html()
+    assert keyboard
+
+
+# ── the card ─────────────────────────────────────────────────────────────────
+
+
+def test_the_card_puts_what_needs_the_operator_first_and_never_cuts_a_word(board):
+    goal = _goal(board)
+    card, _ = goal_cards.digest(
+        goal, cycle=3, state="active", why="continuing", report=CYCLE_3, receipt_id="c3d76148-1131-46b0"
+    )
+    html = card.classic_html()
+
+    assert html.index("Needs you") < html.index("Found (new vs cycle 2)")
+    assert "cycle 3/200 · continuing" in html
+    assert "receipt c3d76148" in html
+    # Model markdown became markup, and the report's own "<" cannot open a tag.
+    assert "<b>Task list now visible.</b>" in html and "**" not in html
+    assert "Cycle 3 report" not in html  # the meta line already says which cycle
+    assert "&lt;on E: or V:&gt;" in html
+    # Every line that is shown is shown whole.
+    assert "Resolve the conflict: SCHEMA polish runs until 1 Jan 2027, the goal says freeze unshipped projects." in html
+
+
+def test_a_long_report_fits_both_transports_and_says_what_it_left_out(board):
+    goal = _goal(board)
+    long_report = "**Found**\n" + "\n".join(f"- finding number {n} " + "word " * 30 for n in range(60))
+    card, keyboard = goal_cards.digest(
+        goal, cycle=4, state="active", why="continuing", report=long_report, receipt_id="r"
+    )
+
+    assert utf16_len(card.classic_html()) <= CLASSIC_LIMIT
+    assert len(card.rich_html()) <= RICH_LIMIT
+    assert "more lines — Full report" in card.classic_html()
+    assert "(cut" not in card.classic_html()  # the summary is short by design, not truncated
+    assert "Full report" in _buttons(keyboard)
+
+
+def test_every_button_is_a_valid_goal_callback(board):
+    goal = _goal(board)
+    _, keyboard = goal_cards.digest(
+        goal, cycle=1, state="active", why="continuing", report="x", receipt_id=None
+    )
+    buttons = _buttons(keyboard)
+
+    assert list(buttons) == ["▶ Run now", "⏸ Pause", "✓ Mark done", "Full report", "Close"]
+    for data in buttons.values():
+        assert len(data.encode("utf-8")) <= 64
+        assert cards.parse(data) is not None and cards.parse(data)[0] == "goal"
+        assert cards.parse(data)[2] == goal["id"]
+    assert cards.parse(buttons["Full report"])[1] == "full"
+
+
+def test_a_finished_goal_offers_no_controls(board):
+    goal = _goal(board)
+    _, keyboard = goal_cards.digest(
+        goal, cycle=9, state="done", why="the objective is met", report="x", receipt_id=None
+    )
+    assert list(_buttons(keyboard)) == ["Full report", "Close"]
+
+
+def test_a_failed_cycle_shows_the_error_above_the_last_good_report(board):
+    goal = {**_goal(board), "last_report": "**Found**\n- backups at 41%"}
+    card, _ = goal_cards.digest(
+        goal, cycle=4, state="active",
+        why="this cycle failed (1 of 3 in a row); retrying next cycle",
+        report="cycle failed: turn_limit", receipt_id=None, succeeded=False,
+    )
+    html = card.classic_html()
+
+    assert "The latest cycle did not finish: cycle failed: turn_limit" in html
+    assert html.index("did not finish") < html.index("Last good report") < html.index("backups at 41%")
+    assert "This cycle failed (1 of 3 in a row)" in html
+
+
+def test_the_handler_is_registered_for_the_gateway_process():
+    assert goal_cards.PREFIX in cards.registered()
+
+
+# ── presses ──────────────────────────────────────────────────────────────────
+
+
+async def test_pause_then_resume_redraws_the_card_with_the_right_controls(board, cron):
+    goal = _goal(board)
+
+    screen = await goal_cards.handle(_press("pause", goal["id"]))
+    assert board.get_goal(goal["id"])["run_state"] == "paused"
+    assert cron["unschedule"] == [goal["id"]]
+    assert "Paused" in screen.body
+    labels = list(_buttons(cards.render(screen, cards.Context("goal", goal["id"]))[1]))
+    assert labels == ["▶ Resume", "✓ Mark done", "Full report", "Close"]
+
+    screen = await goal_cards.handle(_press("resume", goal["id"]))
+    assert board.get_goal(goal["id"])["run_state"] == "active"
+    assert cron["schedule"] == [goal["id"]]
+    assert "Resumed — next cycle Sun 6 Dec 18:00" in screen.body
+
+
+async def test_a_second_pause_changes_nothing_and_says_why(board, cron):
+    goal = _goal(board)
+    await goal_cards.handle(_press("pause", goal["id"]))
+
+    screen = await goal_cards.handle(_press("pause", goal["id"]))
+
+    assert "Not paused: goal is already paused" in screen.body
+    assert board.get_goal(goal["id"])["run_state"] == "paused"
+
+
+async def test_mark_done_ends_the_goal_and_removes_its_schedule(board, cron):
+    goal = _goal(board)
+
+    screen = await goal_cards.handle(_press("done", goal["id"]))
+
+    assert board.get_goal(goal["id"])["run_state"] == "done"
+    assert cron["unschedule"] == [goal["id"]]
+    assert "Marked done" in screen.body
+    assert screen.rows == ()
+
+
+async def test_full_report_opens_the_whole_stored_report_and_back_returns(board):
+    goal = _goal(board)
+    long_report = "**Found**\n" + "\n".join(f"- finding number {n}" for n in range(40))
+    board.finish_pursuit_cycle(
+        goal["id"], succeeded=True, report=long_report, receipt_id="r1", run_state="active",
+        finished_at="2026-11-09T17:00:00.000000Z",
+    )
+
+    full = await goal_cards.handle(_press("full", goal["id"]))
+    assert full.kind == cards.DETAIL
+    assert "finding number 39" in full.body and "more line" not in full.body
+
+    back = await goal_cards.handle(_press("back", goal["id"]))
+    assert back.kind == cards.SUMMARY
+    assert "finding number 39" not in back.body and "more lines — Full report" in back.body
+
+
+async def test_run_now_starts_one_cycle_in_the_background(board, monkeypatch):
+    import asyncio
+
+    goal = _goal(board)
+    ran: list[str] = []
+    monkeypatch.setattr(sg, "run_via_daemon", lambda g: ran.append(g["id"]) or "cycle 1: active")
+
+    screen = await goal_cards.handle(_press("run", goal["id"]))
+    for _ in range(50):
+        if ran:
+            break
+        await asyncio.sleep(0.02)
+
+    assert ran == [goal["id"]]
+    assert "Cycle started" in screen.body
+
+
+async def test_run_now_refuses_a_paused_goal(board, cron, monkeypatch):
+    goal = _goal(board)
+    board.set_pursuit_state(goal["id"], "paused")
+    ran: list[str] = []
+    monkeypatch.setattr(sg, "run_via_daemon", lambda g: ran.append(g["id"]))
+
+    screen = await goal_cards.handle(_press("run", goal["id"]))
+
+    assert ran == [] and "Not started: goal is paused" in screen.body
+
+
+async def test_a_press_on_a_removed_goal_says_so(board):
+    goal = _goal(board)
+    board.delete_goal(goal["id"])
+
+    screen = await goal_cards.handle(_press("pause", goal["id"]))
+
+    assert screen.kind == cards.RESULT and "no longer exists" in screen.title
+
+
+async def test_a_board_lane_that_is_not_a_standing_goal_cannot_be_driven(board, cron):
+    lane = board.create_goal("Just a lane")
+
+    screen = await goal_cards.handle(_press("done", lane["id"]))
+
+    assert screen.kind == cards.RESULT
+    assert cron["unschedule"] == []
+
+
+# ── next run, resume after failures, a running cycle, what stays in the chat ──
+
+
+def test_the_card_says_when_the_next_cycle_is(board):
+    goal = _goal(board)
+
+    card, _ = goal_cards.digest(
+        goal, cycle=1, state="active", why="continuing", report="**Found**\n- x", receipt_id=None,
+        next_run="2026-12-06T18:00:00",
+    )
+
+    assert "next Sun 6 Dec 18:00" in card.classic_html()
+    without, _ = goal_cards.digest(goal, cycle=1, state="active", why="continuing", report="x", receipt_id=None)
+    assert "schedule 0 18 * * 0" in without.classic_html()
+
+
+def test_a_goal_stopped_by_failures_offers_resume_until_its_cycles_are_used(board):
+    goal = {**_goal(board), "cycles_run": 3}
+
+    _, keyboard = goal_cards.digest(
+        goal, cycle=3, state="stopped", why="3 cycles in a row failed", report="turn_limit",
+        receipt_id=None, succeeded=False,
+    )
+    assert any("Resume" in label for label in _buttons(keyboard))
+
+    spent = {**goal, "cycles_run": 200}
+    _, keyboard = goal_cards.digest(
+        spent, cycle=200, state="stopped", why="reached its 200-cycle limit", report="x", receipt_id=None
+    )
+    assert not any("Resume" in label for label in _buttons(keyboard))
+
+
+@pytest.mark.parametrize(
+    ("report", "expected"),
+    [
+        ("**Needs you**\n- create the ANTS account", True),
+        ("Needs you:\n- nothing", False),
+        ("**Needs you**\nNone.", False),
+        ("**Found**\n- the operator has 3 tasks", False),
+        ("**Actions taken**\n- read the wiki", False),
+        ("## Action required\n- renew the domain", True),
+        ("just prose", False),
+    ],
+)
+def test_needs_operator_reads_the_section_not_the_words(report, expected):
+    assert goal_cards.needs_operator(report) is expected
+
+
+async def test_run_now_says_when_a_cycle_is_already_running(board, monkeypatch):
+    from datetime import UTC, datetime
+
+    goal = _goal(board)
+    now = datetime.now(UTC)
+    assert board.claim_pursuit_cycle(goal["id"], now=sg._iso(now), stale_before=sg._iso(now - sg.CLAIM_STALE_AFTER))
+    ran: list[str] = []
+    monkeypatch.setattr(sg, "run_via_daemon", lambda g: ran.append(g["id"]))
+
+    screen = await goal_cards.handle(_press("run", goal["id"]))
+
+    assert "already running" in screen.body and ran == []
+
+
+async def test_resume_restarts_a_goal_stopped_by_failures(board, cron):
+    goal = _goal(board)
+    for _ in range(3):
+        board.finish_pursuit_cycle(
+            goal["id"], succeeded=False, report="turn_limit", receipt_id=None,
+            run_state="stopped", finished_at="2026-12-01T18:00:00.000000Z",
+        )
+
+    screen = await goal_cards.handle(_press("resume", goal["id"]))
+
+    after = board.get_goal(goal["id"])
+    assert after["run_state"] == "active" and after["fail_streak"] == 0
+    assert "Resumed — next cycle Sun 6 Dec 18:00" in screen.body
+    assert cron["schedule"] == [goal["id"]]

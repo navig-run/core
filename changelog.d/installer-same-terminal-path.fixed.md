@@ -1,0 +1,1 @@
+- **The Linux/macOS installer tells you when this terminal cannot see `navig` yet.** On a fresh Ubuntu, `~/.local/bin` does not exist at login, so the `navig --version` the installer suggests answered "Command 'navig' not found" in the terminal that just ran it. The closing box now says so and prints the one line that fixes the current terminal.

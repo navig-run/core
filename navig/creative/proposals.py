@@ -67,6 +67,7 @@ __all__ = [
     "last_scan_at",
     "from_decision",
     "evidence_hash",
+    "friction_key",
 ]
 
 
@@ -86,6 +87,49 @@ def stable_id(kind: str, goal: str, evidence: list[dict[str, Any]]) -> str:
     """Content-addressed proposal id — same friction, same id, across scans."""
     raw = f"{kind}|{(goal or '').strip().lower()}|{evidence_hash(evidence)}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def friction_key(row: dict[str, Any]) -> str:
+    """What a proposal is ABOUT, without the numbers that move every scan.
+
+    ``stable_id`` hashes the evidence COUNTS, so `navig tasks tick` run 239×,
+    then 249×, then 254× minted three ids: the same suggestion stacked up three
+    times, filled the open cap with duplicates, and a dismissed one came back
+    the moment its count moved. This key is verdict + goal + evidence kind/detail
+    — the friction itself — and is what dedupe compares.
+    """
+    verdict = str(row.get("verdict") or (row.get("decision") or {}).get("verdict") or "")
+    goal = str(row.get("goal") or row.get("problem") or "").strip().lower()
+    parts = sorted(
+        f"{e.get('kind')}:{e.get('detail')}"
+        for e in (row.get("evidence") or [])
+        if isinstance(e, dict)
+    )
+    return f"{verdict}|{goal}|{'|'.join(parts)}"
+
+
+def _collapse(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One row per friction: a terminal row wins (a dismissal holds), else the newest.
+
+    Stores written before ``friction_key`` can hold several rows for one friction;
+    reading through this keeps them from showing as separate suggestions without
+    rewriting the file.
+    """
+    chosen: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for row in rows:
+        key = friction_key(row)
+        best = chosen.get(key)
+        if best is None:
+            chosen[key] = row
+            order.append(key)
+            continue
+        best_terminal = best.get("status") in TERMINAL_STATUSES
+        row_terminal = row.get("status") in TERMINAL_STATUSES
+        newer = str(row.get("updated_at") or "") >= str(best.get("updated_at") or "")
+        if (row_terminal and not best_terminal) or (row_terminal == best_terminal and newer):
+            chosen[key] = row
+    return [chosen[k] for k in order]
 
 
 # ── envelope persistence ─────────────────────────────────────────────────────
@@ -142,9 +186,9 @@ def save(env: dict[str, Any]) -> None:
 
 
 def list_proposals(*, status: str | None = None) -> list[dict[str, Any]]:
-    rows = load().get("proposals", [])
+    rows = _collapse(load().get("proposals", []))
     if status is None:
-        return list(rows)
+        return rows
     return [p for p in rows if p.get("status") == status]
 
 
@@ -164,7 +208,7 @@ def known_id(proposal_id: str) -> bool:
 
 
 def _rate_problem(env: dict[str, Any]) -> str | None:
-    open_count = sum(1 for p in env.get("proposals", []) if p.get("status") == STATUS_OPEN)
+    open_count = sum(1 for p in _collapse(env.get("proposals", [])) if p.get("status") == STATUS_OPEN)
     if open_count >= MAX_OPEN:
         return f"open-proposal cap reached ({MAX_OPEN})"
     new = env.get("new_today") or {}
@@ -190,6 +234,18 @@ def propose(
     env = load()
     if any(p.get("id") == pid for p in env.get("proposals", [])):
         return False, f"duplicate:{pid}"
+    # Same friction, newer numbers: not a new suggestion. An open one takes the
+    # fresh count so its card stays true; a dismissed/built one stays put.
+    key = friction_key(proposal)
+    for existing in _collapse(env.get("proposals", [])):
+        if friction_key(existing) != key:
+            continue
+        if existing.get("status") == STATUS_OPEN:
+            existing["problem"] = proposal.get("problem", existing.get("problem"))
+            existing["evidence"] = proposal.get("evidence", existing.get("evidence"))
+            existing["updated_at"] = datetime.now(timezone.utc).isoformat()
+            save(env)
+        return False, f"duplicate:{existing.get('id')}"
 
     problem = _rate_problem(env)
     if problem is not None:

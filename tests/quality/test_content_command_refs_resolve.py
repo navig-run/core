@@ -37,7 +37,7 @@ from pathlib import Path
 import pytest
 from typer.main import get_command
 
-from navig.core.click_compat import click_module, is_group
+from navig.core.click_compat import click_module, is_group, is_option
 
 # The click TYPER runs on, never a bare `import click` — Typer 0.27 vendors click, and a
 # separately installed copy is a different class hierarchy, so `_resolve` would stop at the
@@ -545,3 +545,91 @@ def test_yaml_command_values_are_scanned():
     assert values == ["skill run adb-connect --mode wifi"]
     assert _parse(values[0]) == (["skill", "run", "adb-connect"], ["--mode"])
     assert _yaml_command_values("x/README.md", text) == []
+
+
+# ── README: the first commands a newcomer copies ─────────────────────────────
+# core/README.md is the public repo's front page. A clean-machine audit (Ubuntu 24.04,
+# 2026-10-15) found four of its commands unrunnable — `navig vault set KEY=value` (the
+# verb takes PATH VALUE), `navig tunnel 5432` (a group, and `tunnel run` takes no port),
+# `navig flow run deploy.yaml` (takes a flow NAME) and `navig ssh` (no such command). The
+# skill check above could not see them: it stops at the first non-word token, so
+# `tunnel 5432` read as the valid group `tunnel`. This one is strict: a group must be
+# followed by a subcommand, flags must exist, and the required positionals must be there.
+
+README = Path(__file__).resolve().parents[2] / "README.md"
+_PLACEHOLDER = re.compile(r"^(?:<.*>|\[.*\]|\.\.\.|…)$")
+
+
+def _readme_refs() -> list[tuple[str, bool]]:
+    """``(command, pasted)``: code-block lines are pasted as-is and must run; a backticked
+    mention in prose may just NAME a command (`navig ask`), so its arguments are not owed."""
+    text = README.read_text(encoding="utf-8")
+    refs: list[tuple[str, bool]] = []
+    in_code = False
+    for line in text.splitlines():
+        if line.strip().startswith("```"):
+            in_code = not in_code
+            continue
+        if in_code:
+            m = re.match(r"^\s*(?:\$\s*)?navig (.+?)(?:\s+#.*)?$", line)
+            if m:
+                refs.append((m.group(1).strip(), True))
+    refs += [(m.group(1).strip(), False) for m in _BACKTICKED.finditer(text)]
+    return refs
+
+
+def _strict_check(root, raw: str, *, pasted: bool = True) -> str | None:
+    import shlex
+
+    try:
+        argv = shlex.split(raw)
+    except ValueError:
+        argv = raw.split()
+    cur, i = root, 0
+    while i < len(argv) and is_group(cur) and not argv[i].startswith("-"):
+        nxt = cur.get_command(click.Context(cur), argv[i])
+        if nxt is None:
+            break
+        cur, i = nxt, i + 1
+    rest = argv[i:]
+    if is_group(cur):
+        if rest and not rest[0].startswith("-") and not _PLACEHOLDER.match(rest[0]):
+            return f"`{rest[0]}` is not a subcommand of `{cur.name}`"
+        return None  # a bare group (`navig host`) or `--help` is fine
+    params = cur.get_params(click.Context(cur))
+    by_opt = {o: p for p in params for o in (getattr(p, "opts", []) or [])}
+    positionals: list[str] = []
+    skip = False
+    for tok in rest:
+        if skip:
+            skip = False
+            continue
+        if tok.startswith("-"):
+            name = tok.split("=", 1)[0]
+            p = by_opt.get(name)
+            if p is None:
+                return f"rejects {name}"
+            skip = "=" not in tok and not getattr(p, "is_flag", False) and p.nargs != 0
+            continue
+        positionals.append(tok)
+    args = [p for p in cur.params if not is_option(p)]
+    required = sum(max(p.nargs, 1) for p in args if p.required)
+    variadic = any(p.nargs < 0 for p in args)
+    if pasted and len(positionals) < required:
+        return f"takes {required} argument(s) {[p.name for p in args]}, got {positionals}"
+    if not variadic and len(positionals) > sum(max(p.nargs, 1) for p in args):
+        return f"takes at most {len(args)} argument(s), got {positionals}"
+    return None
+
+
+def test_readme_refs_are_found():
+    assert len(_readme_refs()) >= 40, "README sweep found almost nothing — has the format moved?"
+
+
+def test_every_readme_command_runs(root) -> None:
+    broken = sorted({
+        f"`navig {raw}` — {why}"
+        for raw, pasted in _readme_refs()
+        if (why := _strict_check(root, raw, pasted=pasted))
+    })
+    assert not broken, "core/README.md shows commands a newcomer cannot run:\n  " + "\n  ".join(broken)

@@ -17,6 +17,7 @@ import json
 import logging
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
@@ -343,7 +344,14 @@ class CoordinatorAgent:
         # Bounded budget — keep specialists cheap; the parent's loop does the heavy lift.
         budget = max(4, min(15, getattr(self, "_worker_iterations", 12)))
 
-        child = ConversationalAgent()
+        # A worker is its own conversation: the default history is the one shared,
+        # persisted chat, so a worker built without one started with whatever ran
+        # before it and appended its task for the next reader.
+        from navig.agent.conv.history import ConversationHistory
+
+        child = ConversationalAgent(
+            history=ConversationHistory(user_id=f"worker-{uuid.uuid4().hex[:12]}", persist=False)
+        )
         try:
             child._user_identity = (self.session_context or {}).get("user_identity", {})
         except Exception:  # noqa: BLE001

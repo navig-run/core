@@ -63,6 +63,9 @@ HEAVY_TREE_GUARDS: dict[str, int] = {
     "test_dataclass_construction_contract.py": 2,  # 20 s
     "test_instance_method_contract.py": 2,  # 18 s
     "test_docstring_crossrefs_resolve.py": 2,  # 16 s, holds ~1,900 ASTs at once
+    # 31.5 s on a loaded box (2026-12-01): its unpinned 30 s ceiling killed workers on
+    # main-integration and stalled the run at 99% until the step's 60 min cap.
+    "test_config_booleans_are_coerced.py": 1,
 }
 
 

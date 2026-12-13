@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
 from navig.notify import toast
 from navig.notify.types import CHANNEL_KEYS, NOTIFICATION_TYPES, TYPE_KEYS
+from navig.platform import capabilities
 
 AGENT_TYPES = ("agent_done", "agent_failed", "agent_needs_input", "agent_stalled")
 
@@ -25,10 +27,57 @@ def test_agent_monitor_types_are_registered_and_deck_only_by_default():
         assert row["default_channels"] == ["deck"], "Telegram/toast must be opted in, never default"
 
 
-def test_non_windows_reports_unsupported_instead_of_pretending(monkeypatch):
+def test_a_host_with_no_notifier_reports_unsupported_instead_of_pretending(monkeypatch):
+    """Silence is the failure mode: the channel must say why nothing appeared."""
     monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(capabilities, "_which", lambda _name: None)
     ok, detail = toast.send_toast("t", "b")
-    assert ok is False and "Windows" in detail
+    assert ok is False
+    assert "notify-send" in detail, "the message must name the missing piece"
+    assert "desktop notifier" in detail
+
+
+def test_linux_uses_the_sessions_own_notifier(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(capabilities, "_which", lambda _name: "/usr/bin/notify-send")
+    seen: dict[str, object] = {}
+
+    def fake_run(argv, **kwargs):
+        seen["argv"] = argv
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    ok, detail = toast.send_toast("Title", "Body")
+    assert ok is True and detail == "shown"
+    assert seen["argv"] == ["/usr/bin/notify-send", "Title", "Body"]
+
+
+def test_macos_uses_osascript(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    seen: dict[str, object] = {}
+
+    def fake_run(argv, **kwargs):
+        seen["argv"] = argv
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    ok, _detail = toast.send_toast("Hi", "there")
+    assert ok is True
+    assert seen["argv"][0] == "osascript", seen["argv"]
+
+
+def test_a_failing_notifier_is_reported_not_claimed_shown(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(capabilities, "_which", lambda _name: "/usr/bin/notify-send")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(
+            returncode=1, stdout="", stderr="Cannot autolaunch D-Bus without X11 $DISPLAY"
+        ),
+    )
+    ok, detail = toast.send_toast("t", "b")
+    assert ok is False and "D-Bus" in detail
 
 
 @pytest.fixture()

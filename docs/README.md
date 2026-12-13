@@ -23,6 +23,7 @@
 | [features/automation.md](features/automation.md) | Automation overview |
 | [features/workflows.md](features/workflows.md) | Flow and workflow system |
 | [features/wiki.md](features/wiki.md) | Project wiki module |
+| [context-menus.md](context-menus.md) | Windows context-menu manager — audit, profiles, reversible transactions, recovery |
 
 ## Installers and Deployment
 

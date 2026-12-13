@@ -1,0 +1,94 @@
+"""`navig repo ui-health` — the nightly interface-health runner (navig/commands/repo_ui_health.py)."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from navig.commands import repo_ui_health as uih
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        (datetime(2026, 12, 12, 2, 3, 0), datetime(2026, 12, 12, 2, 15)),  # task fires at :03
+        (datetime(2026, 12, 12, 2, 15, 0), None),  # inside the window
+        (datetime(2026, 12, 12, 2, 18, 59), None),
+        (datetime(2026, 12, 12, 2, 19, 0), datetime(2026, 12, 12, 3, 15)),  # missed it
+        (datetime(2026, 12, 12, 23, 40, 0), datetime(2026, 12, 13, 0, 15)),  # rolls over midnight
+    ],
+)
+def test_waits_for_the_sweep_free_window(now, expected):
+    assert uih.next_window_start(now) == expected
+
+
+def test_a_real_directory_is_not_a_link(tmp_path):
+    d = tmp_path / "node_modules"
+    d.mkdir()
+    assert not uih.is_junction(d)
+    assert uih.remove_link(d) is False
+    assert d.is_dir(), "a real node_modules must never be removed"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="directory junctions are a Windows construct")
+def test_a_leftover_junction_is_removed_and_its_target_survives(tmp_path):
+    # The 2026-12-11 failure: the nightly worktree's node_modules was a junction to the
+    # main checkout's. Removing it must delete the LINK and nothing behind it.
+    import _winapi
+
+    target = tmp_path / "main-checkout-node_modules"
+    (target / "pkg").mkdir(parents=True)
+    (target / "pkg" / "index.js").write_text("// real file", encoding="utf-8")
+    link = tmp_path / "worktree" / "node_modules"
+    link.parent.mkdir()
+    _winapi.CreateJunction(str(target), str(link))
+
+    assert uih.is_junction(link)
+    assert uih.remove_link(link) is True
+    assert not link.exists()
+    assert (target / "pkg" / "index.js").read_text(encoding="utf-8") == "// real file"
+
+
+def test_dependencies_install_frozen_in_apps_os(tmp_path, monkeypatch):
+    (tmp_path / "apps" / "os").mkdir(parents=True)
+    monkeypatch.setattr(uih, "bun_executable", lambda: "bun")
+    calls = []
+
+    def run(cmd, cwd):
+        calls.append((cmd, cwd))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    result = uih.prepare_dependencies(tmp_path, run=run)
+    assert result == {"junction_removed": False, "install_rc": 0, "error": None}
+    assert calls == [(["bun", "install", "--frozen-lockfile"], str(tmp_path / "apps" / "os"))]
+
+
+def test_no_bun_is_reported_not_skipped(tmp_path, monkeypatch):
+    (tmp_path / "apps" / "os").mkdir(parents=True)
+    monkeypatch.setattr(uih, "bun_executable", lambda: None)
+    result = uih.prepare_dependencies(tmp_path, run=lambda *a, **k: pytest.fail("must not run"))
+    assert result["error"] == "bun not found" and result["install_rc"] is None
+
+
+def test_report_runs_the_script_in_the_checkout(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "os-ui-health.mjs").write_text("", encoding="utf-8")
+    seen = {}
+
+    def run(cmd, cwd):
+        seen.update(cmd=cmd, cwd=cwd)
+        return subprocess.CompletedProcess(cmd, 3)
+
+    out = tmp_path / "out"
+    assert uih.run_report(tmp_path, "light", out, run=run) == 3
+    assert seen["cwd"] == str(tmp_path)
+    assert seen["cmd"] == ["node", str(Path("scripts") / "os-ui-health.mjs"), "--mode", "light", "--out-dir", str(out)]
+
+
+def test_a_checkout_without_the_script_fails_loudly(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        uih.run_report(tmp_path, "dark", tmp_path / "out", run=lambda *a, **k: pytest.fail("must not run"))

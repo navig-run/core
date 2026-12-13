@@ -72,6 +72,11 @@ _ALLOWLIST: dict[str, str] = {
         "same_repo/gitinfo confirm anything non-nested via rev-parse"
     ),
     "navig/selfheal/git_manager.py": "checks the managed clone dir (~/.navig/core-repo)",
+    "navig/inbox/destinations.py": (
+        "_looks_like_repo asks whether a candidate destination folder IS a repo (so the "
+        "inbox never files into one); it is the folder itself by construction, and a bare "
+        "git dir is caught by the HEAD/config/objects marker check that follows"
+    ),
 }
 
 

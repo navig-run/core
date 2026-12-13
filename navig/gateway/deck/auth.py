@@ -9,6 +9,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import re
 import time
 from typing import Any
 from urllib.parse import unquote
@@ -494,6 +495,13 @@ if web:
     # Paths under /api/deck that bypass auth. The OAuth provider redirect lands
     # here with no bearer token; security is the unguessable PKCE `state` token
     # (validated against an in-memory pending entry created by /connect).
+    # A build goal's page behind a signed, expiring link (routes/board.py:
+    # handle_board_goal_view). Shape only — a path that merely looks like one still
+    # has to carry a valid signature.
+    _SIGNED_GOAL_VIEW = re.compile(
+        r"^/api/deck/board/goals/[A-Za-z0-9_-]{1,64}/view/[0-9]{9,12}\.[0-9a-f]{40}/.+"
+    )
+
     _PUBLIC_DECK_PATHS = frozenset({
         "/api/deck/connectors/oauth/callback",
     })
@@ -509,6 +517,11 @@ if web:
             return await handler(request)
 
         if path in _PUBLIC_DECK_PATHS:
+            return await handler(request)
+
+        if request.method == "GET" and _SIGNED_GOAL_VIEW.match(path):
+            # The link is its own credential: the handler checks the signature and
+            # expiry in the path and answers 404 for anything else.
             return await handler(request)
 
         user_id = _get_user_id(request)

@@ -425,6 +425,9 @@ def _load_agent_from_directory(agent_dir: Path) -> AgentSpec | None:
         council_weight=float(council_weight),
         api_dependencies=data.get("api_dependencies", []),
         tools=data.get("tools", []),
+        # `flags` takes extra keys in every released schema, so a formation can name
+        # a model there without older installs rejecting its agent.json.
+        claude_model=str(flags.get("claude_model") or data.get("claude_model") or ""),
         source_path=manifest,
     )
 

@@ -131,6 +131,7 @@ ALLOWED: dict[str, str] = {
     "commands/doctor.py": "~/.navig/runtime — the bundled uv runtime (installer contract)",
     "commands/quickstart.py": "~/.navig/runtime/venv — the bundled uv runtime",
     "commands/update.py": "~/.navig/runtime — locating the bundled uv for self-update",
+    "contextmenu/toolkit.py": "~/.navig/runtime/venv — the bundled runtime a menu entry launches (installer contract)",
     # The heavy-job slot dir is a cross-tool contract with scripts/heavy-slot-lib.mjs, which
     # locates it at homedir()/.navig/slots (NAVIG_SLOT_DIR overrides, read first). config_dir()
     # would diverge from the JS writers, so `navig repo gates` would read the wrong directory.
@@ -204,6 +205,7 @@ ALLOWED_HITS: dict[str, int] = {
     "commands/doctor.py": 2,
     "commands/quickstart.py": 1,
     "commands/update.py": 1,
+    "contextmenu/toolkit.py": 2,
     "commands/repo.py": 1,
     "debug_logger.py": 1,
     "scheduler/habit_store.py": 1,

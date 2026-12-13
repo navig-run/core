@@ -14,8 +14,8 @@ pool, the crash recorder):
 - operation-complete atexit + debug-logger atexit — the two REAL bugs — now read
   the captured terminal exit code (``note_exit_code``); regression-covered here
   and in ``test_middleware_exit_status.py``.
-- fact-extraction atexit — SAFE: it records that a command was RUN, makes no
-  success/status claim, and does not read ``sys.exc_info()``.
+- fact-extraction atexit — deleted 2026-11-28 (it recorded nothing, and its exit-time
+  thread segfaulted cron-launched commands).
 - ``init_proactive_assistant`` — SAFE: registers no atexit; loads in a daemon
   thread, no success flag.
 - ``mcp/tools/connectors.py`` pool-shutdown atexit — SAFE: a thread-pool
@@ -190,24 +190,3 @@ def test_debug_logger_end_records_failure_on_nonzero_exit(monkeypatch):
 def test_debug_logger_end_records_success_on_zero_exit(monkeypatch):
     fake = _fire_debug_logger_atexit(monkeypatch, 0)
     assert fake.ended_success is True
-
-
-# ---------------------------------------------------------------------------
-# Audit verdict: fact-extraction is exit-code-INDEPENDENT (records the attempt,
-# claims no success) — the reason it is NOT a member of the bug class.
-# ---------------------------------------------------------------------------
-
-
-def test_fact_extraction_makes_no_success_determination():
-    """``register_fact_extraction`` records that a command was run; it must not
-    read the exit-code seam or ``sys.exc_info()`` to decide anything. This
-    documents (and locks) the audited-safe verdict.
-    """
-    import inspect
-
-    src = inspect.getsource(mw.register_fact_extraction)
-    for forbidden in ("sys.exc_info", "_terminal_exit_code", "_exit_was_success"):
-        assert forbidden not in src, (
-            f"register_fact_extraction now references {forbidden!r} — if it has grown a "
-            "success/status decision, it must use the captured exit code, not sys.exc_info()"
-        )

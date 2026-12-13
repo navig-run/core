@@ -41,6 +41,14 @@ def isolated(tmp_path, monkeypatch):
     ConfigSingleton._instance = None
     monkeypatch.setattr(user_state, "_tracker_instance", None)
     monkeypatch.setattr(notify_store, "_initialised", False)
+    # The scan also reads the LIVE capability index, which reports this machine's broken
+    # plugins (a stale editable install) as extra "broken_capability" proposals.
+    from navig.creative.decide import IndexView
+
+    monkeypatch.setattr(
+        IndexView, "live",
+        classmethod(lambda cls: cls({"schema_version": 1, "built_at": "t", "entries": []})),
+    )
     yield
     reset_config_manager()
     ConfigSingleton._instance = None

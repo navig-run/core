@@ -72,6 +72,12 @@ class Translator:
             logger.debug("locale placeholder mismatch for %r", key)
             return text
 
+    def t_in(self, lang: str, key: str) -> str:
+        """One string in an EXPLICIT language — for a surface with its own UI
+        language (the NAVIG OS dashboard ships no Russian), where the global one
+        would mix languages on one screen."""
+        return self._backing().get(key, lang)
+
     def pool(self, key: str, *, lang: str | None = None) -> list[str]:
         """A localized pool of variants — boot lines, greetings, nudges.
 
@@ -113,6 +119,11 @@ def shared() -> Translator:
 def t(key: str, **fields: object) -> str:
     """Shortcut for ``shared().t(...)``."""
     return shared().t(key, **fields)
+
+
+def t_in(lang: str, key: str) -> str:
+    """Shortcut for ``shared().t_in(...)``."""
+    return shared().t_in(lang, key)
 
 
 def pick(key: str, *, fallback: list[str] | None = None) -> str:

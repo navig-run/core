@@ -62,7 +62,10 @@ def set_owner_only_file_permissions(path: str | Path) -> None:
             creationflags=no_window,
         )
         subprocess.run(
-            ["icacls", target, "/grant:r", f"{username}:(R,W)"],
+            # D (delete) too: with inheritance removed the owner keeps only what is granted
+            # here, and where the parent folder does not grant delete-child (a service
+            # account's temp dir) an (R,W) file could never be cleaned up again.
+            ["icacls", target, "/grant:r", f"{username}:(R,W,D)"],
             capture_output=True,
             check=False,
             creationflags=no_window,

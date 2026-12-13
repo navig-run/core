@@ -316,11 +316,16 @@ def test_new_allocates_port_and_profile(monkeypatch):
 
     def fake_launch(app, port=9222, *, user_data_dir=None, **k):
         captured.update(app=app, port=port, user_data_dir=user_data_dir)
-        return t.CDPTarget(port=port, browser="Chrome/1", endpoint=f"http://127.0.0.1:{port}")
+        # A browser asked for port 0 binds one itself and reports it (like Chrome).
+        real = port or 9231
+        return t.CDPTarget(port=real, browser="Chrome/1", endpoint=f"http://127.0.0.1:{real}")
 
     monkeypatch.setattr(t, "launch_with_cdp", fake_launch)
     result = cdp_actions.new(app="chrome")
     assert result["ok"] is True
+    # Browsers launch on port 0 and the real port is read back (c14a149ad8): two
+    # concurrent `cdp new` calls can no longer both pick the same "free" port.
+    assert captured["port"] == 0
     assert result["port"] == 9231
     assert result["profile"] == "/prof/throwaway"
     assert captured["user_data_dir"] == "/prof/throwaway"

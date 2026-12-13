@@ -118,11 +118,16 @@ def test_a_stand_in_for_windows_cannot_poison_the_posix_answer(monkeypatch) -> N
     """
     from navig.core import proc_text
 
-    monkeypatch.setattr(proc_text.sys, "platform", "win32")
-    standing_in = console_encoding()  # the Windows branch, resolved for "win32"
+    real = proc_text.sys.platform
+    native = console_encoding()
+    # Stand in for the OTHER platform, so the test proves the same thing on Windows hosts.
+    monkeypatch.setattr(proc_text.sys, "platform", "linux" if real == "win32" else "win32")
+    standing_in = console_encoding()
     monkeypatch.undo()
     assert standing_in  # some codec name, not a crash
-    assert console_encoding() == "utf-8"
+    assert console_encoding() == native
+    if real != "win32":
+        assert native == "utf-8"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows branch")

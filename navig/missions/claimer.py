@@ -30,7 +30,9 @@ which is why the tests need no server.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Protocol
 
@@ -52,6 +54,15 @@ class UnknownCapability(RuntimeError):
             f"this node cannot execute capability {capability!r}; "
             f"it knows: {', '.join(known) or 'none'}"
         )
+
+
+class ClaimLost(RuntimeError):
+    """The Brain no longer accepts this node's claim on a mission.
+
+    The claim expired and was timed out, or the mission was retried and claimed by
+    someone else. The node's result is NOT recorded — reporting it would overwrite
+    the attempt that now owns the mission.
+    """
 
 
 class Transport(Protocol):
@@ -121,8 +132,10 @@ class StoreTransport:
     plane exists to prevent.
     """
 
-    def __init__(self, store) -> None:  # noqa: ANN001 - RuntimeStore, imported lazily by callers
+    def __init__(self, store, *, node_id: str = "") -> None:  # noqa: ANN001 - RuntimeStore
         self._store = store
+        self._node_id = node_id
+        self._tokens: dict[str, str] = {}
 
     def _flush(self) -> None:
         flush = getattr(self._store, "flush", None)
@@ -136,13 +149,31 @@ class StoreTransport:
         return sorted(missions, key=lambda mission: mission.created_at)
 
     async def claim(self, mission_id: str) -> bool:
+        token = uuid.uuid4().hex
         try:
-            self._store.advance_mission(mission_id, "start")
+            # The store's claim is a compare-and-set on the record ON DISK, under its
+            # lock — another process holding the same store cannot also win it.
+            self._store.claim_mission(
+                mission_id, claimant=self._node_id or "local", token=token
+            )
         except (KeyError, ValueError):
             # Gone, or no longer queued: somebody else owns it. Not an error for us.
             return False
+        self._tokens[mission_id] = token
         self._flush()
         return True
+
+    async def renew(self, mission_id: str) -> None:
+        """Extend this node's claim; :class:`ClaimLost` when it no longer holds it."""
+        from navig.contracts.store import StaleClaim
+
+        token = self._tokens.get(mission_id)
+        if not token:
+            return
+        try:
+            self._store.renew_claim(mission_id, token=token)
+        except (StaleClaim, KeyError) as exc:
+            raise ClaimLost(str(exc)) from exc
 
     async def complete(
         self,
@@ -152,9 +183,20 @@ class StoreTransport:
         result: Any = None,
         error: str | None = None,
     ) -> str:
-        receipt = self._store.complete_mission(
-            mission_id, succeeded=succeeded, result=result, error=error
-        )
+        from navig.contracts.store import StaleClaim
+
+        try:
+            receipt = self._store.complete_mission(
+                mission_id,
+                succeeded=succeeded,
+                result=result,
+                error=error,
+                claim_token=self._tokens.get(mission_id),
+            )
+        except StaleClaim as exc:
+            raise ClaimLost(str(exc)) from exc
+        finally:
+            self._tokens.pop(mission_id, None)
         self._flush()
         return receipt.receipt_id
 
@@ -175,11 +217,16 @@ class HttpTransport:
         *,
         timeout: float = 30.0,
         session_factory: Callable[..., Any] | None = None,
+        node_id: str = "",
+        attempts: int = 2,
     ) -> None:
         self._base = base_url.rstrip("/")
         self._token = token
         self._timeout = timeout
         self._session_factory = session_factory
+        self._node_id = node_id
+        self._attempts = max(1, attempts)
+        self._claims: dict[str, str] = {}
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._token}"} if self._token else {}
@@ -197,6 +244,19 @@ class HttpTransport:
                 body = await response.text(encoding="utf-8", errors="replace")
                 return response.status, body
 
+    async def _request_retrying(self, method: str, path: str, payload: dict | None = None):
+        """Repeat a request whose answer was lost in transit — safe only when the
+        payload carries a claim token, which makes the server's side idempotent."""
+        import aiohttp
+
+        for attempt in range(1, self._attempts + 1):
+            try:
+                return await self._request(method, path, payload)
+            except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
+                if attempt >= self._attempts:
+                    raise
+        raise AssertionError("unreachable")  # pragma: no cover
+
     async def list_queued(self, node_id: str) -> list[Mission]:
         status, body = await self._request(
             "GET", f"/runtime/missions?node_id={node_id}&status=queued"
@@ -210,11 +270,37 @@ class HttpTransport:
         return sorted(queued, key=lambda mission: mission.created_at)
 
     async def claim(self, mission_id: str) -> bool:
-        status, _ = await self._request(
-            "POST", f"/runtime/missions/{mission_id}/advance", {"action": "start"}
+        token = uuid.uuid4().hex
+        status, _ = await self._request_retrying(
+            "POST",
+            f"/runtime/missions/{mission_id}/advance",
+            {"action": "start", "claim_token": token, "claimant": self._node_id},
         )
-        # 200 = we won it. 409/404 = somebody else did, or it is gone; both mean "not ours".
-        return status == 200
+        # 200 = we won it (a retry whose first answer was lost is told the same, because
+        # the token matches). 409/422/404 = somebody else did, or it is gone: "not ours".
+        if status != 200:
+            return False
+        self._claims[mission_id] = token
+        return True
+
+    async def renew(self, mission_id: str) -> None:
+        """Extend this node's claim on the Brain; :class:`ClaimLost` on 409/404.
+
+        A transport failure is raised as-is: one missed renewal is not a lost claim
+        (the deadline has grace), and the claimer keeps trying.
+        """
+        token = self._claims.get(mission_id)
+        if not token:
+            return
+        status, body = await self._request_retrying(
+            "POST",
+            f"/runtime/missions/{mission_id}/advance",
+            {"action": "renew", "claim_token": token},
+        )
+        if status in (404, 409):
+            raise ClaimLost(f"renewing {mission_id} refused: {body[:200]}")
+        if status != 200:
+            raise RuntimeError(f"renewing {mission_id} failed: HTTP {status}: {body[:200]}")
 
     async def complete(
         self,
@@ -233,9 +319,13 @@ class HttpTransport:
             payload["output"] = result
         if error:
             payload["error"] = error
-        status, body = await self._request(
-            "POST", f"/runtime/missions/{mission_id}/complete", payload
-        )
+        claim_token = self._claims.pop(mission_id, "")
+        if claim_token:
+            payload["claim_token"] = claim_token
+        send = self._request_retrying if claim_token else self._request
+        status, body = await send("POST", f"/runtime/missions/{mission_id}/complete", payload)
+        if status == 409:
+            raise ClaimLost(f"completing {mission_id} refused: {body[:200]}")
         if status not in (200, 201):
             raise RuntimeError(f"completing {mission_id} failed: HTTP {status}: {body[:200]}")
         envelope = json.loads(body or "{}")
@@ -310,10 +400,14 @@ class MissionClaimer:
         *,
         node_id: str,
         execute: Callable[[Mission], Awaitable[Any] | Any] | None = None,
+        renew_every: float | None = None,
     ) -> None:
         self._transport = transport
         self._node_id = node_id
         self._execute = execute or execute_mission
+        #: Seconds between claim renewals; ``None`` derives it from the mission's
+        #: timeout (a third of it, at least 10 s).
+        self._renew_every = renew_every
 
     async def run_once(self) -> ClaimOutcome:
         """Claim and run at most one mission. An empty queue is a normal outcome."""
@@ -334,26 +428,57 @@ class MissionClaimer:
             mission_id=mission.mission_id,
             capability=mission.capability,
         )
+        renewer = asyncio.create_task(self._keep_claim(mission))
         try:
-            result = self._execute(mission)
-            if asyncio.iscoroutine(result):
-                result = await result
+            if inspect.iscoroutinefunction(self._execute):
+                result = await self._execute(mission)
+            else:
+                # A synchronous executor runs on a thread so the event loop stays free
+                # to renew the claim; blocking it would let a long mission time out.
+                result = await asyncio.to_thread(self._execute, mission)
+                if asyncio.iscoroutine(result):
+                    result = await result
         except UnknownCapability as exc:
             outcome.error = str(exc)
-            outcome.receipt_id = await self._transport.complete(
-                mission.mission_id, succeeded=False, error=str(exc)
-            )
-            return outcome
+            return await self._finish(outcome, succeeded=False, error=str(exc))
         except Exception as exc:  # noqa: BLE001 - a mission failing must still close
             outcome.error = f"{type(exc).__name__}: {exc}"
-            outcome.receipt_id = await self._transport.complete(
-                mission.mission_id, succeeded=False, error=outcome.error
-            )
-            return outcome
+            return await self._finish(outcome, succeeded=False, error=outcome.error)
+        finally:
+            renewer.cancel()
+            await asyncio.gather(renewer, return_exceptions=True)
         outcome.executed = True
         outcome.succeeded = True
         outcome.result = result
-        outcome.receipt_id = await self._transport.complete(
-            mission.mission_id, succeeded=True, result=result
-        )
+        return await self._finish(outcome, succeeded=True, result=result)
+
+    async def _keep_claim(self, mission: Mission) -> None:
+        """Renew the claim while the mission runs. A refusal ends the loop (the
+        completion is then refused too, and the outcome says the claim was lost);
+        a transport error is retried next tick."""
+        renew = getattr(self._transport, "renew", None)
+        if not callable(renew):
+            return
+        every = self._renew_every
+        if every is None:
+            every = max(10.0, float(mission.timeout_secs or 600.0) / 3.0)
+        while True:
+            await asyncio.sleep(every)
+            try:
+                await renew(mission.mission_id)
+            except ClaimLost:
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - one missed renewal is covered by the grace
+                continue
+
+    async def _finish(self, outcome: ClaimOutcome, **report: Any) -> ClaimOutcome:
+        """Report the result; a claim the Brain no longer honours is a lost mission, not
+        a crash and not a success — the outcome says so and nothing else is written."""
+        try:
+            outcome.receipt_id = await self._transport.complete(outcome.mission_id, **report)
+        except ClaimLost as exc:
+            outcome.succeeded = False
+            outcome.error = f"claim lost before completion: {exc}"
         return outcome

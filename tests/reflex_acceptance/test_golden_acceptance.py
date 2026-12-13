@@ -138,6 +138,9 @@ def test_golden_table_covers_every_documented_tool():
     )
 
 
+# ~40 in-process `navig ask --plan` runs: 95 s on a loaded box (2026-12-01). The gate's
+# 30 s thread-method ceiling killed the xdist worker on every run, so it declares its own.
+@pytest.mark.timeout(300)
 def test_golden_utterances_route_tool_and_slots_with_zero_llm(fake_home, capsys, llm_guard):
     failures: list[str] = []
 

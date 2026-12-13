@@ -34,14 +34,7 @@ NAVIG = CORE / "navig"
 
 # (relative posix path, target module, imported name) -> short reason.
 # See the module docstring for the two categories. Shrinking this list is the goal.
-ALLOWLIST: dict[tuple[str, str, str], str] = {
-    ("navig/gateway/channels/telegram_autoheal.py", "navig.proactive.error_resolution", "analyze_error"):
-        "api-drift: error_resolution exposes ErrorResolution class, not an analyze_error function. "
-        "NOT a mechanical fix: analyze_error is a METHOD on ErrorResolution(assistant), whose "
-        "__init__ reads assistant.ai_context_dir / .assistant_config, and it WRITES an error log — "
-        "so wiring it into this notification path adds a ProactiveAssistant dependency and a side "
-        "effect to an error report. (_get_ai_solutions is a stub returning [] anyway.)",
-}
+ALLOWLIST: dict[tuple[str, str, str], str] = {}
 
 _CATCH = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
 _import_cache: dict[str, object] = {}

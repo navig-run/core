@@ -669,6 +669,16 @@ def call(
 
     if resp.status_code in (401, 403):
         _record(use, ok=False, kind="auth", t0=t0, model=mdl, detail=f"HTTP {resp.status_code}")
+        if resp.status_code == 401:
+            # 401 = the credential itself is not accepted (an expired OAuth login whose
+            # refresh token Cloudflare no longer honours, or a revoked token) — NOT a
+            # missing permission; telling the user to add one sends them the wrong way.
+            raise DecideError(
+                "auth",
+                f"Cloudflare refused the call (HTTP 401): your credential is expired or "
+                f"revoked. {renew_hint()}",
+                status=resp.status_code,
+            )
         raise DecideError(
             "auth",
             f"Cloudflare refused the call (HTTP {resp.status_code}): your credential has "
@@ -694,14 +704,31 @@ def call(
     return CallResult(answers=answers, model=model_out or mdl, latency_ms=latency, input_tokens=tokens)
 
 
-def grant_hint() -> str:
-    """How to give the stored credential Workers AI access — depends on WHICH credential."""
+def _credential_kind() -> str:
     try:
         from navig.cloud.cf_token import credential_kind
 
-        kind = credential_kind()
+        return credential_kind()
     except Exception:  # noqa: BLE001
-        kind = ""
+        return ""
+
+
+def renew_hint() -> str:
+    """How to replace an expired or revoked credential — depends on WHICH credential."""
+    kind = _credential_kind()
+    if kind == "oauth":
+        return "Your Lighthouse login lapsed and could not be refreshed: re-run `navig lighthouse login`."
+    if kind == "env":
+        return "Replace the token in CLOUDFLARE_API_TOKEN."
+    return (
+        "Create a new API token at https://dash.cloudflare.com/profile/api-tokens "
+        "(with 'Workers AI: Read'), or switch to `navig lighthouse login`."
+    )
+
+
+def grant_hint() -> str:
+    """How to give the stored credential Workers AI access — depends on WHICH credential."""
+    kind = _credential_kind()
     if kind == "oauth":
         return "Re-run `navig lighthouse login` to grant it."
     if kind == "env":

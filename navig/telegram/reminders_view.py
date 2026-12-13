@@ -42,6 +42,10 @@ _TITLE = 80
 #: growing into a wall the operator has to scroll past every morning.
 PAGE_SIZE = 6
 
+#: Entries per page. A list longer than this pages in place (‹ / ›) instead of
+#: growing into a wall the operator has to scroll past every morning.
+PAGE_SIZE = 6
+
 
 def _t(key: str, **fields: Any) -> str:
     from navig.telegram.todo_actions import _t as todo_t  # noqa: PLC0415

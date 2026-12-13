@@ -187,14 +187,62 @@ def entry_point_is_in_this_tree(
     return False
 
 
-def _scoped(container: object, eps: list, tracked: set[str], toplevels: dict, dropped: list[str]):
-    """Keep the in-tree entry points of one group result, recording what it discarded."""
+def tree_declared_entry_points(root: Path, tracked: set[str]) -> dict[str, str]:
+    """``name -> value`` of every ``navig.commands`` entry point a TRACKED plugin pyproject declares.
+
+    The installed metadata is a machine's state (which plugins were ``pip install``-ed, at which
+    version); the tracked ``plugins/*/pyproject.toml`` files are the commit's. A plugin that is in
+    the tree but not installed here - or whose installed copy predates an entry-point rename -
+    would otherwise silently drop out of (or be stale in) the manifest, so the regen would differ
+    from one machine to the next. Reading the declarations from the tree makes the group a
+    function of the commit alone.
+    """
+    import tomllib  # noqa: PLC0415 - 3.11+; the canonical interpreter is 3.13
+
+    declared: dict[str, str] = {}
+    for rel in sorted(tracked):
+        parts = rel.split("/")
+        if len(parts) != 3 or parts[0] != "plugins" or parts[2] != "pyproject.toml":
+            continue
+        try:
+            data = tomllib.loads((root / rel).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        group = data.get("project", {}).get("entry-points", {}).get(_ENTRY_POINT_GROUP, {})
+        for name, value in group.items():
+            if isinstance(name, str) and isinstance(value, str):
+                declared[name] = value
+    return declared
+
+
+def _scoped(
+    container: object,
+    eps: list,
+    tracked: set[str],
+    toplevels: dict,
+    dropped: list[str],
+    declared: dict[str, str] | None = None,
+):
+    """Keep the in-tree entry points of one group result, recording what it discarded.
+
+    ``declared`` (the tree's own ``name -> value`` map) then reconciles the result with the
+    commit: a declared entry the install lacks is added, and an installed one whose value the
+    tree has since changed is replaced by the tree's.
+    """
+    declared = declared or {}
     kept = []
     for ep in eps:
+        name = getattr(ep, "name", None)
+        if name in declared and getattr(ep, "value", None) != declared[name]:
+            continue  # stale installed value; the tree's declaration is added below
         if entry_point_is_in_this_tree(ep, tracked, toplevels):
             kept.append(ep)
         else:
             dropped.append(f"{getattr(ep, 'name', '?')} -> {getattr(ep, 'value', '?')}")
+    have = {getattr(ep, "name", None) for ep in kept}
+    for name, value in sorted(declared.items()):
+        if name not in have:
+            kept.append(importlib.metadata.EntryPoint(name=name, value=value, group=_ENTRY_POINT_GROUP))
     try:
         return type(container)(kept)
     except TypeError:
@@ -217,6 +265,7 @@ def tree_scoped_entry_points(root: Path = _REPO_ROOT):
     original = importlib.metadata.entry_points
     toplevels: dict[str, str | None] = {}
     dropped: list[str] = []
+    declared = tree_declared_entry_points(root, tracked)
 
     def wants_scope(args: tuple, kwargs: dict) -> bool:
         groups = set()
@@ -237,13 +286,13 @@ def tree_scoped_entry_points(root: Path = _REPO_ROOT):
         if isinstance(result, dict):  # the legacy mapping API
             return {
                 group: (
-                    _scoped(eps, list(eps), tracked, toplevels, dropped)
+                    _scoped(eps, list(eps), tracked, toplevels, dropped, declared)
                     if group == _ENTRY_POINT_GROUP
                     else eps
                 )
                 for group, eps in result.items()
             }
-        return _scoped(result, list(result), tracked, toplevels, dropped)
+        return _scoped(result, list(result), tracked, toplevels, dropped, declared)
 
     importlib.metadata.entry_points = filtered_entry_points  # type: ignore[assignment]
     try:

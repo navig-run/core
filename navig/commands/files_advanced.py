@@ -613,6 +613,94 @@ def write_file_cmd(
             temp_path.unlink()
 
 
+def _is_local_windows_host(config_manager: Any, host_name: str) -> bool:
+    """This machine is the host AND it is Windows: no ``ls``/``find``/``tree -L`` there.
+
+    Measured on a clean Windows 11 VM: the README's local-mode ``navig file list ~`` and
+    ``--tree`` ran POSIX pipelines through cmd ("'ls' is not recognized", "FIND:
+    Parameter format not correct", "'head' is not recognized") and exited 0. Linux and
+    macOS local hosts have those tools, so their output is left exactly as it was.
+    """
+    import sys
+
+    if sys.platform != "win32":
+        return False
+    try:
+        return bool(config_manager.is_local_host(host_name))
+    except Exception:  # noqa: BLE001 — unknown means remote, the previous behaviour
+        return False
+
+
+def _exit_with(result: Any) -> None:
+    """Propagate a remote listing's failure — it used to exit 0 whatever happened."""
+    code = getattr(result, "returncode", 0) or 0
+    if code != 0:
+        raise typer.Exit(code if 0 < code < 256 else 1)
+
+
+def _local_dir_or_exit(remote: str) -> Path:
+    from navig.platform.paths import resolve_user_path
+
+    path = resolve_user_path(remote)
+    if not path.is_dir():
+        ch.error(f"Not a directory: {path}")
+        raise typer.Exit(1)
+    return path
+
+
+def _local_entries(path: Path, show_all: bool) -> list[dict[str, Any]]:
+    from datetime import datetime
+
+    entries: list[dict[str, Any]] = []
+    for child in sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        if not show_all and child.name.startswith("."):
+            continue
+        try:
+            st = child.lstat()
+        except OSError:
+            continue
+        # Windows' own "hidden" (the legacy `Application Data`/`Cookies` junctions in every
+        # profile) counts like a dotfile: shown only with --all, as Explorer does.
+        if not show_all and getattr(st, "st_file_attributes", 0) & 0x2:
+            continue
+        kind = "l" if child.is_symlink() else "d" if child.is_dir() else "f"
+        entries.append(
+            {
+                "name": child.name,
+                "type": kind,
+                "size": st.st_size if kind == "f" else None,
+                "mtime": datetime.fromtimestamp(st.st_mtime).isoformat(timespec="seconds"),
+            }
+        )
+    return entries
+
+
+def _print_local_listing(path: Path, entries: list[dict[str, Any]], human: bool) -> None:
+    from navig.console_helper import Table
+
+    def _size(n: int | None) -> str:
+        if n is None:
+            return ""
+        if not human:
+            return str(n)
+        for unit in ("B", "K", "M", "G"):
+            if n < 1024:
+                return f"{n}{unit}"
+            n //= 1024
+        return f"{n}T"
+
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("Name")
+    table.add_column("Type", no_wrap=True)
+    table.add_column("Size", no_wrap=True, justify="right")
+    table.add_column("Modified", no_wrap=True)
+    for e in entries:
+        name = f"[bold]{e['name']}[/bold]" if e["type"] == "d" else e["name"]
+        kind = {"d": "dir", "f": "file", "l": "link"}.get(e["type"], "")
+        table.add_row(name, kind, _size(e["size"]), e["mtime"].replace("T", " "))
+    ch.console.print(table)
+
+
 def list_dir_cmd(
     remote: str,
     options: dict[str, Any],
@@ -641,6 +729,33 @@ def list_dir_cmd(
     from navig.cli.recovery import require_active_host  # noqa: PLC0415
 
     host_name = require_active_host(options, config_manager)
+
+    if _is_local_windows_host(config_manager, host_name):
+        path = _local_dir_or_exit(remote)
+        entries = _local_entries(path, all)
+        if options.get("json"):
+            ch.raw_print(
+                json.dumps(
+                    {
+                        "schema_version": "1.0.0",
+                        "command": "file.list",
+                        "success": True,
+                        "path": str(path),
+                        "entries": entries,
+                        "count": len(entries),
+                        "stderr": "",
+                        "returncode": 0,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                )
+            )
+            return
+        if not options.get("quiet") and not options.get("raw"):
+            ch.info(f"Contents of {path}:")
+            ch.console.print()
+        _print_local_listing(path, entries, human)
+        return
 
     host_config = config_manager.load_host_config(host_name)
 
@@ -726,7 +841,7 @@ def list_dir_cmd(
         ch.info(f"Contents of {remote}:")
         ch.console.print()
 
-    remote_ops.execute_command(cmd, host_config, capture_output=False)
+    _exit_with(remote_ops.execute_command(cmd, host_config, capture_output=False))
 
 
 def tree_cmd(remote: str, options: dict[str, Any], depth: int = 2, dirs_only: bool = False):
@@ -747,6 +862,41 @@ def tree_cmd(remote: str, options: dict[str, Any], depth: int = 2, dirs_only: bo
     from navig.cli.recovery import require_active_host  # noqa: PLC0415
 
     host_name = require_active_host(options, config_manager)
+
+    if _is_local_windows_host(config_manager, host_name):
+        from rich.tree import Tree
+
+        root = _local_dir_or_exit(remote)
+        shown = {"n": 0}
+        limit = 100  # the same cap the remote `find … | head -100` fallback applies
+
+        def _walk(node: Tree, path: Path, level: int) -> None:
+            if level > depth:
+                return
+            try:
+                children = sorted(path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+            except OSError:
+                return
+            for child in children:
+                if shown["n"] >= limit:
+                    return
+                is_dir = child.is_dir() and not child.is_symlink()
+                if dirs_only and not is_dir:
+                    continue
+                shown["n"] += 1
+                branch = node.add(f"[bold]{child.name}[/bold]" if is_dir else child.name)
+                if is_dir:
+                    _walk(branch, child, level + 1)
+
+        tree = Tree(f"[bold]{root}[/bold]")
+        _walk(tree, root, 1)
+        if not options.get("quiet") and not options.get("raw"):
+            ch.info(f"Tree view of {root}:")
+            ch.console.print()
+        ch.console.print(tree)
+        if shown["n"] >= limit:
+            ch.dim(f"(first {limit} entries)")
+        return
 
     host_config = config_manager.load_host_config(host_name)
 
@@ -771,4 +921,4 @@ def tree_cmd(remote: str, options: dict[str, Any], depth: int = 2, dirs_only: bo
         ch.info(f"Tree view of {remote}:")
         ch.console.print()
 
-    remote_ops.execute_command(full_cmd, host_config, capture_output=False)
+    _exit_with(remote_ops.execute_command(full_cmd, host_config, capture_output=False))

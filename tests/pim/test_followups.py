@@ -25,7 +25,7 @@ def _store(tmp_path) -> BoardStore:  # noqa: ANN001
 
 def test_candidates_need_a_person_an_arrived_moment_and_an_open_task(tmp_path) -> None:
     store = _store(tmp_path)
-    due = store.create_todo("Reply to Sam", with_whom="Sam", due_at=PAST)
+    due = store.create_todo("Reply to the supplier", with_whom="Sam", due_at=PAST)
     store.create_todo("Reply to Jordan", with_whom="Jordan", due_at=FUTURE)
     done = store.create_todo("Reply to Alex", with_whom="Alex", due_at=PAST)
     store.complete_todo(done["id"])
@@ -39,7 +39,7 @@ def test_candidates_need_a_person_an_arrived_moment_and_an_open_task(tmp_path) -
 
 def test_suggestion_names_the_person_and_never_claims_a_reply_was_checked(tmp_path) -> None:
     store = _store(tmp_path)
-    todo = store.create_todo("Reply to Sam", with_whom="Sam", due_at=PAST)
+    todo = store.create_todo("Reply to the supplier", with_whom="Sam", due_at=PAST)
     msg = followups.suggestion(todo, now=NOW)
     assert "Sam" in msg["title"] or "Sam" in msg["body"]
     assert "I can't verify" in msg["body"]
@@ -49,7 +49,7 @@ def test_suggestion_names_the_person_and_never_claims_a_reply_was_checked(tmp_pa
 
 def test_suggest_delivers_once_per_cooldown(tmp_path) -> None:
     store = _store(tmp_path)
-    store.create_todo("Reply to Sam", with_whom="Sam", due_at=PAST)
+    store.create_todo("Reply to the supplier", with_whom="Sam", due_at=PAST)
     sent: list[dict] = []
     claimed: set[str] = set()
 
@@ -81,7 +81,7 @@ def test_suggest_delivers_once_per_cooldown(tmp_path) -> None:
 
 def test_a_no_channel_delivery_releases_the_claim_for_a_later_tick(tmp_path) -> None:
     store = _store(tmp_path)
-    store.create_todo("Reply to Sam", with_whom="Sam", due_at=PAST)
+    store.create_todo("Reply to the supplier", with_whom="Sam", due_at=PAST)
     released: list[str] = []
 
     async def dispatch(*_a, **_kw):  # noqa: ANN002, ANN003

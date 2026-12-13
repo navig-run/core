@@ -84,3 +84,58 @@ def test_resolve_telegram_token_from_config_yaml_emits_deprecation_warning(monke
     assert token == "plaintext-token"
     assert any("deprecated" in rec.message.lower() for rec in caplog.records)
     assert any("vault" in rec.message.lower() for rec in caplog.records)
+
+
+class _SecretVault:
+    """A vault whose ``get_secret`` returns a real ``SecretStr``, like the shipped one.
+
+    The resolvers used to call ``.strip()`` on that object, which raises
+    ``AttributeError``; the surrounding handler swallowed it and the vault was never
+    used. A mock returning a plain ``str`` cannot reproduce that, so these tests hand
+    back the real type.
+    """
+
+    def __init__(self, items: dict[str, str]):
+        self._items = items
+
+    def get_secret(self, label: str):
+        from navig.vault.secret_str import SecretStr
+
+        if label not in self._items:
+            raise KeyError(label)
+        return SecretStr(self._items[label])
+
+
+def test_vault_token_resolver_unwraps_a_real_secret_str(monkeypatch):
+    mod = importlib.import_module("navig.messaging.secrets")
+    vault = _SecretVault({"telegram_bot_token": "  123:vault-token  "})
+    monkeypatch.setattr("navig.vault.core.get_vault", lambda *a, **k: vault)
+
+    assert mod._resolve_telegram_token_from_vault() == "123:vault-token"
+
+
+def test_vault_token_resolver_returns_empty_when_no_label_is_stored(monkeypatch):
+    mod = importlib.import_module("navig.messaging.secrets")
+    monkeypatch.setattr("navig.vault.core.get_vault", lambda *a, **k: _SecretVault({}))
+
+    assert mod._resolve_telegram_token_from_vault() == ""
+
+
+def test_vault_uid_resolver_unwraps_a_real_secret_str(monkeypatch):
+    mod = importlib.import_module("navig.messaging.secrets")
+    label = mod._TELEGRAM_UID_VAULT_LABELS[0]
+    monkeypatch.setattr(
+        "navig.vault.core.get_vault", lambda *a, **k: _SecretVault({label: " 4242 "})
+    )
+
+    assert mod._resolve_telegram_uid_from_vault() == "4242"
+
+
+def test_vault_token_wins_over_environment(monkeypatch):
+    """The documented order is vault first; that only holds once the vault read works."""
+    mod = importlib.import_module("navig.messaging.secrets")
+    vault = _SecretVault({"telegram/bot_token": "123:vault-token"})
+    monkeypatch.setattr("navig.vault.core.get_vault", lambda *a, **k: vault)
+    monkeypatch.setenv("NAVIG_TELEGRAM_BOT_TOKEN", "999:env-token")
+
+    assert mod.resolve_telegram_bot_token({}) == "123:vault-token"

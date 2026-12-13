@@ -23,6 +23,7 @@ Two habits this module exists to remove:
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -99,6 +100,33 @@ def is_wsl(explicit: str | None = None) -> bool:
 def is_posix(explicit: str | None = None) -> bool:
     """Everything that is not Windows — the split most file/process code needs."""
     return not is_windows(explicit)
+
+
+def has_display(explicit: str | None = None, environ: dict[str, str] | None = None) -> bool:
+    """Is there a desktop session to draw in?
+
+    Windows and macOS always have one (there is no headless mode an app can be
+    launched from without a session). On Linux and WSL the answer is the presence of
+    ``WAYLAND_DISPLAY`` or ``DISPLAY``: a container, a CI runner and an SSH login have
+    neither, and code that draws anyway raises ``Xlib.error.DisplayNameError: Bad
+    display name ""`` from deep inside pystray instead of saying what is missing.
+    """
+    name = _identity(explicit)
+    if name in ("windows", "macos"):
+        return True
+    env = os.environ if environ is None else environ
+    return bool(env.get("DISPLAY") or env.get("WAYLAND_DISPLAY"))
+
+
+def display_session(explicit: str | None = None, environ: dict[str, str] | None = None) -> str:
+    """``windows`` | ``macos`` | ``wayland`` | ``x11`` | ``headless`` — what to draw in."""
+    name = _identity(explicit)
+    if name in ("windows", "macos"):
+        return name
+    if not has_display(explicit, environ):
+        return "headless"
+    env = os.environ if environ is None else environ
+    return "wayland" if env.get("WAYLAND_DISPLAY") else "x11"
 
 
 def supports(feature: str, explicit: str | None = None) -> bool:

@@ -224,7 +224,7 @@ def test_kill_honours_the_global_dry_run(monkeypatch):
     ctx.obj = {"dry_run": True}
     with pytest.raises(typer.Exit):
         cli_mod.kill_command(
-            ctx, "node", force=False, dry_run=False, include_self=False, idle_hours=24.0
+            ctx, "node", force=False, dry_run=False, include_self=False, idle_hours=24.0, pid=""
         )
     assert calls == [True], f"kill ran for real under a global --dry-run: {calls}"
 

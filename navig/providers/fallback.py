@@ -26,6 +26,17 @@ from .types import BUILTIN_PROVIDERS, ProviderConfig
 T = TypeVar("T")
 
 
+def _is_local_endpoint(base_url: str) -> bool:
+    """True for an endpoint on this machine (``local://``, loopback): it may run keyless."""
+    from urllib.parse import urlsplit
+
+    url = (base_url or "").strip().lower()
+    if url.startswith("local://"):
+        return True
+    host = (urlsplit(url).hostname or "").strip("[]")
+    return host in ("localhost", "::1") or host.startswith("127.")
+
+
 @dataclass
 class FallbackCandidate:
     """A candidate model for fallback."""
@@ -292,6 +303,20 @@ class FallbackManager:
         from navig.providers.inference import resolve_provider_credential
 
         api_key, oauth_token = resolve_provider_credential(key)
+
+        # A remote provider that needs a credential and has none is NOT a candidate.
+        # Measured on a fresh install with no AI configured: `navig ask` posted the system
+        # prompt, the host context and the question to openrouter.ai three times with no
+        # key — all HTTP 401, but the content had already left the machine for a service
+        # the operator never chose. Keyless local endpoints (Ollama, AirLLM, a loopback
+        # LM Studio) stay candidates.
+        if (
+            getattr(config, "auth_header", True)
+            and not api_key
+            and not oauth_token
+            and not _is_local_endpoint(getattr(config, "base_url", ""))
+        ):
+            raise ValueError(f"No credential configured for provider '{key}'")
 
         client = create_client(config, api_key=api_key, oauth_token=oauth_token, timeout=timeout)
         self._clients[key] = client

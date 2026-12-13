@@ -980,6 +980,135 @@ def check_editable_installs() -> list[tuple[str, bool, str]]:
     return [_check("editable installs", True, f"{total} mapped, all resolve")]
 
 
+def _short_path(path: str, keep: int = 3) -> str:
+    """The last *keep* segments of *path* — enough to recognise, without the user's home."""
+    parts = Path(path).parts
+    return str(Path(*parts[-keep:])) if len(parts) > keep else path
+
+
+def _package_source_findings() -> list[tuple[str, str, str]]:
+    """(package, kind, where) for every installed package of this project whose code cannot be traced.
+
+    *kind* is ``"temporary"`` (installed from a folder under the temp dir or a session
+    scratchpad), ``"gone"`` (installed from a folder or wheel that no longer exists) or
+    ``"unreadable"`` (``direct_url.json`` does not parse).
+
+    A non-editable ``pip install <dir>`` copies the code and records the directory in
+    ``direct_url.json``. Two shapes of that went unseen on a shared workstation
+    (measured 2026-12-10): a peer session installed ``navig-browser`` from its own
+    TEMP scratchpad — same version number, 3136 lines off main — so every
+    ``navig cdp`` on the machine ran an unreviewed build and pixel baselines drifted
+    0.0995 % with no code change; and a package installed from a worktree that was
+    later removed, whose running code can no longer be traced to anything. Editable
+    installs are the editable check's job and are skipped here.
+    """
+    import json
+    import tempfile
+    from importlib import metadata
+    from urllib.parse import urlparse
+    from urllib.request import url2pathname
+
+    temp_root = os.path.normcase(os.path.abspath(tempfile.gettempdir()))
+    findings: list[tuple[str, str, str]] = []
+    for dist in metadata.distributions():
+        name = (dist.metadata.get("Name") or "").strip()
+        if not name.lower().replace("_", "-").startswith("navig"):
+            continue
+        raw = dist.read_text("direct_url.json")
+        if not raw:
+            continue  # an index (PyPI) install — traceable by its version
+        try:
+            info = json.loads(raw)
+        except ValueError:
+            findings.append((name, "unreadable", ""))
+            continue
+        if (info.get("dir_info") or {}).get("editable"):
+            continue
+        url = info.get("url") or ""
+        if not url.startswith("file:"):
+            continue  # a VCS or archive URL — traceable by itself
+        # url2pathname is the platform-correct inverse of a file: URL (file:///C:/x → C:\x
+        # on Windows, /x elsewhere) — no platform branch needed here.
+        path = url2pathname(urlparse(url).path)
+        norm = os.path.normcase(os.path.abspath(path))
+        if norm.startswith(temp_root + os.sep) or "scratchpad" in Path(path).parts:
+            findings.append((name, "temporary", _short_path(path)))
+        elif not os.path.exists(path):
+            findings.append((name, "gone", _short_path(path)))
+    return findings
+
+
+def _pip_leftover_dirs() -> list[Path]:
+    """``~name`` folders pip leaves in site-packages when an uninstall dies half-way.
+
+    Observed 2026-12-10: a core reinstall hit the locked ``navig.exe``, left
+    ``~avig`` + ``~avig-3.33.0.dist-info`` behind, and for a few minutes
+    ``import navig`` failed for every session on the machine.
+    """
+    import site
+
+    dirs: list[str] = []
+    try:
+        dirs.extend(site.getsitepackages())
+    except AttributeError:  # some virtualenvs lack it
+        pass
+    user = getattr(site, "getusersitepackages", lambda: "")()
+    if user:
+        dirs.append(user)
+    out: list[Path] = []
+    for d in dict.fromkeys(dirs):
+        p = Path(d)
+        try:
+            out.extend(sorted(c for c in p.glob("~*") if c.is_dir()))
+        except OSError:
+            continue
+    return out
+
+
+def check_package_sources() -> list[tuple[str, bool, str]]:
+    """Is the installed code traceable to a real checkout or an index? (⚠, never ✗ — it runs.)
+
+    Complements check_plugin_sources, which covers plugins declared EDITABLE in a dev
+    checkout (shadowed, stale, editable-from-a-gone-folder). This one covers regular,
+    non-editable installs of core and every plugin, in or out of a checkout.
+    """
+    try:
+        findings = _package_source_findings()
+        leftovers = _pip_leftover_dirs()
+    except Exception as exc:  # noqa: BLE001 — could not verify ⇒ never green
+        return [_check("package sources", False, f"could not inspect ({type(exc).__name__})", warn=True)]
+    # ONE row per kind, not one per package: a machine that bulk-installed every plugin
+    # from a temp folder (measured: 37 of 46 packages) would otherwise bury the rest of doctor.
+    fix = "reinstall from a checkout: pip install --no-deps <checkout>/plugins/<dir>"
+    labels = {
+        "temporary": "installed from a temporary folder, not a checkout or an index",
+        "gone": "installed from a folder or wheel that no longer exists",
+        "unreadable": "with an unreadable install record (direct_url.json)",
+    }
+    rows = []
+    for kind, label in labels.items():
+        names = sorted(n for n, k, _ in findings if k == kind)
+        if not names:
+            continue
+        shown = ", ".join(names[:4]) + (f" +{len(names) - 4} more" if len(names) > 4 else "")
+        detail = f"{len(names)} {label} ({shown}) — code not traceable to main; {fix}"
+        rows.append(_check(f"package sources ({kind})", False, detail, warn=True))
+    if leftovers:
+        names = ", ".join(sorted({c.name for c in leftovers})[:4])
+        rows.append(
+            _check(
+                "pip leftovers",
+                False,
+                f"{len(leftovers)} half-uninstalled folder(s) in site-packages ({names}) — "
+                f"an interrupted reinstall; remove them once no install is running",
+                warn=True,
+            )
+        )
+    if rows:
+        return rows
+    return [_check("package sources", True, "every installed package traces to a checkout or an index")]
+
+
 def _vault_custody_row(vault) -> CheckResult:
     """Can this vault survive the loss of this machine? Read-only (keyslot rows only).
 
@@ -2042,6 +2171,27 @@ def check_event_processor(port: int | None = None) -> list[tuple[str, bool, str]
         return [_check("Event processor", False, f"COULD NOT VERIFY ({exc})", warn=True)]
 
     if not isinstance(events, dict):
+        # The event processor starts inside NavigGateway.start(), i.e. only when the
+        # daemon runs its `gateway` child — off by default; the default telegram-bot
+        # worker serves the deck API without it. Every fresh install (Ubuntu 24.04 and
+        # Windows 11 VMs, 3.27.0) therefore read "older core; restart after upgrading"
+        # for a by-design state. Say which it is when the daemon config proves it.
+        try:
+            from navig.daemon.entry import _as_bool
+            from navig.daemon.entry import _load_config as _daemon_config
+
+            gateway_child = _as_bool(_daemon_config().get("gateway", False), False)
+        except Exception:  # noqa: BLE001 — unknown config keeps the honest warning
+            gateway_child = True
+        if not gateway_child:
+            return [
+                _check(
+                    "Event processor",
+                    True,
+                    "off — the default daemon runs none; it starts with the daemon's "
+                    "gateway child (daemon/config.json: \"gateway\": true)",
+                )
+            ]
         return [
             _check(
                 "Event processor",
@@ -4392,6 +4542,41 @@ def _git_count(src_dir: Path, rng: str) -> int | None:
     return None
 
 
+def _installed_build_time(boot: dict) -> float | None:
+    """Filesystem time of the installed package the daemon booted from, or None.
+
+    A pip/wheel daemon records ``src`` (site-packages) and ``install: pip`` but never a
+    commit — the build's own files are then the only handle on WHEN its code was
+    written, and therefore the only honest comparison against this checkout.
+    """
+    src = boot.get("src")
+    if not src:
+        return None
+    try:
+        return (Path(str(src)) / "navig" / "__init__.py").stat().st_mtime
+    except OSError:
+        return None
+
+
+def _core_last_change(src_dir: Path) -> int | None:
+    """Unix time of the newest commit touching ``core/navig``; None if there is none.
+
+    run from *src_dir* (``core/``) so the pathspec stays relative, like ``_git_head``.
+    """
+    import subprocess
+
+    try:
+        r = subprocess.run(
+            ["git", "-C", str(src_dir), "log", "-1", "--format=%ct", "--", "navig"],
+            capture_output=True, text=True, timeout=5, encoding="utf-8", errors="replace",
+        )
+        if r.returncode == 0 and r.stdout.strip().isdigit():
+            return int(r.stdout.strip())
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
 def check_daemon_log_location() -> list[tuple[str, bool, str]]:
     """Name the file the RUNNING daemon logs to — and warn when it is not the one
     everyone reads.
@@ -4594,22 +4779,11 @@ def check_daemon_freshness() -> list[tuple[str, bool, str]]:
     src_dir = Path(__file__).resolve().parents[2]
     disk = _git_head(src_dir)
 
-    # --- git checkout: compare commits (the editable-install case) ---
-    if disk is not None:
+    # --- git checkout: compare commits — but ONLY when the daemon also runs one ---
+    boot_commit = str(boot.get("commit") or "")
+    boot_ver = str(boot.get("version") or "")
+    if disk is not None and boot_commit:
         disk_full, disk_short = disk
-        boot_commit = str(boot.get("commit") or "")
-        if not boot_commit:
-            # An older daemon that predates freshness tracking — honest ⚠, not silence:
-            # restarting both enables the feature AND loads whatever is newest on disk.
-            return [
-                _check(
-                    "Daemon freshness",
-                    False,
-                    "the running daemon predates freshness tracking — restart once "
-                    "(navig service restart --admin) to enable it",
-                    warn=True,
-                )
-            ]
         if boot_commit == disk_full:
             branch = str(boot.get("branch") or "")
             detail = f"running current commit {disk_short}" + (f" ({branch})" if branch else "")
@@ -4632,8 +4806,14 @@ def check_daemon_freshness() -> list[tuple[str, bool, str]]:
             )
         ]
 
-    # --- non-git (wheel) install: compare versions ---
-    boot_ver = str(boot.get("version") or "")
+    # --- the daemon runs an INSTALLED build (site-packages wheel) ---
+    # Such a daemon records `src` + `install: pip` + version and NEVER a commit, so "no
+    # commit" here is its normal state, not an old daemon. The advice this branch used to
+    # give ("restart once to enable tracking") was impossible: a restart writes the same
+    # `install: pip` with no commit, so on this install the row could never go green —
+    # a warning that can never be cleared teaches the reader to skip it. Compare what IS
+    # verifiable instead: the two versions, then the build's files vs the newest change
+    # to core.
     try:
         import navig as _nav
 
@@ -4645,13 +4825,63 @@ def check_daemon_freshness() -> list[tuple[str, bool, str]]:
             _check(
                 "Daemon freshness",
                 False,
-                f"STALE — daemon is running v{boot_ver}, v{cur_ver} is installed. "
-                "Restart to load it: navig service restart --admin",
+                f"STALE — the daemon runs installed build v{boot_ver}, v{cur_ver} is "
+                "what this checkout builds. Rebuild + restart: npm run install:core · "
+                "navig service restart",
+                warn=True,
+            )
+        ]
+
+    def _fmt(ts: float) -> str:
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+
+    build_t = _installed_build_time(boot)
+    last_t = _core_last_change(src_dir) if disk is not None else None
+    if build_t and last_t:
+        # 2s slack: an install that just copied the tree can carry a checkout-time
+        # mtime a moment ahead of the commit it came from.
+        if build_t + 2 >= last_t:
+            return [
+                _check(
+                    "Daemon freshness",
+                    True,
+                    f"daemon runs the installed build from {_fmt(build_t)} — core last "
+                    f"changed {_fmt(last_t)} (v{cur_ver or boot_ver})",
+                )
+            ]
+        return [
+            _check(
+                "Daemon freshness",
+                False,
+                f"STALE — the daemon's installed build ({_fmt(build_t)}) predates core "
+                f"changes ({_fmt(last_t)}) — rebuild and restart: "
+                "npm run install:core · navig service restart",
                 warn=True,
             )
         ]
     if boot_ver and cur_ver:
-        return [_check("Daemon freshness", True, f"running v{cur_ver}")]
+        return [
+            _check(
+                "Daemon freshness",
+                True,
+                f"running v{cur_ver} (installed build — wheels carry no commit, so this "
+                "is a version match; build date unreadable)",
+            )
+        ]
+
+    # Nothing recorded at all: an older daemon that predates freshness tracking. Only a
+    # daemon that recorded NOTHING reaches this — one that recorded install/version above
+    # gets a comparison, never this message.
+    if disk is not None and not boot_ver and not boot.get("install"):
+        return [
+            _check(
+                "Daemon freshness",
+                False,
+                "the running daemon predates freshness tracking — restart once "
+                "(navig service restart --admin) to enable it",
+                warn=True,
+            )
+        ]
     return []  # can't determine — say nothing rather than cry wolf
 
 
@@ -4670,7 +4900,8 @@ def _collect_sections(
             check_runtime()
             + check_path_health()
             + check_hard_dependencies()
-            + check_editable_installs(),
+            + check_editable_installs()
+            + check_package_sources(),
         ),
         ("Storage", check_storage() + check_databases() + check_vault()),
         ("Filesystem", check_cache_dir() + check_logs()),

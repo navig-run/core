@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from navig.platform import capabilities
+from navig.platform import capabilities, paths
 
 
 @pytest.mark.parametrize(
@@ -97,8 +97,15 @@ def test_a_typo_in_a_guard_raises_instead_of_disabling_a_feature() -> None:
     ],
 )
 def test_a_pinned_identity_answers_its_own_supervisor(os_name: str, expected: str) -> None:
-    # Pinning is a matrix question, never a live probe: no host is asked for its units.
-    assert capabilities.service_manager(os_name) == expected
+    # Pinning ANOTHER os is a matrix question: no host is asked for its units.
+    # Pinning the os we are running on stays a live question by design — that is
+    # how `navig service status --os <this one>` reports reality — and on Windows
+    # the answer is `nssm` wherever that supervisor is installed.
+    answer = capabilities.service_manager(os_name)
+    if os_name == paths.current_os() and os_name == "windows":
+        assert answer in {"schtasks", "nssm"}
+    else:
+        assert answer == expected
 
 
 def test_the_launcher_lives_in_one_directory_on_every_os() -> None:

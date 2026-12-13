@@ -487,3 +487,26 @@ Describe "Install-Navig — NAVIG_INSTALL_SPEC" {
         $fn.IndexOf('NAVIG_INSTALL_SPEC') | Should -BeLessThan $fn.IndexOf('navig[interactive]==')
     }
 }
+
+Describe "Uninstall reports a failed scheduled-task delete" {
+    It "checks schtasks' exit code when deleting the task" {
+        (Get-Content -Raw $Script:InstallerPath) | Should -Match 'schtasks /delete /tn \$WINDOWS_TASK_NAME /f 2>&1\s+if \(\$LASTEXITCODE -ne 0\)'
+    }
+}
+
+Describe "Main never exits the caller's session" {
+    # `iwr | iex` runs the installer INSIDE the operator's PowerShell; an `exit` there closed
+    # their window before an uninstall/failure message could be read (Windows 11 VM).
+    BeforeAll {
+        $Script:Ast = [System.Management.Automation.Language.Parser]::ParseFile($Script:InstallerPath, [ref]$null, [ref]$null)
+    }
+    It "has no exit statement inside Main" {
+        $main = $Script:Ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Main" }, $true)
+        $main | Should -Not -BeNullOrEmpty
+        $exits = $main.FindAll({ param($n) $n -is [System.Management.Automation.Language.ExitStatementAst] }, $true)
+        @($exits).Count | Should -Be 0
+    }
+    It "exits only when run as a file" {
+        (Get-Content -Raw $Script:InstallerPath) | Should -Match 'if \(\$PSCommandPath\) \{ exit \$script:NavigExitCode \}'
+    }
+}

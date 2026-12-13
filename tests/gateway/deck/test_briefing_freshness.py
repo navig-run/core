@@ -137,21 +137,80 @@ async def test_stale_briefing_is_served_immediately_and_refreshed_behind(monkeyp
         await task
 
 
-async def test_no_cache_at_all_builds_synchronously(monkeypatch):
-    """With nothing cached there is nothing to serve but a fresh build."""
+async def test_no_cache_serves_facts_now_and_polishes_behind(monkeypatch):
+    """First run: there is nothing cached, but the request must still not wait for
+    the LLM — the desktop proxy cuts at 15s, so a synchronous polished build showed
+    "couldn't load" on every first-run dashboard. Facts now, polish in background."""
+    import asyncio
+
     monkeypatch.setattr(br, "_CACHE", None)
     monkeypatch.setattr(br, "_cache_path", lambda: None)
     monkeypatch.setattr(br, "_BUILD_LOCK", None)
-    monkeypatch.setattr(
-        br, "_build", lambda gw: {"generated_at": datetime.now().isoformat(), "headline": "first"}
-    )
+    calls: list[bool] = []
+    polished = asyncio.Event()
+
+    def fake_build(gw, polish=True):
+        calls.append(polish)
+        b = {"generated_at": datetime.now().isoformat(),
+             "headline": "polished" if polish else "facts"}
+        br._CACHE = b
+        if polish:
+            polished.set()
+        return b
+
+    monkeypatch.setattr(br, "_build", fake_build)
 
     class _Req:
         app: dict = {}
 
-    resp = await br.handle_deck_briefing(_Req())
-    body = json.loads(resp.body.decode())
-    assert body["data"]["headline"] == "first"
+    body = json.loads((await br.handle_deck_briefing(_Req())).body.decode())
+    assert body["data"]["headline"] == "facts"
+    assert body["data"]["refreshing"] is True, "the client must know to poll"
+    assert calls == [False]
+
+    await asyncio.wait_for(polished.wait(), timeout=5)
+    for task in list(br._BG_TASKS):
+        await task
+    body = json.loads((await br.handle_deck_briefing(_Req())).body.decode())
+    assert body["data"]["headline"] == "polished"
+    assert body["data"]["refreshing"] is False
+
+
+async def test_regenerate_returns_at_once_and_never_doubles_the_llm(monkeypatch):
+    """Regenerate used to hold the request through the LLM call, and a press during
+    a background refresh queued a SECOND model call behind it."""
+    import asyncio
+
+    cached = {"generated_at": datetime.now().isoformat(), "headline": "cur"}
+    monkeypatch.setattr(br, "_CACHE", cached)
+    monkeypatch.setattr(br, "_cache_path", lambda: None)
+    monkeypatch.setattr(br, "_BUILD_LOCK", None)
+    release = asyncio.Event()
+    builds: list[int] = []
+    loop = asyncio.get_running_loop()
+
+    def slow_build(gw, polish=True):
+        builds.append(1)
+        asyncio.run_coroutine_threadsafe(release.wait(), loop).result(timeout=5)
+        return cached
+
+    monkeypatch.setattr(br, "_build", slow_build)
+
+    class _Req:
+        app: dict = {}
+
+    first = await br.handle_deck_briefing_regenerate(_Req())
+    second = await br.handle_deck_briefing_regenerate(_Req())
+    for resp in (first, second):
+        assert resp.status == 202
+        body = json.loads(resp.body.decode())
+        assert body["data"]["headline"] == "cur"
+        assert body["data"]["refreshing"] is True
+
+    release.set()
+    for task in list(br._BG_TASKS):
+        await task
+    assert len(builds) == 1, "two presses must share one rebuild"
 
 
 def test_system_section_never_enumerates_partitions(monkeypatch):

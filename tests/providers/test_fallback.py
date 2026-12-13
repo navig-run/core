@@ -239,3 +239,75 @@ def test_mark_success_with_model():
     mgr._cooldowns["openai:gpt-4o"] = CooldownEntry(cooldown_until=5000.0)
     mgr.mark_success("openai", "gpt-4o")
     assert "openai:gpt-4o" not in mgr._cooldowns
+
+
+# ─── No credential → no request ───────────────────────────────────────────────
+# Measured on a fresh Ubuntu install with no AI configured: `navig ask` posted the system
+# prompt, the host context and the question to openrouter.ai three times with no key
+# (HTTP 401 each) — the content left the machine for a service the operator never chose.
+
+
+def _manager_with(monkeypatch, provider: str, base_url: str, *, auth_header: bool, cred=(None, None)):
+    from navig.providers import fallback as fb
+    from navig.providers.types import ProviderConfig
+
+    mgr = FallbackManager()
+    cfg = ProviderConfig(name=provider, base_url=base_url, auth_header=auth_header)
+    monkeypatch.setattr(mgr, "get_provider", lambda _k: cfg)
+    monkeypatch.setattr("navig.providers.inference.resolve_provider_credential", lambda _k: cred)
+    created: list[str] = []
+    monkeypatch.setattr(fb, "create_client", lambda c, **_kw: created.append(c.name) or MagicMock())
+    return mgr, created
+
+
+def test_a_remote_provider_without_a_credential_gets_no_client(monkeypatch):
+    import asyncio
+
+    mgr, created = _manager_with(
+        monkeypatch, "openrouter", "https://openrouter.ai/api/v1", auth_header=True,
+    )
+    with pytest.raises(ValueError, match="No credential"):
+        asyncio.run(mgr.get_client("openrouter"))
+    assert created == []
+
+
+@pytest.mark.parametrize(
+    "base_url,auth_header",
+    [
+        ("http://localhost:11434/v1", False),  # Ollama
+        ("local://airllm", False),
+        ("http://127.0.0.1:1234/v1", True),  # an LM Studio the operator added, no key
+        ("http://[::1]:8080/v1", True),
+    ],
+)
+def test_a_local_endpoint_runs_without_a_key(monkeypatch, base_url, auth_header):
+    import asyncio
+
+    mgr, created = _manager_with(monkeypatch, "local", base_url, auth_header=auth_header)
+    asyncio.run(mgr.get_client("local"))
+    assert created == ["local"]
+
+
+def test_a_remote_provider_with_a_key_gets_its_client(monkeypatch):
+    import asyncio
+
+    mgr, created = _manager_with(
+        monkeypatch, "openai", "https://api.openai.com/v1", auth_header=True, cred=("sk-test", None),
+    )
+    asyncio.run(mgr.get_client("openai"))
+    assert created == ["openai"]
+
+
+def test_the_candidate_loop_skips_an_unkeyed_provider_without_a_request(monkeypatch):
+    """End to end through run_with_fallback: nothing is sent, the caller gets an error."""
+    import asyncio
+
+    from navig.providers import CompletionRequest, Message
+
+    mgr, created = _manager_with(
+        monkeypatch, "openrouter", "https://openrouter.ai/api/v1", auth_header=True,
+    )
+    req = CompletionRequest(messages=[Message(role="user", content="hi")], model="openrouter:x")
+    with pytest.raises(Exception):  # noqa: B017 — any "nothing routable" error is right here
+        asyncio.run(mgr.run_with_fallback(req, max_retries=1, retry_delay=0))
+    assert created == []

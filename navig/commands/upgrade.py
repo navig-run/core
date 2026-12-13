@@ -32,6 +32,133 @@ def run_version(json_output: bool = False) -> None:
         ch.dim(f"💬 {quote} - {author}")
 
 
+def _find_uv() -> str | None:
+    """``uv`` on PATH, else the one the installer keeps beside its venv.
+
+    install.sh / install.ps1 build ``~/.navig/runtime/{uv[.exe], venv/}`` and never put uv
+    on PATH, and a uv-built venv has no pip. So on every installer install ``navig
+    upgrade`` fell through to ``python -m pip`` and failed with "No module named pip"
+    (measured on a clean Ubuntu 24.04 VM, 3.26.0 → 3.27.0).
+    """
+    import shutil
+
+    found = shutil.which("uv")
+    if found:
+        return found
+    runtime_uv = Path(sys.prefix).parent / ("uv.exe" if sys.platform == "win32" else "uv")
+    return str(runtime_uv) if runtime_uv.is_file() else None
+
+
+def _park_running_launcher() -> Path | None:
+    """Move the running ``Scripts\\navig.exe`` aside so the upgrade can write a new one.
+
+    Windows refuses to delete a running executable but allows renaming it. Measured on a
+    clean Windows 11 VM: ``navig upgrade`` 3.26.0 → 3.27.0 failed with "failed to remove
+    file …/Scripts/navig.exe … being used by another process (os error 32)" — the very
+    launcher running the upgrade. No-op elsewhere.
+    """
+    if sys.platform != "win32":
+        return None
+    import os
+
+    launcher = Path(sys.prefix) / "Scripts" / "navig.exe"
+    if not launcher.is_file():
+        return None
+    for stale in launcher.parent.glob("navig.exe.old-*"):
+        try:
+            stale.unlink()  # an earlier upgrade's parked launcher, no longer running
+        except OSError:
+            pass
+    parked = launcher.with_name(f"navig.exe.old-{os.getpid()}")
+    try:
+        launcher.rename(parked)
+    except PermissionError as exc:
+        # uv's launcher keeps its own .exe open while it runs (it reads the appended
+        # script), so from INSIDE `navig upgrade` neither rename nor delete is allowed —
+        # measured: PermissionError 13 on the VM. Only a deferred upgrade can replace it.
+        raise _LauncherLocked(str(launcher)) from exc
+    except OSError:
+        return None
+    return parked
+
+
+class _LauncherLocked(RuntimeError):
+    """The running ``navig.exe`` cannot be moved; the upgrade must run after it exits."""
+
+
+def _defer_windows_upgrade(cmd: list[str]) -> Path | None:
+    """Run *cmd* once this navig process chain has exited. Returns the log path, or None.
+
+    A hidden PowerShell waits for every ancestor launched from the venv's ``Scripts``
+    (the locked ``navig.exe`` and its venv ``python.exe``) and this process, then runs the
+    same uv command, logging to ``upgrade.log`` so the result can be checked afterwards.
+    """
+    import os
+    import subprocess
+
+    from navig.platform import paths
+    from navig.platform.process import spawn_kwargs
+
+    pids = [os.getpid()]
+    try:
+        import psutil
+
+        scripts = str((Path(sys.prefix) / "Scripts").resolve()).lower()
+        for parent in psutil.Process().parents():
+            try:
+                if (parent.exe() or "").lower().startswith(scripts):
+                    pids.append(parent.pid)
+            except (psutil.Error, OSError):
+                continue
+    except Exception:  # noqa: BLE001 — without psutil, the direct parent is the launcher chain
+        pids.append(os.getppid())
+
+    log = paths.log_dir() / "upgrade.log"
+
+    def _q(value: object) -> str:
+        return "'" + str(value).replace("'", "''") + "'"
+
+    script = (
+        f"foreach ($i in @({','.join(str(p) for p in pids)})) "
+        "{ Wait-Process -Id $i -ErrorAction SilentlyContinue }; "
+        f"& {' '.join(_q(c) for c in cmd)} *> {_q(log)}"
+    )
+    try:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.Popen(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            close_fds=True,
+            # A hidden console (CREATE_NO_WINDOW), NOT DETACHED_PROCESS: Windows PowerShell
+            # 5.1 started with no console at all never ran the script (measured on the VM).
+            # Its own process group keeps a Ctrl+C in this terminal from reaching it.
+            **spawn_kwargs(new_group=True),
+        )
+    except OSError:
+        return None
+    return log
+
+
+def _restore_launcher(parked: Path | None) -> None:
+    """Put the parked launcher back when the upgrade did not write a new one."""
+    if parked is None:
+        return
+    launcher = parked.with_name("navig.exe")
+    if not launcher.exists():
+        try:
+            parked.rename(launcher)
+        except OSError:
+            pass
+
+
+def _has_pip() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("pip") is not None
+
+
 def run_upgrade(check: bool = False, force: bool = False) -> None:
     """Upgrade NAVIG to the latest version."""
     import shutil
@@ -114,7 +241,7 @@ def run_upgrade(check: bool = False, force: bool = False) -> None:
             )
 
         _con.print("[cyan]▶[/cyan] Reinstalling package…")
-        uv = shutil.which("uv")
+        uv = _find_uv()
         if uv:
             cmd = [uv, "pip", "install", "--python", sys.executable, "-e", str(src_dir), "-q"]
         else:
@@ -127,12 +254,24 @@ def run_upgrade(check: bool = False, force: bool = False) -> None:
         success = True
 
     else:
-        uv = shutil.which("uv")
+        uv = _find_uv()
         if uv:
             _con.print("[cyan]▶[/cyan] Upgrading via [bold]uv[/bold]…")
             cmd = [uv, "pip", "install", "--python", sys.executable, "--upgrade", "navig"]
             if force:
                 cmd.append("--reinstall")
+        elif not _has_pip():
+            # Neither tool: say how to upgrade instead of a pip traceback.
+            _con.print(
+                "[red]✗[/red] This environment has neither uv nor pip to upgrade with.\n"
+                "  Re-run the installer — it upgrades in place and keeps your settings:\n"
+                + (
+                    "  [bold]iwr -useb https://navig.run/install.ps1 | iex[/bold]"
+                    if sys.platform == "win32"
+                    else "  [bold]curl -fsSL https://navig.run/install.sh | bash[/bold]"
+                )
+            )
+            raise SystemExit(1)
         else:
             _con.print("[cyan]▶[/cyan] Upgrading via [bold]pip[/bold]…")
             cmd = [
@@ -149,12 +288,32 @@ def run_upgrade(check: bool = False, force: bool = False) -> None:
                 cmd.append("--force-reinstall")
 
         try:
+            parked = _park_running_launcher()
+        except _LauncherLocked:
+            log = _defer_windows_upgrade(cmd)
+            if log is None:
+                _con.print(
+                    "[red]✗[/red] Windows keeps the running navig.exe locked, and the upgrade "
+                    "could not be scheduled.\n  Re-run the installer instead: "
+                    "[bold]iwr -useb https://navig.run/install.ps1 | iex[/bold]"
+                )
+                raise SystemExit(1) from None
+            _con.print(
+                "[cyan]▶[/cyan] Windows keeps the running navig.exe locked, so the upgrade "
+                "finishes as soon as this command exits.\n"
+                f"  Check in a few seconds: [bold]navig --version[/bold]  [dim](log: {log})[/dim]"
+            )
+            return
+        try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
             if r.returncode != 0:
+                _restore_launcher(parked)
                 _con.print(f"[red]✗[/red] Upgrade failed:\n[dim]{r.stderr.strip()[:400]}[/dim]")
                 raise SystemExit(1)
+            _restore_launcher(parked)  # no-op when the upgrade wrote a new launcher
             success = True
         except subprocess.TimeoutExpired as _exc:
+            _restore_launcher(parked)
             _con.print("[red]✗[/red] Upgrade timed out — check your network connection")
             raise SystemExit(1) from _exc
 

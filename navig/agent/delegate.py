@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import uuid
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -211,7 +212,14 @@ class DelegateTool:
         """Instantiate and run a child ConversationalAgent."""
         from navig.agent.conv import ConversationalAgent
 
-        child = ConversationalAgent()
+        # A delegated child is its own conversation: the default history is the one
+        # shared, persisted chat, so a child built without one started with whatever
+        # ran before it and appended its task for the next reader.
+        from navig.agent.conv.history import ConversationHistory
+
+        child = ConversationalAgent(
+            history=ConversationHistory(user_id=f"delegate-{uuid.uuid4().hex[:12]}", persist=False)
+        )
         # Propagate user identity
         child._user_identity = getattr(self, "_user_identity", {})  # noqa: SLF001
 

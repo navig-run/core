@@ -240,6 +240,19 @@ _CAPABILITY_REGISTRY: list[ModelCapabilityEntry] = [
         r"open-mistral-nemo",
         (Capability.TEXT, Capability.FAST),
     ),
+    # ── Z.AI GLM ─────────────────────────────────────────────────────────
+    # Order matters: first match wins, so the flash/flashx variants are tested
+    # before the bare `glm-5.3` id. z.ai documents 5.3 as TEXT-ONLY and FLASH as
+    # multimodal (docs.z.ai/devpack/latest-model), so a claim of VISION on the
+    # headline id would route images into a 400.
+    ModelCapabilityEntry(
+        r"glm-5\.3-flash|glm-4\.\d-flash|glm-4\.5-air",
+        (Capability.TEXT, Capability.VISION, Capability.FAST),
+    ),
+    ModelCapabilityEntry(
+        r"glm-5\.3|glm-5\.\d|glm-4\.\d",
+        (Capability.TEXT, Capability.CODE, Capability.REASONING),
+    ),
     # ── DeepSeek ─────────────────────────────────────────────────────────
     ModelCapabilityEntry(
         r"deepseek-r1",

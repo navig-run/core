@@ -63,6 +63,16 @@ def deck_open(
     if print_url:
         print(url)  # noqa: T201
         return
+    from navig.commands.service import deck_ui_installed
+
+    local = url.startswith(("http://127.0.0.1", "http://localhost"))
+    if local and not deck_ui_installed():
+        # The gateway answers, but with its status page: the Deck UI bundle is not part
+        # of a PyPI install. Say so before the browser opens, not after.
+        ch.warning(
+            "The Deck UI is not installed on this machine.",
+            f"{url} shows the gateway's status page (API only).",
+        )
     ch.info(f"Opening the deck → {url}")
     try:
         webbrowser.open(url)

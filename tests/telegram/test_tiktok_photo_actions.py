@@ -1066,7 +1066,7 @@ class TestTheFeatureLanguageReachesOcr:
         TestVideoTranscript._as_video(monkeypatch, spoken="said", on_screen=None)
         langs: list[str | None] = []
 
-        async def _analyze(path, language=None, max_ocr_frames=1):
+        async def _analyze(path, language=None, *, max_ocr_frames=1, auto_detect=False):
             langs.append(ocr_mod.ocr_language())  # what frame OCR would request
             return "said", "captions", None
 
@@ -1331,7 +1331,7 @@ class TestVideoTranscript:
             [{"format_id": "h264", "ext": "mp4", "vcodec": "h264", "acodec": "aac"}],
         )
 
-        async def _analyze(path, language=None, max_ocr_frames=1):
+        async def _analyze(path, language=None, *, max_ocr_frames=1, auto_detect=False):
             return spoken, on_screen, note
 
         monkeypatch.setitem(

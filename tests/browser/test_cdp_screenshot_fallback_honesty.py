@@ -54,8 +54,17 @@ def fake_desktop(monkeypatch, tmp_path):
     return img
 
 
-def test_fallback_result_is_flagged_and_named(no_bridge, fake_desktop, tmp_path):
+def test_no_browser_captures_nothing_by_default(no_bridge, fake_desktop, tmp_path):
+    """A dead port is an error, not a picture of the operator's desktop (2026-12-10)."""
     result = asyncio.run(cdp_actions.screenshot(port=45678, out="probe.png"))
+    assert result["ok"] is False
+    assert "nothing was captured" in result["error"] and "--desktop" in result["error"]
+    assert fake_desktop.saved == [], "the desktop must not be captured without opting in"
+    assert not list(tmp_path.rglob("*.png"))
+
+
+def test_fallback_result_is_flagged_and_named(no_bridge, fake_desktop, tmp_path):
+    result = asyncio.run(cdp_actions.screenshot(port=45678, out="probe.png", allow_desktop=True))
     assert result["ok"] is True
     assert result["via"] == "os-automation"
     assert result["fallback"] is True, "a desktop capture must not look like a page capture"
@@ -64,7 +73,7 @@ def test_fallback_result_is_flagged_and_named(no_bridge, fake_desktop, tmp_path)
 
 
 def test_fallback_base64_is_flagged_too(no_bridge, fake_desktop):
-    result = asyncio.run(cdp_actions.screenshot(port=45678, as_base64=True))
+    result = asyncio.run(cdp_actions.screenshot(port=45678, as_base64=True, allow_desktop=True))
     assert result["fallback"] is True
     assert result["via"] == "os-automation"
     assert result["base64"], "the capture itself still comes back — flagged, not withheld"
@@ -107,7 +116,8 @@ def test_cli_warns_a_human_about_the_fallback(monkeypatch):
     # The command imports the module lazily inside its body, so patching the module attribute
     # is what it will see.
     monkeypatch.setattr(cdp_actions, "screenshot", _fallback)
-    cdp_cmd.cdp_screenshot(port=45678, out="p.png", full_page=False, tab=None, url=None, json_out=False)
+    cdp_cmd.cdp_screenshot(port=45678, out="p.png", full_page=False, tab=None, url=None,
+                           desktop=True, json_out=False)
     kinds = [k for k, _ in calls]
     assert kinds and kinds[0] == "warning", calls
     assert "FULL SCREEN" in calls[0][1]

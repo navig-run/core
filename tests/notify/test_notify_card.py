@@ -11,7 +11,7 @@ from navig.notify import notify_card
 BRIEF = """OUTPOST  all green (15-min probes)
 AUTOMATION  20 task(s) ok (+2 by design)
 NEXT
-  1. Reply to Sam (Telegram 1000001) - send GAZE invite (4d late)
+  1. Reply to the supplier (Telegram 1000001) - send GAZE invite (4d late)
   2. Send the organiser messages (2d late)
 HABITS   ship 1/7 \u00b7 out 0/7"""
 
@@ -28,7 +28,7 @@ def test_the_brief_becomes_a_table_of_its_sections():
 def test_the_next_list_is_a_list_and_its_lateness_is_bold():
     html = notify_card.render("briefing", "Brief 2026-10-26", BRIEF) or ""
     assert "<h3>Next</h3>" in html
-    assert "<li>Reply to Sam (Telegram 1000001) - send GAZE invite <b>(4d late)</b></li>" in html
+    assert "<li>Reply to the supplier (Telegram 1000001) - send GAZE invite <b>(4d late)</b></li>" in html
 
 
 def test_a_two_line_alert_stays_a_plain_message():

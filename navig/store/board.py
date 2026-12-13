@@ -177,7 +177,7 @@ def _new_id() -> str:
 
 
 class BoardStore(BaseStore):
-    SCHEMA_VERSION = 6
+    SCHEMA_VERSION = 7
     PRAGMAS = {"cache_size": -4000}
 
     def __init__(self, db_path: Path | None = None) -> None:
@@ -211,7 +211,9 @@ class BoardStore(BaseStore):
                 cycle_started_at TEXT,
                 last_run_at      TEXT,
                 last_report      TEXT NOT NULL DEFAULT '',
-                last_receipt_id  TEXT
+                last_receipt_id  TEXT,
+                -- v7: why the latest cycle failed ('' after a good one).
+                last_error       TEXT NOT NULL DEFAULT ''
             );
 
             CREATE TABLE IF NOT EXISTS board_card (
@@ -621,6 +623,20 @@ class BoardStore(BaseStore):
                 if "duplicate column" not in str(exc).lower():
                     raise
 
+    def _migrate_v6_to_v7(self, conn: sqlite3.Connection) -> None:
+        """Add ``board_goal.last_error``.
+
+        A failed cycle used to overwrite ``last_report`` with its error text, and the
+        report is the only memory the next cycle is given — one failure erased what
+        the goal had learned. The failure now has its own column and the last good
+        report stays. Guarded like every other ALTER here, so a second run is a no-op.
+        """
+        try:
+            conn.execute("ALTER TABLE board_goal ADD COLUMN last_error TEXT NOT NULL DEFAULT ''")
+        except sqlite3.OperationalError as exc:
+            if "duplicate column" not in str(exc).lower():
+                raise
+
     #: v6 columns. All nullable, so existing rows are valid the instant they appear and
     #: a NULL `list_id` simply means the personal list.
     _V6_CARD_COLUMNS: tuple[str, ...] = (
@@ -740,6 +756,7 @@ class BoardStore(BaseStore):
             "last_run_at": _row_get(row, "last_run_at", None),
             "last_report": _row_get(row, "last_report", ""),
             "last_receipt_id": _row_get(row, "last_receipt_id", None),
+            "last_error": _row_get(row, "last_error", ""),
         }
 
     @staticmethod
@@ -852,17 +869,54 @@ class BoardStore(BaseStore):
         )
         return self.get_goal(goal["id"])  # type: ignore[return-value]
 
+    #: What ``update_pursuit`` may change. Not the grant (``set_pursuit_grant``), the
+    #: state, or the cycle and failure counts — those are the engine's record.
+    _PURSUIT_EDITABLE = ("objective", "title", "every", "max_cycles")
+
+    def update_pursuit(self, goal_id: str, fields: dict[str, Any]) -> dict[str, Any] | None:
+        """Edit a pursuit's objective, title, schedule text or cycle cap, keeping its history.
+
+        The objective is also the goal's description (``create_pursuit`` sets both), so
+        the deck's Goals view shows the new wording too.
+        """
+        patch = {k: v for k, v in (fields or {}).items() if k in self._PURSUIT_EDITABLE}
+        if "objective" in patch:
+            patch["description"] = patch["objective"]
+        if not patch:
+            return self.get_goal(goal_id)
+        cols = ", ".join(f"{k} = ?" for k in patch)
+        self._write(
+            f"UPDATE board_goal SET {cols}, updated_at = ?"  # noqa: S608 — keys from a fixed tuple
+            " WHERE id = ? AND objective IS NOT NULL",
+            (*patch.values(), _utcnow(), goal_id),
+        )
+        return self.get_goal(goal_id)
+
     def list_pursuits(self) -> list[dict[str, Any]]:
         rows = self._read_all(
             "SELECT * FROM board_goal WHERE objective IS NOT NULL ORDER BY created_at"
         )
         return [self._goal_to_dict(r) for r in rows]
 
-    def set_pursuit_state(self, goal_id: str, run_state: str) -> dict[str, Any] | None:
+    def set_pursuit_grant(self, goal_id: str, grant_scope: str) -> dict[str, Any] | None:
+        """Change what a pursuit's cycles may do. The caller validates the name."""
+        self._write(
+            "UPDATE board_goal SET grant_scope = ?, updated_at = ? WHERE id = ? AND objective IS NOT NULL",
+            (str(grant_scope), _utcnow(), goal_id),
+        )
+        return self.get_goal(goal_id)
+
+    def set_pursuit_state(
+        self, goal_id: str, run_state: str, *, reset_failures: bool = False
+    ) -> dict[str, Any] | None:
+        """Set a pursuit's state. ``reset_failures`` also clears the failure streak —
+        a goal resumed after three failed cycles must not stop again on its next one."""
         if run_state not in PURSUIT_STATES:
             raise ValueError(f"unknown pursuit state: {run_state!r}")
+        streak = ", fail_streak = 0" if reset_failures else ""
         self._write(
-            "UPDATE board_goal SET run_state = ?, updated_at = ? WHERE id = ? AND objective IS NOT NULL",
+            f"UPDATE board_goal SET run_state = ?{streak}, updated_at = ?"  # noqa: S608 — literal
+            " WHERE id = ? AND objective IS NOT NULL",
             (run_state, _utcnow(), goal_id),
         )
         return self.get_goal(goal_id)
@@ -899,15 +953,22 @@ class BoardStore(BaseStore):
         ``run_state`` only replaces ``active``: an operator who paused or stopped the
         goal WHILE this cycle ran keeps that decision rather than having the cycle's
         "still active" silently resume it.
+
+        A FAILED cycle writes *report* (its error) to ``last_error`` and leaves
+        ``last_report`` alone: the last good report is the goal's only memory, and the
+        next cycle's prompt is built from it. A good cycle clears ``last_error``.
         """
+        ok = 1 if succeeded else 0
         self._write(
             "UPDATE board_goal SET cycles_run = cycles_run + 1,"
             " fail_streak = CASE WHEN ? THEN 0 ELSE fail_streak + 1 END,"
-            " last_report = ?, last_receipt_id = ?, last_run_at = ?,"
+            " last_report = CASE WHEN ? THEN ? ELSE last_report END,"
+            " last_error = CASE WHEN ? THEN '' ELSE ? END,"
+            " last_receipt_id = ?, last_run_at = ?,"
             " run_state = CASE WHEN run_state = ? THEN ? ELSE run_state END,"
             " cycle_started_at = NULL, updated_at = ? WHERE id = ?",
             (
-                1 if succeeded else 0, report, receipt_id, finished_at,
+                ok, ok, report, ok, report, receipt_id, finished_at,
                 PURSUIT_ACTIVE, run_state, finished_at, goal_id,
             ),
         )

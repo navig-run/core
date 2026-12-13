@@ -19,8 +19,10 @@ APPROVAL — it never silently AUTO-executes a system mission.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
+import os
 from enum import Enum
 from typing import Any, Callable
 
@@ -28,6 +30,17 @@ from navig.contracts.mission import Mission
 from navig.contracts.store import RuntimeStore, get_runtime_store
 
 logger = logging.getLogger(__name__)
+
+
+def _stamp_runner(mission: Mission) -> None:
+    """Mark *mission* as started by THIS process, so boot recovery knows it is live."""
+    from navig.contracts.store import PROCESS_RUN_ID, RUNNER_KEY  # noqa: PLC0415
+
+    mission.metadata[RUNNER_KEY] = {"process": PROCESS_RUN_ID, "pid": os.getpid()}
+
+
+class MissionRefused(RuntimeError):
+    """The executor would not start this mission: the Brain fence is stale or unknown."""
 
 
 class MissionIncomplete(RuntimeError):
@@ -88,11 +101,22 @@ class MissionExecutor:
         return self._active
 
     async def submit(self, mission: Mission) -> Mission:
-        """Persist + enqueue a mission and start it in the background. Returns now."""
+        """Persist + enqueue a mission and start it in the background. Returns now.
+
+        A mission addressed to a node (``node_id``) is persisted QUEUED and left for
+        that node's claimer: the executor runs the Brain's own work, never a node's.
+        """
         if mission.timeout_secs is None:
             mission.timeout_secs = self.default_timeout
         self.store.create_mission(mission)
         self.store.flush()
+        if getattr(mission, "node_id", None):
+            logger.info(
+                "Mission %s is addressed to node %s; left queued for its claimer",
+                mission.mission_id[:8],
+                mission.node_id,
+            )
+            return mission
         self._active.add(mission.mission_id)
         await self._emit(mission)  # queued
         self._spawn(mission)
@@ -157,7 +181,14 @@ class MissionExecutor:
         loop = asyncio.get_event_loop()
         try:
             async with self._sem:
+                refusal = await self._ownership_refusal()
+                if refusal is not None:
+                    if self._cancel_if_live(mission, refusal):
+                        await self._emit(mission)  # cancelled
+                    raise MissionRefused(refusal)
+
                 mission.start()
+                _stamp_runner(mission)
                 self.store.flush()
                 await self._emit(mission)  # running
 
@@ -213,7 +244,9 @@ class MissionExecutor:
             # Deck shows it live indefinitely and the audit trail is missing). `_execute`
             # got this in #685; this sibling entry point was missed. Best-effort, and the
             # original exception is always re-raised — the caller's contract is unchanged.
-            if not mission.is_terminal:
+            # A mission another process CLAIMED (it was adopted from disk mid-run) is
+            # that claimant's to finish; failing it here would overwrite its result.
+            if not mission.is_terminal and not mission.claim:
                 try:
                     self.store.complete_mission(
                         mission.mission_id, succeeded=False, error=f"tracked run crashed: {exc}"
@@ -241,6 +274,25 @@ class MissionExecutor:
         task = asyncio.create_task(self._execute(mission))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
+
+    async def _ownership_refusal(self) -> str | None:
+        """Why this process may not start a mission now, or ``None`` when it may.
+
+        Uses the Brain's fence (:func:`navig.brain.guard.fence_state`). A process that
+        never acquired a lease (CLI, tests, a single-machine install with no guard)
+        is unfenced and allowed, exactly as the scheduler's fence treats it.
+        """
+        try:
+            from navig.brain import guard as _brain_guard  # noqa: PLC0415
+
+            state = await asyncio.to_thread(_brain_guard.fence_state, who="missions")
+        except Exception as exc:  # noqa: BLE001 — a fence that cannot be read is closed
+            return f"brain ownership could not be checked: {exc}"
+        if state == _brain_guard.FENCE_OK:
+            return None
+        if state == _brain_guard.FENCE_STALE:
+            return "this machine no longer owns the Brain (stale epoch); not started here"
+        return "brain ownership could not be confirmed (authority unreachable); not started"
 
     def _cancel_if_live(self, mission: Mission, reason: str) -> bool:
         """Cancel a mission that is still live; return False when it already finished.
@@ -298,7 +350,17 @@ class MissionExecutor:
                     mission.metadata["verification"] = verdict.to_dict()
 
             async with self._sem:
+                # Fence: only the process that still owns the Brain starts work. A gateway
+                # that lost a takeover (stale epoch), or one that cannot confirm its epoch,
+                # must not run a mission the new Brain may also be running.
+                refusal = await self._ownership_refusal()
+                if refusal is not None:
+                    if self._cancel_if_live(mission, refusal):
+                        await self._emit(mission)  # cancelled
+                    return mission
+
                 mission.start()
+                _stamp_runner(mission)
                 self.store.flush()
                 await self._emit(mission)  # running
 
@@ -330,7 +392,9 @@ class MissionExecutor:
             # receipt (the Deck shows it live indefinitely, and the audit trail is
             # missing). Finalize a still-non-terminal mission as failed + record its
             # receipt so it can't hang and every run ends with an ExecutionReceipt.
-            if not mission.is_terminal:
+            # A mission another process CLAIMED (it was adopted from disk mid-run) is
+            # that claimant's to finish; failing it here would overwrite its result.
+            if not mission.is_terminal and not mission.claim:
                 try:
                     self.store.complete_mission(
                         mission.mission_id, succeeded=False, error=f"executor crashed: {exc}"
@@ -349,29 +413,123 @@ class MissionExecutor:
         """Dispatch the mission through the canonical agentic ReAct loop — under
         a MissionGrant, so no tool call inside it pages the operator."""
         from navig.agent.conv import ConversationalAgent
+
+        # A mission is its own conversation. The agent's default history is the ONE
+        # shared, persisted "default" chat: built without a history, every mission
+        # started with the last lines of whatever ran before it (another goal's whole
+        # prompt and report), paid for them, could be steered by them, and appended
+        # its own prompt for the next. What a goal carries between cycles is its
+        # stored report, which its prompt already includes.
+        from navig.agent.conv.history import ConversationHistory
         from navig.tools.approval import MissionGrant, mission_grant
 
-        agent = ConversationalAgent()
+        agent = ConversationalAgent(
+            history=ConversationHistory(user_id=f"mission-{mission.mission_id}", persist=False)
+        )
+        full = self._full_access_for(mission)
+        workspace = self._workspace_for(mission) if full else None
         grant = MissionGrant(
             mission_id=mission.mission_id,
             title=mission.title or "",
             allowed_commands=tuple(self._allowed_commands()),
-            enabled_by=f"missions.{(mission.capability or 'agentic').lower()}.autonomy",
+            enabled_by=(
+                f"navig goal grant {(mission.metadata or {}).get('goal_id')} full"
+                if full
+                else f"missions.{(mission.capability or 'agentic').lower()}.autonomy"
+            ),
+            write_tools=self._write_tools_for(mission),
+            full_access=full,
+            denied_commands=tuple(self._denied_commands()) if full else (),
+            workspace=workspace,
         )
-        with mission_grant(grant):
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(mission_grant(grant))
+            if workspace:
+                from navig.spaces.active import pinned_cwd
+
+                stack.enter_context(pinned_cwd(workspace))
             result = await agent.run_agentic(
                 message=self._build_prompt(mission),
-                max_iterations=self.max_iterations,
+                max_iterations=self._max_iterations_for(mission),
                 toolset=self._toolset_for(mission),
+                # Nobody is watching a mission: when the loop stops early, ask
+                # once (no tools) for the answer from what it already gathered.
+                finalize_on_exhaustion=True,
             )
-        # A loop that hit its turn cap (or got an empty reply) returns a sentence
-        # saying so; filing that sentence as the result reported SUCCEEDED for a
-        # run that produced nothing — the operator's feed read "Remediate health
-        # issues — succeeded: Agent reached the 8-turn limit". That is a failure.
+        # A loop that hit its turn cap, repeated a tool call, timed out or
+        # errored returns a sentence, not an answer; filing that sentence as the
+        # result reported SUCCEEDED for a run that produced nothing — the
+        # operator's feed read "Remediate health issues — succeeded: Agent
+        # reached the 8-turn limit", and a standing goal's report read "Good,
+        # company space exists. Let me check…". That is a failure.
         incomplete = getattr(agent, "last_run_incomplete", None)
         if incomplete:
             raise MissionIncomplete(f"{incomplete}: {result}")
         return result
+
+    @staticmethod
+    def _full_access_for(mission: Mission) -> bool:
+        """True only for a standing-goal cycle whose goal holds the ``full`` grant.
+
+        No other kind of mission can carry it: a heartbeat or proactive mission that
+        put ``full_access`` in its metadata stays bounded by the read-only rule.
+        """
+        if (mission.capability or "").lower() != "goal":
+            return False
+        return (mission.metadata or {}).get("full_access") is True
+
+    @staticmethod
+    def _workspace_for(mission: Mission) -> str | None:
+        raw = (mission.metadata or {}).get("workspace")
+        return str(raw) if raw and os.path.isdir(str(raw)) else None
+
+    def _denied_commands(self) -> list[str]:
+        """``missions.denied_commands``: glob patterns a full-grant goal still may not
+        run, on top of the built-in protected list."""
+        raw = self._missions_cfg().get("denied_commands") or []
+        if isinstance(raw, str):
+            raw = [raw]
+        return [str(p) for p in raw if str(p).strip()]
+
+    @staticmethod
+    def _write_tools_for(mission: Mission) -> frozenset[str] | None:
+        """The record-writing tools this mission's grant allows.
+
+        A standing-goal cycle is bounded by its goal's grant: an empty set for a
+        read-only goal, the grant's tools otherwise. Other missions keep the tools
+        as they are (``None``).
+        """
+        if (mission.capability or "").lower() != "goal":
+            return None
+        raw = (mission.metadata or {}).get("write_tools") or ()
+        return frozenset(str(name) for name in raw) if isinstance(raw, (list, tuple, set, frozenset)) else frozenset()
+
+    #: Turn budget per capability when config says nothing. A standing-goal cycle
+    #: reads across tasks, wiki, memory and project trees before it can report; at
+    #: the global 8 turns a wide goal ran out mid-survey, the cycle counted as failed,
+    #: and three of those stop the goal for good. Override with
+    #: ``missions.<capability>.max_iterations``.
+    _CAPABILITY_MAX_ITERATIONS: dict[str, int] = {"goal": 16}
+    #: Turn budget of a full-grant goal cycle (``missions.goal.full_max_iterations``).
+    _FULL_GRANT_MAX_ITERATIONS = 40
+
+    def _max_iterations_for(self, mission: Mission) -> int:
+        cap = (mission.capability or "").lower()
+        raw = (self._missions_cfg().get(cap) or {}) if cap else {}
+        if self._full_access_for(mission):
+            # A cycle that builds needs room to write, run, look and fix.
+            value = raw.get("full_max_iterations") if isinstance(raw, dict) else None
+            try:
+                return max(1, int(value if value is not None else self._FULL_GRANT_MAX_ITERATIONS))
+            except (TypeError, ValueError):
+                return self._FULL_GRANT_MAX_ITERATIONS
+        value = raw.get("max_iterations") if isinstance(raw, dict) else None
+        if value is None:
+            value = self._CAPABILITY_MAX_ITERATIONS.get(cap, self.max_iterations)
+        try:
+            return max(1, int(value))
+        except (TypeError, ValueError):
+            return self.max_iterations
 
     def _missions_cfg(self) -> dict:
         try:

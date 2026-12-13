@@ -101,6 +101,21 @@ def _media_dir() -> Path:
     return d
 
 
+async def _notify_triage(channel: Any, media_id: int) -> None:
+    """Hand one finished media item to the Telegram tap-triage surface.
+
+    Called from both exits of :func:`analyze_media` — analysed media *and* the
+    documents the analyzer skips — because triage files documents too. Best
+    effort by contract: a triage bug must never take the catalog down with it.
+    """
+    try:
+        from navig.telegram.telegram_triage import on_media_ready
+
+        await on_media_ready(channel, media_id)
+    except Exception:  # noqa: BLE001
+        logger.debug("triage hand-off failed for media %s", media_id, exc_info=True)
+
+
 async def analyze_media(channel: Any, media_id: int) -> dict[str, Any]:
     """Analyse one media item and persist results. Returns a result summary."""
     from navig.store.telegram_catalog import get_telegram_catalog
@@ -147,6 +162,7 @@ async def analyze_media(channel: Any, media_id: int) -> dict[str, Any]:
     else:
         # Documents and other types: only image documents are analysed above.
         store.set_analysis(media_id, status="skipped")
+        await _notify_triage(channel, media_id)
         return {"ok": True, "status": "skipped", "kind": kind}
 
     # LLM description/summary from whatever text we extracted.
@@ -163,6 +179,7 @@ async def analyze_media(channel: Any, media_id: int) -> dict[str, Any]:
         analysis=analysis or None,
     )
     await _emit(media.get("chat_id"))
+    await _notify_triage(channel, media_id)
     return {
         "ok": True,
         "status": "done",

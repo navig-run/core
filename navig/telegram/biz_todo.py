@@ -208,6 +208,14 @@ def _board_url(channel: Any) -> str:
         return ""
 
 
+def _board_url(channel: Any) -> str:
+    """The Mini App board link, when this install has a deck URL."""
+    try:
+        return str(channel._get_deck_url() or "")
+    except Exception:  # noqa: BLE001 — a missing deck must not stop the list
+        return ""
+
+
 async def _post_card(channel: Any, chat_id: int, bcid: str | None, lst: dict[str, Any]) -> None:
     """Post the current list and delete the previous one (best-effort).
 

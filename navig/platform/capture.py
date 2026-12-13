@@ -183,20 +183,12 @@ def session(
     """Which kind of session this is — the one fact every backend choice follows.
 
     ``os_name`` pins the OS (tests), ``environ`` pins the display variables (tests).
+    The "is there a desktop at all" half comes from
+    :func:`navig.platform.capabilities.display_session`, so the tray, the capture tool
+    and anything else that draws ask one question and get one answer.
     """
-    import os
-
-    env = os.environ if environ is None else environ
-    family = capabilities.os_name(os_name)
-    if family == "windows":
-        return "windows"
-    if family == "macos":
-        return "macos"
-    if env.get("WAYLAND_DISPLAY"):
-        return "wayland"
-    if env.get("DISPLAY"):
-        return "x11"
-    return "headless"
+    env = dict(environ) if environ is not None else None
+    return capabilities.display_session(os_name, env)  # type: ignore[return-value]
 
 
 def backends(for_session: DisplaySession | None = None) -> tuple[CaptureBackend, ...]:

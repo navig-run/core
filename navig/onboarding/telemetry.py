@@ -60,8 +60,13 @@ _OPT_OUT_VAR = "NAVIG_NO_TELEMETRY"
 
 # ── Consent block (printed once on first install) ─────────────────────────
 
-_CONSENT_LINES = """  One anonymous install ping · OS, arch, Python version — nothing else.
-  Opt out: export NAVIG_NO_TELEMETRY=1
+# The opt-out in the operator's own shell: `export` does not exist in PowerShell, where a
+# fresh Windows 11 install printed it (measured on a clean VM).
+_OPT_OUT_HINT = (
+    "$env:NAVIG_NO_TELEMETRY = '1'" if sys.platform == "win32" else "export NAVIG_NO_TELEMETRY=1"
+)
+_CONSENT_LINES = f"""  One anonymous install ping · OS, arch, Python version — nothing else.
+  Opt out: {_OPT_OUT_HINT}
 """
 
 

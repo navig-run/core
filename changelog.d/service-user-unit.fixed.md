@@ -1,0 +1,1 @@
+- **`navig service restart|stop|start` go through the per-user systemd unit the installer creates.** On Linux they killed that unit's daemon and spawned an unsupervised one beside it, leaving the unit `inactive (dead)` — no restart on a crash, and a false "daemon died" incident in `navig doctor`. They now call `systemctl --user`, as they already did for the packaged system unit.

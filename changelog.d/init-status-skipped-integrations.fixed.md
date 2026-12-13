@@ -1,0 +1,1 @@
+- **`navig init` status no longer reports skipped integrations as on.** Leaving Matrix or SMTP blank during setup showed `matrix=on, email=on`. Setup now also ends by pointing at `navig init --provider` when the AI provider was skipped (instead of a full re-run), and the telemetry opt-out hint is written in PowerShell syntax on Windows.

@@ -150,3 +150,30 @@ def test_top_processes_walk_is_cached(monkeypatch):
     monkeypatch.setattr(m, "_top_cache", (m.time.monotonic() - m._TOP_TTL_S - 1, 8, []))
     m._top_processes(5)
     assert len(calls) == 3, "an expired entry re-walks"
+
+
+def test_top_processes_walk_stops_at_its_budget(monkeypatch):
+    """A walk whose every step is slow (psutil's proc_info fallback snapshots the whole
+    process table per process an account may not open) must return at its budget with
+    what it reached — not run for minutes (main-integration, 2026-12-02)."""
+    from navig.commands import monitor as m
+
+    class _P:
+        def __init__(self, pid):
+            self.info = {"pid": pid, "name": f"p{pid}", "cpu_percent": float(pid % 7)}
+
+    def slow_endless_walk(attrs):
+        pid = 0
+        while True:
+            m.time.sleep(0.02)
+            pid += 1
+            yield _P(pid)
+
+    monkeypatch.setattr(m.psutil, "process_iter", slow_endless_walk)
+    monkeypatch.setattr(m, "_top_cache", None)
+    monkeypatch.setattr(m, "_TOP_WALK_BUDGET_S", 0.3)
+    started = m.time.monotonic()
+    top = m._top_processes(3)
+    assert m.time.monotonic() - started < 3.0
+    cpu = [p["cpu_percent"] for p in top]
+    assert len(top) == 3 and cpu == sorted(cpu, reverse=True) and cpu[0] == 6.0, top

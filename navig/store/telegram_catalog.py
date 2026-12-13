@@ -143,6 +143,26 @@ class TelegramCatalogStore(BaseStore):
             CREATE INDEX IF NOT EXISTS idx_tg_links_chat ON tg_links (chat_id, provider);
             """
         )
+        # Evidence ledger for "has this person blocked me?". Telegram does not expose
+        # the answer, so what can be recorded is what an observation SAW and when:
+        # one row per (chat, signal), first_seen kept, seen_count incremented. That
+        # is what turns two independent passive signals into a dated hypothesis
+        # instead of an opinion nobody can audit.
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS tg_peer_signals (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id     INTEGER NOT NULL,
+                signal      TEXT NOT NULL,
+                detail      TEXT,
+                first_seen  TEXT NOT NULL,
+                last_seen   TEXT NOT NULL,
+                seen_count  INTEGER NOT NULL DEFAULT 1,
+                UNIQUE(chat_id, signal)
+            );
+            CREATE INDEX IF NOT EXISTS idx_tg_peer_signals_chat ON tg_peer_signals (chat_id);
+            """
+        )
         # FTS5 search index (best-effort — some sqlite builds omit FTS5).
         try:
             conn.execute(
@@ -329,6 +349,23 @@ class TelegramCatalogStore(BaseStore):
         )
         return _message_dict(row) if row else None
 
+    def get_message_payload(self, chat_id: int, message_id: int) -> dict[str, Any]:
+        """The stored raw Telegram payload for one message — forward origin, caption.
+
+        Deliberately separate from :meth:`get_message_by_ref`: listings strip
+        ``raw_json`` because it multiplies every row, but provenance needs it for
+        exactly one message at a time (whose channel a file was forwarded from is
+        the single strongest destination signal there is).
+        """
+        row = self._read_one(
+            "SELECT raw_json FROM tg_messages WHERE chat_id = ? AND message_id = ?",
+            (chat_id, message_id),
+        )
+        if not row or not row["raw_json"]:
+            return {}
+        data = safe_json_loads(row["raw_json"], {})
+        return data if isinstance(data, dict) else {}
+
     def first_message_at(self, chat_id: int) -> str | None:
         """When this chat's oldest cataloged message was RECORDED (``created_at``),
         or None when the chat has never been cataloged.
@@ -386,6 +423,34 @@ class TelegramCatalogStore(BaseStore):
         if row and text:
             self._index_fts("message", local_id, int(row["chat_id"]), text)
 
+    def chats_for_message(self, message_id: int) -> list[int]:
+        """Which catalog chats still hold a live row with this id.
+
+        ``UpdateDeleteMessages`` names message ids but not the chat, so a live
+        deletion event can only be attributed when exactly one chat in the catalog
+        owns that id — anything else is left to the sweep, which asks per chat.
+        """
+        rows = self._read_all(
+            "SELECT DISTINCT chat_id FROM tg_messages WHERE message_id = ? AND deleted = 0",
+            (int(message_id),),
+        )
+        return [int(r["chat_id"]) for r in rows]
+
+    def live_refs(self, chat_id: int, *, limit: int = 300) -> list[dict[str, Any]]:
+        """``[{message_id, date, kind}]`` for live rows — what a sweep asks the server about.
+
+        Deliberately narrow: the sweep only needs the id to ask "does this still
+        exist?" and the date to tell a chat's auto-delete timer from a person
+        removing a message. Pulling whole rows (with derived content and media)
+        for hundreds of messages per chat would be pure overhead.
+        """
+        rows = self._read_all(
+            "SELECT message_id, date, kind FROM tg_messages "
+            "WHERE chat_id = ? AND deleted = 0 ORDER BY message_id DESC LIMIT ?",
+            (int(chat_id), max(1, min(5000, int(limit)))),
+        )
+        return [dict(r) for r in rows]
+
     def mark_message_deleted(
         self, chat_id: int, message_id: int, *, reason: str | None = None,
     ) -> bool:
@@ -414,6 +479,19 @@ class TelegramCatalogStore(BaseStore):
         if kind:
             sql += " AND kind = ?"
             params.append(kind)
+        row = self._read_one(sql, tuple(params))
+        return int((row["n"] if row else 0) or 0)
+
+    def count_deleted(self, *, chat_id: int | None = None) -> int:
+        """How many cataloged messages are recorded as deleted — the whole record.
+
+        ``count_deleted_since`` answers "since when"; this answers "how many" for a
+        status view, without the caller fetching rows and capping the count."""
+        sql = "SELECT COUNT(*) AS n FROM tg_messages WHERE deleted = 1"
+        params: list[Any] = []
+        if chat_id is not None:
+            sql += " AND chat_id = ?"
+            params.append(int(chat_id))
         row = self._read_one(sql, tuple(params))
         return int((row["n"] if row else 0) or 0)
 
@@ -575,6 +653,61 @@ class TelegramCatalogStore(BaseStore):
             d["room_type"] = r["room_type"]
             out.append(d)
         return out
+
+    # ── Peer evidence (blocked detection) ─────────────────────
+
+    def record_signal(
+        self, chat_id: int, signal: str, *, detail: str | None = None, at: str | None = None
+    ) -> None:
+        """Upsert one observation: ``first_seen`` sticks, ``seen_count`` grows.
+
+        ``last_seen`` moves forward, so "this has been true since" and "it is still
+        true today" are both answerable. A signal observed once and never again is
+        still evidence — it just stops being current, which is why nothing deletes
+        a row here without :meth:`clear_signals`.
+        """
+        now = at or _utcnow()
+        self._write(
+            """
+            INSERT INTO tg_peer_signals (chat_id, signal, detail, first_seen, last_seen, seen_count)
+            VALUES (?, ?, ?, ?, ?, 1)
+            ON CONFLICT(chat_id, signal) DO UPDATE SET
+                last_seen  = excluded.last_seen,
+                detail     = COALESCE(excluded.detail, tg_peer_signals.detail),
+                seen_count = tg_peer_signals.seen_count + 1
+            """,
+            (int(chat_id), str(signal), detail, now, now),
+        )
+
+    def list_signals(
+        self, *, chat_id: int | None = None, limit: int = 500
+    ) -> list[dict[str, Any]]:
+        """Evidence rows, newest observation first, joined with the room title."""
+        where, params = "1 = 1", []
+        if chat_id is not None:
+            where = "s.chat_id = ?"
+            params.append(int(chat_id))
+        params.append(max(1, min(2000, int(limit))))
+        rows = self._read_all(
+            f"""
+            SELECT s.*, r.title AS room_title, r.type AS room_type
+            FROM tg_peer_signals s
+            LEFT JOIN tg_rooms r ON r.chat_id = s.chat_id
+            WHERE {where}
+            ORDER BY s.last_seen DESC, s.chat_id
+            LIMIT ?
+            """,
+            tuple(params),
+        )
+        return [dict(r) for r in rows]
+
+    def clear_signals(self, chat_id: int | None = None) -> int:
+        """Forget the evidence for one peer (or all of it). Returns rows removed."""
+        if chat_id is None:
+            cur = self._write("DELETE FROM tg_peer_signals")
+        else:
+            cur = self._write("DELETE FROM tg_peer_signals WHERE chat_id = ?", (int(chat_id),))
+        return int(cur.rowcount or 0)
 
     # ── Media ─────────────────────────────────────────────────
 

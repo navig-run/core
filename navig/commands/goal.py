@@ -5,12 +5,16 @@ navig goal — standing goals: tell NAVIG an objective once, it keeps working it
   navig goal list
   navig goal show <id>
   navig goal run <id>        # one cycle now
+  navig goal history <id>    # every cycle still on record
   navig goal pause <id> / resume <id> / remove <id>
+  navig goal grant <id> workspace   # let its cycles write notes, wiki pages and tasks
 
-Each cycle is one mission, run unattended under a READ-ONLY grant, that ends with a
+Each cycle is one mission, run unattended under the goal's grant (read-only unless you
+widen it: ``workspace`` adds notes, wiki pages and tasks, never files or commands), that ends with a
 device-signed receipt and a progress note on Telegram. The goal stops by itself when
 the agent reports it done, when it reaches ``--max-cycles``, or after three failed
-cycles in a row. Engine: ``navig.missions.standing_goals``.
+cycles in a row; it pauses itself when the agent reports it is only waiting on you.
+Engine: ``navig.missions.standing_goals``.
 
 Not to be confused with ``navig agent goal`` (the standalone agent's task planner),
 which decomposes a request into subtasks once; a standing goal is re-worked on a
@@ -81,8 +85,8 @@ def _esc(text: Any) -> str:
 
 def _public(goal: dict[str, Any]) -> dict[str, Any]:
     keys = ("id", "title", "objective", "every", "grant_scope", "run_state", "cycles_run",
-            "max_cycles", "fail_streak", "last_run_at", "last_report", "last_receipt_id",
-            "created_at")
+            "max_cycles", "fail_streak", "last_run_at", "last_report", "last_error",
+            "last_receipt_id", "created_at")
     return {k: goal.get(k) for k in keys}
 
 
@@ -93,13 +97,15 @@ def goal_add(
                               help="How often to work on it: 30m, 6h, 1d, 'daily at 9am', or cron."),
     title: str = typer.Option("", "--title", "-t", help="Short name (default: the objective, shortened)."),
     grant: str = typer.Option("readonly", "--grant",
-                              help="What each cycle may do unattended. Only 'readonly' exists today."),
+                              help="What each cycle may do unattended: 'readonly' (look only), "
+                                   "'workspace' (also write notes, wiki pages and tasks) or "
+                                   "'full' (build: write files, run commands, browse)."),
     max_cycles: int = typer.Option(24, "--max-cycles", min=1, max=1000,
                                    help="Stop after this many cycles even if not done."),
     as_json: bool = typer.Option(False, "--json", help="Print the created goal as JSON."),
 ) -> None:
     """Start a standing goal. Its first cycle runs at the first scheduled time."""
-    from navig.missions.standing_goals import GRANTS, schedule
+    from navig.missions.standing_goals import GRANT_LABELS, GRANTS, schedule
     from navig.scheduler.cron_service import CronParser
 
     objective = objective.strip()
@@ -134,8 +140,261 @@ def goal_add(
     ch.kv("Objective", objective)
     ch.kv("Schedule", schedule_text)
     ch.kv("Next cycle", job.get("next_run") or "—")
-    ch.kv("Limit", f"{max_cycles} cycles · read-only")
+    ch.kv("Limit", f"{max_cycles} cycles · {GRANT_LABELS[grant]}")
+    if grant == "full":
+        ch.warning(_FULL_WARNING)
     ch.dim(f"  run one now: navig goal run {goal['id']}")
+
+
+#: Said whenever a goal is given the full grant.
+_FULL_WARNING = (
+    "full grant: its cycles write files, run commands and use a browser on this machine "
+    "without asking (each call is audited). Stop it with: navig goal pause <id>"
+)
+
+
+@goal_app.command("build")
+def goal_build(
+    what: str = typer.Argument(..., help="What to build, in plain words."),
+    every: str = typer.Option("every 1 hour", "--every", "-e",
+                              help="How often it keeps working: 30m, 6h, 1d, 'daily at 9am', or cron."),
+    title: str = typer.Option("", "--title", "-t", help="Short name (default: the text, shortened)."),
+    max_cycles: int = typer.Option(12, "--max-cycles", min=1, max=1000,
+                                   help="Stop after this many cycles even if not done."),
+    no_run: bool = typer.Option(False, "--no-run", help="Only create it; the first cycle waits for the schedule."),
+) -> None:
+    """Start a goal that builds on its own (full grant) and run its first cycle now.
+
+    It gets its own folder, writes files, runs commands and uses a browser without
+    asking, then reports what it built. See the result with `navig goal files` and
+    `navig goal open`.
+    """
+    from navig.missions.standing_goals import schedule
+    from navig.scheduler.cron_service import CronParser
+
+    what = what.strip()
+    if not what:
+        ch.error("say what to build")
+        raise typer.Exit(1)
+    schedule_text = _normalize_every(every)
+    ok, why = CronParser.validate(schedule_text)
+    if not ok:
+        ch.error(f"can't schedule '{every}': {why}", "try 30m, 6h, 1d or 'daily at 9am'")
+        raise typer.Exit(1)
+    name = title.strip() or (what if len(what) <= 60 else what[:57].rstrip() + "…")
+    store = _store()
+    goal = store.create_pursuit(
+        name, objective=what, every=schedule_text, grant_scope="full", max_cycles=max_cycles
+    )
+    try:
+        job = schedule(goal)
+    except Exception as exc:  # noqa: BLE001 — never leave a goal that nothing will ever run
+        store.delete_goal(goal["id"])
+        ch.error(f"couldn't schedule the goal: {exc}")
+        raise typer.Exit(1) from exc
+    ch.success(f"Build goal started · {goal['id']}")
+    ch.kv("Builds", what)
+    ch.kv("Schedule", f"{schedule_text} · next {job.get('next_run') or '—'}")
+    ch.warning(_FULL_WARNING)
+    if no_run:
+        ch.dim(f"  run a cycle now: navig goal run {goal['id']}")
+        return
+    goal_run(goal["id"])
+    ch.dim(f"  see what it built: navig goal files {goal['id']} · open it: navig goal open {goal['id']}")
+
+
+def _print_built(goal_id: str) -> None:
+    """Where a build goal's work is and how to open it. Prints nothing for a goal with no folder."""
+    from navig.missions import goal_workspace
+
+    folder = goal_workspace.goal_dir(goal_id)
+    if not folder.is_dir():
+        return
+    count = len(goal_workspace.list_files(goal_id, limit=goal_workspace.MAX_WALK_FILES))
+    ch.kv("Built", f"{count} file(s) · {folder}")
+    link = goal_workspace.share_url(goal_id)
+    if link:
+        ch.kv("View it", link)
+    ch.dim(f"  list them: navig goal files {goal_id} · open the page: navig goal open {goal_id}")
+
+
+def _brain_files(goal_id: str, path: str = "") -> Any:
+    """Read a goal's folder from the Brain over this machine's link. ``None`` when unlinked.
+
+    With *path* it returns the file's bytes; without, the listing dict. A linked machine
+    reaches the Brain with its own token (``navig.brain.client``), not the deck key.
+    """
+    from navig.brain.client import client_for_state
+    from navig.brain.link import read_brain_link_state
+
+    client = client_for_state(read_brain_link_state())
+    if client is None:
+        return None
+    if path:
+        return client.standing_goal_file(goal_id, path)
+    return client.standing_goal_files(goal_id)
+
+
+def _goal_listing(goal_ref: str) -> tuple[str, dict[str, Any], bool]:
+    """``(goal id, listing, is_local)``: this machine's folder, else the brain's."""
+    from navig.missions import goal_workspace
+
+    store = _store()
+    local = next((g for g in store.list_pursuits() if str(g.get("id", "")).startswith(goal_ref)), None)
+    if local is not None:
+        goal_id = str(local["id"])
+        return goal_id, {
+            "goal_id": goal_id,
+            "files": goal_workspace.list_files(goal_id, limit=2000),
+            "main_page": goal_workspace.main_page(goal_id),
+            "last_cycle": goal_workspace.last_cycle_files(goal_id),
+            "link": goal_workspace.share_url(goal_id),
+        }, True
+    try:
+        listing = _brain_files(goal_ref)
+    except Exception as exc:  # noqa: BLE001 — the brain is optional; say what happened
+        ch.error(f"no goal '{goal_ref}' here, and the brain did not answer: {exc}")
+        raise typer.Exit(1) from exc
+    if not listing:
+        ch.error(f"no standing goal matches '{goal_ref}'", "list them: navig goal list")
+        raise typer.Exit(1)
+    return str(listing.get("goal_id") or goal_ref), listing, False
+
+
+@goal_app.command("files")
+def goal_files(
+    goal_ref: str = typer.Argument(..., help="Goal id (or a unique prefix), here or on the brain."),
+    as_json: bool = typer.Option(False, "--json", help="Print as JSON."),
+) -> None:
+    """What a build goal has made: the files in its folder, newest first."""
+    from navig.console_helper import Table
+
+    goal_id, listing, is_local = _goal_listing(goal_ref)
+    files = listing.get("files") or []
+    if as_json:
+        ch.emit_json(listing)
+        return
+    if not files:
+        ch.info(f"'{goal_id}' has built nothing yet · run a cycle: navig goal run {goal_id}")
+        return
+    newest = set(listing.get("last_cycle") or [])
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("File")
+    table.add_column("Size", no_wrap=True, justify="right")
+    table.add_column("Changed", no_wrap=True)
+    table.add_column("", no_wrap=True)
+    for row in files[:60]:
+        mark = "[green]● last cycle[/green]" if row["path"] in newest else "[dim]○[/dim]"
+        table.add_row(_esc(row["path"]), f"{row['size']:,}", str(row["modified"]).replace("T", " ")[:16], mark)
+    ch.console.print(table)
+    if len(files) > 60:
+        ch.dim(f"  … and {len(files) - 60} more (--json lists all)")
+    where = "this machine" if is_local else "the brain"
+    link = listing.get("link") or ""
+    page = listing.get("main_page")
+    ch.dim(f"  {len(files)} file(s) on {where}" + (f" · open {page}: navig goal open {goal_id}" if page else ""))
+    if link:
+        ch.console.print(f"  [dim]view it from any device:[/dim] {link}", soft_wrap=True, highlight=False)
+
+
+@goal_app.command("link")
+def goal_link(
+    goal_ref: str = typer.Argument(..., help="Goal id (or a unique prefix)."),
+    page: str = typer.Option("", "--page", "-p", help="File to link (default: its index.html or newest page)."),
+) -> None:
+    """Print a link to what a build goal made — open it from any device for 7 days.
+
+    The link is signed and read-only, opens that one goal's folder, and stops working
+    when it expires. Turn links off with: navig config set goals.share_links false
+    """
+    from navig.missions import goal_workspace
+
+    goal = _resolve(goal_ref)
+    target = page.strip() or goal_workspace.main_page(goal["id"])
+    if not target:
+        ch.error("this goal has not built a page yet", f"see its files: navig goal files {goal['id']}")
+        raise typer.Exit(1)
+    url = goal_workspace.share_url(goal["id"], target)
+    if not url:
+        ch.error(
+            "no link can be made here",
+            "it needs goals.share_links on, a deck key, and cloud.lighthouse_url (navig lighthouse login)",
+        )
+        raise typer.Exit(1)
+    ch.console.print(url, soft_wrap=True, highlight=False)
+    ch.dim("  valid 7 days · read-only · anyone with the link can open this goal's files")
+
+
+#: `navig goal open` copies at most this much from the brain before it opens a page.
+_OPEN_MAX_FILES = 300
+_OPEN_MAX_BYTES = 80 * 1024 * 1024
+
+
+@goal_app.command("open")
+def goal_open(
+    goal_ref: str = typer.Argument(..., help="Goal id (or a unique prefix), here or on the brain."),
+    page: str = typer.Option("", "--page", "-p", help="File to open (default: its index.html or newest page)."),
+    no_browser: bool = typer.Option(False, "--no-browser", help="Only print where the page is."),
+) -> None:
+    """Open what a build goal made in your browser.
+
+    A goal on this machine opens straight from its folder. A goal on the brain is
+    copied here first (its files only, never its browser profile), then opened.
+    """
+    from navig.missions import goal_workspace
+    from navig.platform import paths
+
+    goal_id, listing, is_local = _goal_listing(goal_ref)
+    target = page.strip() or listing.get("main_page")
+    if not target:
+        ch.error("this goal has not built a page yet", f"see its files: navig goal files {goal_id}")
+        raise typer.Exit(1)
+    if is_local:
+        root = goal_workspace.goal_dir(goal_id)
+    else:
+        root = paths.cache_dir() / "goal-preview" / goal_id
+        files = (listing.get("files") or [])[:_OPEN_MAX_FILES]
+        root.mkdir(parents=True, exist_ok=True)
+        copied = 0
+        for row in files:
+            # The listing came over the network: a path that leaves the folder is dropped.
+            dest = goal_workspace.resolve_inside(root, str(row.get("path") or ""))
+            if dest is None or dest == root.resolve() or copied + int(row.get("size") or 0) > _OPEN_MAX_BYTES:
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(_brain_files(goal_id, row["path"]))
+            copied += int(row.get("size") or 0)
+        ch.dim(f"  copied {len(files)} file(s) from the brain to {root}")
+    local = goal_workspace.resolve_inside(root, target)
+    if local is None or not local.is_file():
+        ch.error(f"no such page: {target}", f"see its files: navig goal files {goal_id}")
+        raise typer.Exit(1)
+    if no_browser:
+        ch.info(str(local))
+        return
+    import webbrowser
+
+    if not webbrowser.open(local.as_uri()):
+        ch.warning(f"no browser to open here · the page is at {local}")
+        raise typer.Exit(1)
+    ch.success(f"Opened {target} · {local}")
+
+
+def _next_cell(goal: dict[str, Any]) -> str:
+    """When a goal next does something: its next cycle, or its next reminder while it waits."""
+    from navig.missions.standing_goals import find_job
+
+    state = goal.get("run_state")
+    if state not in ("active", "paused"):
+        return "[dim]—[/dim]"
+    try:
+        job = find_job(goal["id"])
+    except Exception:  # noqa: BLE001 — the schedule lookup is informational
+        job = None
+    when = str((job or {}).get("next_run") or "")[:16].replace("T", " ")
+    if not when:
+        return "[dim]—[/dim]"
+    return f"[yellow]reminds {when}[/yellow]" if state == "paused" else when
 
 
 @goal_app.command("list")
@@ -145,10 +404,13 @@ def goal_list(
 ) -> None:
     """Your standing goals and where each one is."""
     from navig.console_helper import Table
+    from navig.missions.standing_goals import can_resume
 
     goals = _store().list_pursuits()
     if not all_goals:
-        goals = [g for g in goals if g.get("run_state") in ("active", "paused")]
+        # "In progress" includes a goal stopped by failed cycles that can still be
+        # resumed: hiding it made a goal that needs attention look finished.
+        goals = [g for g in goals if g.get("run_state") == "active" or can_resume(g)]
     if as_json:
         ch.emit_json([_public(g) for g in goals])
         return
@@ -164,6 +426,7 @@ def goal_list(
     table.add_column("Cycles", no_wrap=True, justify="right")
     table.add_column("Every", no_wrap=True)
     table.add_column("Last run", no_wrap=True)
+    table.add_column("Next", no_wrap=True)
     for g in goals:
         table.add_row(
             g["id"],
@@ -172,6 +435,7 @@ def goal_list(
             f"{g.get('cycles_run', 0)}/{g.get('max_cycles')}",
             _esc(g.get("every")),
             (g.get("last_run_at") or "—")[:16].replace("T", " "),
+            _next_cell(g),
         )
     ch.console.print(table)
     active = sum(1 for g in goals if g.get("run_state") == "active")
@@ -184,16 +448,19 @@ def goal_show(
     as_json: bool = typer.Option(False, "--json", help="Print as JSON."),
 ) -> None:
     """Everything about one goal, including its latest report and receipt."""
-    from navig.missions.standing_goals import find_job
+    from navig.missions.standing_goals import can_resume, find_job
 
     goal = _resolve(goal_ref)
     job = None
     try:
-        job = find_job(goal["id"]) if goal.get("run_state") == "active" else None
+        # A goal waiting on the operator keeps its schedule (it reminds them), so a
+        # paused goal may have a job too.
+        job = find_job(goal["id"]) if goal.get("run_state") in ("active", "paused") else None
     except Exception:  # noqa: BLE001 — the schedule lookup is informational
         job = None
+    reminds = goal.get("run_state") == "paused" and job is not None
     if as_json:
-        ch.emit_json({**_public(goal), "next_run": (job or {}).get("next_run")})
+        ch.emit_json({**_public(goal), "next_run": (job or {}).get("next_run"), "reminds": reminds})
         return
     ch.header(goal["title"])
     ch.kv("Objective", goal.get("objective"))
@@ -202,13 +469,22 @@ def goal_show(
     ch.kv("Schedule", goal.get("every"))
     if goal.get("run_state") == "active":
         ch.kv("Next cycle", (job or {}).get("next_run") or "not scheduled — run: navig goal resume")
+    elif reminds:
+        ch.kv("Waiting on you", "it reminds you at each scheduled time and spends no cycle")
+        ch.kv("Next reminder", f"{job.get('next_run') or '—'} · done what it asks? navig goal resume {goal['id']}")
+    elif can_resume(goal):
+        ch.kv("Next cycle", f"none while {goal.get('run_state')} — navig goal resume {goal['id']}")
     ch.kv("Last run", goal.get("last_run_at") or "—")
+    _print_built(goal["id"])
     if goal.get("last_receipt_id"):
         ch.kv("Receipt", goal["last_receipt_id"])
         ch.dim(f"  verify: navig block verify-receipt {goal['last_receipt_id']}")
+    failure = (goal.get("last_error") or "").strip()
+    if failure:
+        ch.warning(f"the latest cycle did not finish: {failure}")
     report = (goal.get("last_report") or "").strip()
     if report:
-        ch.panel(_esc(report), title="Latest report")
+        ch.panel(_esc(report), title="Last good report" if failure else "Latest report")
 
 
 @goal_app.command("run")
@@ -230,17 +506,79 @@ def goal_run(
     if after.get("cycles_run", 0) <= goal.get("cycles_run", 0):
         ch.error(f"no cycle ran: {outcome}")
         raise typer.Exit(1)
+    failed = bool(after.get("fail_streak", 0))
     report = (after.get("last_report") or "").strip()
-    if report:
+    if report and not failed:
         ch.panel(_esc(report), title=f"Cycle {after.get('cycles_run')} report")
     state = after.get("run_state")
-    if after.get("fail_streak", 0) and state == "active":
-        ch.warning(f"this cycle failed ({after['fail_streak']} in a row) · {outcome}")
+    if failed and state == "active":
+        why = (after.get("last_error") or "").strip()
+        ch.warning(f"this cycle failed ({after['fail_streak']} in a row) · {why or outcome}")
         raise typer.Exit(1)
     if state == "stopped":
         ch.warning(f"goal stopped · {outcome}")
+    elif state == "paused":
+        ch.warning(f"goal paused, waiting on you · resume with: navig goal resume {goal['id']}")
     else:
         ch.success(outcome)
+
+
+@goal_app.command("history")
+def goal_history(
+    goal_ref: str = typer.Argument(..., help="Goal id (or a unique prefix)."),
+    cycle: int = typer.Option(0, "--cycle", "-c", min=0, help="Print this cycle's full report."),
+    limit: int = typer.Option(20, "--limit", "-n", min=1, max=500, help="How many cycles to list."),
+    as_json: bool = typer.Option(False, "--json", help="Print as JSON (includes each report)."),
+) -> None:
+    """The goal's past cycles: when, how each ended, its receipt — and any one report."""
+    from navig.console_helper import Table
+    from navig.missions.standing_goals import history
+
+    goal = _resolve(goal_ref)
+    rows = history(goal["id"], limit=500 if cycle else limit)
+    if cycle:
+        rows = [r for r in rows if r.get("cycle") == cycle]
+        if not rows:
+            ch.error(f"cycle {cycle} is not on record", f"list them: navig goal history {goal['id']}")
+            raise typer.Exit(1)
+    if as_json:
+        ch.emit_json(rows)
+        return
+    if not rows:
+        ch.info(f"No cycle of '{goal['title']}' is on record yet · run one: navig goal run {goal['id']}")
+        return
+    if cycle:
+        row = rows[0]
+        text = row.get("report") or row.get("error") or "(no report)"
+        ch.panel(_esc(text), title=f"Cycle {cycle} · {row.get('verdict') or row.get('status')}")
+        if row.get("receipt_id"):
+            ch.dim(f"  verify: navig block verify-receipt {row['receipt_id']}")
+        return
+
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("Cycle", no_wrap=True, justify="right")
+    table.add_column("When", no_wrap=True)
+    table.add_column("Result", no_wrap=True)
+    table.add_column("Receipt", no_wrap=True, style="dim")
+    table.add_column("Summary")
+    for row in rows:
+        ok = row.get("status") == "succeeded"
+        result = {
+            "done": "[cyan]✓ done[/cyan]",
+            "blocked": "[yellow]‖ waiting on you[/yellow]",
+            "continue": "[green]● continuing[/green]",
+        }.get(row.get("verdict") or "", f"[red]✗ {_esc(row.get('status'))}[/red]") if ok else f"[red]✗ {_esc(row.get('status'))}[/red]"
+        text = (row.get("report") if ok else row.get("error")) or ""
+        first = next((ln.strip(" *#-•") for ln in text.splitlines() if ln.strip(" *#-•")), "")
+        table.add_row(
+            str(row.get("cycle") or "?"),
+            str(row.get("started_at") or "—")[:16].replace("T", " "),
+            result,
+            str(row.get("receipt_id") or "—")[:8],
+            _esc(first if len(first) <= 90 else first[:89].rstrip() + "…"),
+        )
+    ch.console.print(table)
+    ch.dim(f"one report in full: navig goal history {goal['id']} --cycle <n>")
 
 
 def _run_via_daemon(goal: dict[str, Any]) -> str | None:
@@ -249,38 +587,9 @@ def _run_via_daemon(goal: dict[str, Any]) -> str | None:
     Returns None when there is no reachable daemon — then the cycle runs in this
     process, which is safe exactly because nothing else is writing that store.
     """
-    import json
-    import urllib.request
+    from navig.missions.standing_goals import run_via_daemon
 
-    from navig.missions.standing_goals import CYCLE_TIMEOUT_SECONDS, find_job
-    from navig.scheduler import habit_store
-
-    base = habit_store._gateway_url()
-    if not base or not habit_store.daemon_reachable():
-        return None
-    job = find_job(goal["id"])
-    if job is None:
-        # Active but unscheduled (e.g. the job was deleted by hand). Re-create it rather
-        # than falling back to an in-process run, which would write the mission store
-        # underneath the running daemon.
-        from navig.missions.standing_goals import schedule
-
-        job = schedule(goal)
-    req = urllib.request.Request(
-        f"{base}/api/deck/schedule/crons/{job['id']}/run",
-        data=b"{}",
-        method="POST",
-        headers={"Content-Type": "application/json"},
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=CYCLE_TIMEOUT_SECONDS + 60) as resp:  # noqa: S310 — loopback URL from our own handshake file
-            body = json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:  # noqa: BLE001
-        return f"the daemon could not run it: {exc}"
-    data = body.get("data") if isinstance(body, dict) else None
-    if not isinstance(data, dict):
-        return "the daemon returned no result"
-    return str(data.get("output") or data.get("error") or "done")
+    return run_via_daemon(goal)
 
 
 def _run_inline(goal: dict[str, Any]) -> str:
@@ -301,50 +610,127 @@ def _run_inline(goal: dict[str, Any]) -> str:
 
 @goal_app.command("pause")
 def goal_pause(goal_ref: str = typer.Argument(..., help="Goal id (or a unique prefix).")) -> None:
-    """Stop scheduling cycles, keeping the goal's history."""
-    from navig.missions.standing_goals import unschedule
+    """Stop scheduling cycles, keeping the goal's history. On a goal that is waiting on
+    you, this stops its reminders."""
+    from navig.missions.standing_goals import pause_goal
 
     goal = _resolve(goal_ref)
-    if goal.get("run_state") != "active":
-        ch.error(f"goal is {goal.get('run_state')}, not active")
+    paused, why = pause_goal(goal["id"], store=_store())
+    if paused is None:
+        ch.error(why)
         raise typer.Exit(1)
-    _store().set_pursuit_state(goal["id"], "paused")
-    unschedule(goal["id"])
     ch.success(f"Paused · {goal['title']}")
     ch.dim(f"  resume with: navig goal resume {goal['id']}")
 
 
-@goal_app.command("resume")
-def goal_resume(goal_ref: str = typer.Argument(..., help="Goal id (or a unique prefix).")) -> None:
-    """Start scheduling a paused goal again, from where it left off."""
-    from navig.missions.standing_goals import schedule
+@goal_app.command("edit")
+def goal_edit(
+    goal_ref: str = typer.Argument(..., help="Goal id (or a unique prefix)."),
+    objective: str = typer.Option(None, "--objective", "-o", help="New objective, in plain words."),
+    title: str = typer.Option(None, "--title", "-t", help="New short name."),
+    every: str = typer.Option(None, "--every", "-e", help="New schedule: 30m, 6h, 1d, 'daily at 9am', or cron."),
+    max_cycles: int = typer.Option(None, "--max-cycles", min=1, max=1000, help="New cycle limit."),
+    as_json: bool = typer.Option(False, "--json", help="Print the edited goal as JSON."),
+) -> None:
+    """Change a goal's objective, name, schedule or cycle limit, keeping its history."""
+    from navig.missions.standing_goals import edit_goal
 
     goal = _resolve(goal_ref)
-    if goal.get("run_state") != "paused":
-        hint = "start a new one with: navig goal add" if goal.get("run_state") in ("done", "stopped") else None
-        ch.error(f"goal is {goal.get('run_state')}, not paused", hint)
+    edited, why = edit_goal(
+        goal["id"], objective=objective, title=title,
+        every=_normalize_every(every) if every is not None else None,
+        max_cycles=max_cycles, store=_store(),
+    )
+    if edited is None:
+        ch.error(why, "e.g. navig goal edit <id> --objective \"…\" --every 1d")
         raise typer.Exit(1)
-    resumed = _store().set_pursuit_state(goal["id"], "active") or goal
-    job = schedule(resumed)
+    if as_json:
+        ch.emit_json({**_public(edited), "next_run": edited.get("next_run")})
+        return
+    ch.success(f"Edited · {edited['title']} · the next cycle uses it")
+    if objective is not None:
+        ch.kv("Objective", edited.get("objective"))
+    if every is not None:
+        ch.kv("Schedule", edited.get("every"))
+        ch.kv("Next cycle", edited.get("next_run") or "— (not scheduled while paused)")
+    if max_cycles is not None:
+        ch.kv("Limit", f"{edited.get('max_cycles')} cycles")
+
+
+@goal_app.command("grant")
+def goal_grant(
+    goal_ref: str = typer.Argument(..., help="Goal id (or a unique prefix)."),
+    grant: str = typer.Argument(
+        "", help="'readonly' (look only), 'workspace' (also write notes, wiki pages and tasks) "
+                 "or 'full' (build: write files, run commands, browse)."
+    ),
+) -> None:
+    """Show or change what the goal's cycles may do unattended."""
+    from navig.missions.standing_goals import GRANT_LABELS, grant_of, set_grant
+
+    goal = _resolve(goal_ref)
+    if grant:
+        changed, why = set_grant(goal["id"], grant.strip().lower(), store=_store())
+        if changed is None:
+            ch.error(why)
+            raise typer.Exit(1)
+        goal = changed
+    held = grant_of(goal)
+    line = f"'{goal['title']}' holds the {held} grant · {GRANT_LABELS[held]}"
+    if grant:
+        ch.success(f"{line} · from the next cycle")
+        if held == "full":
+            ch.warning(_FULL_WARNING)
+    else:
+        ch.info(f"{line} · change: navig goal grant {goal['id']} readonly|workspace|full")
+
+
+@goal_app.command("resume")
+def goal_resume(goal_ref: str = typer.Argument(..., help="Goal id (or a unique prefix).")) -> None:
+    """Start scheduling a paused goal again — or one that stopped after failed cycles."""
+    from navig.missions.standing_goals import can_resume, resume_goal
+
+    goal = _resolve(goal_ref)
+    resumed, why = resume_goal(goal["id"], store=_store())
+    if resumed is None:
+        hint = None if can_resume(goal) or goal.get("run_state") == "active" else "start a new one with: navig goal add"
+        ch.error(why, hint)
+        raise typer.Exit(1)
     ch.success(f"Resumed · {goal['title']}")
-    ch.kv("Next cycle", job.get("next_run") or "—")
+    ch.kv("Next cycle", resumed.get("next_run") or "—")
 
 
 @goal_app.command("remove")
 def goal_remove(
     goal_ref: str = typer.Argument(..., help="Goal id (or a unique prefix)."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Don't ask for confirmation."),
+    files: bool = typer.Option(False, "--files", help="Also delete the folder of what it built."),
 ) -> None:
-    """Delete a goal and its schedule. Its mission receipts are kept."""
+    """Delete a goal and its schedule. Its mission receipts are kept, and so is the folder
+    of what it built unless you pass --files."""
+    from navig.missions import goal_workspace
     from navig.missions.standing_goals import unschedule
 
     goal = _resolve(goal_ref)
     if not yes and not typer.confirm(f"Remove standing goal '{goal['title']}'?", default=False):
         ch.info("Kept.")
         return
+    folder = goal_workspace.goal_dir(goal["id"])
+    built = len(goal_workspace.list_files(goal["id"], limit=goal_workspace.MAX_WALK_FILES)) if folder.exists() else 0
     unschedule(goal["id"])
     _store().delete_goal(goal["id"])
     ch.success(f"Removed · {goal['title']}")
+    if not folder.exists():
+        return
+    if files:
+        if goal_workspace.remove_folder(goal["id"]):
+            ch.dim(f"  deleted its folder ({built} file(s)) · {folder}")
+        else:
+            ch.warning(f"its folder could not be fully deleted · {folder}")
+            raise typer.Exit(1)
+    else:
+        ch.info(f"What it built is kept ({built} file(s)) · {folder}")
+        ch.dim("  remove a goal together with its folder: navig goal remove <id> --files")
 
 
 # ---------------------------------------------------------------------------

@@ -313,7 +313,9 @@ def test_http_claim_reads_a_conflict_as_a_lost_claim():
     won = asyncio.run(transport.claim("m1"))
 
     assert won is False
-    assert calls[0]["json"] == {"action": "start"}
+    assert calls[0]["json"]["action"] == "start"
+    # The claim names itself with a token so a retried request is idempotent.
+    assert calls[0]["json"]["claim_token"]
 
 
 def test_http_complete_speaks_the_route_contract_not_the_store_spelling():

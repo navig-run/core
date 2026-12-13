@@ -585,3 +585,41 @@ def test_tunnel_show_json_envelope(isolated_project: Path, capsys, monkeypatch):
     assert payload["server"] == "alpha"
     assert payload["running"] is True
     assert payload["tunnel"]["pid"] == 123
+
+
+# ── a skipped integration is not "on" ────────────────────────────────────────
+# Measured on a clean Windows 11 VM: leaving Matrix and SMTP blank in `navig init`
+# wrote their markers with "skipped", and the status said `matrix=on, email=on`.
+
+
+@pytest.mark.parametrize(
+    "marker,content,expected",
+    [
+        (".matrix_configured", "skipped", False),
+        (".email_configured", "skipped", False),
+        (".matrix_configured", "1", True),
+        (".email_configured", "1", True),
+        (".telegram_configured", "", False),
+    ],
+)
+def test_integration_status_reads_the_marker_content(
+    tmp_path: Path, monkeypatch, marker: str, content: str, expected: bool
+) -> None:
+    home = tmp_path / "home"
+    navig_dir = home / ".navig"
+    navig_dir.mkdir(parents=True)
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("NAVIG_CONFIG_DIR", str(navig_dir))
+    monkeypatch.chdir(work)
+    from navig.config import reset_config_manager
+
+    reset_config_manager()
+    (navig_dir / marker).write_text(content, encoding="utf-8")
+
+    from navig.commands.init import show_init_status
+
+    name = marker.strip(".").split("_")[0]
+    assert show_init_status(render=False)["integrations"][name] is expected

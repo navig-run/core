@@ -483,15 +483,21 @@ def _find_deck_dir(explicit: str = "") -> Path | None:
     This is the *developer* path — it requires the (private) navig-deck source and
     Node to run ``npm run cf:build``. End users instead get the prebuilt static
     bundle via :func:`_find_prebuilt_deck_out` (see there)."""
+    # Typed paths and "here" resolve against where the operator ran navig, NOT
+    # Path.cwd(): main.py chdir's into the active space first, so the old cwd-based
+    # lookup missed the monorepo source and the deploy silently fell back to the
+    # (stale) prebuilt wheel bundle — even with `--dir apps/deck`.
+    from navig.platform.paths import invocation_cwd, resolve_user_path
+
     candidates: list[Path] = []
     if explicit:
-        candidates.append(Path(explicit).expanduser())
+        candidates.append(resolve_user_path(explicit))
     env = os.environ.get("NAVIG_DECK_DIR")
     if env:
-        candidates.append(Path(env).expanduser())
-    # Walk up from cwd: the monorepo home (apps/deck) first, then the legacy
-    # polyrepo sibling name (navig-deck) for old checkouts.
-    cur = Path.cwd()
+        candidates.append(resolve_user_path(env))
+    # Walk up from where navig was run: the monorepo home (apps/deck) first, then
+    # the legacy polyrepo sibling name (navig-deck) for old checkouts.
+    cur = invocation_cwd()
     for parent in [cur, *cur.parents]:
         candidates.append(parent / "apps" / "deck")
         candidates.append(parent / "navig-deck")  # dead-path-ok: legacy polyrepo checkout, tried after apps/deck
@@ -532,10 +538,12 @@ def _find_prebuilt_deck_out(explicit: str = "") -> Path | None:
             return False
 
     # 1. Explicit override may itself be a built bundle (or a source dir whose out/).
+    from navig.platform.paths import resolve_user_path
+
     for raw in (explicit, os.environ.get("NAVIG_DECK_DIR", "")):
         if not raw:
             continue
-        base = Path(raw).expanduser()
+        base = resolve_user_path(raw)
         for cand in (base, base / "out", base / "dist"):
             if _ok(cand):
                 return cand.resolve()
@@ -689,6 +697,9 @@ def run_miniapp_deploy(
     cfg = Config()
 
     deck = _find_deck_dir(deck_dir)   # navig-deck *source* (developer path) or None
+    if deck_dir and deck is None:
+        _log(f"Warning: --dir {deck_dir} is not a navig-deck source (no package.json) — "
+             "falling back to a prebuilt bundle, which may not match your checkout.")
 
     lh = (lighthouse_url or cfg.get("cloud.lighthouse_url") or "").strip().rstrip("/")
 

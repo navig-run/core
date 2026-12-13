@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -35,11 +36,15 @@ MACHINE_B = "brn-bbbbbbbbbbbbbbbb"
 
 
 @pytest.fixture(autouse=True)
-def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def _isolated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[None]:
     monkeypatch.setenv("NAVIG_CONFIG_DIR", str(tmp_path / "cfg"))
     monkeypatch.setenv("NAVIG_BRAIN_ROLE", "all-in-one")
     monkeypatch.delenv("NAVIG_BRAIN_AUTO_PROMOTE", raising=False)
     monkeypatch.delenv("NAVIG_BRAIN_LEASE_PATH", raising=False)
+    guard.reset_process_lease()
+    yield
+    # The token is process-global: left set, it fences every later mission test on
+    # this xdist worker out as "no longer owns the Brain" (main-integration, 2026-12-02).
     guard.reset_process_lease()
 
 

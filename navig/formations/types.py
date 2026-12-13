@@ -26,6 +26,9 @@ class AgentSpec:
     council_weight: float = 1.0
     api_dependencies: list[str] = field(default_factory=list)
     tools: list[str] = field(default_factory=list)
+    #: The Claude Code model this agent runs on as a subagent (``sonnet``, ``haiku``,
+    #: ``opus``, ``fable``, ``inherit`` or a full model id). Empty = the session's model.
+    claude_model: str = ""
     source_path: Path | None = None
 
     @classmethod
@@ -42,6 +45,7 @@ class AgentSpec:
             council_weight=data.get("council_weight", 1.0),
             api_dependencies=data.get("api_dependencies", []),
             tools=data.get("tools", []),
+            claude_model=str(data.get("claude_model") or ""),
             source_path=source_path,
         )
 

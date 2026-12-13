@@ -185,3 +185,36 @@ def test_unknown_verbs_default_to_not_read_only_never_the_other_way():
     """The floor: a brand-new binary the list has never heard of is not a read."""
     assert not is_read_only("totally-unknown-tool --version")
     assert not is_read_only("./script.sh")
+
+
+# ── find's own grammar is not curl's ─────────────────────────────────────────
+
+
+def test_find_with_or_and_depth_is_a_read_and_its_real_writers_still_are_not():
+    """`find … -name a -o -name b` was refused as "carries a flag that writes".
+
+    Seen on the brain (2026-12-12): a standing goal looking for the operator's identity
+    documents by several name patterns was denied, because the generic rule reads `-o`
+    as an output file. In `find` it is the logical OR.
+    """
+    from navig.tools.shell_readonly import is_read_only, why_not_read_only
+
+    for command in (
+        'find /home/user/spaces -type f -name "*who-i-am*" -o -name "*identity*" -o -name "*titre*"',
+        "find . -name a -o -name b",
+        "find . -d -name a",
+        "find . -maxdepth 2 -name '*.md'",
+    ):
+        assert is_read_only(command), command
+
+    for command in (
+        "find . -name a -o -delete",
+        "find . -name a -o -exec rm {} +",
+        "find . -fprint out.txt",
+        "find . -name a -O out.txt",       # not find's OR: the capital is still refused
+    ):
+        assert not is_read_only(command), command
+        assert why_not_read_only(command) == "carries a flag that writes", command
+    # The exemption is find's alone: `-o` still writes for everything else.
+    for command in ("curl -o out.html https://example.com", "git log -o x", "sort -o out.txt in.txt"):
+        assert not is_read_only(command), command

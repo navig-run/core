@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,15 @@ def test_installer_harness_files_exist() -> None:
 def test_install_ps1_has_no_run_guard() -> None:
     source = (_repo_root() / "install.ps1").read_text(encoding="utf-8")
     assert "NAVIG_INSTALL_PS1_NO_RUN" in source
-    assert "if ($env:NAVIG_INSTALL_PS1_NO_RUN -ne \"1\") { Main }" in source
+    # The guarded block may hold more than the call (exit-code handling), so match the
+    # guard and require `Main` to be invoked inside it.
+    guarded = re.search(
+        r'if \(\$env:NAVIG_INSTALL_PS1_NO_RUN -ne "1"\) \{(?P<body>.*?)^\}',
+        source,
+        re.DOTALL | re.MULTILINE,
+    )
+    assert guarded, "install.ps1 must run Main only when NAVIG_INSTALL_PS1_NO_RUN != 1"
+    assert re.search(r"^\s*Main\s*$", guarded.group("body"), re.MULTILINE)
 
 
 def test_windows_installer_supports_telegram_token_bootstrap() -> None:

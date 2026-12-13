@@ -200,7 +200,13 @@ async def handle_deck_apps_health(request: "web.Request") -> "web.Response":
     """
     today = date.today().isoformat()
 
-    jobs, _ = await _async_load_cron_jobs()
+    try:
+        jobs, _ = await _async_load_cron_jobs()
+    except Exception as exc:  # noqa: BLE001 — a polled card deserves a JSON 500, not HTML
+        # The habits card polls this route; an unreadable job list used to escape as
+        # an aiohttp HTML 500, which the renderer could only show as "no data".
+        logger.warning("deck apps health: the habits could not be read: %s", exc)
+        return _err("the habits could not be read from this Brain", 500)
     habit_jobs = [j for j in jobs if j.get("name", "").startswith(HABIT_NAME_PREFIX)]
     # "Done" is read from the RECORDS, never from the job's last_run: a job that
     # ran only means the bot ASKED. Counting that as done reported every habit
@@ -361,6 +367,22 @@ def _read_habit_tracker_rows() -> list[dict] | None:
         return None
 
 
+def _habit_word(key: str) -> str:
+    """The English name for a habit tracker key; the key itself if unknown.
+
+    English, not the brain's global language: the deck's clients localize their
+    own chrome, and NAVIG OS ships no Russian, so a Russian habit name would sit
+    alone in an English dashboard. The raw ``key`` rides along for a client that
+    localizes it.
+    """
+    try:
+        from navig.telegram.habit_actions import word  # noqa: PLC0415
+
+        return word(key, lang="en") or key
+    except Exception:  # noqa: BLE001 - a label is never worth failing the list
+        return key
+
+
 def _habit_streak(rows: list[dict] | None, key: str, completed_today: bool) -> int | None:
     """Consecutive done days for *key*; None when there is no history for it.
 
@@ -397,8 +419,10 @@ async def handle_deck_apps_tasks_get(request: "web.Request") -> "web.Response":
         habits = []
         for j in habit_jobs:
             name_raw = j.get("name", "")[len(HABIT_NAME_PREFIX):]
-            # Decode the base64 message embedded in the command for a human label
-            label = name_raw
+            # Decode the base64 message embedded in the command for a human label;
+            # without one, the tracker key's own word ("Morning spark", not the
+            # raw `spark_am`) — the same word the Telegram cards use.
+            label = _habit_word(name_raw)
             cmd = j.get("command", "")
             if ":" in cmd:
                 parts = cmd.split(":", 2)
@@ -406,12 +430,13 @@ async def handle_deck_apps_tasks_get(request: "web.Request") -> "web.Response":
                     try:
                         label = base64.b64decode(parts[2]).decode("utf-8", errors="replace")
                     except Exception:
-                        label = name_raw
+                        label = _habit_word(name_raw)
 
             completed_today = (j.get("last_run") or "").startswith(today)
             habits.append({
                 "id": j.get("id", name_raw),
                 "title": label,
+                "key": name_raw,
                 # Counted from the space's habits.csv (the history `navig habit log`
                 # and the Telegram check-in write). null = no history to count from;
                 # the old literal 0 read as "you broke your streak" every day.
