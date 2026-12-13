@@ -179,7 +179,24 @@ def _scan(path: Path) -> tuple[list[str], list[str], int, int]:
                     if sub.value not in ALLOWED and LETTER.search(sub.value):
                         buttons.append(f"{path.name}:{sub.lineno}: {sub.value[:70]!r}")
 
+        # The card framework's own button type. A third shape, missed by both rules
+        # above: the goal card's "▶ Run now" / "✓ Mark done" and the framework's
+        # "Close" / "Back" reached a Russian operator in English through it.
+        if isinstance(node, ast.Call) and _callee(node) == "CardButton":
+            label = node.args[0] if node.args else next(
+                (k.value for k in node.keywords if k.arg == "text"), None)
+            if label is not None:
+                seen_buttons += 1
+                for sub in _segments(label):
+                    if sub.value not in ALLOWED and LETTER.search(sub.value):
+                        buttons.append(f"{path.name}:{sub.lineno}: {sub.value[:70]!r}")
+
     return messages, buttons, sends, seen_buttons
+
+
+def _callee(node: ast.Call) -> str:
+    func = node.func
+    return func.attr if isinstance(func, ast.Attribute) else (func.id if isinstance(func, ast.Name) else "")
 
 
 @pytest.fixture(scope="module")
@@ -264,6 +281,25 @@ def test_the_rules_would_catch_what_they_are_written_for(tmp_path: Path) -> None
     assert len(buttons) == 2, f"expected only the two worded buttons, got: {buttons}"
     assert "Download" in buttons[0] and "Switch off" in buttons[1]
     assert sends == 3 and seen == 5, "the fixture did not exercise every shape"
+
+
+def test_the_card_button_rule_has_teeth(tmp_path: Path) -> None:
+    """``CardButton("…")`` is read too — positional or ``text=`` — while a locale
+    lookup and a symbol-only label are not findings."""
+    sample = tmp_path / "sample_card.py"
+    sample.write_text(
+        "def rows():\n"
+        "    return (\n"
+        "        CardButton('▶ Run now', action='run'),\n"
+        "        CardButton(text='Close', action='close'),\n"
+        "        CardButton(_t('goal.button.pause'), action='pause'),\n"
+        "        CardButton('✕', action='x'),\n"
+        "    )\n",
+        encoding="utf-8",
+    )
+    _messages, buttons, _sends, seen = _scan(sample)
+    assert seen == 4, f"not every CardButton was read: {seen}"
+    assert len(buttons) == 2 and "Run now" in buttons[0] and "Close" in buttons[1], buttons
 
 
 def test_the_command_surface_is_out_of_scope_and_says_why() -> None:

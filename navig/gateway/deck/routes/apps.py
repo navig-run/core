@@ -284,7 +284,12 @@ def _habits_path() -> Path:
 
 
 def _habits_done_today(habit_jobs: list[dict], today: str) -> int:
-    """How many habit jobs have a DONE record today — habits.csv, metrics.csv.
+    """How many habit jobs have a DONE record today — see :func:`_habit_labels_done_today`."""
+    return len(_habit_labels_done_today(habit_jobs, today))
+
+
+def _habit_labels_done_today(habit_jobs: list[dict], today: str) -> set[str]:
+    """The habit labels with a DONE record today — habits.csv, metrics.csv.
 
     A habit is ``habit:<label>`` and is done when habits.csv holds a done row for
     ``(today, label)``. The two legacy body jobs that still wear the ``habit:``
@@ -292,7 +297,7 @@ def _habits_done_today(habit_jobs: list[dict], today: str) -> int:
     the weekly card by today's mood or sleep. An unreadable record counts as not
     done — never as done.
     """
-    done = 0
+    done: set[str] = set()
     try:
         from navig.spaces import habit_tracker as ht
 
@@ -314,14 +319,17 @@ def _habits_done_today(habit_jobs: list[dict], today: str) -> int:
                 except Exception:  # noqa: BLE001
                     body_row = {}
             if "--weekly" in command:
-                done += int(bool((body_row.get("mood_1_10") or body_row.get("sleep_hours") or "").strip()))
+                answered = (body_row.get("mood_1_10") or body_row.get("sleep_hours") or "").strip()
             else:
-                done += int(bool((body_row.get("weight_kg") or "").strip()))
+                answered = (body_row.get("weight_kg") or "").strip()
+            if answered:
+                done.add(label)
             continue
         try:
             from navig.spaces import habit_tracker as ht
 
-            done += int(label in day_map and ht.is_done(day_map[label]))
+            if label in day_map and ht.is_done(day_map[label]):
+                done.add(label)
         except Exception:  # noqa: BLE001
             continue
     return done
@@ -361,7 +369,10 @@ def _read_habit_tracker_rows() -> list[dict] | None:
     try:
         from navig.spaces import habit_tracker  # noqa: PLC0415
 
-        return habit_tracker.read_tracker(habit_tracker.tracker_path())
+        # The SAME file the check-ins write and Health reads (`_habits_path`), not
+        # the bare default: on a Brain whose active space is a project, the default
+        # is that project's (absent) habits.csv, so every streak read as empty.
+        return habit_tracker.read_tracker(_habits_path())
     except Exception as exc:  # noqa: BLE001
         logger.debug("habit tracker unreadable; streaks omitted: %s", exc)
         return None
@@ -383,11 +394,18 @@ def _habit_word(key: str) -> str:
         return key
 
 
+def _habit_name(key: str) -> str | None:
+    """The short English name for *key*, or None when no word is known for it."""
+    name = _habit_word(key)
+    return None if name == key else name
+
+
 def _habit_streak(rows: list[dict] | None, key: str, completed_today: bool) -> int | None:
     """Consecutive done days for *key*; None when there is no history for it.
 
-    A tick in the deck stamps the job's ``last_run`` but writes no tracker row, so
-    today counts as done when either source says so. Never 0-by-default: the old
+    *completed_today* comes from today's record, which for the two body jobs lives
+    in metrics.csv rather than habits.csv, so today is added when it says done.
+    Never 0-by-default: the old
     literal ``0`` read as "you broke your streak" on every habit, every day.
     """
     if rows is None:
@@ -415,6 +433,10 @@ async def handle_deck_apps_tasks_get(request: "web.Request") -> "web.Response":
 
         today = date.today().isoformat()
         tracker_rows = await asyncio.to_thread(_read_habit_tracker_rows)
+        # Done = a RECORD for today, as Health counts it. The job's last_run is
+        # also stamped when the reminder merely FIRES, so it ticked habits nobody
+        # did (Life read 5/12 while Health read 0/12 on the same morning).
+        done_labels = await asyncio.to_thread(_habit_labels_done_today, habit_jobs, today)
 
         habits = []
         for j in habit_jobs:
@@ -432,11 +454,14 @@ async def handle_deck_apps_tasks_get(request: "web.Request") -> "web.Response":
                     except Exception:
                         label = _habit_word(name_raw)
 
-            completed_today = (j.get("last_run") or "").startswith(today)
+            completed_today = name_raw in done_labels
             habits.append({
                 "id": j.get("id", name_raw),
                 "title": label,
                 "key": name_raw,
+                # The short name ("Weekend walk"); `title` is the reminder sentence
+                # when the job carries one. null when the key has no known word.
+                "name": _habit_name(name_raw),
                 # Counted from the space's habits.csv (the history `navig habit log`
                 # and the Telegram check-in write). null = no history to count from;
                 # the old literal 0 read as "you broke your streak" every day.
@@ -516,7 +541,8 @@ def _log_habit_in_tracker(key: str) -> bool | None:
     try:
         from navig.spaces import habit_tracker  # noqa: PLC0415
 
-        return habit_tracker.mark_done_today(key, note="deck")
+        # Into the file every reader uses — see `_read_habit_tracker_rows`.
+        return habit_tracker.mark_done_today(key, path=_habits_path(), note="deck")
     except Exception as exc:  # noqa: BLE001
         logger.warning("habit %s ticked but not written to habits.csv: %s", key, exc)
         return None
@@ -1048,7 +1074,9 @@ async def _life_habits_today(today: str) -> dict:
     """Return habit summary for *today*."""
     jobs, _ = await _async_load_cron_jobs()
     habit_jobs = [j for j in jobs if j.get("name", "").startswith(HABIT_NAME_PREFIX)]
-    habits_done = sum(1 for j in habit_jobs if (j.get("last_run") or "").startswith(today))
+    # From the records, as Health and the habit list count it — never last_run,
+    # which the scheduler stamps when the reminder fires.
+    habits_done = await asyncio.to_thread(_habits_done_today, habit_jobs, today)
     return {"habits_total": len(habit_jobs), "habits_done_today": habits_done}
 
 

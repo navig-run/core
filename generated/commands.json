@@ -42052,6 +42052,60 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "numbers",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig github issue-logs"
+      ],
+      "handler": "issue_logs",
+      "module": "navig_github.commands.issue_logs",
+      "options": [
+        {
+          "flags": [
+            "--repo",
+            "-r"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--all"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig github issue-logs",
+      "since": "",
+      "status": "stable",
+      "summary": "Archive the debug logs linked from GitHub issues, before their paste links expire.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "repository",
           "required": true,
           "variadic": false
@@ -96125,7 +96179,7 @@
       "tags": []
     }
   ],
-  "generated_at": "2026-12-12T16:38:18.221067+00:00",
+  "generated_at": "2026-12-13T12:56:41.781384+00:00",
   "groups": {
     "action": "Manage quick actions (stored shortcuts)",
     "agent": "Manage autonomous agent mode",
@@ -96336,5 +96390,5 @@
     "wut": "Show what NAVIG thinks is happening (context snapshot)"
   },
   "schema_version": "1.0.0",
-  "total": 2760
+  "total": 2761
 }

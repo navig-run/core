@@ -76,3 +76,25 @@ def test_blackbox_lists_the_navig_verbs_core_mounts(entries: list[dict]) -> None
     plugin adds nothing to navig — the exact defect mini just fixed.
     """
     assert _entry(entries, "blackbox")["commands"] == ["bb", "blackbox"]
+
+
+def _generator():
+    import importlib.util
+
+    path = REGISTRY.parents[2] / "scripts" / "gen_plugin_registry.py"
+    if not path.is_file():
+        pytest.skip(f"generator not in this checkout: {path}")
+    spec = importlib.util.spec_from_file_location("gen_plugin_registry", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_a_stale_index_answer_never_moves_released_backwards() -> None:
+    # PyPI's CDN served navig-obs 0.6.0 minutes after 0.8.1 — the index flapped and the
+    # regen hook refused commits that touched no plugin.
+    gen = _generator()
+    assert gen._no_older("0.6.0", "0.8.1") == "0.8.1"
+    assert gen._no_older("0.10.0", "0.8.0") == "0.10.0"  # numeric, not lexical
+    assert gen._no_older("0.4.6", None) == "0.4.6"  # nothing recorded yet
+    assert gen._no_older("1.0.0rc1", "0.9.0") == "1.0.0rc1"  # no ordering claim: take the index

@@ -6787,6 +6787,24 @@ Statuses: `new` · `triaging` · `reproduced` · `confirmed_open` · `already_fi
 present (`confirmed_open`, `reproduced`, `reopened`), not on unverified or refuted ones. A
 finding marked fixed that is confirmed again becomes `reopened`.
 
+## 23.4.5 Issue logs (`navig github issue-logs`)
+
+Bug reports link their logs on paste services that delete the text after a while (dpaste,
+paste.rs, pastebin) or attach them as files. `navig github issue-logs` saves each issue thread
+as markdown plus every log it links, so the evidence outlives the paste. Plugin
+`navig-github`; only read calls reach GitHub.
+
+```bash
+navig github issue-logs --repo owner/name              # every open issue → .dev/issue-logs/<n>/
+navig github issue-logs 19 21 --repo owner/name        # just these issues
+navig github issue-logs --all --out ./support/logs     # open + closed, another folder
+navig github issue-logs --repo owner/name --json       # scanned/saved/kept/expired/failed + per link
+```
+
+An archived log is kept on re-runs (`--force` refetches) and never overwritten by a failed
+download. Paste hosts get one request per 1.1 s and a 429 is retried once; a 404/410 is
+reported as **expired**, not as a failure, and only real failures exit 1.
+
 ## 23.5 Credentials Vault
 
 NAVIG provides a secure, encrypted credentials vault for managing API keys, tokens, and passwords across all integrations.

@@ -1,0 +1,1 @@
+- **Habits read done from the record everywhere** — a deck tick now writes the habits.csv the check-ins and Health read (it wrote the active space's default, so ticks never reached the record and streaks read empty), and Life and the habit list count done from that record instead of `last_run`, which the scheduler also stamps when a reminder merely fires.

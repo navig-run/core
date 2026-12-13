@@ -82,14 +82,14 @@ class _Channel:
 def test_constructing_the_handler_registers_it() -> None:
     """Building it IS the wiring — the constructor subscribes to the manager."""
     m = _Manager()
-    TelegramApprovalHandler(m, bot=_Channel(), owner_chat_id=159901607)
+    TelegramApprovalHandler(m, bot=_Channel(), owner_chat_id=900000001)
     assert m.registered, "the handler did not subscribe to approval requests"
 
 
 async def test_a_mission_approval_is_sent_with_resolvable_buttons() -> None:
     """THE regression: channel='mission', user_id='system' — the real shape."""
     ch = _Channel()
-    h = TelegramApprovalHandler(_Manager(), bot=ch, owner_chat_id=159901607)
+    h = TelegramApprovalHandler(_Manager(), bot=ch, owner_chat_id=900000001)
 
     await h.on_approval_request(_Req())
 
@@ -98,7 +98,7 @@ async def test_a_mission_approval_is_sent_with_resolvable_buttons() -> None:
         "expired unanswered"
     )
     msg = ch.sent[0]
-    assert msg["chat_id"] == 159901607, "user_id='system' must fall back to the owner"
+    assert msg["chat_id"] == 900000001, "user_id='system' must fall back to the owner"
     assert "Remediate health issues" in msg["text"]
     kb = msg["keyboard"]
     assert kb and len(kb[0]) == 2, "an approval with no buttons cannot be answered"
@@ -227,7 +227,7 @@ async def test_the_card_goes_out_tagged_for_the_system_sweep() -> None:
     token = chat_tidy._ROUTINE.set(False)
     kind_token = chat_tidy._KIND.set("notice")
     try:
-        h = TelegramApprovalHandler(_Manager(), bot=_Tagged(), owner_chat_id=159901607)
+        h = TelegramApprovalHandler(_Manager(), bot=_Tagged(), owner_chat_id=900000001)
         await h.on_approval_request(_Req())
     finally:
         chat_tidy._KIND.reset(kind_token)
@@ -246,9 +246,9 @@ async def test_the_sent_card_is_remembered_on_its_pending_request(tmp_path, monk
     monkeypatch.setenv("NAVIG_CONFIG_DIR", str(tmp_path))
     journal.record_pending("req-123", command="x", channel="mission", user_id="system",
                            level="CONFIRM", expires_at=time.time() + 900)
-    h = TelegramApprovalHandler(_Manager(), bot=_Channel(), owner_chat_id=159901607)
+    h = TelegramApprovalHandler(_Manager(), bot=_Channel(), owner_chat_id=900000001)
     await h.on_approval_request(_Req())
 
-    assert journal.pending_cards() == {(159901607, 1)}
+    assert journal.pending_cards() == {(900000001, 1)}
     journal.clear_pending("req-123")
     assert journal.pending_cards() == set()

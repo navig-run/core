@@ -26,7 +26,7 @@ from navig.telegram import body_actions as ba
 HEADER = "date,weight_kg,body_fat_pct,resting_hr,sleep_hours,steps,mood_1_10,hrv,notes\n"
 LOCALES = Path(ba.__file__).parent / "body_locales"
 DAY = "2026-09-06"
-CHAT = 159901607
+CHAT = 900000001
 
 
 @pytest.fixture(autouse=True)

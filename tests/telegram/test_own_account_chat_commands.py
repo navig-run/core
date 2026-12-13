@@ -82,7 +82,7 @@ def test_each_command_sits_in_exactly_one_help_category() -> None:
 class _Recorder:
     """A channel stand-in that records setMyCommands payloads."""
 
-    allowed_users = {159901607}
+    allowed_users = {900000001}
 
     def __init__(self) -> None:
         self.calls: list[dict] = []
@@ -103,7 +103,7 @@ async def test_the_owner_dm_gets_the_priority_commands_when_the_list_is_full() -
     assert len(channel.calls) == 1
     payload = channel.calls[0]["payload"]
     assert channel.calls[0]["method"] == "setMyCommands"
-    assert payload["scope"] == {"type": "chat", "chat_id": 159901607}
+    assert payload["scope"] == {"type": "chat", "chat_id": 900000001}
     assert len(payload["commands"]) == tc.MAX_BOT_COMMANDS
     names = [c["command"] for c in payload["commands"]]
     assert names[:4] == list(COMMANDS), "the own-account commands lead the owner's list"

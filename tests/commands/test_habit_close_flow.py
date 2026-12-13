@@ -87,9 +87,9 @@ def bot(monkeypatch):
 
 class TestCloseEditsInPlace:
     def test_the_last_card_becomes_the_verdict(self, tracker, bot):
-        habit_tracker.remember_target(159901607, tracker, message_id=4242, day=DAY)
+        habit_tracker.remember_target(900000001, tracker, message_id=4242, day=DAY)
 
-        habit_cmd._close_day(tracker, DAY, 159901607)
+        habit_cmd._close_day(tracker, DAY, 900000001)
 
         assert "editMessageText" in bot.methods
         payload = bot.payload("editMessageText")
@@ -99,18 +99,18 @@ class TestCloseEditsInPlace:
         assert "<h2>" in payload["rich_message"]["html"]
 
     def test_no_second_card_is_posted_when_the_edit_lands(self, tracker, bot):
-        habit_tracker.remember_target(159901607, tracker, message_id=4242, day=DAY)
+        habit_tracker.remember_target(900000001, tracker, message_id=4242, day=DAY)
 
-        habit_cmd._close_day(tracker, DAY, 159901607)
+        habit_cmd._close_day(tracker, DAY, 900000001)
 
         assert "sendMessage" not in bot.methods
         assert "sendRichMessage" not in bot.methods
 
     def test_a_refused_rich_edit_falls_back_to_the_plain_body(self, tracker, bot):
         bot.rich_edit_ok = False
-        habit_tracker.remember_target(159901607, tracker, message_id=4242, day=DAY)
+        habit_tracker.remember_target(900000001, tracker, message_id=4242, day=DAY)
 
-        habit_cmd._close_day(tracker, DAY, 159901607)
+        habit_cmd._close_day(tracker, DAY, 900000001)
 
         edits = [p for m, p in bot.calls if m == "editMessageText"]
         assert len(edits) == 2
@@ -119,56 +119,56 @@ class TestCloseEditsInPlace:
 
     def test_an_undeletable_card_still_gets_a_verdict_message(self, tracker, bot):
         # No stored last card: the 22:15 card was sent by an older build.
-        habit_cmd._close_day(tracker, DAY, 159901607)
+        habit_cmd._close_day(tracker, DAY, 900000001)
 
         assert "sendRichMessage" in bot.methods
         assert "editMessageText" not in bot.methods
 
     def test_the_verdict_message_is_remembered_for_the_morning(self, tracker, bot):
-        habit_cmd._close_day(tracker, DAY, 159901607)
+        habit_cmd._close_day(tracker, DAY, 900000001)
 
-        message_id, day = habit_tracker.closing_card(159901607)
+        message_id, day = habit_tracker.closing_card(900000001)
         assert message_id == 501
         assert day == DAY
-        assert habit_tracker.is_day_closed(159901607, DAY)
+        assert habit_tracker.is_day_closed(900000001, DAY)
 
     def test_an_already_closed_day_is_left_alone(self, tracker, bot):
-        habit_tracker.mark_day_closed(159901607, DAY)
+        habit_tracker.mark_day_closed(900000001, DAY)
 
-        habit_cmd._close_day(tracker, DAY, 159901607)
+        habit_cmd._close_day(tracker, DAY, 900000001)
 
         assert bot.calls == []
 
 
 class TestTheMorningClearsTheOldVerdict:
     def test_yesterdays_verdict_is_deleted(self, bot):
-        habit_tracker.remember_closing(159901607, 777, "2026-08-09")
+        habit_tracker.remember_closing(900000001, 777, "2026-08-09")
 
-        removed = habit_cmd._delete_closing_card(159901607, bot, "token", keep_day=DAY)
+        removed = habit_cmd._delete_closing_card(900000001, bot, "token", keep_day=DAY)
 
         assert removed is True
-        assert bot.payload("deleteMessage") == {"chat_id": 159901607, "message_id": 777}
-        assert habit_tracker.closing_card(159901607) == (None, None)
+        assert bot.payload("deleteMessage") == {"chat_id": 900000001, "message_id": 777}
+        assert habit_tracker.closing_card(900000001) == (None, None)
 
     def test_todays_verdict_is_kept(self, bot):
-        habit_tracker.remember_closing(159901607, 777, DAY)
+        habit_tracker.remember_closing(900000001, 777, DAY)
 
-        removed = habit_cmd._delete_closing_card(159901607, bot, "token", keep_day=DAY)
+        removed = habit_cmd._delete_closing_card(900000001, bot, "token", keep_day=DAY)
 
         assert removed is False
         assert bot.calls == []
-        assert habit_tracker.closing_card(159901607) == (777, DAY)
+        assert habit_tracker.closing_card(900000001) == (777, DAY)
 
     def test_a_card_telegram_refuses_loses_its_pointer_anyway(self, bot):
-        habit_tracker.remember_closing(159901607, 777, "2026-08-09")
+        habit_tracker.remember_closing(900000001, 777, "2026-08-09")
 
         def boom(*_a, **_k):
             raise RuntimeError("Bad Request: message to delete not found")
 
-        removed = habit_cmd._delete_closing_card(159901607, boom, "token", keep_day=DAY)
+        removed = habit_cmd._delete_closing_card(900000001, boom, "token", keep_day=DAY)
 
         assert removed is False
-        assert habit_tracker.closing_card(159901607) == (None, None)
+        assert habit_tracker.closing_card(900000001) == (None, None)
 
 
 class TestTappingClose:

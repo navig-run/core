@@ -139,13 +139,13 @@ def test_a_v3_database_from_main_gets_the_persona_reset(tmp_path):
             started_at TEXT, context TEXT, last_active_at TEXT
         );
         INSERT INTO ai_state (user_id, chat_id, mode, persona, context) VALUES
-            (159901607, 159901607, 'inactive', 'assistant', '"intake"');
+            (900000001, 900000001, 'inactive', 'assistant', '"intake"');
         """
     )
     conn.commit()
     conn.close()
 
     s = RuntimeStore(db)
-    assert s.get_ai_state(159901607)["persona"] == "default"
+    assert s.get_ai_state(900000001)["persona"] == "default"
     assert s.get_schema_version() == RuntimeStore.SCHEMA_VERSION
     s.close()

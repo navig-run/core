@@ -162,6 +162,10 @@ Handler = Callable[[Action], Screen | Awaitable[Screen | None] | None]
 class _Entry:
     handler: Handler
     module: str | None
+    #: The instant toast for a press, by action name ("" for none). A press is
+    #: answered BEFORE its handler runs, so the handler's own note can land at the
+    #: top of a long card, off-screen: without a toast the press looks ignored.
+    ack: Callable[[str], str] | None = None
 
 
 @dataclass
@@ -183,13 +187,22 @@ _INFLIGHT: set[tuple[str, str, str]] = set()
 # ── registry ────────────────────────────────────────────────────────────────
 
 
-def register_card_action(prefix: str, handler: Handler, *, module: str | None = None) -> None:
+def register_card_action(
+    prefix: str,
+    handler: Handler,
+    *,
+    module: str | None = None,
+    ack: Callable[[str], str] | None = None,
+) -> None:
     """Route ``cd:<prefix>:*`` presses to *handler*.
 
     *module* ties the card to a plugin's module switch: while it is off, every press is
     answered "switched off" and never reaches the handler (the same promise core's own
     extensions make). Re-registering replaces the handler, so a reloaded plugin can
     register again safely.
+
+    *ack* maps an action name to the toast shown the moment it is pressed (``""``
+    for none). It must be quick and must not raise; a failure falls back to silence.
     """
     if not prefix or ":" in prefix or not prefix.replace("_", "").isalnum():
         raise ValueError(f"card prefix must be a short alphanumeric token — got {prefix!r}")
@@ -197,7 +210,7 @@ def register_card_action(prefix: str, handler: Handler, *, module: str | None = 
         raise ValueError(f"card prefix {prefix!r} is too long (8 characters at most)")
     if not callable(handler):
         raise ValueError("a card action needs a callable handler")
-    _REGISTRY[prefix] = _Entry(handler, module or None)
+    _REGISTRY[prefix] = _Entry(handler, module or None, ack)
 
 
 def unregister_card_action(prefix: str) -> None:
@@ -242,15 +255,28 @@ def parse(callback_data: str) -> tuple[str, str, str] | None:
 # ── rendering ───────────────────────────────────────────────────────────────
 
 
+def _nav_label(key: str, fallback: str) -> str:
+    """The framework's own button labels, in the operator's language.
+
+    Every card built on this module used to end in an English "Close" / "Back" row,
+    whatever ``user.language`` said.
+    """
+    try:
+        from navig.core import i18n
+
+        text = i18n.t(key)
+    except Exception:  # noqa: BLE001 — a label must never fail a card
+        return fallback
+    return fallback if not text or text == key else text
+
+
 def _nav_buttons(screen: Screen) -> list[CardButton]:
+    close = CardButton(_nav_label("card.nav.close", "Close"), action="close")
     if screen.kind == SUMMARY:
-        return [
-            CardButton(screen.open_label, action=screen.open_action),
-            CardButton("Close", action="close"),
-        ]
+        return [CardButton(screen.open_label, action=screen.open_action), close]
     if screen.kind == DETAIL:
-        return [CardButton("Back", action="back"), CardButton("Close", action="close")]
-    return [CardButton("Close", action="close")]
+        return [CardButton(_nav_label("card.nav.back", "Back"), action="back"), close]
+    return [close]
 
 
 def _markup_button(item: Any, context: Context) -> dict[str, str] | None:
@@ -604,7 +630,7 @@ async def dispatch(channel: Any, callback_query: dict[str, Any], callback_data: 
         await answer(channel, callback_query, "Already working on that…")
         return True
     _INFLIGHT.add(flight)
-    await answer(channel, callback_query, "")
+    await answer(channel, callback_query, _ack_text(entry, action_name))
     action = Action(
         prefix=prefix,
         action=action_name,
@@ -626,6 +652,16 @@ async def dispatch(channel: Any, callback_query: dict[str, Any], callback_data: 
     if screen is not None and chat_id is not None and message_id is not None:
         await _update_safely(chat_id, message_id, screen, Context(prefix, key), channel=channel)
     return True
+
+
+def _ack_text(entry: _Entry, action_name: str) -> str:
+    if entry.ack is None:
+        return ""
+    try:
+        return str(entry.ack(action_name) or "")
+    except Exception:  # noqa: BLE001 — a toast must never fail a press
+        logger.debug("card ack for %s failed", action_name, exc_info=True)
+        return ""
 
 
 async def _update_safely(

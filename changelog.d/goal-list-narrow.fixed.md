@@ -1,0 +1,1 @@
+- **`navig goal list` stays readable in a narrow terminal.** At 80 columns (the usual width over SSH) every column shrank: the goal id was cut, so it could not be copied into the next command, and the goal name disappeared. Below 110 columns the list now keeps the id, name, state, cycles and next run, and leaves the schedule and last run to `navig goal show`.

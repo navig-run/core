@@ -288,7 +288,7 @@ def test_default_path_prefers_the_pinned_file_over_the_active_space(tmp_path, mo
     pinned = tmp_path / "health" / "metrics.csv"
     pinned.parent.mkdir(parents=True)
     pinned.write_text(HEADER, encoding="utf-8")
-    bm.remember_target(159901607, pinned)
+    bm.remember_target(900000001, pinned)
 
     assert bm.default_path() == pinned
 

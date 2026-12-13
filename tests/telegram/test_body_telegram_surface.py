@@ -22,7 +22,7 @@ from navig.spaces import body_metrics as bm
 from navig.telegram import body_actions as ba
 
 HEADER = "date,weight_kg,body_fat_pct,resting_hr,sleep_hours,steps,mood_1_10,hrv,notes\n"
-CHAT = 159901607
+CHAT = 900000001
 
 
 @pytest.fixture(autouse=True)

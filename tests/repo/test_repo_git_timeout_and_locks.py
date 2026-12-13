@@ -274,3 +274,23 @@ def test_live_processes_in_skips_the_caller_itself(repo: Path) -> None:
         assert all(p["pid"] != os.getpid() for p in repo_mod.live_processes_in(wt))
     finally:
         os.chdir(here)
+
+
+def test_live_processes_in_ignores_a_sibling_whose_name_extends_it(repo: Path) -> None:
+    """2026-12-13: removing `os-polish-1213` was refused over a land running in
+    `os-polish-1213c` — a bare string-prefix test counted the sibling as inside.
+    A path is inside the worktree only at a separator boundary."""
+    pytest.importorskip("psutil")
+    wt = _worktree(repo, "polish")
+    sibling = _worktree(repo, "polishc")
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)", str(sibling / "scripts" / "x.mjs")],
+        cwd=str(sibling), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    try:
+        time.sleep(0.3)
+        assert all(p["pid"] != child.pid for p in repo_mod.live_processes_in(wt))
+        assert any(p["pid"] == child.pid for p in repo_mod.live_processes_in(sibling))
+    finally:
+        child.kill()
+        child.wait(timeout=10)

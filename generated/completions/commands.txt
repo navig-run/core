@@ -1144,6 +1144,7 @@ navig github diff
 navig github discussions
 navig github followers
 navig github gists
+navig github issue-logs
 navig github issues
 navig github labels
 navig github milestones

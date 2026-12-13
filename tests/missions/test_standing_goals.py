@@ -1029,3 +1029,27 @@ def test_a_goal_the_operator_paused_still_says_it_has_no_next_time(board, calls,
     shown = CliRunner().invoke(cli.goal_app, ["show", goal["id"]]).output
 
     assert "none while paused" in shown and "Next reminder" not in shown
+
+
+def test_goal_list_keeps_the_id_and_name_in_a_narrow_terminal(board, calls, monkeypatch):
+    """At 80 columns (SSH) every column used to shrink: a cut id, and no goal name."""
+    from typer.testing import CliRunner
+
+    from navig.commands import goal as cli
+
+    monkeypatch.setattr(cli, "_store", lambda: board)
+    run = CliRunner().invoke
+    title = "Keep the backups fresh and verified every week"
+    gid = json.loads(run(cli.goal_app, ["add", title, "--every", "6h", "--json"]).output)["id"]
+
+    # The shared console reads COLUMNS once (tests/conftest.py), so set its width.
+    monkeypatch.setattr(cli.ch.console, "width", 80)
+    narrow = run(cli.goal_app, ["list"]).output
+    assert gid in narrow, narrow
+    assert "Keep the backups" in narrow and "active" in narrow
+    assert "Every" not in narrow and "Last run" not in narrow
+    assert "…" not in narrow, narrow
+
+    monkeypatch.setattr(cli.ch.console, "width", 140)
+    wide = run(cli.goal_app, ["list"]).output
+    assert gid in wide and "Every" in wide and "Last run" in wide

@@ -141,7 +141,7 @@ async def test_media_uploads_without_a_connection_omit_the_field():
 
 async def test_business_sender_stamps_every_send_and_delegates_the_rest():
     base = AsyncMock()
-    base.allowed_users = {159901607}
+    base.allowed_users = {900000001}
     sender = b.BusinessSender(base, "bc7")
 
     await sender.send_message(5, "card", parse_mode="HTML")
@@ -158,7 +158,7 @@ async def test_business_sender_stamps_every_send_and_delegates_the_rest():
 
     # Non-send surface delegates untouched — `_is_owner` reads allowed_users
     # through the same attribute path on the proxied channel.
-    assert sender.allowed_users == {159901607}
+    assert sender.allowed_users == {900000001}
 
 
 async def test_business_sender_never_overrides_an_explicit_connection_id():
@@ -303,7 +303,7 @@ async def test_button_tap_carries_the_connection_id(monkeypatch):
             "business_connection_id": "bc9",
             "reply_to_message": {"text": _LINK},
         },
-        "from": {"id": 159901607},
+        "from": {"id": 900000001},
     })
     await _drain_taps()
 

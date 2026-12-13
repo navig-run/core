@@ -745,6 +745,27 @@ def collect_stale(root: Path) -> dict:
             }
         )
 
+    # The PRIMARY checkout is skipped by the loop above (it is not leftover work to
+    # clean), and that skip is the hole this closes: a session reads files out of THIS
+    # tree, so a `fix/…` branch sitting hundreds of commits behind origin/main reports
+    # modules as missing. Measured 2026-10-26: the checkout was on
+    # `fix/live-decider-doctor-msstore`, 219 commits behind, while a session listed that
+    # tree's files as if they were current. `base` is already `origin/main`
+    # (see merge_base_ref), so `behind` counts what this checkout has never seen.
+    primary = next((wt for wt in worktrees if wt["is_primary"]), None)
+    main_checkout = None
+    if primary:
+        # `dirty_ref` would `stash create` a dangling commit of every dirty file just to
+        # learn a boolean — on a 248-file tree, for a flag. `status` alone answers it.
+        status = _git(["status", "--porcelain"], primary["path"])
+        main_checkout = {
+            "path": str(primary["path"]),
+            "branch": primary["branch"],
+            "behind": worktree_behind(root, primary.get("head"), base),
+            "on_default": bool(primary["branch"]) and primary["branch"] == default,
+            "dirty": bool(status.stdout.strip()) if status.returncode == 0 else False,
+        }
+
     branches: list[dict] = []
     res = _git(
         [
@@ -788,6 +809,7 @@ def collect_stale(root: Path) -> dict:
         "orphan_dirs": orphan_worktree_dirs(root, worktrees),
         "unmerged_branches": branches,
         "stashes": stashes,
+        "main_checkout": main_checkout,
         "lock": read_lock(root),
     }
 
@@ -1150,6 +1172,46 @@ def stale_cmd(
 
     findings = 0
 
+    # Before the tables: this is the row that matters when someone is about to TRUST a
+    # file, and it is not work to clean up — it is a warning about the tree under their
+    # hands. The worktrees below are where work should happen instead.
+    main_checkout = data.get("main_checkout")
+    if main_checkout:
+        problems = []
+        if not main_checkout.get("on_default"):
+            problems.append(
+                f"on {main_checkout.get('branch') or 'detached HEAD'}, not {data['default_branch']}"
+            )
+        behind = main_checkout.get("behind")
+        if behind:
+            problems.append(f"{behind} commit(s) behind {data['base_ref']}")
+        if problems:
+            findings += 1
+            ch.warning(
+                "The main checkout is stale — files read from it are NOT current",
+                f"{main_checkout['path']} is {' and '.join(problems)}"
+                + (" · another session may be working in it" if main_checkout.get("dirty") else ""),
+            )
+        elif behind is None:
+            # worktree_behind's contract: None is "could not measure" (no merge base, no
+            # origin ref) — never print it as "even with", which is a claim nobody made.
+            ch.warning(
+                f"Main checkout on {main_checkout.get('branch')} · lag behind "
+                f"{data['base_ref']} could not be measured",
+                # A fetch only helps when the base IS a remote ref; with no remote the
+                # checkout simply shares no history with the local default.
+                "fetch, then re-run: git fetch origin"
+                if data["base_ref"].startswith("origin/")
+                else f"this checkout shares no history with {data['base_ref']}",
+            )
+        else:
+            ch.info(
+                f"Main checkout on {main_checkout.get('branch')} · even with {data['base_ref']}",
+                "dirty — another session may be working in it"
+                if main_checkout.get("dirty")
+                else None,
+            )
+
     if data["worktrees"]:
         table = ch.create_table(
             "Extra worktrees",
@@ -1272,6 +1334,14 @@ def stale_cmd(
             nudge += " · delete the provably-merged ones: navig repo sweep"
         if data.get("orphan_dirs"):
             nudge += " · clear orphaned dirs: navig repo prune"
+        stale_main = data.get("main_checkout") or {}
+        if stale_main and (not stale_main.get("on_default") or stale_main.get("behind")):
+            # The ref the lag was MEASURED against — origin/<default> from origin/HEAD, or
+            # the local default with no remote — never a hard-coded origin/main.
+            nudge += (
+                f" · read current code from {data['base_ref']} or a fresh worktree,"
+                " not this checkout"
+            )
         ch.dim(nudge)
         # Its own line, not a clause in the nudge: the nudge wraps at the console width
         # and a command split across two lines is a command the operator pastes broken.
@@ -2533,7 +2603,11 @@ def live_processes_in(wt_dir: Path, *, skip_pids: set[int] | None = None) -> lis
     except ImportError:
         return []
     needle = os.path.normcase(str(wt_dir.resolve()))
-    inside = lambda p: p and os.path.normcase(p).startswith(needle)  # noqa: E731
+    # At a separator boundary: a bare prefix test counted `<slug>c/` as inside
+    # `<slug>`, refusing a remove over a sibling worktree's processes.
+    inside = lambda p: bool(p) and (  # noqa: E731
+        os.path.normcase(p) == needle or os.path.normcase(p).startswith(needle + os.sep)
+    )
     skip = set(skip_pids or ())
     if not skip:
         try:
@@ -3586,9 +3660,15 @@ def ui_health_cmd(
     if mode not in uih.MODES:
         ch.error(f"--mode must be one of {', '.join(uih.MODES)}, got {mode!r}")
         raise typer.Exit(2)
-    from navig.platform.paths import resolve_user_path
+    from navig.platform.paths import invocation_cwd, resolve_user_path
 
-    root = _require_root(repo)
+    # The checkout's OWN root: _require_root maps a linked worktree back to the main tree,
+    # which measured the wrong checkout on 2026-12-13 (179 of 180 surfaces "drifted").
+    start = resolve_user_path(repo) if repo else invocation_cwd()
+    root = uih.checkout_root(start) if start.is_dir() else None
+    if root is None:
+        ch.error(f"Not inside a git checkout: {start}", "Pass --repo <checkout>.")
+        raise typer.Exit(1)
     # A typed --out-dir resolves where the operator typed it, not in the active space
     # navig chdir'd into (tests/quality/test_typed_paths_are_resolved.py).
     out = resolve_user_path(out_dir) if out_dir else root / ".dev" / "reports" / "nightly"

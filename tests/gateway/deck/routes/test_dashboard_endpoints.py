@@ -157,6 +157,7 @@ def tasks_env(monkeypatch):
     monkeypatch.setattr(apps_mod, "_async_load_tasks", _tasks)
     monkeypatch.setattr(apps_mod, "_async_load_cron_jobs", _jobs)
     monkeypatch.setattr(apps_mod, "_read_habit_tracker_rows", lambda: state["rows"])
+    monkeypatch.setattr(apps_mod, "_habit_labels_done_today", lambda _jobs, _today: state.get("done", set()))
     return state
 
 
@@ -174,7 +175,7 @@ async def test_streak_is_counted_from_the_tracker(tasks_env):
 
 
 async def test_a_tick_today_extends_the_tracker_streak(tasks_env):
-    """The deck tick stamps last_run but writes no tracker row — today still counts."""
+    """Today's done record (a deck tick writes one) counts with yesterday's."""
     from navig.gateway.deck.routes import apps as apps_mod
 
     today = date.today()
@@ -182,6 +183,7 @@ async def test_a_tick_today_extends_the_tracker_streak(tasks_env):
     tasks_env["rows"] = [
         {"date": (today - timedelta(days=1)).isoformat(), "habit": "wake", "completed": "yes"}
     ]
+    tasks_env["done"] = {"wake"}
     habits = _body(await apps_mod.handle_deck_apps_tasks_get(_Req()))["data"]["habits"]
     assert habits[0]["completed_today"] is True
     assert habits[0]["streak"] == 2

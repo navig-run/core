@@ -183,8 +183,8 @@ def test_the_owner_is_found_from_the_registry_without_a_connection_id(env):
 
 def test_the_owner_falls_back_to_allowed_users(env):
     env.d.pop(b.CFG_CONNECTIONS, None)
-    env.d["telegram"] = {"allowed_users": [159901607]}
-    assert b.primary_owner() == 159901607
+    env.d["telegram"] = {"allowed_users": [900000001]}
+    assert b.primary_owner() == 900000001
 
 
 def test_no_owner_anywhere_is_none_not_a_guess(env):

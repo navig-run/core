@@ -459,6 +459,44 @@ def _reset_approval_gate_globals():
     _reset()
 
 
+@pytest.fixture(autouse=True)
+def _reset_speculative_executor_global():
+    """Never leak the speculative executor (and the dispatch_fn it holds) between tests.
+
+    `navig.agent.speculative` keeps ONE process-wide `SpeculativeExecutor`, created on the
+    first tool dispatch with whatever `_AGENT_REGISTRY.dispatch` was live at that moment —
+    a test's fake included. Every later test in the worker then dispatches tools to that
+    dead fake: measured 2026-12-13, `test_agent_parallel_tool_dispatch.py` got `"ok"` back
+    for every call (`test_agent_modules.py`'s `_FakeRegistry`) and failed with
+    `assert 'read_file' in []`, blocking lands since 2026-10-26.
+
+    This reset used to live in `tests/agent/conftest.py`, and that was the bug: in the
+    gate's targeted selection (an explicit, mixed-directory file list under
+    `--import-mode=importlib`) that directory conftest's autouse fixture attached to 0 of
+    269 `tests/agent` items, while the full suite attached it everywhere. The minimal
+    trigger was collecting `tests/agent/tools/test_repo_search_tools.py` together with
+    `tests/test_registry_repo.py`. This root conftest is registered in every collection,
+    so the reset lives here; `tests/agent/test_speculative_executor_isolation.py` pins it.
+
+    Guarded by sys.modules so it never force-imports the agent package, and silent on
+    failure like its siblings: isolation hygiene must never be what fails a test.
+    """
+    import sys as _sys
+
+    def _reset() -> None:
+        spec = _sys.modules.get("navig.agent.speculative")
+        if spec is None:
+            return
+        try:
+            spec.reset_speculative_executor()
+        except Exception:  # noqa: BLE001 — isolation hygiene must never fail a test
+            pass
+
+    _reset()
+    yield
+    _reset()
+
+
 def _real_config_dirs() -> frozenset[Path]:
     """The operator's REAL config dir(s), captured when conftest is imported — before
     any session or test fixture repoints ``NAVIG_CONFIG_DIR`` or ``HOME``."""

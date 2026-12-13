@@ -273,3 +273,15 @@ def test_voice_policy_reads_live_not_the_lifetime_snapshot(tmp_path, monkeypatch
 
     cfg.ConfigManager(config_dir=tmp_path).set_global("voice.policy", "offline")
     assert _voice_policy() == "offline"
+
+
+def test_an_uploaded_clip_keeps_its_real_container():
+    # Echo records WebM and sends is_voice=true; the route saved it as .oga (and as
+    # .wav without the flag), so the engines decoded a mislabelled file.
+    from navig.gateway.routes.voice import _audio_suffix
+
+    assert _audio_suffix("audio.webm", "audio/webm") == ".webm"
+    assert _audio_suffix("blob", "audio/webm;codecs=opus") == ".webm"
+    assert _audio_suffix("note.oga", None) == ".oga"
+    assert _audio_suffix("", "audio/wav") == ".wav"
+    assert _audio_suffix(None, "application/octet-stream") == ""  # caller keeps its old rule

@@ -38,7 +38,8 @@ def _habit_job(key: str, last_run: str | None = None) -> dict:
 def tasks_env(monkeypatch):
     from navig.gateway.deck.routes import apps as apps_mod
 
-    state: dict = {"jobs": [], "rows": []}
+    # "done" = today's RECORDS; stubbed so no test reads the operator's habits.csv.
+    state: dict = {"jobs": [], "rows": [], "done": set()}
 
     async def _tasks():
         return []
@@ -49,6 +50,7 @@ def tasks_env(monkeypatch):
     monkeypatch.setattr(apps_mod, "_async_load_tasks", _tasks)
     monkeypatch.setattr(apps_mod, "_async_load_cron_jobs", _jobs)
     monkeypatch.setattr(apps_mod, "_read_habit_tracker_rows", lambda: state["rows"])
+    monkeypatch.setattr(apps_mod, "_habit_labels_done_today", lambda _jobs, _today: state["done"])
     return state
 
 
@@ -65,8 +67,8 @@ async def test_streak_is_counted_from_the_tracker(tasks_env):
     assert habits[0]["streak"] == 3, "three consecutive days before today is a 3-day streak"
 
 
-async def test_a_tick_today_extends_the_tracker_streak(tasks_env):
-    """The deck tick stamps last_run but writes no tracker row — today still counts."""
+async def test_a_record_today_extends_the_tracker_streak(tasks_env):
+    """Today's done record (a deck tick writes one) counts with yesterday's."""
     from navig.gateway.deck.routes import apps as apps_mod
 
     today = date.today()
@@ -74,9 +76,24 @@ async def test_a_tick_today_extends_the_tracker_streak(tasks_env):
     tasks_env["rows"] = [
         {"date": (today - timedelta(days=1)).isoformat(), "habit": "wake", "completed": "yes"}
     ]
+    tasks_env["done"] = {"wake"}
     habits = _body(await apps_mod.handle_deck_apps_tasks_get(_Req()))["data"]["habits"]
     assert habits[0]["completed_today"] is True
-    assert habits[0]["streak"] == 2, "today counted from last_run + yesterday from the tracker"
+    assert habits[0]["streak"] == 2, "today's record + yesterday's"
+
+
+async def test_a_reminder_that_fired_is_not_a_habit_done(tasks_env):
+    """2026-12-13: Life read 5/12 done while Health read 0/12 the same morning.
+
+    The scheduler stamps last_run when a habit's REMINDER fires, so counting
+    last_run ticked every habit whose ping had gone out, done or not.
+    """
+    from navig.gateway.deck.routes import apps as apps_mod
+
+    today = date.today()
+    tasks_env["jobs"] = [_habit_job("wake", last_run=f"{today.isoformat()}T07:00:00")]
+    habits = _body(await apps_mod.handle_deck_apps_tasks_get(_Req()))["data"]["habits"]
+    assert habits[0]["completed_today"] is False
 
 
 async def test_no_history_is_null_not_zero(tasks_env):
@@ -122,3 +139,24 @@ async def test_a_server_failure_is_500_not_400(monkeypatch):
     monkeypatch.setattr(apps_mod, "_async_load_tasks", boom)
     resp = await apps_mod.handle_deck_apps_tasks_get(_Req())
     assert resp.status == 500, "the request was well-formed; the server failed"
+
+
+async def test_a_habit_carries_its_short_name_beside_the_reminder_sentence(tasks_env):
+    """2026-12-13: Life listed habits by their reminder SENTENCE.
+
+    A job whose command embeds a message titled the row with the whole ping
+    ("Out of the house, 30 minutes — now, while the day is still yours…"), while
+    its neighbours read "Wake". `title` keeps the sentence for existing clients;
+    `name` is the short word, null when the key has none.
+    """
+    import base64
+
+    from navig.gateway.deck.routes import apps as apps_mod
+
+    sentence = "Out of the house, 30 minutes."
+    job = _habit_job("out_weekend")
+    job["command"] = "navig:habit:" + base64.b64encode(sentence.encode()).decode()
+    tasks_env["jobs"] = [job, _habit_job("my_own_habit")]
+    habits = _body(await apps_mod.handle_deck_apps_tasks_get(_Req()))["data"]["habits"]
+    assert [(h["title"], h["name"]) for h in habits] == [
+        (sentence, "Weekend walk"), ("my_own_habit", None)]

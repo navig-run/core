@@ -269,7 +269,7 @@ async def test_run_now_refuses_a_paused_goal(board, cron, monkeypatch):
 
     screen = await goal_cards.handle(_press("run", goal["id"]))
 
-    assert ran == [] and "Not started: goal is paused" in screen.body
+    assert ran == [] and "Not started: the goal is paused" in screen.body
 
 
 async def test_a_press_on_a_removed_goal_says_so(board):
@@ -366,3 +366,176 @@ async def test_resume_restarts_a_goal_stopped_by_failures(board, cron):
     assert after["run_state"] == "active" and after["fail_streak"] == 0
     assert "Resumed — next cycle Sun 6 Dec 18:00" in screen.body
     assert cron["schedule"] == [goal["id"]]
+
+
+# ── answering a goal that waits on you (2026-12-13) ─────────────────────────
+#
+# The operator pressed Resume, then Run now: the cycle ran, asked the same question
+# under "Needs you", and paused again — a loop with no exit but a terminal. Answer
+# makes the next message the goal's input and runs a cycle with it.
+
+
+def _blocked(board):
+    goal = _goal(board)
+    board.finish_pursuit_cycle(
+        goal["id"], succeeded=True, report=CYCLE_3, receipt_id=None,
+        run_state="paused", finished_at="2026-12-13T17:00:00.000000Z",
+    )
+    return board.get_goal(goal["id"])
+
+
+def _labels(screen) -> list[str]:
+    _, keyboard = cards.render(screen, cards.Context(goal_cards.PREFIX, "g"))
+    return [b["text"] for row in keyboard for b in row]
+
+
+async def test_a_goal_waiting_on_you_offers_answer_and_one_paused_by_hand_does_not(board, cron):
+    waiting = _blocked(board)
+    assert _labels(goal_cards._screen_now(waiting))[:3] == ["💬 Answer", "▶ Resume", "✓ Mark done"]
+
+    by_hand = _goal(board, title="Quiet one")
+    await goal_cards.handle(_press("pause", by_hand["id"]))
+    assert "💬 Answer" not in _labels(goal_cards._screen_now(board.get_goal(by_hand["id"])))
+
+
+async def test_answer_takes_the_next_message_resumes_the_goal_and_runs_a_cycle(board, cron, monkeypatch):
+    import asyncio
+
+    goal = _blocked(board)
+    ran: list[str] = []
+    monkeypatch.setattr(sg, "run_via_daemon", lambda g: ran.append(g["id"]) or "cycle 2: active")
+
+    prompt = await goal_cards.handle(_press("answer", goal["id"]))
+    assert "Type your answer" in prompt.body
+    assert _labels(prompt) == ["✕ Cancel", "Full report", "Close"]
+    assert cards.has_pending_reply(1, None)
+
+    # The real path: the channel hands the next plain message to the card framework.
+    consumed = await cards.consume_reply(None, {
+        "chat": {"id": 1}, "text": "Tuesday's language exchange — I'm going.",
+    })
+    for _ in range(50):
+        if ran:
+            break
+        await asyncio.sleep(0.02)
+
+    after = board.get_goal(goal["id"])
+    assert consumed and ran == [goal["id"]]
+    assert after["run_state"] == "active" and cron["schedule"] == [goal["id"]]
+    report, answers = sg.split_answers(after["last_report"])
+    assert answers == ["Tuesday's language exchange — I'm going."]
+    assert report.startswith("Cycle 3 report") or "Needs you" in report
+
+    text = sg.build_prompt(after, 2)
+    assert "The operator has ANSWERED" in text and "I'm going" in text
+    assert text.count(sg.ANSWER_HEADING) == 0, "the answer must not be presented as part of the old report"
+
+
+async def test_an_answer_that_arrives_while_a_cycle_runs_survives_that_cycle(board):
+    goal = _blocked(board)
+    before = board.get_goal(goal["id"])
+    board.append_pursuit_answer(goal["id"], f"\n\n{sg.ANSWER_HEADING}\nPick Tuesday.")
+
+    assert sg._answers_since(board, goal["id"], before) == ["Pick Tuesday."]
+    assert sg._answers_since(board, goal["id"], board.get_goal(goal["id"])) == []
+
+
+async def test_run_now_writes_how_the_cycle_ended_back_onto_the_card_it_was_pressed_on(board, monkeypatch):
+    import asyncio
+
+    goal = _goal(board)
+    monkeypatch.setattr(sg, "run_via_daemon", lambda g: "cycle 1: continuing")
+    edits: list[tuple] = []
+
+    async def fake_update(chat_id, message_id, screen, context, *, channel=None):
+        edits.append((chat_id, message_id, screen.body))
+        return True
+
+    monkeypatch.setattr(cards, "update_card", fake_update)
+
+    await goal_cards.handle(_press("run", goal["id"]))
+    for _ in range(50):
+        if edits:
+            break
+        await asyncio.sleep(0.02)
+
+    assert edits and edits[0][:2] == (1, 2)
+    assert "finished" in edits[0][2] and "new card below" in edits[0][2]
+
+
+async def test_run_now_says_so_on_the_card_when_no_daemon_ran_it(board, monkeypatch):
+    import asyncio
+
+    goal = _goal(board)
+    monkeypatch.setattr(sg, "run_via_daemon", lambda g: None)
+    edits: list[str] = []
+
+    async def fake_update(chat_id, message_id, screen, context, *, channel=None):
+        edits.append(screen.body)
+        return True
+
+    monkeypatch.setattr(cards, "update_card", fake_update)
+    await goal_cards.handle(_press("run", goal["id"]))
+    for _ in range(50):
+        if edits:
+            break
+        await asyncio.sleep(0.02)
+
+    assert edits and "no running NAVIG daemon" in edits[0]
+
+
+def test_every_press_is_acknowledged_at_once():
+    entry = cards._REGISTRY[goal_cards.PREFIX]
+    assert cards._ack_text(entry, "run") == "▶ Starting a cycle…"
+    assert cards._ack_text(entry, "answer")
+    assert cards._ack_text(entry, "full") == ""
+
+
+# ── the operator's language ──────────────────────────────────────────────────
+
+
+@pytest.fixture
+def russian(monkeypatch):
+    from navig.core import i18n
+
+    monkeypatch.setattr(i18n, "current_language", lambda: "ru")
+
+
+def test_the_card_speaks_the_operators_language(board, russian):
+    goal = _blocked(board)
+    card, keyboard = goal_cards.digest(
+        goal, cycle=7, state="paused", why=sg.BLOCKED_WHY, report=CYCLE_3,
+        receipt_id="91c0c6d7-7146", next_run="2026-12-20T18:00:00",
+    )
+    labels = [b["text"] for row in keyboard for b in row]
+    assert labels == ["💬 Ответить", "▶ Продолжить", "✓ Готово", "Полный отчёт", "Закрыть"]
+
+    screen = goal_cards._screen_now(goal)
+    assert "цикл 1/200" in screen.body and "на паузе" in screen.body
+    assert "Нужно от тебя" in screen.body and "Найдено" not in screen.body.split("Нужно от тебя")[0]
+    assert "только чтение" in screen.body
+
+    rich = card.rich_html()
+    assert "ждёт тебя" in rich and "напомнит вс 20 дек 18:00" in rich
+    assert "квитанция 91c0c6d7" in rich
+
+
+def test_the_framework_close_and_back_buttons_follow_the_language(russian):
+    summary = cards.Screen(title="t", kind=cards.SUMMARY, open_label="x")
+    detail = cards.Screen(title="t", kind=cards.DETAIL)
+    assert [b.text for b in cards._nav_buttons(summary)][-1] == "Закрыть"
+    assert [b.text for b in cards._nav_buttons(detail)] == ["Назад", "Закрыть"]
+
+
+def test_a_translated_needs_you_heading_is_still_read_as_one():
+    assert goal_cards.needs_operator("**Нужно от тебя**\n- Выбери одно событие на эту неделю")
+    assert not goal_cards.needs_operator("**Нужно от тебя**\n- ничего")
+
+
+def test_the_cycle_prompt_asks_for_the_report_in_the_operators_language(board, monkeypatch):
+    from navig.core import language
+
+    monkeypatch.setattr(language, "resolve_language", lambda override="": "Russian")
+    text = sg.build_prompt(_goal(board), 1)
+    assert "Write the report in Russian." in text
+    assert "exactly as written, in English" in text and "STATUS: DONE" in text

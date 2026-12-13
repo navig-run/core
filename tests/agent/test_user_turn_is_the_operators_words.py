@@ -1,6 +1,6 @@
 """The conversation must record the operator's words, not the model enrichment.
 
-Incident 2026-10-22 (Telegram DM with chat 159901607): the history JSONL stored the
+Incident 2026-10-22 (a Telegram DM with the operator): the history JSONL stored the
 web-search context, the ``[UI note]``, the ``[Formatting]`` rules and the
 ``EXPLORE_Q`` mandate as the *user* message (rows 18 and 20, 06:32:58Z and
 06:33:17Z). The next turn replayed that enrichment as if the operator had written

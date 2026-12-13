@@ -1,6 +1,6 @@
 # NAVIG Command Reference
 
-_Generated 2026-12-12T16:38:18.221067+00:00_
+_Generated 2026-12-13T12:56:41.781384+00:00_
 
 ## `navig action add`
 **Status:** `stable` · **Since:** 
@@ -9174,6 +9174,14 @@ Backup all gists for a user.
 **Examples:**
 ```sh
 navig github gists
+```
+
+## `navig github issue-logs`
+**Status:** `stable` · **Since:** 
+Archive the debug logs linked from GitHub issues, before their paste links expire.
+**Examples:**
+```sh
+navig github issue-logs
 ```
 
 ## `navig github issues`

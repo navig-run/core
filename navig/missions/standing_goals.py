@@ -252,13 +252,51 @@ def clip(text: str, limit: int, note: str = "") -> str:
     return head.rstrip() + marker
 
 
+#: How the operator's answer (the card's 💬 Answer) is kept: appended to
+#: ``last_report`` under this heading. The report is already the next cycle's whole
+#: memory, so the answer reaches it with no schema change, survives a failed cycle
+#: (a failure leaves ``last_report`` alone), and is consumed by the next good one
+#: (whose report replaces it).
+ANSWER_HEADING = "**Your answer**"
+ANSWER_MAX_CHARS = 2000
+
+
+def split_answers(report: str) -> tuple[str, list[str]]:
+    """``(report, answers)`` — the operator's answers taken out of a stored report."""
+    parts = str(report or "").split(f"\n\n{ANSWER_HEADING}\n")
+    if str(report or "").startswith(f"{ANSWER_HEADING}\n"):
+        parts = ["", *str(report)[len(ANSWER_HEADING) + 1:].split(f"\n\n{ANSWER_HEADING}\n")]
+    return parts[0].strip(), [p.strip() for p in parts[1:] if p.strip()]
+
+
+def _language_paragraph() -> str:
+    """Which language the report is written in — ``user.language``, else the objective's.
+
+    The headings and the STATUS line stay English: code reads them (the verdict, the
+    card's "Needs you" detection), and the card shows them translated.
+    """
+    from navig.core.language import language_directive
+
+    return (
+        language_directive("report", "the same language as the objective")
+        + " Keep the headings below and the STATUS line exactly as written, in English"
+        " — they are read by code, and the operator sees them translated.\n\n"
+    )
+
+
 def build_prompt(goal: dict[str, Any], cycle: int) -> str:
-    previous = (goal.get("last_report") or "").strip()
+    previous, answers = split_answers((goal.get("last_report") or "").strip())
     history = (
         f"Your latest report (from the last cycle that finished):\n{previous}"
         if previous
         else "No cycle has produced a report yet."
     )
+    if answers:
+        history += (
+            "\n\nThe operator has ANSWERED what you asked under Needs you:\n"
+            + "\n---\n".join(answers)
+            + "\nAct on this answer this cycle. Do not ask it again; ask only what is still open."
+        )
     failure = (goal.get("last_error") or "").strip()
     if failure:
         history += (
@@ -282,6 +320,7 @@ def build_prompt(goal: dict[str, Any], cycle: int) -> str:
         f"{_sources_paragraph(grant_of(goal))}"
         "You have a limited number of tool turns. Write the report while you still have "
         "turns left: a cycle that ends without one counts as failed.\n\n"
+        f"{_language_paragraph()}"
         "Finish with a short report under these headings, each on its own line and "
         "followed by short bullet points (leave out a heading that has nothing under it):\n"
         "**Needs you** — what only the operator can do, most important first\n"
@@ -521,6 +560,45 @@ def resume_goal(goal_id: str, *, store: Any = None) -> tuple[dict[str, Any] | No
     return {**resumed, "next_run": job.get("next_run")}, ""
 
 
+def _answers_since(store: Any, goal_id: str, before: dict[str, Any]) -> list[str]:
+    """Answers stored on the goal now that were not in *before* (its state at the
+    start of a cycle). Best-effort: an unreadable row reads as no new answers."""
+    try:
+        now = store.get_goal(goal_id) or {}
+    except Exception:  # noqa: BLE001
+        return []
+    seen = set(split_answers(str(before.get("last_report") or ""))[1])
+    return [a for a in split_answers(str(now.get("last_report") or ""))[1] if a not in seen]
+
+
+def answer_goal(goal_id: str, text: str, *, store: Any = None) -> tuple[dict[str, Any] | None, str]:
+    """The operator answers what the goal asked: keep it for the next cycle, and
+    schedule the goal again when it was waiting on them.
+
+    ``(goal, "")`` on success — the goal is ``active`` unless it could not resume (no
+    cycle left), in which case the answer is still kept. ``(None, why)`` otherwise.
+    """
+    from navig.store.board import PURSUIT_ACTIVE, PURSUIT_PAUSED, PURSUIT_STOPPED, get_board_store
+
+    store = store or get_board_store()
+    goal = _pursuit(store, goal_id)
+    if goal is None:
+        return None, "this goal no longer exists"
+    state = str(goal.get("run_state"))
+    if state not in (PURSUIT_ACTIVE, PURSUIT_PAUSED, PURSUIT_STOPPED):
+        return None, f"goal is {state}"
+    answer = clip(str(text or ""), ANSWER_MAX_CHARS, "cut")
+    if not answer:
+        return None, "the answer is empty"
+    lead = "\n\n" if str(goal.get("last_report") or "").strip() else ""
+    goal = store.append_pursuit_answer(goal_id, f"{lead}{ANSWER_HEADING}\n{answer}") or goal
+    if state != PURSUIT_ACTIVE and can_resume(goal):
+        resumed, _why = resume_goal(goal_id, store=store)
+        if resumed is not None:
+            return resumed, ""
+    return goal, ""
+
+
 def cycle_running(goal: dict[str, Any], *, now: datetime | None = None) -> bool:
     """True while a cycle of *goal* holds a fresh claim."""
     started = str(goal.get("cycle_started_at") or "")
@@ -756,11 +834,20 @@ async def run_goal_cycle(
         goal, succeeded=succeeded, done=verdict == "done", blocked=verdict == "blocked"
     )
     cut_note = f"cut — the full text is on receipt {receipt_id}" if receipt_id else "cut"
+    kept = clip(report, REPORT_KEEP_CHARS, cut_note)
+    late = _answers_since(store, goal_id, goal) if succeeded else []
+    if late:
+        # The operator answered WHILE this cycle ran: its report must not erase that.
+        # Carried onto the new report for the next cycle, and the goal is not left
+        # waiting on an answer it already has.
+        kept += "".join(f"\n\n{ANSWER_HEADING}\n{a}" for a in late)
+        if run_state == PURSUIT_PAUSED:
+            run_state, why = PURSUIT_ACTIVE, "continuing"
     try:
         finished = store.finish_pursuit_cycle(
             goal_id,
             succeeded=succeeded,
-            report=clip(report, REPORT_KEEP_CHARS, cut_note),
+            report=kept,
             receipt_id=receipt_id,
             run_state=run_state,
             finished_at=_iso(datetime.now(UTC)),
@@ -876,6 +963,13 @@ async def _digest(
 
         label = {"active": "continuing", "done": "done", "stopped": "stopped", "paused": "waiting on you"}
         title = f"{goal.get('title')} — cycle {cycle}/{goal.get('max_cycles')}: {label.get(state, state)}"
+        try:
+            from navig.telegram import goal_cards
+
+            # The title is what a notification shows first: in the operator's language.
+            title = goal_cards.digest_title(goal, cycle=cycle, state=state)
+        except Exception:  # noqa: BLE001 — the English title still says it
+            logger.debug("goal digest title stays English for %s", goal.get("id"), exc_info=True)
         body = clip(
             report or "(no report)",
             DIGEST_TEXT_CHARS,

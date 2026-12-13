@@ -23,6 +23,9 @@ def _sandboxed_tracker(tmp_path, monkeypatch):
     operator's real tracker. Every test here gets a throwaway one instead."""
     path = tmp_path / "habits.csv"
     monkeypatch.setattr("navig.spaces.habit_tracker.tracker_path", lambda space=None: path)
+    # The deck writes where the check-ins do (`_habits_path`, which reads the chat
+    # state first) — sandbox that resolution too, not just the default.
+    monkeypatch.setattr("navig.gateway.deck.routes.apps._habits_path", lambda: path)
     return path
 
 

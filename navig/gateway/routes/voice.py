@@ -98,6 +98,32 @@ def register(app, gateway):
     app.router.add_get("/api/voice/events", _events(gateway))
 
 
+_AUDIO_SUFFIXES = {
+    "audio/webm": ".webm",
+    "video/webm": ".webm",
+    "audio/ogg": ".ogg",
+    "audio/opus": ".ogg",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/wave": ".wav",
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/flac": ".flac",
+}
+_KNOWN_EXTS = {".webm", ".ogg", ".oga", ".wav", ".mp3", ".m4a", ".mp4", ".flac"}
+
+
+def _audio_suffix(filename: str | None, content_type: str | None) -> str:
+    """The real container of an uploaded clip: its file name, else its MIME type."""
+    ext = Path(filename or "").suffix.lower()
+    if ext in _KNOWN_EXTS:
+        return ext
+    mime = (content_type or "").split(";")[0].strip().lower()
+    return _AUDIO_SUFFIXES.get(mime, "")
+
+
 def _transcribe(gw):
     async def h(r):  # type: aiohttp.web.Request  # noqa: ANN001
         denied = _refuse_untrusted(r, gw)
@@ -106,12 +132,14 @@ def _transcribe(gw):
         reader = await r.multipart()
         audio_bytes = None
         is_voice = False
+        audio_suffix = ""
 
         while True:
             part = await reader.next()
             if part is None:
                 break
             if part.name == "audio":
+                audio_suffix = _audio_suffix(part.filename, part.headers.get("Content-Type"))
                 audio_bytes = await part.read()
             elif part.name == "is_voice":
                 val = await part.read()
@@ -124,7 +152,10 @@ def _transcribe(gw):
         # Write bytes to a temp file; STT.transcribe() requires a Path.
         tmp_path: Path | None = None
         try:
-            suffix = ".oga" if is_voice else ".wav"
+            # The container decides how the engine decodes the bytes: Echo records
+            # WebM and sent is_voice=true, so it was saved as .oga (and as .wav
+            # without the flag) — a mislabelled file the engines decode badly.
+            suffix = audio_suffix or (".oga" if is_voice else ".wav")
             with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
                 tmp.write(audio_bytes)
                 tmp_path = Path(tmp.name)

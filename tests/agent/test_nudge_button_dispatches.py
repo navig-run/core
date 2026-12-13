@@ -49,7 +49,7 @@ class _Coordinator:
 
 def _notifier() -> tuple[TelegramNotifier, _Channel]:
     ch = _Channel()
-    n = TelegramNotifier(ch, 159901607)
+    n = TelegramNotifier(ch, 900000001)
     # ⚠ Don't gate on quiet hours/DND — same line as the two sibling notifier
     # suites (test_notifier_queue_delivery, test_notifier_send_honesty).
     #

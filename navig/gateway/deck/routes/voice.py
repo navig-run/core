@@ -345,6 +345,16 @@ async def handle_speak(request: "web.Request") -> "web.Response":
 
     result, failure = await _speak_with(provider, voice)
     fallback_note = ""
+    if failure is not None and failure.status == 502 and not vc.is_paid(provider):
+        # A free engine that refused this voice/text pair: another voice of the same
+        # language usually reads it (Edge does this per sentence, not per voice).
+        sibling_voices = getattr(vc, "sibling_voices", None)  # older navig-audio: none
+        for alt_voice in (sibling_voices(provider, lang, exclude=voice) if sibling_voices else []):
+            alt_result, alt_failure = await _speak_with(provider, alt_voice)
+            if alt_failure is None:
+                fallback_note = f"{voice} gave no audio; read with {alt_voice}"
+                result, failure, voice = alt_result, None, alt_voice
+                break
     if (
         failure is not None
         and failure.status == 502

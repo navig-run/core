@@ -288,3 +288,153 @@ def test_stale_counts_the_changelog_fragments_an_unmerged_branch_carries(repo: P
     assert "2 changelog fragments" in flat and "user-facing work waiting" in flat
     silent_row = next(ln for ln in result.output.splitlines() if "feat/silent" in ln)
     assert "fragment" not in silent_row
+
+
+# -- the primary checkout ----------------------------------------------------
+#
+# It is skipped by the worktree loop (it is nobody's leftover work), which made it the
+# one tree `stale` never described — and the tree every file in the repo is read from.
+# Measured 2026-10-26: it sat on `fix/live-decider-doctor-msstore`, 219 commits behind
+# `origin/main`, while a session listed that checkout's files as current and nearly
+# reported two modules as missing.
+
+
+def _leave_the_repo_on_a_branch_that_never_saw_main(repo: Path, name: str) -> str:
+    """Cut *name* at the first commit, then move `main` — and `origin/main` — forward."""
+    _git("branch", name, cwd=repo)
+    (repo / "f.txt").write_text("on main\nline2\nline3\n", encoding="utf-8")
+    _git("commit", "-qam", "main moves on", cwd=repo)
+    _git("update-ref", "refs/remotes/origin/main", "refs/heads/main", cwd=repo)
+    _git("checkout", "-q", name, cwd=repo)
+    return _git("rev-parse", "HEAD", cwd=repo).strip()
+
+
+def test_the_stale_report_says_how_far_the_main_checkout_lags(repo: Path) -> None:
+    head = _leave_the_repo_on_a_branch_that_never_saw_main(repo, "fix/other-session")
+
+    data = collect_stale(repo)
+    main = data["main_checkout"]
+
+    assert main["branch"] == "fix/other-session"
+    assert main["on_default"] is False, "a foreign branch is the report's subject"
+    assert main["behind"] == 1, "exactly what this checkout has never seen"
+    assert main["path"] == str(repo)
+    assert data["base_ref"] == "origin/main", "measured against the remote, not local main"
+    assert head, "the fixture left a real HEAD behind"
+
+
+def test_a_current_main_checkout_is_reported_as_current(repo: Path) -> None:
+    """Zero-behind must be a measured zero, not a missing key the caller prints as '?'."""
+    _git("update-ref", "refs/remotes/origin/main", "refs/heads/main", cwd=repo)
+
+    main = collect_stale(repo)["main_checkout"]
+    assert main["on_default"] is True
+    assert main["behind"] == 0
+    assert main["dirty"] is False
+
+
+def test_the_dirty_flag_needs_no_stash_object_of_a_shared_tree(monkeypatch, repo: Path) -> None:
+    """`dirty_ref` answers with `git stash create` — a commit of every dirty file — and the
+    primary checkout on a bad day holds hundreds. The flag is all this report needs, so it
+    must come from `status` alone."""
+    import navig.commands.repo as repo_mod
+
+    calls: list[str] = []
+    real = repo_mod._git
+
+    def spy(*args, **kwargs):
+        if args and isinstance(args[0], list):
+            calls.append(" ".join(str(part) for part in args[0][:2]))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(repo_mod, "_git", spy)
+    (repo / "f.txt").write_text("uncommitted\n", encoding="utf-8")
+
+    main = repo_mod.collect_stale(repo)["main_checkout"]
+    assert main["dirty"] is True
+    # `stash list` is this report's own stash section; only `stash create` writes objects.
+    assert not [c for c in calls if c == "stash create"], f"created objects: {calls}"
+    assert any(c.startswith("status --porcelain") for c in calls), "dirty came from status"
+
+
+def test_the_command_tells_you_not_to_read_a_stale_checkout(repo: Path) -> None:
+    from typer.testing import CliRunner
+
+    from navig.commands.repo import repo_app
+
+    _leave_the_repo_on_a_branch_that_never_saw_main(repo, "fix/stale")
+
+    result = CliRunner().invoke(repo_app, ["stale", "--repo", str(repo)])
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    assert "files read from it are NOT current" in flat
+    assert "1 commit(s) behind origin/main" in flat
+    assert "read current code from origin/main or a fresh worktree" in flat
+
+
+def test_the_advice_names_the_base_it_measured_not_origin_main(tmp_path: Path) -> None:
+    """The lag is measured against origin/<default> resolved from origin/HEAD, so the
+    advice must point there too. A repo whose default is `trunk` was told to read code
+    from `origin/main` — a ref it may not have, and never the one that was checked."""
+    from typer.testing import CliRunner
+
+    from navig.commands.repo import repo_app
+
+    root = tmp_path / "trunk-repo"
+    root.mkdir()
+    _git("init", "-b", "trunk", cwd=root)
+    _git("config", "user.email", "test@navig.local", cwd=root)
+    _git("config", "user.name", "navig-test", cwd=root)
+    (root / "f.txt").write_text("base\n", encoding="utf-8")
+    _git("add", "f.txt", cwd=root)
+    _git("commit", "-qm", "base", cwd=root)
+    _git("branch", "fix/old", cwd=root)
+    (root / "f.txt").write_text("trunk moves on\n", encoding="utf-8")
+    _git("commit", "-qam", "trunk moves on", cwd=root)
+    _git("update-ref", "refs/remotes/origin/trunk", "refs/heads/trunk", cwd=root)
+    _git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk", cwd=root)
+    _git("checkout", "-q", "fix/old", cwd=root)
+
+    result = CliRunner().invoke(repo_app, ["stale", "--repo", str(root)])
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    assert "1 commit(s) behind origin/trunk" in flat
+    assert "read current code from origin/trunk or a fresh worktree" in flat
+    assert "origin/main" not in flat
+
+
+def test_an_unmeasurable_lag_is_never_reported_as_even(repo: Path) -> None:
+    """`worktree_behind` returns None when there is no merge base — "could not measure",
+    which its contract says the caller must not print as a number. The checkout is on
+    main, so nothing else is wrong; the one honest sentence is that the lag is unknown."""
+    from typer.testing import CliRunner
+
+    from navig.commands.repo import repo_app
+
+    empty_tree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # git's well-known empty tree
+    unrelated = _git("commit-tree", empty_tree, "-m", "no shared history", cwd=repo).strip()
+    _git("update-ref", "refs/remotes/origin/main", unrelated, cwd=repo)
+
+    main = collect_stale(repo)["main_checkout"]
+    assert main["on_default"] is True
+    assert main["behind"] is None, "no merge base: unmeasured, not zero"
+
+    result = CliRunner().invoke(repo_app, ["stale", "--repo", str(repo)])
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    assert "could not be measured" in flat
+    assert "even with" not in flat
+
+
+def test_a_current_checkout_gets_no_stale_warning(repo: Path) -> None:
+    from typer.testing import CliRunner
+
+    from navig.commands.repo import repo_app
+
+    _git("update-ref", "refs/remotes/origin/main", "refs/heads/main", cwd=repo)
+
+    result = CliRunner().invoke(repo_app, ["stale", "--repo", str(repo)])
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    assert "files read from it are NOT current" not in flat
+    assert "Main checkout on main" in flat

@@ -397,6 +397,10 @@ def _next_cell(goal: dict[str, Any]) -> str:
     return f"[yellow]reminds {when}[/yellow]" if state == "paused" else when
 
 
+#: Terminal width from which `goal list` shows every column.
+_LIST_WIDE_AT = 110
+
+
 @goal_app.command("list")
 def goal_list(
     all_goals: bool = typer.Option(False, "--all", "-a", help="Include finished goals."),
@@ -424,19 +428,25 @@ def goal_list(
     table.add_column("Goal")
     table.add_column("State", no_wrap=True)
     table.add_column("Cycles", no_wrap=True, justify="right")
-    table.add_column("Every", no_wrap=True)
-    table.add_column("Last run", no_wrap=True)
+    # Seven fixed-width columns need about 110 cells. In a narrower terminal (80 over
+    # SSH) Rich shrank every one of them: the id was cut, so it could not be copied
+    # into the next command, and the goal's name disappeared. The id, name, state and
+    # next run are what the list is for; the schedule and last run are in `goal show`.
+    wide = ch.console.width >= _LIST_WIDE_AT
+    if wide:
+        table.add_column("Every", no_wrap=True)
+        table.add_column("Last run", no_wrap=True)
     table.add_column("Next", no_wrap=True)
     for g in goals:
-        table.add_row(
+        row = [
             g["id"],
             _esc(g["title"]),
             _STATE_STYLE.get(g.get("run_state") or "", _esc(g.get("run_state"))),
             f"{g.get('cycles_run', 0)}/{g.get('max_cycles')}",
-            _esc(g.get("every")),
-            (g.get("last_run_at") or "—")[:16].replace("T", " "),
-            _next_cell(g),
-        )
+        ]
+        if wide:
+            row += [_esc(g.get("every")), (g.get("last_run_at") or "—")[:16].replace("T", " ")]
+        table.add_row(*row, _next_cell(g))
     ch.console.print(table)
     active = sum(1 for g in goals if g.get("run_state") == "active")
     ch.dim(f"{active}/{len(goals)} active · details: navig goal show <id>")

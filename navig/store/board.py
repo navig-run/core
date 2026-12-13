@@ -981,6 +981,19 @@ class BoardStore(BaseStore):
             (_utcnow(), goal_id),
         )
 
+    def append_pursuit_answer(self, goal_id: str, block: str) -> dict[str, Any] | None:
+        """Append the operator's answer to ``last_report`` — the next cycle's memory.
+
+        One UPDATE, so a cycle finishing at the same moment either sees the answer or
+        replaces a report that already carries it; nothing is half-written.
+        """
+        self._write(
+            "UPDATE board_goal SET last_report = last_report || ?, updated_at = ?"
+            " WHERE id = ? AND objective IS NOT NULL",
+            (str(block), _utcnow(), goal_id),
+        )
+        return self.get_goal(goal_id)
+
     # ── Cards ────────────────────────────────────────────────────────────────
 
     def list_cards(self, *, space: str | None = None) -> list[dict[str, Any]]:

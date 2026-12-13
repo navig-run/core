@@ -14,6 +14,11 @@ Two traps it exists to avoid, both measured:
   checked out there: on 2026-12-11 all 183 surfaces were "never mounted" (vite:
   ``Missing "./utils" specifier in "@navig/ui"``). The checkout gets its own
   ``bun install --frozen-lockfile``; a leftover junction is removed as a LINK only.
+- **Measuring the wrong tree.** Every other ``navig repo`` verb keys on the MAIN tree
+  (``repo_root`` maps a linked worktree back to it, on purpose). This one measures a
+  CHECKOUT: on 2026-12-13 ``--repo .dev/worktrees/ui-nightly`` was mapped to the main
+  checkout — a week-old branch — and 179 of 180 surfaces "drifted". ``checkout_root``
+  answers the checkout's own toplevel.
 - **The hourly browser sweeps** (``navig cdp stop --all`` at :01:00 and :13:57) kill a
   batch mid-run. A run starts inside the HH:15-HH:18 window.
 """
@@ -37,6 +42,25 @@ REPORT_SCRIPT = Path("scripts") / "os-ui-health.mjs"
 OS_DIR = Path("apps") / "os"
 
 Runner = Callable[..., subprocess.CompletedProcess]
+
+
+def checkout_root(path: Path) -> Path | None:
+    """The toplevel of the checkout containing ``path`` — a linked worktree's OWN root,
+    never the main tree it belongs to. ``None`` outside a git checkout."""
+    try:
+        res = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=str(path),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except OSError:
+        return None
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    return Path(res.stdout.strip()).resolve()
 
 
 def next_window_start(now: datetime) -> datetime | None:

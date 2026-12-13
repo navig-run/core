@@ -86,9 +86,82 @@ def test_report_runs_the_script_in_the_checkout(tmp_path):
     out = tmp_path / "out"
     assert uih.run_report(tmp_path, "light", out, run=run) == 3
     assert seen["cwd"] == str(tmp_path)
-    assert seen["cmd"] == ["node", str(Path("scripts") / "os-ui-health.mjs"), "--mode", "light", "--out-dir", str(out)]
+    assert seen["cmd"] == [
+        "node",
+        str(Path("scripts") / "os-ui-health.mjs"),
+        "--mode",
+        "light",
+        "--out-dir",
+        str(out),
+    ]
 
 
 def test_a_checkout_without_the_script_fails_loudly(tmp_path):
     with pytest.raises(FileNotFoundError):
-        uih.run_report(tmp_path, "dark", tmp_path / "out", run=lambda *a, **k: pytest.fail("must not run"))
+        uih.run_report(
+            tmp_path, "dark", tmp_path / "out", run=lambda *a, **k: pytest.fail("must not run")
+        )
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", *args], cwd=str(cwd), check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo_with_worktree(tmp_path, monkeypatch):
+    """A real repository with one linked worktree; tmp_path may sit inside another repo."""
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    main = tmp_path / "main"
+    main.mkdir()
+    _git(main, "init", "-q")
+    _git(
+        main,
+        "-c",
+        "user.email=t@t",
+        "-c",
+        "user.name=t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "init",
+    )
+    wt = main / ".dev" / "worktrees" / "nightly"
+    _git(main, "worktree", "add", "-q", "--detach", str(wt))
+    return main, wt
+
+
+def test_checkout_root_is_the_worktree_not_the_main_tree(repo_with_worktree):
+    # 2026-12-13: --repo <worktree> measured the MAIN checkout; 179 of 180 surfaces "drifted".
+    main, wt = repo_with_worktree
+    assert uih.checkout_root(wt) == wt.resolve()
+    assert uih.checkout_root(wt) != main.resolve()
+    assert uih.checkout_root(main) == main.resolve()
+
+
+def test_checkout_root_outside_a_repository_is_none(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    plain = tmp_path / "plain"  # git stops BELOW a ceiling, so start under it
+    plain.mkdir()
+    assert uih.checkout_root(plain) is None
+
+
+def test_ui_health_measures_the_checkout_it_was_given(repo_with_worktree, monkeypatch):
+    from typer.testing import CliRunner
+
+    from navig.commands.repo import repo_app
+
+    _main, wt = repo_with_worktree
+    seen = {}
+
+    def fake_report(root, mode, out, **_):
+        seen.update(root=root, mode=mode, out=out)
+        return 0
+
+    monkeypatch.setattr(uih, "run_report", fake_report)
+    result = CliRunner().invoke(
+        repo_app, ["ui-health", "--repo", str(wt), "--no-wait", "--no-install", "--json"]
+    )
+    assert result.exit_code == 0, result.output
+    assert seen["root"] == wt.resolve()
+    assert seen["out"] == wt.resolve() / ".dev" / "reports" / "nightly"

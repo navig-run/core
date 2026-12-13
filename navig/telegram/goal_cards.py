@@ -13,7 +13,7 @@ a card::
     • …
 
     [ ▶ Run now ] [ ⏸ Pause ]
-    [ ✓ Mark done ]
+    [ 💬 Answer ] [ ✓ Mark done ]      (Answer: only while it asks you something)
     [ Full report ] [ Close ]
 
 The first message goes out through the notification router (so routing, quiet hours
@@ -24,6 +24,20 @@ that card was sent for (each cycle's own text stays on its receipt).
 
 The actions call the same functions the ``navig goal`` CLI calls; nothing is
 implemented twice.
+
+Every word the card itself adds — the meta line, notes, buttons, footer, dates and
+the report's fixed headings — is in the operator's language (``user.language``, set
+with ``/lang``). The report body is the model's; the cycle prompt asks for it in the
+same language.
+
+A goal that waits on the operator offers **Answer**: the next message becomes the
+goal's input and a cycle runs with it. Before it, "waiting on you" had no exit but
+Resume, and a resumed goal asked the same question again and paused again.
+
+A press is acknowledged with a toast at once, and a cycle started from the card
+writes its outcome back onto that card when it ends: the note a press leaves sits at
+the TOP of a long card, above what the operator is looking at, so without both a
+press that worked looked like a press that did nothing.
 """
 
 from __future__ import annotations
@@ -36,9 +50,11 @@ from typing import Any
 from navig.telegram.cards import (
     DETAIL,
     SUMMARY,
+    Action,
     CardButton,
     Context,
     Screen,
+    await_text_reply,
     register_card_action,
     render,
     result_screen,
@@ -55,17 +71,40 @@ SUMMARY_CHARS = 1400
 SECTION_ITEMS = 5
 ITEM_CHARS = 260
 
-_STATE_LABEL = {"active": "continuing", "done": "done", "stopped": "stopped", "paused": "paused"}
+#: Canonical report headings (the cycle prompt asks for these, in English, because
+#: code reads them) → their locale key. The card shows them translated.
+_HEADING_KEYS = {
+    "needs you": "goal.heading.needs_you",
+    "built": "goal.heading.built",
+    "found": "goal.heading.found",
+    "changed": "goal.heading.changed",
+    "checked": "goal.heading.checked",
+    "your answer": "goal.heading.answer",
+}
+
+#: The toast each press shows at once (see ``cards.register_card_action``).
+_ACK_KEYS = {
+    "run": "goal.toast.run",
+    "pause": "goal.toast.pause",
+    "resume": "goal.toast.resume",
+    "done": "goal.toast.done",
+    "answer": "goal.toast.answer",
+}
 
 #: A section the operator must act on is shown first: it is the only part of a
 #: read-only goal's report that changes anything.
 _NEEDS_YOU = re.compile(
     r"needs? (?:you|the operator|your)|you need|your (?:move|turn)|waiting (?:on|for) you"
-    r"|action(?:s)? (?:needed|required|for you)|\bto[- ]do\b|\bblock(?:ed|ers?)\b|operator action",
+    r"|action(?:s)? (?:needed|required|for you)|\bto[- ]do\b|\bblock(?:ed|ers?)\b|operator action"
+    # The same heading when a model translated it despite the prompt (ru, fr).
+    r"|нужно от тебя|от тебя нужно|требуется от тебя|pour vous|vous devez",
     re.IGNORECASE,
 )
 #: A "Needs you" section that only says there is nothing to do.
-_NOTHING = re.compile(r"^\W*(?:nothing|none|n/?a|no action|not? (?:needed|required))\b", re.IGNORECASE)
+_NOTHING = re.compile(
+    r"^\W*(?:nothing|none|n/?a|no action|not? (?:needed|required)|ничего|нет|rien|aucune?)\b",
+    re.IGNORECASE,
+)
 
 _BULLET = re.compile(r"^\s*(?:[-*•◦‣·]|\d{1,2}[.)])\s+(.*)$")
 _HASH_HEADING = re.compile(r"^\s*#{1,6}\s+(.+?)\s*#*\s*$")
@@ -75,6 +114,67 @@ _LABEL_LINE = re.compile(r"^\s*(?:\*\*|__)?([A-Z][A-Za-z /&'-]{1,23})(?:\*\*|__)
 _RULE = re.compile(r"^\s*(?:-{3,}|\*{3,}|_{3,})\s*$")
 #: "Cycle 3 report" — the card's own meta line already says which cycle this is.
 _CYCLE_TITLE = re.compile(r"^[\s#*_]*cycle\s+\d+\s+report[\s:*_]*$", re.IGNORECASE)
+
+
+# ── the operator's language ─────────────────────────────────────────────────
+
+
+def _t(key: str, **fields: Any) -> str:
+    """One localized string. A missing key or a broken locale never fails a card."""
+    try:
+        from navig.core import i18n
+
+        return i18n.t(key, **fields)
+    except Exception:  # noqa: BLE001
+        logger.debug("goal card string %s unavailable", key, exc_info=True)
+        return key
+
+
+def _pool(key: str) -> list[str]:
+    try:
+        from navig.core import i18n
+
+        return list(i18n.shared().pool(key))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def state_label(state: str) -> str:
+    """``paused`` → ``на паузе`` (in the operator's language)."""
+    key = f"goal.state.{state}"
+    text = _t(key)
+    return state if text == key else text
+
+
+def why_text(why: str) -> str:
+    """A state reason from ``standing_goals`` in the operator's language.
+
+    The engine keeps its reasons as English constants (they are also logged and
+    printed by the CLI); the card translates the ones it knows and leaves the rest.
+    """
+    from navig.missions import standing_goals as sg
+
+    why = str(why or "")
+    if why == sg.BLOCKED_WHY:
+        return _t("goal.why.blocked")
+    if why == sg.REMINDER_WHY:
+        return _t("goal.why.reminder")
+    if why == "the objective is met":
+        return _t("goal.why.met")
+    if why == "continuing":
+        return state_label("active")
+    if m := re.fullmatch(r"(\d+) cycles in a row failed", why):
+        return _t("goal.why.fail_streak", n=m.group(1))
+    if m := re.fullmatch(r"reached its (\d+)-cycle limit", why):
+        return _t("goal.why.limit", n=m.group(1))
+    if m := re.fullmatch(r"this cycle failed \((\d+) of (\d+) in a row\); retrying next cycle", why):
+        return _t("goal.why.retrying", n=m.group(1), limit=m.group(2))
+    return why
+
+
+def _heading(title: str) -> str:
+    key = _HEADING_KEYS.get(title.strip().lower())
+    return _t(key) if key else title
 
 
 @dataclass
@@ -148,14 +248,21 @@ def needs_operator(report: str) -> bool:
 
 
 def _when(iso: str | None) -> str:
-    """``2026-12-06T18:00:00`` → ``Sun 6 Dec 18:00`` (the scheduler's local time)."""
+    """``2026-12-06T18:00:00`` → ``Sun 6 Dec 18:00`` / ``вс 6 дек 18:00`` (local time).
+
+    Day and month names come from the locale, not ``strftime``: ``%a``/``%b`` follow
+    the PROCESS locale, which on the brain is English whatever the operator speaks.
+    """
     from datetime import datetime
 
     try:
         at = datetime.fromisoformat(str(iso))
     except (TypeError, ValueError):
         return ""
-    return f"{at:%a} {at.day} {at:%b} {at:%H:%M}"
+    days, months = _pool("goal.weekdays"), _pool("goal.months")
+    day = days[at.weekday()] if len(days) == 7 else f"{at:%a}"
+    month = months[at.month - 1] if len(months) == 12 else f"{at:%b}"
+    return f"{day} {at.day} {month} {at:%H:%M}"
 
 
 def _inline(text: str) -> Any:
@@ -190,7 +297,7 @@ def _nodes(sections: list[Section], *, budget: int | None) -> tuple[list[Any], i
             hidden += len(section.lines) or 1
             continue
         if section.title:
-            nodes.append(Heading(section.title))
+            nodes.append(Heading(_heading(section.title)))
             used += len(section.title)
         run: list[Any] = []
         shown = 0
@@ -223,7 +330,7 @@ def _plain(sections: list[Section], *, budget: int | None) -> str:
     for section in sections:
         if budget is not None and used >= budget:
             break
-        block: list[str] = [section.title] if section.title else []
+        block: list[str] = [_heading(section.title)] if section.title else []
         shown = 0
         for kind, text in section.lines:
             if budget is not None:
@@ -242,33 +349,42 @@ def _plain(sections: list[Section], *, budget: int | None) -> str:
 
 
 def _meta(goal: dict[str, Any], *, cycle: int, state: str, next_run: str | None = None) -> str:
-    parts = [f"cycle {cycle}/{goal.get('max_cycles')}", _STATE_LABEL.get(state, state)]
+    parts = [_t("goal.meta.cycle", n=cycle, max=goal.get("max_cycles")), state_label(state)]
     if state == "active":
         when = _when(next_run)
         if when:
-            parts.append(f"next {when}")
+            parts.append(_t("goal.meta.next", when=when))
         elif goal.get("every"):
-            parts.append(f"schedule {goal['every']}")
+            parts.append(_t("goal.meta.schedule", every=goal["every"]))
     elif state == "paused" and _when(next_run):
         # Waiting on the operator with its schedule kept: say when it speaks next.
-        parts.append(f"reminds you {_when(next_run)}")
+        parts.append(_t("goal.meta.reminds", when=_when(next_run)))
     return " · ".join(parts)
 
 
-def _footer(goal: dict[str, Any], receipt_id: str | None) -> str:
-    from navig.missions.standing_goals import GRANT_LABELS, grant_of
+def _grant_label(held: str) -> str:
+    from navig.missions.standing_goals import GRANT_LABELS
 
-    held = grant_of(goal)
-    parts = [GRANT_LABELS.get(held, held)]
+    key = f"goal.grant.{held}"
+    text = _t(key)
+    return GRANT_LABELS.get(held, held) if text == key else text
+
+
+def _footer(goal: dict[str, Any], receipt_id: str | None) -> str:
+    from navig.missions.standing_goals import grant_of
+
+    parts = [_grant_label(grant_of(goal))]
     if receipt_id:
-        parts.append(f"receipt {str(receipt_id)[:8]}")
+        parts.append(_t("goal.footer.receipt", id=str(receipt_id)[:8]))
     parts.append(f"navig goal show {goal.get('id')}")
     where = _where_it_built(goal)
     if where:
         # A card that says "Built: index.html" and not where it is sends the operator looking.
         link = _view_link(goal)
         parts.append(
-            f"view it: {link}" if link else f"its files: {where} · open: navig goal open {goal.get('id')}"
+            _t("goal.footer.view", link=link)
+            if link
+            else _t("goal.footer.files", where=where, id=goal.get("id"))
         )
     return " · ".join(parts)
 
@@ -294,22 +410,37 @@ def _where_it_built(goal: dict[str, Any]) -> str:
         return ""
 
 
-def _rows(goal: dict[str, Any], state: str) -> tuple[tuple[CardButton, ...], ...]:
-    """The goal's own buttons for *state*. The framework adds Full report and Close."""
+def _button(name: str, action: str) -> CardButton:
+    return CardButton(_t(f"goal.button.{name}"), action=action)
+
+
+Rows = tuple[tuple[CardButton, ...], ...]
+
+
+def _rows(goal: dict[str, Any], state: str, *, report: str = "") -> Rows:
+    """The goal's own buttons for *state*. The framework adds Full report and Close.
+
+    **Answer** appears while the report lists something only the operator can do —
+    the state a BLOCKED cycle leaves. A goal the operator paused by hand is asking
+    nothing, and keeps the plain Resume row.
+    """
     from navig.missions.standing_goals import can_resume
 
+    done = _button("done", "done")
+    asks = needs_operator(report)
     if state == "active":
-        return (
-            (CardButton("▶ Run now", action="run"), CardButton("⏸ Pause", action="pause")),
-            (CardButton("✓ Mark done", action="done"),),
-        )
+        last = (_button("answer", "answer"), done) if asks else (done,)
+        return ((_button("run", "run"), _button("pause", "pause")), last)
     resumable = can_resume({**goal, "run_state": state})
     if state == "paused":
-        row = (CardButton("✓ Mark done", action="done"),)
-        return (((CardButton("▶ Resume", action="resume"), *row) if resumable else row),)
+        if not resumable:
+            return ((done,),)
+        if asks:
+            return ((_button("answer", "answer"), _button("resume", "resume")), (done,))
+        return ((_button("resume", "resume"), done),)
     if state == "stopped" and resumable:
         # Stopped by failed cycles, with cycles left: one press starts it again.
-        return ((CardButton("▶ Resume", action="resume"),),)
+        return ((_button("resume", "resume"),),)
     return ()
 
 
@@ -324,8 +455,12 @@ def _build(
     failure: str = "",
     full: bool = False,
     next_run: str | None = None,
+    rows: Rows | None = None,
 ) -> tuple[Any, Screen]:
-    """The ``card_doc.Card`` (first send) and its ``Screen`` twin (in-place edits)."""
+    """The ``card_doc.Card`` (first send) and its ``Screen`` twin (in-place edits).
+
+    *rows* replaces the state's buttons (the Answer prompt shows only Cancel).
+    """
     from navig.telegram.card_doc import Card, Para
 
     title = str(goal.get("title") or "Standing goal")
@@ -339,20 +474,20 @@ def _build(
         card.add(Para(note, style="bold"))
         lead.append(note)
     if failure:
-        text = f"✗ The latest cycle did not finish: {failure}"
+        text = _t("goal.failed", error=failure)
         card.add(Para(text))
         lead.append(text)
         if sections:
-            card.add(Para("Last good report:", style="italic"))
-            lead.append("Last good report:")
+            card.add(Para(_t("goal.last_good"), style="italic"))
+            lead.append(_t("goal.last_good"))
     nodes, hidden = _nodes(sections, budget=budget)
     card.add(*nodes)
     plain = _plain(sections, budget=budget)
     if not sections and not failure:
-        card.add(Para("(no report)", style="italic"))
-        plain = "(no report)"
+        card.add(Para(_t("goal.no_report"), style="italic"))
+        plain = _t("goal.no_report")
     if hidden:
-        more = f"… {hidden} more line{'s' if hidden != 1 else ''} — Full report"
+        more = _t("goal.more_lines", n=hidden)
         card.add(Para(more, style="italic"))
         plain = f"{plain}\n\n{more}".strip()
 
@@ -360,12 +495,14 @@ def _build(
     # The rich twin of the body: the card's own blocks, without its title (the
     # Screen draws the title as its heading).
     rich = Card(meta=card.meta, blocks=card.blocks, footer=card.footer).rich_html()
+    if rows is None:
+        rows = () if full else _rows(goal, state, report=report)
     screen = Screen(
         title=f"{GLYPH} {title}",
         body=body,
         kind=DETAIL if full else SUMMARY,
-        rows=() if full else _rows(goal, state),
-        open_label="Full report",
+        rows=rows,
+        open_label=_t("goal.button.full"),
         open_action="full",
         rich_body=rich,
     )
@@ -384,14 +521,15 @@ def digest(
     next_run: str | None = None,
 ) -> tuple[Any, list[list[dict[str, str]]]]:
     """``(card, inline_keyboard)`` for one finished cycle — what the router sends."""
-    note = "" if state == "active" else f"This goal is {state}: {why}."
+    note = "" if state == "active" else _t("goal.note.state_is", state=state_label(state), why=why_text(why))
     if succeeded:
         shown, failure = report, ""
     else:
         # The goal row keeps the last good report; a failed cycle shows it under the error.
         shown, failure = str(goal.get("last_report") or ""), report
         if state == "active":
-            note = f"{why[:1].upper()}{why[1:]}."
+            local = why_text(why)
+            note = f"{local[:1].upper()}{local[1:]}."
     card, screen = _build(
         goal, cycle=cycle, state=state, report=shown, receipt_id=receipt_id, note=note,
         failure=failure, next_run=next_run,
@@ -400,13 +538,28 @@ def digest(
     return card, keyboard
 
 
+def digest_title(goal: dict[str, Any], *, cycle: int, state: str) -> str:
+    """The notification title (deck feed, plain transports) in the operator's language."""
+    label = state_label("waiting" if state == "paused" else state)
+    return _t(
+        "goal.digest.title",
+        title=goal.get("title"), cycle=cycle, max=goal.get("max_cycles"), state=label,
+    )
+
+
 def _next_run(goal: dict[str, Any]) -> str | None:
     from navig.missions.standing_goals import next_run_of
 
     return next_run_of(str(goal.get("id")))
 
 
-def _screen_now(goal: dict[str, Any], *, note: str = "", full: bool = False) -> Screen:
+def _screen_now(
+    goal: dict[str, Any],
+    *,
+    note: str = "",
+    full: bool = False,
+    rows: Rows | None = None,
+) -> Screen:
     """The card for *goal* as it stands in the store right now."""
     state = str(goal.get("run_state") or "")
     _, screen = _build(
@@ -419,6 +572,7 @@ def _screen_now(goal: dict[str, Any], *, note: str = "", full: bool = False) -> 
         note=note,
         failure=str(goal.get("last_error") or ""),
         full=full,
+        rows=rows,
     )
     return screen
 
@@ -432,8 +586,24 @@ def _store() -> Any:
     return get_board_store()
 
 
-async def _run_now(goal: dict[str, Any]) -> None:
-    """One cycle, started from a button. Its report arrives as its own new card."""
+def _finished_note(goal_id: str, outcome: str | None) -> tuple[dict[str, Any] | None, str]:
+    """``(goal now, note)`` for the card a cycle was started from, once it ended."""
+    goal = _store().get_goal(goal_id)
+    if outcome is None:
+        return goal, _t("goal.note.no_daemon")
+    if outcome.startswith(("the daemon could not run it", "the daemon returned no result")):
+        return goal, _t("goal.note.run_failed", why=outcome)
+    if goal is None:
+        return None, ""
+    state = str(goal.get("run_state") or "")
+    waiting = state == "paused" and needs_operator(str(goal.get("last_report") or ""))
+    label = state_label("waiting" if waiting else state)
+    return goal, _t("goal.note.finished", cycle=int(goal.get("cycles_run") or 0), state=label)
+
+
+async def _run_now(goal: dict[str, Any], action: Action | None = None) -> None:
+    """One cycle, started from the card. Its report arrives as its own new card, and
+    the card it was started from says how it ended."""
     import asyncio
 
     from navig.missions import standing_goals as sg
@@ -443,16 +613,41 @@ async def _run_now(goal: dict[str, Any]) -> None:
         logger.warning("goal %s: Run now found no running daemon to run the cycle", goal.get("id"))
     else:
         logger.info("goal %s: Run now → %s", goal.get("id"), outcome)
+    if action is None or action.chat_id is None or action.message_id is None:
+        return
+    try:
+        fresh, note = _finished_note(str(goal["id"]), outcome)
+        if fresh is None:
+            return
+        from navig.telegram.cards import update_card
+
+        await update_card(
+            action.chat_id, action.message_id, _screen_now(fresh, note=note),
+            Context(PREFIX, str(goal["id"])), channel=action.channel,
+        )
+    except Exception:  # noqa: BLE001 — the cycle's own card already carries the outcome
+        logger.warning("goal %s: could not update the card the cycle was started from", goal.get("id"), exc_info=True)
 
 
-async def handle(action: Any) -> Screen | None:
-    """One ``cd:goal:<action>:<goal id>`` press → the screen to redraw the card with."""
+def _start_cycle(goal: dict[str, Any], action: Action) -> None:
+    from navig.core.background import spawn
+
+    spawn(_run_now(goal, action), name=f"goal-run-{goal['id']}")
+
+
+def _ack(action_name: str) -> str:
+    key = _ACK_KEYS.get(action_name)
+    return _t(key) if key else ""
+
+
+async def handle(action: Action) -> Screen | None:
+    """One ``cd:goal:<action>:<goal id>`` press (or Answer reply) → the screen to redraw."""
     from navig.missions import standing_goals as sg
 
     store = _store()
     goal = store.get_goal(action.key)
     if goal is None or not goal.get("objective"):
-        return result_screen("This goal no longer exists", "It was removed. List yours: navig goal list")
+        return result_screen(_t("goal.gone.title"), _t("goal.gone.body"))
 
     name = action.action
     if name == "full":
@@ -461,31 +656,56 @@ async def handle(action: Any) -> Screen | None:
         return _screen_now(goal)
     if name == "pause":
         changed, why = sg.pause_goal(goal["id"], store=store)
-        return _screen_now(changed or goal, note="⏸ Paused — no cycles until you resume it." if changed else f"Not paused: {why}.")
+        return _screen_now(
+            changed or goal,
+            note=_t("goal.note.paused") if changed else _t("goal.note.not_paused", why=why),
+        )
     if name == "resume":
         changed, why = sg.resume_goal(goal["id"], store=store)
         if not changed:
-            return _screen_now(goal, note=f"Not resumed: {why}.")
+            return _screen_now(goal, note=_t("goal.note.not_resumed", why=why))
         when = _when(changed.get("next_run"))
-        return _screen_now(changed, note=f"▶ Resumed — next cycle {when}." if when else "▶ Resumed.")
+        return _screen_now(
+            changed, note=_t("goal.note.resumed_at", when=when) if when else _t("goal.note.resumed"),
+        )
     if name == "done":
         changed, why = sg.finish_goal(goal["id"], store=store)
-        return _screen_now(changed or goal, note="✓ Marked done — no more cycles." if changed else f"Not changed: {why}.")
+        return _screen_now(
+            changed or goal,
+            note=_t("goal.note.done") if changed else _t("goal.note.not_changed", why=why),
+        )
     if name == "run":
         if goal.get("run_state") != "active":
-            return _screen_now(goal, note=f"Not started: goal is {goal.get('run_state')}.")
+            return _screen_now(goal, note=_t("goal.note.not_started", state=state_label(str(goal.get("run_state")))))
         if sg.cycle_running(goal):
-            return _screen_now(goal, note="A cycle is already running — its report arrives as a new card.")
-        from navig.core.background import spawn
-
-        spawn(_run_now(goal), name=f"goal-run-{goal['id']}")
-        return _screen_now(goal, note="▶ Cycle started — its report arrives as a new card in a few minutes.")
+            return _screen_now(goal, note=_t("goal.note.already_running"))
+        _start_cycle(goal, action)
+        return _screen_now(goal, note=_t("goal.note.started"))
+    if name == "answer":
+        if action.chat_id is None:
+            return None
+        # The next plain message in this chat becomes the "reply" action below; any
+        # other press, a slash command or 15 minutes drop the prompt.
+        await_text_reply(action, "reply")
+        return _screen_now(
+            goal, note=_t("goal.note.answer_prompt"), rows=((_button("cancel", "back"),),),
+        )
+    if name == "reply":
+        if not action.text:
+            return _screen_now(goal)
+        changed, why = sg.answer_goal(goal["id"], action.text, store=store)
+        if changed is None:
+            return _screen_now(goal, note=_t("goal.note.answer_refused", why=why))
+        if changed.get("run_state") == "active" and not sg.cycle_running(changed):
+            _start_cycle(changed, action)
+            return _screen_now(changed, note=_t("goal.note.answer_taken"))
+        return _screen_now(changed, note=_t("goal.note.answer_saved"))
     return None
 
 
 def register() -> None:
     """Register the ``goal`` prefix. Idempotent — re-registering replaces the handler."""
-    register_card_action(PREFIX, handle)
+    register_card_action(PREFIX, handle, ack=_ack)
 
 
 # Register on import: the handler must exist in the process that receives the press
@@ -493,4 +713,15 @@ def register() -> None:
 register()
 
 
-__all__ = ["PREFIX", "Section", "digest", "handle", "needs_operator", "parse_report", "register"]
+__all__ = [
+    "PREFIX",
+    "Section",
+    "digest",
+    "digest_title",
+    "handle",
+    "needs_operator",
+    "parse_report",
+    "register",
+    "state_label",
+    "why_text",
+]
