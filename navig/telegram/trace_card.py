@@ -36,6 +36,22 @@ LATENCY_BUDGET = 1200
 ROLE_MARK = {"user": "→ you", "human": "→ you", "assistant": "← navig", "system": "· sys"}
 
 
+def _tr(key: str, default: str, **fields: object) -> str:
+    """The operator's-language string for *key*; *default* (English) when the catalog lacks it."""
+    try:
+        from navig.core.i18n import t
+
+        text = t(key, **fields)
+        if text and text != key:
+            return text
+    except Exception:  # noqa: BLE001 - a missing catalog must not cost the card
+        pass
+    try:
+        return default.format(**fields)
+    except (KeyError, IndexError, ValueError):
+        return default
+
+
 def _row(label: str, value: str | Raw) -> list[str | Raw]:
     return [label, value if isinstance(value, Raw) else esc(value)]
 
@@ -53,19 +69,32 @@ def state_rows(
 ) -> list[list[str | Raw]]:
     """The four facts a trace is really asked for, as sheet rows."""
     bridge = (
-        Raw(f"<b>online</b> <code>{esc(bridge_url)}</code>")
+        Raw(_tr("tg.trace.bridge_online", "<b>online</b> <code>{url}</code>", url=esc(bridge_url)))
         if bridge_online
-        else Raw("<b>offline</b> — the model router answers")
+        else Raw(_tr("tg.trace.bridge_offline", "<b>offline</b> — the model router answers"))
     )
-    counts = Raw(f"<b>{messages}</b> msgs · {sessions} session(s)")
+    counts = Raw(
+        _tr(
+            "tg.trace.counts",
+            "<b>{messages}</b> msgs · {sessions} session(s)",
+            messages=messages,
+            sessions=sessions,
+        )
+    )
     session = Raw(
-        f"tier <code>{esc(tier)}</code> · host <code>{esc(host)}</code> · voice <code>{esc(voice)}</code>"
+        _tr(
+            "tg.trace.session_line",
+            "tier <code>{tier}</code> · host <code>{host}</code> · voice <code>{voice}</code>",
+            tier=esc(tier),
+            host=esc(host),
+            voice=esc(voice),
+        )
     )
     return [
-        _row("🔌 Bridge Grid", bridge),
-        _row("🧠 Memory", counts),
-        _row("🎚 Session", session),
-        _row("🔐 Vault", vault),
+        _row(_tr("tg.trace.row_bridge", "🔌 Bridge Grid"), bridge),
+        _row(_tr("tg.trace.row_memory", "🧠 Memory"), counts),
+        _row(_tr("tg.trace.row_session", "🎚 Session"), session),
+        _row(_tr("tg.trace.row_vault", "🔐 Vault"), vault),
     ]
 
 
@@ -74,9 +103,11 @@ def recent_bullets(recent: Sequence[dict]) -> list[Raw]:
     bullets: list[Raw] = []
     for message in recent:
         role = str(message.get("role") or "?")
-        preview = str(message.get("preview") or "").strip() or "(empty)"
+        preview = str(message.get("preview") or "").strip() or _tr("tg.trace.empty", "(empty)")
         stamp = str(message.get("time") or "").strip()
-        mark = ROLE_MARK.get(role, f"· {esc(role)}")
+        mark = (
+            _tr(f"tg.trace.role_{role}", ROLE_MARK[role]) if role in ROLE_MARK else f"· {esc(role)}"
+        )
         head = f"<code>{esc(stamp)}</code> " if stamp else ""
         bullets.append(Raw(f"{head}{mark}: {esc(preview)}"))
     return bullets
@@ -86,14 +117,24 @@ def verdict(*, bridge_online: bool, warnings: int, messages: int) -> tuple[str, 
     """One sentence, and whether it deserves a callout."""
     if warnings:
         return (
-            f"{warnings} line(s) in the daemon log want a look — newest last.",
+            _tr(
+                "tg.trace.verdict_warn",
+                "{n} line(s) in the daemon log want a look — newest last.",
+                n=warnings,
+            ),
             True,
         )
     if not bridge_online:
-        return ("No local bridge on this host — routing is answering directly.", False)
+        return (
+            _tr("tg.trace.verdict_nobridge", "No local bridge on this host — routing is answering directly."),
+            False,
+        )
     if not messages:
-        return ("This session has no messages yet — say something and trace it.", False)
-    return ("Everything answers: bridge, memory, vault.", False)
+        return (
+            _tr("tg.trace.verdict_nomsg", "This session has no messages yet — say something and trace it."),
+            False,
+        )
+    return (_tr("tg.trace.verdict_ok", "Everything answers: bridge, memory, vault."), False)
 
 
 def trace_card(
@@ -115,7 +156,7 @@ def trace_card(
     """The whole trace as one card."""
     moment = now or datetime.now(timezone.utc)
     card = Card(
-        "Recent trace",
+        _tr("tg.trace.title", "Recent trace"),
         glyph="🔬",
         meta=moment.strftime("%a %d %b · %H:%M UTC"),
         big=True,
@@ -141,7 +182,7 @@ def trace_card(
         card.add(
             Table(
                 rows=[[f"· {label}", Raw(f"<code>{esc(route)}</code>")] for label, route in tiers],
-                caption="Tiers",
+                caption=_tr("tg.trace.tiers", "Tiers"),
                 bordered=False,
             )
         )
@@ -154,11 +195,18 @@ def trace_card(
     if recent:
         card.add(Bullets(recent_bullets(recent)))
     else:
-        card.add(Para("No recent activity to show.", style="italic"))
+        card.add(Para(_tr("tg.trace.no_activity", "No recent activity to show."), style="italic"))
 
     if warnings:
         card.add(
-            Para(f"<b>Daemon log</b> — {len(warnings)} line(s)", style="bold")
+            Para(
+                _tr(
+                    "tg.trace.daemon_log",
+                    "<b>Daemon log</b> — {n} line(s)",
+                    n=len(warnings),
+                ),
+                style="bold",
+            )
         )
         card.add(Bullets([Raw(f"<code>{esc(line[:100])}</code>") for line in warnings[:5]]))
 
@@ -167,11 +215,11 @@ def trace_card(
         card.add(Code("\n".join(latency), language="text"))
 
     card.buttons(
-        Button("🔄 Refresh", data="trace_refresh", style="primary"),
-        Button("🧩 Providers", data="trace_providers"),
-        Button("🎛 Model", data="trace_model"),
+        Button(_tr("tg.trace.btn_refresh", "🔄 Refresh"), data="trace_refresh", style="primary"),
+        Button(_tr("tg.trace.btn_providers", "🧩 Providers"), data="trace_providers"),
+        Button(_tr("tg.trace.btn_model", "🎛 Model"), data="trace_model"),
     )
-    card.buttons(Button("✕ Close", data="trace_close", style="danger"))
+    card.buttons(Button(_tr("tg.trace.btn_close", "✕ Close"), data="trace_close", style="danger"))
     return card
 
 

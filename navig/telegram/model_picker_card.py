@@ -38,6 +38,11 @@ _FALLBACK = {
     "picker.activate": "🚀 Activate {name}",
     "picker.deactivate": "🔴 Deactivate {name}",
     "picker.page": "📄 {page}/{total}",
+    "picker.col_tier": "Tier",
+    "picker.col_model": "Model",
+    "picker.tier.small": "Small",
+    "picker.tier.big": "Big",
+    "picker.tier.coder_big": "Code",
 }
 
 _TIER_EMOJI = {"small": "⚡", "big": "🧠", "coder_big": "💻"}
@@ -57,6 +62,11 @@ def _label(key: str, fallback: str = "") -> str:
     return value or _FALLBACK.get(key) or fallback
 
 
+def _tier_label(tier: str) -> str:
+    """The tier's name in the operator's language; `_TIER_LABEL` is the English fallback."""
+    return _label(f"picker.tier.{tier}", _TIER_LABEL.get(tier, tier))
+
+
 def short_model(model: str) -> str:
     """The human part of a model id: vendor path dropped, ``:tag`` kept."""
     return model.split("/")[-1] or "—"
@@ -66,7 +76,7 @@ def tier_rows(current: dict[str, str | None], *, selected: str = "small") -> lis
     """One row per tier: its label, the model assigned there, and a marker for the tab."""
     rows: list[list[Any]] = []
     for tier in ("small", "big", "coder_big"):
-        label = f"{_TIER_EMOJI[tier]} {_TIER_LABEL[tier]}"
+        label = f"{_TIER_EMOJI[tier]} {_tier_label(tier)}"
         cell = f"<b>{label}</b> ▸" if tier == selected else label
         model = current.get(tier)
         value = Raw(f"<code>{short_model(model)}</code>") if model else _label("picker.none", "—")
@@ -120,7 +130,7 @@ def button_rows(
     rows: list[list[dict[str, Any]]] = [
         [
             {
-                "text": f"{_TIER_EMOJI[tier]} {_TIER_LABEL[tier]}",
+                "text": f"{_TIER_EMOJI[tier]} {_tier_label(tier)}",
                 "callback_data": f"pmv_{prov_id}_{_TIER_CODE[tier]}_{page}",
                 **({"style": "primary"} if tier == selected_tier else {}),
             }
@@ -221,7 +231,7 @@ def picker_card(
 
     card.add(
         Table(
-            header=["Tier", "Model"],
+            header=[_label("picker.col_tier", "Tier"), _label("picker.col_model", "Model")],
             rows=tier_rows(current, selected=selected_tier),
             caption=_label("picker.tiers", "Tiers"),
             bordered=False,
@@ -233,10 +243,10 @@ def picker_card(
         if total_pages > 1:
             caption = f"{caption} · {page + 1}/{total_pages}"
         card.add(
-            Table(header=["#", "Model"], rows=model_rows(page_models, start=start), caption=caption)
+            Table(header=["#", _label("picker.col_model", "Model")], rows=model_rows(page_models, start=start), caption=caption)
         )
 
-    tier_name = _TIER_LABEL.get(selected_tier, selected_tier)
+    tier_name = _tier_label(selected_tier) if selected_tier in _TIER_LABEL else selected_tier
     hint = _label("picker.hint", "Tap a model to assign it to {tier}.").replace("{tier}", tier_name)
     card.add(Para(hint, style="italic"))
 

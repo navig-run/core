@@ -44,6 +44,14 @@ _FALLBACK = {
 def _t(key: str, **fields: Any) -> str:
     """Translated label, or the English default (a help screen must never fail to render)."""
     text = _FALLBACK.get(key, "")
+    try:
+        from navig.core import i18n
+
+        localized = i18n.t(key, **fields)
+        if localized and localized != key:
+            return localized
+    except Exception:  # noqa: BLE001 — the fallback below is the contract
+        pass
     for name, value in fields.items():
         text = text.replace("{" + name + "}", str(value))
     return text

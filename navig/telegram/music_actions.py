@@ -24,6 +24,8 @@ import logging
 
 from navig_download.music_links import MusicResolveError, find_music_url, resolve_links
 
+from navig.core.i18n import t as _t
+
 logger = logging.getLogger(__name__)
 
 _CFG_ENABLED = "telegram.music_links.enabled"
@@ -65,7 +67,7 @@ def _format(data: dict) -> str:
     elif title:
         head = f"🎵 <b>{_html.escape(title)}</b>"
     else:
-        head = "🎵 <b>Track links</b>"
+        head = _t("tg.music.title")
     lines = [head, ""]
     for link in data.get("links", []):
         url = link.get("url")

@@ -255,6 +255,22 @@ def parse(callback_data: str) -> tuple[str, str, str] | None:
 # ── rendering ───────────────────────────────────────────────────────────────
 
 
+def _say(key: str, fallback: str, **fields: object) -> str:
+    """A localized card line with *fields*; the English *fallback* when the key is missing."""
+    try:
+        from navig.core import i18n
+
+        text = i18n.t(key, **fields)
+    except Exception:  # noqa: BLE001 — a toast must never fail a press
+        text = ""
+    if text and text != key:
+        return text
+    try:
+        return fallback.format(**fields)
+    except (KeyError, IndexError, ValueError):
+        return fallback
+
+
 def _nav_label(key: str, fallback: str) -> str:
     """The framework's own button labels, in the operator's language.
 
@@ -273,7 +289,10 @@ def _nav_label(key: str, fallback: str) -> str:
 def _nav_buttons(screen: Screen) -> list[CardButton]:
     close = CardButton(_nav_label("card.nav.close", "Close"), action="close")
     if screen.kind == SUMMARY:
-        return [CardButton(screen.open_label, action=screen.open_action), close]
+        open_label = screen.open_label
+        if open_label == "Open":
+            open_label = _nav_label("tg.cards.open", "Open")
+        return [CardButton(open_label, action=screen.open_action), close]
     if screen.kind == DETAIL:
         return [CardButton(_nav_label("card.nav.back", "Back"), action="back"), close]
     return [close]
@@ -542,9 +561,11 @@ async def close_card(
     message_id: int,
     *,
     channel: Any = None,
-    text: str = CLOSED_TEXT,
+    text: str | None = None,
 ) -> bool:
     """Collapse the card to one line and drop its keyboard."""
+    if text is None:
+        text = _say("tg.cards.closed", CLOSED_TEXT)
     payload: dict[str, Any] = {
         "chat_id": chat_id,
         "message_id": message_id,
@@ -602,7 +623,7 @@ async def dispatch(channel: Any, callback_query: dict[str, Any], callback_data: 
         if isinstance(callback_data, str) and callback_data.startswith(CALLBACK_PREFIX):
             # A truncated/old payload is still OUR button: answer it, or the spinner
             # spins for 30 s on a press the channel has already claimed.
-            await answer(channel, callback_query, "That button is no longer valid.")
+            await answer(channel, callback_query, _say("tg.cards.stale_button", "That button is no longer valid."))
             return True
         return False
     prefix, action_name, key = parsed
@@ -610,10 +631,10 @@ async def dispatch(channel: Any, callback_query: dict[str, Any], callback_data: 
 
     entry = _REGISTRY.get(prefix)
     if entry is None:
-        await answer(channel, callback_query, "This card is no longer available.")
+        await answer(channel, callback_query, _say("tg.cards.stale_card", "This card is no longer available."))
         return True
     if entry.module and not _module_enabled(entry.module):
-        await answer(channel, callback_query, f"{entry.module} is switched off in NAVIG.")
+        await answer(channel, callback_query, _say("tg.cards.module_off", "{module} is switched off in NAVIG.", module=entry.module))
         return True
 
     # Any press on a card supersedes a pending "reply with the reason" prompt.
@@ -627,7 +648,7 @@ async def dispatch(channel: Any, callback_query: dict[str, Any], callback_data: 
 
     flight = (prefix, action_name, key)
     if flight in _INFLIGHT:
-        await answer(channel, callback_query, "Already working on that…")
+        await answer(channel, callback_query, _say("tg.cards.busy", "Already working on that…"))
         return True
     _INFLIGHT.add(flight)
     await answer(channel, callback_query, _ack_text(entry, action_name))
@@ -645,13 +666,20 @@ async def dispatch(channel: Any, callback_query: dict[str, Any], callback_data: 
         screen = await _invoke(entry, action)
     except Exception:  # noqa: BLE001 — a plugin bug must not leave a dead card
         logger.warning("card action %s:%s failed", prefix, action_name, exc_info=True)
-        screen = result_screen("That did not work", "See the NAVIG log for the detail.")
+        screen = _failed_screen()
     finally:
         _INFLIGHT.discard(flight)
 
     if screen is not None and chat_id is not None and message_id is not None:
         await _update_safely(chat_id, message_id, screen, Context(prefix, key), channel=channel)
     return True
+
+
+def _failed_screen() -> Screen:
+    return result_screen(
+        _say("tg.cards.failed_title", "That did not work"),
+        _say("tg.cards.failed_body", "See the NAVIG log for the detail."),
+    )
 
 
 def _ack_text(entry: _Entry, action_name: str) -> str:
@@ -768,7 +796,7 @@ async def consume_reply(channel: Any, message: dict[str, Any]) -> bool:
         screen = await _invoke(entry, action)
     except Exception:  # noqa: BLE001
         logger.warning("card reply %s:%s failed", pending.prefix, pending.action, exc_info=True)
-        screen = result_screen("That did not work", "See the NAVIG log for the detail.")
+        screen = _failed_screen()
     if screen is not None and pending.message_id is not None:
         await _update_safely(
             int(chat_id),

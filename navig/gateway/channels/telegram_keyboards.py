@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any
 
+from navig.core import i18n as _i18n
 from navig.gateway.channels.telegram_utils import escape_mdv2 as _mdv2_escape  # noqa: F401
 
 if TYPE_CHECKING:
@@ -130,9 +131,9 @@ _GREETING_SIGNALS = re.compile(
 _SHORT_ACK_MAX = 120  # responses shorter than this are likely acks/greetings
 # Tier code → (tier name, display label) — shared by pms_ and mdl_sel_ handlers
 _TIER_CODE_MAP: dict[str, tuple[str, str]] = {
-    "s": ("small", "⚡ Small"),
-    "b": ("big", "🧠 Big"),
-    "c": ("coder_big", "💻 Code"),
+    "s": ("small", "tg.kb.tier_small"),
+    "b": ("big", "tg.kb.tier_big"),
+    "c": ("coder_big", "tg.kb.tier_code"),
 }
 
 
@@ -451,12 +452,12 @@ class ResponseKeyboardBuilder:
                 )
             return [row]
 
-        is_ru = bool(re.search(r"[А-Яа-я]", ai_response))
+        lang = _reply_language(ai_response)
         # Default approval pattern
         return [
             [
                 self._make_button(
-                    "✅ Принять" if is_ru else "✅ Approve",
+                    _i18n.t_in(lang, "tg.reply.approve"),
                     "approve",
                     msg_hash,
                     user_message,
@@ -464,14 +465,14 @@ class ResponseKeyboardBuilder:
                     style=STYLE_SUCCESS,
                 ),
                 self._make_button(
-                    "🔀 Альтернатива" if is_ru else "🔀 Alternative",
+                    _i18n.t_in(lang, "tg.reply.alternative"),
                     "alternative",
                     msg_hash,
                     user_message,
                     ai_response,
                 ),
                 self._make_button(
-                    "❌ Отмена" if is_ru else "❌ Cancel",
+                    _i18n.t_in(lang, "tg.reply.cancel"),
                     "cancel",
                     msg_hash,
                     user_message,
@@ -499,20 +500,20 @@ class ResponseKeyboardBuilder:
         Row 2 → contextual explore questions (replaces legacy 👍/👎 feedback).
         """
         # Minimal language detection check based on cyrillic characters
-        is_ru = bool(re.search(r"[А-Яа-я]", ai_response))
+        lang = _reply_language(ai_response)
 
         # Row 1 — contextual actions
         if category == ContentCategory.CODE:
             row1 = [
                 self._make_button(
-                    "🔍 Объяснить" if is_ru else "🔍 Explain",
+                    _i18n.t_in(lang, "tg.reply.explain"),
                     "explain",
                     msg_hash,
                     user_message,
                     ai_response,
                 ),
                 self._make_button(
-                    "📋 Копировать" if is_ru else "📋 Copy code",
+                    _i18n.t_in(lang, "tg.reply.copy_code"),
                     "copy_code",
                     msg_hash,
                     user_message,
@@ -522,14 +523,14 @@ class ResponseKeyboardBuilder:
         elif category == ContentCategory.HOWTO:
             row1 = [
                 self._make_button(
-                    "📖 Глубже" if is_ru else "📖 Go Deeper",
+                    _i18n.t_in(lang, "tg.reply.deeper"),
                     "dig_deeper",
                     msg_hash,
                     user_message,
                     ai_response,
                 ),
                 self._make_button(
-                    "📝 По шагам" if is_ru else "📝 Show steps",
+                    _i18n.t_in(lang, "tg.reply.steps"),
                     "show_steps",
                     msg_hash,
                     user_message,
@@ -539,14 +540,14 @@ class ResponseKeyboardBuilder:
         elif category == ContentCategory.COMPARISON:
             row1 = [
                 self._make_button(
-                    "📊 Сравнить" if is_ru else "📊 Compare",
+                    _i18n.t_in(lang, "tg.reply.compare"),
                     "table_fmt",
                     msg_hash,
                     user_message,
                     ai_response,
                 ),
                 self._make_button(
-                    "✅ Рекомендовать" if is_ru else "✅ Recommend",
+                    _i18n.t_in(lang, "tg.reply.recommend"),
                     "recommend",
                     msg_hash,
                     user_message,
@@ -556,14 +557,14 @@ class ResponseKeyboardBuilder:
         else:
             row1 = [
                 self._make_button(
-                    "📖 Глубже" if is_ru else "📖 Go Deeper",
+                    _i18n.t_in(lang, "tg.reply.deeper"),
                     "dig_deeper",
                     msg_hash,
                     user_message,
                     ai_response,
                 ),
                 self._make_button(
-                    "🔁 Новые идеи" if is_ru else "🔁 Fresh Ideas",
+                    _i18n.t_in(lang, "tg.reply.new_ideas"),
                     "new_ideas",
                     msg_hash,
                     user_message,
@@ -590,7 +591,7 @@ class ResponseKeyboardBuilder:
                 normalized.append(q_clean)
 
             if len(normalized) < _EXPLORE_Q_MIN:
-                for fallback in _explore_fallbacks("ru" if is_ru else None):
+                for fallback in _explore_fallbacks(lang):
                     fallback_key = fallback.lower()
                     if fallback_key in seen:
                         continue
@@ -1255,7 +1256,7 @@ def build_read_site_button(
     if sibs:
         payload["siblings"] = sibs
     (store or get_callback_store()).put(_WEBFETCH_STORE_PREFIX + key, payload, ttl=3600)
-    label = f"🔎 {domain}" if compact else f"🔎 Read {domain}"
+    label = f"🔎 {domain}" if compact else _i18n.t("tg.kbd.btn_read", domain=domain)
     return {"text": label[:40], "callback_data": cb}
 
 
@@ -1319,6 +1320,44 @@ _EXPLORE_FALLBACKS_EN: tuple[str, ...] = (
     "Should I explain it simpler?",
     "Show me a quick summary",
 )
+
+
+#: The locales a reply's own buttons can be written in.
+_REPLY_LANGS = ("en", "ru", "fr")
+
+
+def _reply_language(text: str) -> str:
+    """The language the buttons under a reply should speak: the reply's own.
+
+    A reply follows the language of the question, which is not always the
+    operator's setting, and its buttons should match the text above them. This
+    used to be a Cyrillic test — Russian or English — so a French reply got
+    English buttons. Script first (Cyrillic is unambiguous), then the
+    conversation detector; anything it cannot place among the bot's locales
+    falls back to the operator's language, or English when that is Russian
+    (a Latin-script reply was not written in Russian).
+    """
+    sample = (text or "")[:800]
+    if re.search(r"[А-Яа-яЁё]", sample):
+        return "ru"
+    try:
+        current = _i18n.current_language()
+    except Exception:  # noqa: BLE001
+        current = "en"
+    # The operator's language, where a Latin-script reply could be in it.
+    latin_default = current if current in _REPLY_LANGS and current != "ru" else "en"
+    try:
+        from navig.agent.conv.language import _cached_detect  # noqa: PLC0415
+
+        result = _cached_detect(sample)
+    except Exception:  # noqa: BLE001 — a missing detector must not cost the buttons
+        return latin_default
+    # The script heuristic says "en" for ANY Latin text without visible French
+    # markers — a code block, "OK, c'est fait" — so from it "en" only means "not
+    # visibly French": the operator's own language is the better guess.
+    if result.code == "en" and result.method != "langdetect":
+        return latin_default
+    return result.code if result.code in _REPLY_LANGS else latin_default
 
 
 def _explore_fallbacks(lang: str | None = None) -> list[str]:
@@ -1412,7 +1451,7 @@ _ACTION_PROMPTS: dict[str, str] = {
 def _audio_header_text(session: Any) -> str:
     """Header text for the /audio panel — shows reply routing at a glance."""
     tts_labels = {
-        "auto": "Auto",
+        "auto": _i18n.t("tg.kbd.prov_auto"),
         "google_cloud": "Google",
         "edge": "Edge TTS",
         "openai": "OpenAI",
@@ -1420,13 +1459,15 @@ def _audio_header_text(session: Any) -> str:
     }
     voice_mode = getattr(session, "voice_response_to_voice", "text")
     text_mode = getattr(session, "voice_response_to_text", "text")
-    grp = "on" if getattr(session, "voice_in_groups", False) else "off"
-    tts = tts_labels.get(getattr(session, "tts_provider", "auto"), "Auto")
+    grp = _i18n.t("tg.kbd.on" if getattr(session, "voice_in_groups", False) else "tg.kbd.off")
+    tts = tts_labels.get(getattr(session, "tts_provider", "auto"), _i18n.t("tg.kbd.prov_auto"))
 
-    return (
-        "🔊 <b>Audio Settings</b>\n\n"
-        f"Voice input → <code>{voice_mode}</code> · Text input → <code>{text_mode}</code>\n"
-        f"Groups <code>{grp}</code> · Provider <code>{tts}</code>"
+    return _i18n.t(
+        "tg.kbd.settings_hdr_audio",
+        voice=voice_mode,
+        text=text_mode,
+        groups=grp,
+        provider=tts,
     )
 
 
@@ -1454,17 +1495,12 @@ def _settings_hub_text(session: Any) -> str:
         mode_label = f"{fm.emoji} {mode}"
     except Exception as exc:
         logger.debug("agent mode lookup failed: %s", exc)
-        mode_label = "standard"
+        mode_label = _i18n.t("tg.kbd.standard")
 
     tts_p = getattr(session, "tts_provider", "auto")
-    vr = "on" if getattr(session, "voice_replies", False) else "off"
-    ai_m = getattr(session, "ai_mode", "") or "auto"
-    return (
-        "⚙️ <b>NAVIG Settings</b>\n\n"
-        f"Mode <code>{mode_label}</code> · AI mode <code>{ai_m}</code>\n"
-        f"Voice replies <code>{vr}</code> · TTS <code>{tts_p}</code>\n\n"
-        "<i>Tap a section — /voice for full audio settings</i>"
-    )
+    vr = _i18n.t("tg.kbd.on" if getattr(session, "voice_replies", False) else "tg.kbd.off")
+    ai_m = getattr(session, "ai_mode", "") or _i18n.t("tg.kbd.auto")
+    return _i18n.t("tg.kbd.settings_hub", mode=mode_label, ai=ai_m, voice=vr, tts=tts_p)
 
 
 def build_audio_keyboard(session: Any) -> list[list[dict[str, Any]]]:
@@ -1479,7 +1515,7 @@ def build_audio_keyboard(session: Any) -> list[list[dict[str, Any]]]:
     tts_p = getattr(session, "tts_provider", "auto")
 
     provider_labels = {
-        "auto": "Auto",
+        "auto": _i18n.t("tg.kbd.prov_auto"),
         "google_cloud": "Google",
         "edge": "Edge TTS",
         "openai": "OpenAI",
@@ -1491,48 +1527,50 @@ def build_audio_keyboard(session: Any) -> list[list[dict[str, Any]]]:
     return [
         [
             {
-                "text": f"🎤 Voice → Text{_on(voice_mode == 'text')}",
+                "text": f"{_i18n.t('tg.kb.voice_text')}{_on(voice_mode == 'text')}",
                 "callback_data": "st_vrv_text",
             },
             {
-                "text": f"🎤 Voice → Voice{_on(voice_mode == 'voice')}",
+                "text": f"{_i18n.t('tg.kb.voice_voice')}{_on(voice_mode == 'voice')}",
                 "callback_data": "st_vrv_voice",
             },
             {
-                "text": f"🎤 Voice → Auto{_on(voice_mode == 'auto')}",
+                "text": f"{_i18n.t('tg.kb.voice_auto')}{_on(voice_mode == 'auto')}",
                 "callback_data": "st_vrv_auto",
             },
         ],
         [
             {
-                "text": f"⌨️ Text → Text{_on(text_mode == 'text')}",
+                "text": f"{_i18n.t('tg.kb.text_text')}{_on(text_mode == 'text')}",
                 "callback_data": "st_vrt_text",
             },
             {
-                "text": f"⌨️ Text → Voice{_on(text_mode == 'voice')}",
+                "text": f"{_i18n.t('tg.kb.text_voice')}{_on(text_mode == 'voice')}",
                 "callback_data": "st_vrt_voice",
             },
             {
-                "text": f"⌨️ Text → Off{_on(text_mode == 'off')}",
+                "text": f"{_i18n.t('tg.kb.text_off')}{_on(text_mode == 'off')}",
                 "callback_data": "st_vrt_off",
             },
         ],
         [
             {
-                "text": f"{'👥' if grp_on else '💬'} Group voice {'ON' if grp_on else 'OFF'}",
+                "text": _i18n.t("tg.kb.group_voice_on" if grp_on else "tg.kb.group_voice_off"),
                 "callback_data": "st_grp",
             },
         ],
         [
             {
-                "text": f"🎙 Provider: {provider_labels.get(tts_p, 'Auto')}",
+                "text": _i18n.t(
+                    "tg.kb.provider", name=provider_labels.get(tts_p, _i18n.t("tg.kbd.prov_auto"))
+                ),
                 "callback_data": "st_goto_voice",
             },
         ],
         [
-            {"text": "🎙 TTS Providers", "callback_data": "st_goto_voice"},
-            {"text": "⚙️ All settings", "callback_data": "st_goto_settings"},
-            {"text": "✕ close", "callback_data": "st_close"},
+            {"text": _i18n.t("tg.kb.tts_providers"), "callback_data": "st_goto_voice"},
+            {"text": _i18n.t("tg.kb.all_settings"), "callback_data": "st_goto_settings"},
+            {"text": _i18n.t("tg.kb.close"), "callback_data": "st_close"},
         ],
     ]
 
@@ -1545,20 +1583,20 @@ def build_settings_hub_keyboard(session: Any = None) -> list[list[dict[str, Any]
     """Main /settings hub — pro inline navigation panel."""
     return [
         [
-            {"text": "🎙  Voice settings", "callback_data": "st_goto_audio"},
-            {"text": "🤖  Providers & Models", "callback_data": "st_goto_providers"},
+            {"text": _i18n.t("tg.kb.hub_voice"), "callback_data": "st_goto_audio"},
+            {"text": _i18n.t("tg.kb.hub_providers"), "callback_data": "st_goto_providers"},
         ],
         [
-            {"text": "🎤  Voice API Keys", "callback_data": "st_goto_voice_provider"},
-            {"text": "🛠  Debug", "callback_data": "st_goto_debug"},
+            {"text": _i18n.t("tg.kb.hub_voice_keys"), "callback_data": "st_goto_voice_provider"},
+            {"text": _i18n.t("tg.kb.hub_debug"), "callback_data": "st_goto_debug"},
         ],
         [
             # Someone hunting for a switch opens /settings first — this is the
             # natural home for "turn a whole feature off".
-            {"text": "🧩  Extensions", "callback_data": "xt:r"},
+            {"text": _i18n.t("tg.kb.hub_extensions"), "callback_data": "xt:r"},
         ],
         [
-            {"text": "✕  Close", "callback_data": "st_close"},
+            {"text": _i18n.t("tg.kb.close"), "callback_data": "st_close"},
         ],
     ]
 
@@ -1613,7 +1651,7 @@ class CallbackHandler:
                 cb_data,
                 "present" if message.get("message_id") else "MISSING",
             )
-            await self._answer(cb_id, "⚠️ Invalid callback")
+            await self._answer(cb_id, _i18n.t("tg.kbd.invalid_cb"))
             return
 
         try:
@@ -1627,7 +1665,7 @@ class CallbackHandler:
 
             # ── Process killer confirmation (kill_confirm:* / kill_cancel) ──
             if cb_data == "kill_cancel":
-                await self._answer(cb_id, "Cancelled")
+                await self._answer(cb_id, _i18n.t("drafts.toast.cancelled"))
                 # The old branch edited the text and left `reply_markup` alone, so the
                 # "🛑 Kill N" button survived the cancel and a second press killed later.
                 # An empty keyboard is the only payload that removes it.
@@ -1642,7 +1680,7 @@ class CallbackHandler:
                             {
                                 "chat_id": chat_id,
                                 "message_id": message_id,
-                                "text": "🛑 <i>Kill cancelled.</i>",
+                                "text": _i18n.t("tg.kb.kill_cancelled"),
                                 "parse_mode": "HTML",
                                 "reply_markup": {"inline_keyboard": []},
                             },
@@ -1651,7 +1689,7 @@ class CallbackHandler:
                         pass
                 return
             if cb_data.startswith("kill_confirm:"):
-                await self._answer(cb_id, "Killing…")
+                await self._answer(cb_id, _i18n.t("tg.kbd.killing"))
                 handler = getattr(self.channel, "_handle_kill_confirm_callback", None)
                 if handler:
                     await handler(chat_id, user_id, cb_data, message_id)
@@ -1659,7 +1697,7 @@ class CallbackHandler:
 
             # ── TikTok (tk:dl / tk:an) — download or AI-analyse a shared link ──
             if cb_data.startswith("tk:"):
-                await self._answer(cb_id, "Working…")
+                await self._answer(cb_id, _i18n.t("tg.kbd.working"))
                 # The card replies to the user's message, so Telegram hands us
                 # that original text right here. Pass it: the handler's other
                 # route is a catalog lookup, which is absent when the operator
@@ -1682,7 +1720,11 @@ class CallbackHandler:
 
                             _tk_ch = BusinessSender(self.channel, _bcid)
                         await _tt.handle_callback(
-                            _tk_ch, cb_data, chat_id, message_id, user_id,
+                            _tk_ch,
+                            cb_data,
+                            chat_id,
+                            message_id,
+                            user_id,
                             source_text=_src.get("text") or _src.get("caption") or "",
                         )
                     except Exception as _tk_exc:  # noqa: BLE001
@@ -1711,7 +1753,7 @@ class CallbackHandler:
                     )
                 except Exception as _xt_exc:  # noqa: BLE001
                     logger.warning("extensions callback error: %s", _xt_exc)
-                    toast = "⚠️ Nothing changed"
+                    toast = _i18n.t("tg.kbd.nothing_changed")
                 # Answered AFTER the write: the toast is the only confirmation
                 # the tap landed, so it must report what actually happened.
                 await self._answer(cb_id, toast)
@@ -1797,7 +1839,7 @@ class CallbackHandler:
                         cb_data,
                         _nav_err,
                     )
-                    await self._answer(cb_id, "⚠️ Card action error")
+                    await self._answer(cb_id, _i18n.t("tg.kbd.card_error"))
                 return
 
             # ── Refiner callbacks (rfn:*) ──
@@ -1813,7 +1855,7 @@ class CallbackHandler:
                         cb_data,
                         _rfn_err,
                     )
-                    await self._answer(cb_id, "⚠️ Refine action error")
+                    await self._answer(cb_id, _i18n.t("tg.kbd.refine_error"))
                 return
 
             # Placed beside `card:`/`rfn:` because all three belong to the `writing`
@@ -1843,14 +1885,14 @@ class CallbackHandler:
                         cb_data,
                         _bzr_err,
                     )
-                    toast = "⚠️ Reminder action error"
-                await self._answer(cb_id, toast or "Done")
+                    toast = _i18n.t("tg.kbd.reminder_error")
+                await self._answer(cb_id, toast or _i18n.t("pim.toast.done"))
                 return
             # Heartbeat "key rejected / model retired" alert → "🔁 Switch to a
             # working model". Prefix mirrors heartbeat.alert_text.REPAIR_CALLBACK_PREFIX
             # (pinned by tests/regression/test_health_alert_repair_button.py).
             if cb_data.startswith("hbfix:"):
-                await self._answer(cb_id, "🔁 Finding a working model…")
+                await self._answer(cb_id, _i18n.t("tg.kbd.finding_model"))
                 any_ok = False
                 try:
                     import asyncio as _aio
@@ -1864,7 +1906,7 @@ class CallbackHandler:
                     reply = outcome_text(outcomes)
                 except Exception as _hb_err:  # noqa: BLE001
                     logger.warning("mode repair callback error: %s", _hb_err)
-                    reply = f"⚠️ Repair failed: {_hb_err}"
+                    reply = _i18n.t("tg.kb.repair_failed", error=_hb_err)
                 if any_ok and message_id:
                     # The button did its job; leave no second tap that would
                     # re-point an already-fixed mode.
@@ -1918,8 +1960,8 @@ class CallbackHandler:
                         cb_data,
                         _td_err,
                     )
-                    toast = "⚠️ Deletion action error"
-                await self._answer(cb_id, toast or "Done")
+                    toast = _i18n.t("tg.kbd.deletion_error")
+                await self._answer(cb_id, toast or _i18n.t("pim.toast.done"))
                 return
             if cb_data.startswith("bizdel:"):
                 toast = ""
@@ -1936,8 +1978,8 @@ class CallbackHandler:
                         cb_data,
                         _bd_err,
                     )
-                    toast = "⚠️ Deletion action error"
-                await self._answer(cb_id, toast or "Done")
+                    toast = _i18n.t("tg.kbd.deletion_error")
+                await self._answer(cb_id, toast or _i18n.t("pim.toast.done"))
                 return
 
             if cb_data.startswith("eng:"):
@@ -1951,7 +1993,7 @@ class CallbackHandler:
                     )
                 except Exception as _eng_err:
                     logger.warning("Engine callback error: chat_id=%s err=%s", chat_id, _eng_err)
-                    toast = "⚠️ Could not apply that"
+                    toast = _i18n.t("tg.kbd.cant_apply")
                 await self._answer(cb_id, toast)
                 return
 
@@ -1969,7 +2011,7 @@ class CallbackHandler:
                     logger.warning(
                         "New-device callback error: chat_id=%s err=%s", chat_id, _osr_err
                     )
-                    toast = "⚠️ Could not apply that"
+                    toast = _i18n.t("tg.kbd.cant_apply")
                 await self._answer(cb_id, toast)
                 return
 
@@ -1988,7 +2030,7 @@ class CallbackHandler:
                         cb_data,
                         _td_err,
                     )
-                    toast = "⚠️ Todo action error"
+                    toast = _i18n.t("tg.kbd.todo_error")
                 # Answered AFTER the write, so the toast confirms something landed.
                 await self._answer(cb_id, toast)
                 return
@@ -2008,7 +2050,7 @@ class CallbackHandler:
                         cb_data,
                         _ag_err,
                     )
-                    toast = "⚠️ Agenda action error"
+                    toast = _i18n.t("tg.kbd.agenda_error")
                 await self._answer(cb_id, toast)
                 return
 
@@ -2027,7 +2069,7 @@ class CallbackHandler:
                         cb_data,
                         _rv_err,
                     )
-                    toast = "⚠️ Reminders action error"
+                    toast = _i18n.t("tg.kbd.reminders_error")
                 await self._answer(cb_id, toast)
                 return
 
@@ -2040,7 +2082,7 @@ class CallbackHandler:
 
                     _parsed = _nt.parse_callback(cb_data)
                     if _parsed is None:
-                        toast = "⚠️ Unknown network action"
+                        toast = _i18n.t("tg.kbd.net_unknown")
                     else:
                         _kind, _domain, _port = _parsed
                         _addr = _domain if _port == 443 else f"{_domain}:{_port}"
@@ -2048,12 +2090,12 @@ class CallbackHandler:
                             await self.channel._handle_dns(
                                 chat_id, user_id, text=f"/dns {_domain}", message_id=message_id
                             )
-                            toast = f"Re-read {_domain}"[:64]
+                            toast = _i18n.t("tg.kbd.reread", target=_domain)[:64]
                         else:
                             await self.channel._handle_ssl(
                                 chat_id, user_id, text=f"/ssl {_addr}", message_id=message_id
                             )
-                            toast = f"Re-read {_addr}"[:64]
+                            toast = _i18n.t("tg.kbd.reread", target=_addr)[:64]
                 except Exception as _nt_err:
                     logger.warning(
                         "Network card callback error: chat_id=%s callback=%s err=%s",
@@ -2061,7 +2103,7 @@ class CallbackHandler:
                         cb_data,
                         _nt_err,
                     )
-                    toast = "⚠️ Network probe failed"
+                    toast = _i18n.t("tg.kbd.net_failed")
                 await self._answer(cb_id, toast)
                 return
 
@@ -2074,7 +2116,7 @@ class CallbackHandler:
 
                     _parsed = _cli_card.parse_callback(cb_data)
                     if _parsed is None:
-                        toast = "⚠️ Unknown command action"
+                        toast = _i18n.t("tg.kbd.cmd_unknown")
                     else:
                         _action, _command = _parsed
                         if _action in {"run", "explain"}:
@@ -2087,16 +2129,18 @@ class CallbackHandler:
                                 explain=_action == "explain",
                             )
                             toast = (
-                                f"Ran navig {_command}" if _action == "run" else "Explained above"
+                                _i18n.t("tg.kbd.ran_cmd", command=_command)
+                                if _action == "run"
+                                else _i18n.t("tg.kbd.explained")
                             )[:64]
                         elif _action == "close":
                             await self.channel._api_call(
                                 "deleteMessage",
                                 {"chat_id": chat_id, "message_id": message_id},
                             )
-                            toast = "Closed"
+                            toast = _i18n.t("tg.kbd.closed")
                         else:
-                            toast = "⚠️ Unknown command action"
+                            toast = _i18n.t("tg.kbd.cmd_unknown")
                 except Exception as _cli_err:
                     logger.warning(
                         "CLI card callback error: chat_id=%s callback=%s err=%s",
@@ -2104,7 +2148,7 @@ class CallbackHandler:
                         cb_data,
                         _cli_err,
                     )
-                    toast = "⚠️ Command action failed"
+                    toast = _i18n.t("tg.kbd.cmd_failed")
                 await self._answer(cb_id, toast)
                 return
 
@@ -2123,7 +2167,7 @@ class CallbackHandler:
                         cb_data,
                         _hm_err,
                     )
-                    toast = "⚠️ Menu action error"
+                    toast = _i18n.t("tg.kbd.menu_error")
                 await self._answer(cb_id, toast)
                 return
 
@@ -2136,7 +2180,7 @@ class CallbackHandler:
 
                     _domain = _whois_card.parse_refresh(cb_data)
                     if not _domain:
-                        toast = "⚠️ Unknown WHOIS action"
+                        toast = _i18n.t("tg.kbd.whois_unknown")
                     else:
                         await self.channel._handle_whois(
                             chat_id,
@@ -2144,7 +2188,7 @@ class CallbackHandler:
                             text=f"/whois {_domain}",
                             message_id=message_id,
                         )
-                        toast = f"Re-read {_domain}"
+                        toast = _i18n.t("tg.kbd.reread", target=_domain)
                 except Exception as _wh_err:
                     logger.warning(
                         "WHOIS callback error: chat_id=%s callback=%s err=%s",
@@ -2152,7 +2196,7 @@ class CallbackHandler:
                         cb_data,
                         _wh_err,
                     )
-                    toast = "⚠️ WHOIS lookup failed"
+                    toast = _i18n.t("tg.kbd.whois_failed")
                 await self._answer(cb_id, toast)
                 return
 
@@ -2173,7 +2217,7 @@ class CallbackHandler:
                         cb_data,
                         _fmt_err,
                     )
-                    toast = "⚠️ Formatter action error"
+                    toast = _i18n.t("tg.kbd.formatter_error")
                 # Answered AFTER the write: the toast is the only confirmation the
                 # operator gets that a preference actually landed.
                 await self._answer(cb_id, toast)
@@ -2209,8 +2253,8 @@ class CallbackHandler:
                         )
                     except Exception as _sd_err:
                         logger.warning("send draft callback error: %s", _sd_err)
-                        toast = "⚠️ Couldn't handle that"
-                    await self._answer(cb_id, toast or "Done")
+                        toast = _i18n.t("tg.kbd.cant_handle")
+                    await self._answer(cb_id, toast or _i18n.t("pim.toast.done"))
                     return
                 if cb_data == "open_messengers":
                     # Redirect to messengers hub (may replace the providers message)
@@ -2265,7 +2309,7 @@ class CallbackHandler:
                         )
                     except Exception as _msgr_err:
                         logger.debug("msg: callback error: %s", _msgr_err)
-                        await self._answer(cb_id, "⚠️ Messenger action unavailable")
+                        await self._answer(cb_id, _i18n.t("tg.kbd.messenger_unavail"))
                 return
 
             # ── Models flow callbacks (mdl_*) — no store needed ──
@@ -2304,7 +2348,7 @@ class CallbackHandler:
                 if handler:
                     await handler(cb_id, cb_data, chat_id, user_id)
                 else:
-                    await self._answer(cb_id, "⚠️ Action unavailable")
+                    await self._answer(cb_id, _i18n.t("tg.kbd.action_unavail"))
                 return
 
             # ── Setup-fix callbacks from /status (stfix:*) — no store needed ──
@@ -2313,7 +2357,7 @@ class CallbackHandler:
                 if handler:
                     await handler(cb_id, cb_data, chat_id, user_id)
                 else:
-                    await self._answer(cb_id, "⚠️ Setup fix unavailable")
+                    await self._answer(cb_id, _i18n.t("tg.kbd.setupfix_unavail"))
                 return
 
             # ── Hybrid routing callbacks (hyb_*) — provider control surface ──
@@ -2348,7 +2392,7 @@ class CallbackHandler:
                         cb_data,
                         _amc_err,
                     )
-                    await self._answer(cb_id, "\u26a0\ufe0f Audio menu error")
+                    await self._answer(cb_id, _i18n.t("tg.kbd.audio_menu_error"))
                 return
 
             # ── Audio file action buttons (audmsg:*) — no store needed ──
@@ -2393,7 +2437,7 @@ class CallbackHandler:
 
             entry = self.store.get(cb_data)
             if not entry:
-                await self._answer(cb_id, "⏳ Button expired")
+                await self._answer(cb_id, _i18n.t("tg.kbd.button_expired"))
                 return
 
             action = entry.action
@@ -2401,10 +2445,10 @@ class CallbackHandler:
 
             # ── Feedback (acknowledge only) ──
             if action == "fb_up":
-                await self._answer(cb_id, "👍 Thanks!")
+                await self._answer(cb_id, _i18n.t("tg.kbd.thanks"))
                 return
             if action == "fb_down":
-                await self._answer(cb_id, "👎 Noted, I'll do better")
+                await self._answer(cb_id, _i18n.t("tg.kbd.noted"))
                 return
 
             # ── Approval actions ──
@@ -2424,7 +2468,7 @@ class CallbackHandler:
                 await self._strike_resolved_approval(success, chat_id, message_id)
                 return
             if action == "alternative":
-                await self._answer(cb_id, "🔀 Using alternative")
+                await self._answer(cb_id, _i18n.t("tg.kbd.using_alt"))
                 return
             if action == "cancel":
                 success, message = await self._handle_approval_action(
@@ -2441,12 +2485,12 @@ class CallbackHandler:
                 code_blocks = _CODE_BLOCK.findall(entry.ai_response)
                 if code_blocks:
                     code_text = "\n\n".join(block.strip("`").strip() for block in code_blocks)
-                    await self._answer(cb_id, "📋 Code extracted")
+                    await self._answer(cb_id, _i18n.t("tg.kbd.code_extracted"))
                     await self.channel.send_message(
                         chat_id, f"<pre>{html.escape(code_text[:3900])}</pre>", parse_mode="HTML"
                     )
                 else:
-                    await self._answer(cb_id, "No code blocks found")
+                    await self._answer(cb_id, _i18n.t("tg.kbd.no_code"))
                 return
 
             # ── Go Deeper — AI expansion + follow-up question button ──
@@ -2475,7 +2519,7 @@ class CallbackHandler:
             prompt_template = _ACTION_PROMPTS.get(action)
             if prompt_template:
                 try:
-                    await self._answer(cb_id, "🔍 Working on it…")
+                    await self._answer(cb_id, _i18n.t("tg.kbd.working_on_it"))
                     typing_task = asyncio.create_task(self.channel._keep_typing(chat_id))
                     try:
                         prompt = prompt_template.format(
@@ -2493,9 +2537,7 @@ class CallbackHandler:
                             )
                             await self.channel.send_message(chat_id, response, keyboard=keyboard)
                         else:
-                            await self.channel.send_message(
-                                chat_id, "❌ Couldn't generate a response."
-                            )
+                            await self.channel.send_message(chat_id, _i18n.t("tg.kbd.no_response"))
                     finally:
                         typing_task.cancel()
                         try:
@@ -2518,16 +2560,16 @@ class CallbackHandler:
                         cb_id=cb_id,
                     )
                 else:
-                    await self._answer(cb_id, "⚠️ Auto-Heal not available")
+                    await self._answer(cb_id, _i18n.t("tg.kbd.autoheal_unavail"))
                 return
 
-            await self._answer(cb_id, "⚠️ Unknown action")
+            await self._answer(cb_id, _i18n.t("engine.toast.unknown"))
         except Exception as exc:
             logger.exception(
                 "Callback handling failed: chat_id=%s callback=%s err=%s", chat_id, cb_data, exc
             )
             await self._show_callback_error_screen(chat_id, message_id, cb_data)
-            await self._answer(cb_id, "❌ Failed — try again")
+            await self._answer(cb_id, _i18n.t("tg.kbd.failed_retry"))
         finally:
             if cb_id and cb_id not in self._answered_callback_ids:
                 await self._answer(cb_id, "")
@@ -2545,7 +2587,7 @@ class CallbackHandler:
         if not message_id:
             await self.channel.send_message(
                 chat_id,
-                "⚠️ Something went wrong. Use /start to return home.",
+                _i18n.t("tg.kb.error_use_start"),
                 parse_mode=None,
             )
             return
@@ -2554,10 +2596,10 @@ class CallbackHandler:
             {
                 "chat_id": chat_id,
                 "message_id": message_id,
-                "text": "⚠️ Something went wrong. You can safely return home.",
+                "text": _i18n.t("tg.kb.error_return_home"),
                 "reply_markup": {
                     "inline_keyboard": [
-                        [{"text": "🏠 Home", "callback_data": "nav:home"}],
+                        [{"text": _i18n.t("tg.kb.home"), "callback_data": "nav:home"}],
                     ]
                 },
             },
@@ -2579,12 +2621,12 @@ class CallbackHandler:
 
         task_views = getattr(self.channel, "task_views", None)
         if not isinstance(task_views, dict) or not message_id:
-            await self._answer(cb_id, "⏳ Task card expired")
+            await self._answer(cb_id, _i18n.t("tg.kbd.task_expired"))
             return
 
         view = task_views.get(message_id)
         if view is None:
-            await self._answer(cb_id, "⏳ Task card expired")
+            await self._answer(cb_id, _i18n.t("tg.kbd.task_expired"))
             return
 
         action = cb_data.split(":", 1)[1] if ":" in cb_data else ""
@@ -2599,7 +2641,7 @@ class CallbackHandler:
 
         if action == "toggle_pause":
             if bool(getattr(view, "done", False)):
-                await self._answer(cb_id, "✅ Task already completed")
+                await self._answer(cb_id, _i18n.t("tg.kbd.task_done"))
                 return
 
             view.running = not bool(getattr(view, "running", True))
@@ -2612,12 +2654,14 @@ class CallbackHandler:
 
             view.recompute_percent()
             await update_task_card(self.channel, chat_id, view, force=True)
-            await self._answer(cb_id, "▶️ Resumed" if view.running else "⏸️ Paused")
+            await self._answer(
+                cb_id, _i18n.t("tg.kbd.resumed") if view.running else _i18n.t("tg.kbd.paused")
+            )
             return
 
         if action == "stop":
             if bool(getattr(view, "done", False)):
-                await self._answer(cb_id, "✅ Task already completed")
+                await self._answer(cb_id, _i18n.t("tg.kbd.task_done"))
                 return
 
             view.running = False
@@ -2625,18 +2669,18 @@ class CallbackHandler:
             active = getattr(view, "active_step", None)
             if active is not None and getattr(active, "state", None) == StepState.ACTIVE:
                 active.state = StepState.FAILED
-                active.detail = "Stopped by user"
+                active.detail = _i18n.t("tg.kbd.stopped_by_user")
             view.recompute_percent()
             await update_task_card(self.channel, chat_id, view, force=True)
-            await self._answer(cb_id, "🛑 Stopped")
+            await self._answer(cb_id, _i18n.t("tg.kbd.stopped"))
             return
 
         if action == "refresh":
             await update_task_card(self.channel, chat_id, view, force=True)
-            await self._answer(cb_id, "🔄 Refreshed")
+            await self._answer(cb_id, _i18n.t("tg.kbd.refreshed"))
             return
 
-        await self._answer(cb_id, "⚠️ Unknown task action")
+        await self._answer(cb_id, _i18n.t("tg.kbd.task_unknown"))
 
     async def _handle_navigation_callback(
         self,
@@ -2705,7 +2749,7 @@ class CallbackHandler:
             return
 
         if action == "space" and target:
-            await self._answer(cb_id, f"\u2713 Switched to {target}")
+            await self._answer(cb_id, _i18n.t("tg.main.switched_to", name=target))
             try:
                 import functools as _ft
 
@@ -2741,11 +2785,11 @@ class CallbackHandler:
             if not handled:
                 logger.warning("nav:cmd button names no registry command: %r", target)
                 await self.channel.send_message(
-                    chat_id, f"{command} isn't available any more.", parse_mode=None
+                    chat_id, _i18n.t("tg.kb.cmd_unavailable", command=command), parse_mode=None
                 )
             return
 
-        await self._answer(cb_id, "\u26a0\ufe0f Unknown navigation")
+        await self._answer(cb_id, _i18n.t("tg.kbd.nav_unknown"))
 
     async def _answer(self, callback_id: str, text: str, show_alert: bool = False) -> None:
         if not callback_id:
@@ -2790,11 +2834,11 @@ class CallbackHandler:
     ) -> tuple[bool, str]:
         """Route Telegram approval callbacks through channel-level approval responder."""
         if not user_id:
-            return False, "⚠️ Missing user context."
+            return False, _i18n.t("tg.kbd.missing_user")
 
         responder = getattr(self.channel, "on_approval_response", None)
         if not responder:
-            return False, "⚠️ Approval system unavailable."
+            return False, _i18n.t("tg.kbd.approval_unavail")
 
         request_id = ""
         if isinstance(entry.extra, dict):
@@ -2809,14 +2853,14 @@ class CallbackHandler:
             if success:
                 return True, message
             if approved:
-                return False, message or "⚠️ Approval request could not be completed."
+                return False, message or _i18n.t("tg.kbd.approval_incomplete")
             # Deny/cancel should stay user-friendly when there is no pending request.
-            return False, message or "❌ Cancelled"
+            return False, message or _i18n.t("tg.kbd.cancelled_x")
         except Exception as e:
             logger.error("Approval callback failed: %s", e)
             if approved:
-                return False, "⚠️ Approval system unavailable."
-            return False, "❌ Cancelled"
+                return False, _i18n.t("tg.kbd.approval_unavail")
+            return False, _i18n.t("tg.kbd.cancelled_x")
 
     async def _handle_model_switch(
         self,
@@ -2828,10 +2872,10 @@ class CallbackHandler:
     ) -> None:
         """Handle model switcher inline buttons (ms_tier_*, ms_info)."""
         tier_map = {
-            "ms_tier_small": ("small", "⚡ Small/Fast"),
-            "ms_tier_big": ("big", "🧠 Large/Smart"),
-            "ms_tier_coder": ("coder_big", "💻 Coding"),
-            "ms_tier_auto": ("", "🔄 Auto (heuristic)"),
+            "ms_tier_small": ("small", "tg.kbd.tier_small_fast"),
+            "ms_tier_big": ("big", "tg.kbd.tier_large_smart"),
+            "ms_tier_coder": ("coder_big", "tg.kbd.tier_coding"),
+            "ms_tier_auto": ("", "tg.kbd.tier_auto_heur"),
         }
 
         if cb_data in tier_map:
@@ -2845,7 +2889,7 @@ class CallbackHandler:
                 else:
                     self.channel._user_model_prefs.pop(user_id, None)
 
-            await self._answer(cb_id, f"✅ Switched to {label}")
+            await self._answer(cb_id, _i18n.t("tg.kbd.switched_to_label", label=_i18n.t(label)))
 
             # Update the original message with refreshed keyboard
             try:
@@ -2867,21 +2911,21 @@ class CallbackHandler:
                 router = client.model_router
                 if router and router.is_active:
                     table = router.models_table()
-                    await self._answer(cb_id, "📊 Full table")
+                    await self._answer(cb_id, _i18n.t("tg.kbd.full_table"))
                     await self.channel.send_message(
                         chat_id,
                         f"<pre>{html.escape(table)}</pre>",
                         parse_mode="HTML",
                     )
                 else:
-                    await self._answer(cb_id, "Routing not active")
+                    await self._answer(cb_id, _i18n.t("tg.kbd.routing_inactive"))
             except Exception as exc:
                 logger.warning("ms_info routing table failed: %s", exc)
-                await self._answer(cb_id, "\u26a0\ufe0f Routing info unavailable")
+                await self._answer(cb_id, _i18n.t("tg.kbd.routing_unavail"))
             return
 
         if cb_data in ("ms_providers", "open_providers"):
-            await self._answer(cb_id, "🔌 Providers")
+            await self._answer(cb_id, _i18n.t("tg.kbd.providers_toast"))
             await self.channel._handle_providers(
                 chat_id,
                 user_id,
@@ -2900,7 +2944,7 @@ class CallbackHandler:
             await self.channel._show_provider_model_picker(chat_id, prov_id, message_id=message_id)
             return
 
-        await self._answer(cb_id, "⚠️ Unknown model action")
+        await self._answer(cb_id, _i18n.t("tg.kbd.unknown_model_action"))
 
     async def _handle_ai_tier_callback(
         self,
@@ -2912,7 +2956,7 @@ class CallbackHandler:
     ) -> None:
         """Handle /ai tier-picker inline buttons (aitier_* / ai_close callbacks)."""
         if cb_data == "ai_close":
-            await self._answer(cb_id, "✖ Closed")
+            await self._answer(cb_id, _i18n.t("tg.kbd.closed_x"))
             try:
                 await self.channel._api_call(
                     "deleteMessage",
@@ -2950,13 +2994,14 @@ class CallbackHandler:
                 )  # best-effort; if edit fails, still ack the tap
 
         tier_labels = {
-            "": "🔄 Auto",
-            "small": "⚡ Small",
-            "big": "🧠 Big",
-            "coder_big": "💻 Coder",
+            "": "tg.kbd.tier_auto",
+            "small": "tg.kb.tier_small",
+            "big": "tg.kb.tier_big",
+            "coder_big": "tg.kbd.tier_coder",
         }
-        label = tier_labels.get(tier_key, tier_key)
-        await self._answer(cb_id, f"{label} tier selected")
+        label = tier_labels.get(tier_key)
+        label = _i18n.t(label) if label else tier_key
+        await self._answer(cb_id, _i18n.t("tg.kbd.tier_selected", label=label))
 
     async def _activate_provider_with_defaults(
         self,
@@ -3011,7 +3056,9 @@ class CallbackHandler:
 
         prov_emoji = manifest.emoji if manifest else ""
         prov_name = manifest.display_name if manifest else prov_id
-        await self._answer(cb_id, f"\u2705 {prov_emoji} {prov_name} activated")
+        await self._answer(
+            cb_id, _i18n.t("tg.kbd.prov_activated", emoji=prov_emoji, name=prov_name)
+        )
 
         try:
             from navig.commands.init import mark_chat_onboarding_step_completed
@@ -3033,13 +3080,9 @@ class CallbackHandler:
                 pass
             _safe_prov_name = html.escape(prov_name)
             if _has_api_key:
-                _warn_msg = f"⚠️ No models found for {_safe_prov_name} — use /models to assign models manually."
+                _warn_msg = _i18n.t("tg.kb.no_models", name=_safe_prov_name)
             else:
-                _warn_msg = (
-                    f"🔑 <b>API key required for {_safe_prov_name}.</b>\n"
-                    "Go back to the provider list and tap ⚙️ Configure to enter your key.\n"
-                    "Once the key is saved, select the provider again to activate it."
-                )
+                _warn_msg = _i18n.t("tg.kb.api_key_required", name=_safe_prov_name)
             await self.channel.send_message(chat_id, _warn_msg, parse_mode="HTML")
             return True
 
@@ -3060,7 +3103,7 @@ class CallbackHandler:
     ) -> None:
         """Handle provider hub inline buttons (prov_* callbacks)."""
         if cb_data == "prov_close":
-            await self._answer(cb_id, "✖ Closed")
+            await self._answer(cb_id, _i18n.t("tg.kbd.closed_x"))
             try:
                 await self.channel._api_call(
                     "deleteMessage",
@@ -3077,25 +3120,27 @@ class CallbackHandler:
                 self.channel._set_one_shot_noai(user_id)
             else:
                 self.channel._user_model_prefs[user_id] = "noai"
-            await self._answer(cb_id, "🚫 Raw mode armed for next message")
+            await self._answer(cb_id, _i18n.t("tg.kbd.raw_armed"))
             await self.channel._handle_providers(chat_id, user_id, message_id=message_id)
             return
 
         if cb_data == "prov_bridge":
             online, url = await self.channel._probe_bridge_grid()
             if online:
-                await self._answer(cb_id, "⚡ Bridge active — browsing model tiers")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bridge_active"))
                 await self.channel._show_models_tier_summary(
                     chat_id, "bridge_copilot", message_id=message_id
                 )
             else:
-                await self._answer(cb_id, f"⚡ Bridge is offline ({url}).", show_alert=True)
+                await self._answer(
+                    cb_id, _i18n.t("tg.kbd.bridge_offline_url", url=url), show_alert=True
+                )
             return
 
         if cb_data == "prov_bridge_offline":
             await self._answer(
                 cb_id,
-                "⚡ Bridge is offline.",
+                _i18n.t("tg.kbd.bridge_offline"),
                 show_alert=True,
             )
             return
@@ -3130,7 +3175,7 @@ class CallbackHandler:
                     show_models=True,
                 )
             else:
-                await self._answer(cb_id, "⚠️ Bad page callback")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_page_cb"))
             return
 
         # ── Activate provider: prov_activate_{prov_id} ──────────────────────
@@ -3145,7 +3190,7 @@ class CallbackHandler:
                 )
             except Exception as exc:
                 logger.warning("Provider activation failed (prov_activate_): %s", exc)
-                await self._answer(cb_id, "⚠️ Activation failed — please try again", show_alert=True)
+                await self._answer(cb_id, _i18n.t("tg.kbd.activation_failed"), show_alert=True)
             return
 
         # ── Deactivate provider: prov_deactivate_{prov_id} ──────────────────
@@ -3176,7 +3221,7 @@ class CallbackHandler:
                 self.channel._user_model_prefs[user_id] = "noai"
             await self._answer(
                 cb_id,
-                f"🔴 {_demoji} {_dname} deactivated — raw mode active".strip(),
+                _i18n.t("tg.kbd.prov_deactivated", name=f"{_demoji} {_dname}".strip()),
             )
             # Refresh the picker in-place so the Activate button appears again
             try:
@@ -3277,7 +3322,7 @@ class CallbackHandler:
         if cb_data == "prov_deepgram":
             await self._answer(
                 cb_id,
-                "🎙 Deepgram STT — speech-to-text only · not used for LLM routing",
+                _i18n.t("tg.kbd.deepgram_stt"),
                 show_alert=True,
             )
             return
@@ -3306,11 +3351,7 @@ class CallbackHandler:
                     "sendMessage",
                     {
                         "chat_id": chat_id,
-                        "text": (
-                            f"🔑 <b>Enter your {cfg_prov_id} API key:</b>\n\n"
-                            "Paste it in a reply — it will be stored securely in your vault.\n"
-                            "<i>Send</i> <code>cancel</code> <i>to abort.</i>"
-                        ),
+                        "text": _i18n.t("tg.kb.enter_api_key", name=cfg_prov_id),
                         "parse_mode": "HTML",
                         "reply_markup": {"force_reply": True, "selective": True},
                     },
@@ -3344,7 +3385,7 @@ class CallbackHandler:
             manifest = None
 
         if not manifest:
-            await self._answer(cb_id, f"Provider info unavailable for '{prov_id}'")
+            await self._answer(cb_id, _i18n.t("tg.kbd.prov_info_unavail", prov_id=prov_id))
             return
 
         # Activate with curated defaults via shared helper
@@ -3354,7 +3395,7 @@ class CallbackHandler:
             )
         except Exception as exc:
             logger.warning("Provider activation failed (prov_*): %s", exc)
-            await self._answer(cb_id, "⚠️ Activation failed — please try again", show_alert=True)
+            await self._answer(cb_id, _i18n.t("tg.kbd.activation_failed"), show_alert=True)
 
     async def _handle_provider_model_callback(
         self,
@@ -3374,11 +3415,11 @@ class CallbackHandler:
             rest = cb_data[4:]
             parts = rest.rsplit("_", 2)
             if len(parts) != 3:
-                await self._answer(cb_id, "⚠️ Bad tier switch callback")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_tier_switch"))
                 return
             prov_id, tier_code, page_str = parts
             if tier_code not in _TIER_CODE_MAP:
-                await self._answer(cb_id, "⚠️ Unknown tier code")
+                await self._answer(cb_id, _i18n.t("tg.kbd.unknown_tier_code"))
                 return
             try:
                 page = int(page_str)
@@ -3404,25 +3445,26 @@ class CallbackHandler:
             return
 
         if not cb_data.startswith("pms_"):
-            await self._answer(cb_id, "⚠️ Unknown model action")
+            await self._answer(cb_id, _i18n.t("tg.kbd.unknown_model_action"))
             return
 
         rest = cb_data[4:]
         parts = rest.rsplit("_", 3)
         if len(parts) != 4:
-            await self._answer(cb_id, "⚠️ Bad assignment callback")
+            await self._answer(cb_id, _i18n.t("tg.kbd.bad_assign"))
             return
         prov_id, model_idx_str, tier_code, page_str = parts
 
         if tier_code not in _TIER_CODE_MAP:
-            await self._answer(cb_id, "⚠️ Unknown tier code")
+            await self._answer(cb_id, _i18n.t("tg.kbd.unknown_tier_code"))
             return
         tier, tier_label = _TIER_CODE_MAP[tier_code]
+        tier_label = _i18n.t(tier_label)
 
         try:
             model_idx = int(model_idx_str)
         except ValueError:
-            await self._answer(cb_id, "⚠️ Bad model index")
+            await self._answer(cb_id, _i18n.t("tg.kbd.bad_model_index"))
             return
         try:
             page = int(page_str)
@@ -3442,13 +3484,11 @@ class CallbackHandler:
                 models = await self.channel._resolve_provider_models(prov_id, manifest=manifest)
             except Exception:
                 logger.warning("Provider model resolution failed for pms_%s", prov_id)
-                await self._answer(
-                    cb_id, "⚠️ Could not load models for this provider", show_alert=True
-                )
+                await self._answer(cb_id, _i18n.t("tg.kbd.models_load_failed"), show_alert=True)
                 return
 
         if model_idx < 0 or model_idx >= len(models):
-            await self._answer(cb_id, "⚠️ Model index out of range")
+            await self._answer(cb_id, _i18n.t("tg.kbd.model_oor"))
             return
         model = models[model_idx]
 
@@ -3475,9 +3515,11 @@ class CallbackHandler:
             mode_router_saved = False
             logger.warning("LLM mode router update failed for pms_ assignment; model not saved")
         if mode_router_saved:
-            await self._answer(cb_id, f"✅ {tier_label} → {model[:40]}")
+            await self._answer(
+                cb_id, _i18n.t("tg.kbd.model_saved", tier=tier_label, model=model[:40])
+            )
         else:
-            await self._answer(cb_id, "⚠️ Model selection could not be saved", show_alert=True)
+            await self._answer(cb_id, _i18n.t("tg.kbd.model_not_saved"), show_alert=True)
         try:
             from navig.commands.init import mark_chat_onboarding_step_completed
 
@@ -3529,7 +3571,7 @@ class CallbackHandler:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("hyb_enable failed: %s", exc)
                 await self.channel.send_message(
-                    chat_id, "⚠️ Failed to enable hybrid routing.", parse_mode=None
+                    chat_id, _i18n.t("tg.kb.hybrid_enable_failed"), parse_mode=None
                 )
                 return
             # Re-render hybrid screen so it reflects the new active state
@@ -3584,19 +3626,19 @@ class CallbackHandler:
 
                     await self.channel.send_message(
                         chat_id,
-                        "✅ Session overrides saved to config and cleared.",
+                        _i18n.t("tg.kb.overrides_saved"),
                         parse_mode=None,
                     )
                 else:
                     await self.channel.send_message(
                         chat_id,
-                        "ℹ️ No tier overrides in session to save.",
+                        _i18n.t("tg.kb.overrides_none"),
                         parse_mode=None,
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("hyb_save failed: %s", exc)
                 await self.channel.send_message(
-                    chat_id, "⚠️ Failed to save overrides.", parse_mode=None
+                    chat_id, _i18n.t("tg.kb.overrides_save_failed"), parse_mode=None
                 )
             return
 
@@ -3609,7 +3651,7 @@ class CallbackHandler:
         if cb_data.startswith("hyb_tier_"):
             tier = cb_data[len("hyb_tier_") :]
             if tier not in ("small", "big", "coder_big"):
-                await self._answer(cb_id, "⚠️ Unknown tier")
+                await self._answer(cb_id, _i18n.t("tg.kbd.unknown_tier"))
                 return
             await self._answer(cb_id, "")
             # Show a provider list scoped to this tier
@@ -3633,7 +3675,7 @@ class CallbackHandler:
                     prov_id = rest[len(f"{tier}_") :]
                     break
             else:
-                await self._answer(cb_id, "⚠️ Bad assignment callback")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_assign"))
                 return
 
             # Resolve best model for this provider+tier
@@ -3648,7 +3690,7 @@ class CallbackHandler:
                 model = ""
 
             if not model:
-                await self._answer(cb_id, "⚠️ No model resolved", show_alert=True)
+                await self._answer(cb_id, _i18n.t("tg.kbd.no_model"), show_alert=True)
                 return
 
             # Set as session override
@@ -3663,13 +3705,18 @@ class CallbackHandler:
 
             short = model.split("/")[-1].split(":")[-1]
             tier_emoji = {"small": "⚡", "big": "🧠", "coder_big": "💻"}
-            await self._answer(cb_id, f"{tier_emoji.get(tier, '📝')} {tier} → {short} (session)")
+            await self._answer(
+                cb_id,
+                _i18n.t(
+                    "tg.kbd.tier_session", emoji=tier_emoji.get(tier, "📝"), tier=tier, model=short
+                ),
+            )
 
             # Refresh hybrid view
             await self.channel._handle_provider_hybrid(chat_id, user_id, message_id=message_id)
             return
 
-        await self._answer(cb_id, "⚠️ Unknown hybrid action")
+        await self._answer(cb_id, _i18n.t("tg.kbd.unknown_hybrid"))
 
     async def _show_hybrid_tier_picker(
         self,
@@ -3688,12 +3735,20 @@ class CallbackHandler:
         connected = [p for p in providers if p.connected]
 
         tier_emoji = {"small": "⚡", "big": "🧠", "coder_big": "💻"}
-        tier_label = {"small": "Small", "big": "Big", "coder_big": "Code"}
+        tier_label = {
+            "small": _i18n.t("tg.kbd.tier_n_small"),
+            "big": _i18n.t("tg.kbd.tier_n_big"),
+            "coder_big": _i18n.t("tg.kbd.tier_n_code"),
+        }
 
         lines = [
-            f"<b>{tier_emoji.get(tier, '📝')} Pick provider for {tier_label.get(tier, tier)}</b>",
+            _i18n.t(
+                "tg.kbd.pick_provider",
+                emoji=tier_emoji.get(tier, "📝"),
+                tier=tier_label.get(tier, tier),
+            ),
             "",
-            "<i>This sets a session override (not saved to config).</i>",
+            _i18n.t("tg.kbd.session_override_note"),
         ]
 
         keyboard: list[list[dict[str, str]]] = []
@@ -3708,8 +3763,8 @@ class CallbackHandler:
             )
         keyboard.append(
             [
-                {"text": "🔙 Back", "callback_data": "pu_hybrid"},
-                {"text": "✖ Close", "callback_data": "prov_close"},
+                {"text": _i18n.t("tg.kb.back"), "callback_data": "pu_hybrid"},
+                {"text": _i18n.t("tg.kb.close_alt"), "callback_data": "prov_close"},
             ]
         )
 
@@ -3743,20 +3798,26 @@ class CallbackHandler:
             pass
 
         lines = [
-            f"<b>{emoji} {html.escape(name)}</b> — assign to tier",
+            _i18n.t("tg.kbd.assign_tier", emoji=emoji, name=html.escape(name)),
             "",
-            "<i>Tap a tier to assign this provider (session override).</i>",
+            _i18n.t("tg.kbd.assign_tier_hint"),
         ]
 
         keyboard: list[list[dict[str, str]]] = [
             [
-                {"text": "⚡ Small", "callback_data": f"hyb_assign_small_{prov_id}"},
-                {"text": "🧠 Big", "callback_data": f"hyb_assign_big_{prov_id}"},
-                {"text": "💻 Code", "callback_data": f"hyb_assign_coder_big_{prov_id}"},
+                {
+                    "text": _i18n.t("tg.kb.tier_small"),
+                    "callback_data": f"hyb_assign_small_{prov_id}",
+                },
+                {"text": _i18n.t("tg.kb.tier_big"), "callback_data": f"hyb_assign_big_{prov_id}"},
+                {
+                    "text": _i18n.t("tg.kb.tier_code"),
+                    "callback_data": f"hyb_assign_coder_big_{prov_id}",
+                },
             ],
             [
-                {"text": "🔙 Back", "callback_data": "pu_hybrid"},
-                {"text": "✖ Close", "callback_data": "prov_close"},
+                {"text": _i18n.t("tg.kb.back"), "callback_data": "pu_hybrid"},
+                {"text": _i18n.t("tg.kb.close_alt"), "callback_data": "prov_close"},
             ],
         ]
 
@@ -3793,7 +3854,7 @@ class CallbackHandler:
                 sm.set_session_override(chat_id, user_id, "vision_model", "")
             except Exception:  # noqa: BLE001
                 pass
-            await self._answer(cb_id, "✅ Vision override cleared")
+            await self._answer(cb_id, _i18n.t("tg.kbd.vision_cleared"))
             # Refresh vision picker
             await self.channel._handle_provider_vision(chat_id, user_id, message_id=message_id)
             return
@@ -3801,7 +3862,7 @@ class CallbackHandler:
         # vis_{prov_id}:{model_name}
         rest = cb_data[4:]  # strip "vis_"
         if ":" not in rest:
-            await self._answer(cb_id, "⚠️ Invalid vision callback")
+            await self._answer(cb_id, _i18n.t("tg.kbd.invalid_vision"))
             return
 
         prov_id, model_name = rest.split(":", 1)
@@ -3829,11 +3890,11 @@ class CallbackHandler:
             sm.set_session_override(chat_id, user_id, "vision_model", model_name)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Failed to set vision session override: %s", exc)
-            await self._answer(cb_id, "⚠️ Could not save override", show_alert=True)
+            await self._answer(cb_id, _i18n.t("tg.kbd.override_not_saved"), show_alert=True)
             return
 
         short = model_name.split("/")[-1].split(":")[-1]
-        await self._answer(cb_id, f"👁 Vision → {short} (session)")
+        await self._answer(cb_id, _i18n.t("tg.kbd.vision_set", model=short))
         # Refresh vision picker
         await self.channel._handle_provider_vision(chat_id, user_id, message_id=message_id)
 
@@ -3878,7 +3939,7 @@ class CallbackHandler:
             await self.channel._handle_voice_menu(chat_id, user_id, message_id=message_id)
             return
 
-        await self._answer(cb_id, "⚠️ Unknown action", show_alert=True)
+        await self._answer(cb_id, _i18n.t("engine.toast.unknown"), show_alert=True)
 
     # ── End provider control surface callbacks ───────────────────────────
 
@@ -3902,7 +3963,7 @@ class CallbackHandler:
         - mdl_back_tiers_{prov_id}          : back to tier summary
         """
         if cb_data == "mdl_close":
-            await self._answer(cb_id, "✖ Closed")
+            await self._answer(cb_id, _i18n.t("tg.kbd.closed_x"))
             try:
                 await self.channel._api_call(
                     "deleteMessage",
@@ -3928,7 +3989,7 @@ class CallbackHandler:
                 manifest = None
 
             if not manifest:
-                await self._answer(cb_id, f"⚠️ Unknown provider: {prov_id}")
+                await self._answer(cb_id, _i18n.t("tg.kbd.unknown_provider", prov_id=prov_id))
                 return
 
             try:
@@ -3937,7 +3998,7 @@ class CallbackHandler:
                 )
             except Exception as exc:
                 logger.warning("Provider activation failed (mdl_prov_): %s", exc)
-                await self._answer(cb_id, "⚠️ Activation failed — please try again", show_alert=True)
+                await self._answer(cb_id, _i18n.t("tg.kbd.activation_failed"), show_alert=True)
             return
 
         # ── Show model list for tier: mdl_tier_{prov_id}_{tier_code} ────────
@@ -3945,15 +4006,15 @@ class CallbackHandler:
             rest = cb_data[len("mdl_tier_") :]
             # tier_code is always a single char at the end
             if len(rest) < 2 or rest[-2] != "_":
-                await self._answer(cb_id, "⚠️ Bad tier callback")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_tier_cb"))
                 return
             prov_id = rest[:-2]
             tier_code = rest[-1]
             if not prov_id:
-                await self._answer(cb_id, "⚠️ Bad tier callback")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_tier_cb"))
                 return
             if tier_code not in _TIER_CODE_MAP:
-                await self._answer(cb_id, "⚠️ Unknown tier")
+                await self._answer(cb_id, _i18n.t("tg.kbd.unknown_tier"))
                 return
             await self._answer(cb_id, "")
             await self.channel._show_models_model_list(
@@ -3970,30 +4031,31 @@ class CallbackHandler:
             rest = cb_data[len("mdl_sel_") :]
             parts = rest.rsplit("_", 3)
             if len(parts) != 4:
-                await self._answer(cb_id, "⚠️ Bad selection callback")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_selection"))
                 return
             prov_id, idx_str, tier_code, page_str = parts
 
             if not prov_id:
-                await self._answer(cb_id, "⚠️ Bad selection callback")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_selection"))
                 return
             if tier_code not in _TIER_CODE_MAP:
-                await self._answer(cb_id, "⚠️ Unknown tier")
+                await self._answer(cb_id, _i18n.t("tg.kbd.unknown_tier"))
                 return
             tier, tier_label = _TIER_CODE_MAP[tier_code]
+            tier_label = _i18n.t(tier_label)
 
             try:
                 model_idx = int(idx_str)
             except ValueError:
-                await self._answer(cb_id, "⚠️ Bad model index")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_model_index"))
                 return
             try:
                 page = int(page_str)
             except ValueError:
-                await self._answer(cb_id, "⚠️ Bad page index")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_page_index"))
                 return
             if page < 0:
-                await self._answer(cb_id, "⚠️ Bad page index")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_page_index"))
                 return
 
             # Resolve models
@@ -4011,13 +4073,11 @@ class CallbackHandler:
                     )
                 except Exception:
                     logger.warning("Provider model resolution failed for mdl_sel_%s", prov_id)
-                    await self._answer(
-                        cb_id, "⚠️ Could not load models for this provider", show_alert=True
-                    )
+                    await self._answer(cb_id, _i18n.t("tg.kbd.models_load_failed"), show_alert=True)
                     return
 
             if model_idx < 0 or model_idx >= len(models_list):
-                await self._answer(cb_id, "⚠️ Model index out of range")
+                await self._answer(cb_id, _i18n.t("tg.kbd.model_oor"))
                 return
             model = models_list[model_idx]
 
@@ -4046,9 +4106,11 @@ class CallbackHandler:
 
             short_model = model.split("/")[-1].split(":")[-1]
             if mode_router_saved:
-                await self._answer(cb_id, f"✅ {tier_label} → {short_model[:40]}")
+                await self._answer(
+                    cb_id, _i18n.t("tg.kbd.model_saved", tier=tier_label, model=short_model[:40])
+                )
             else:
-                await self._answer(cb_id, "⚠️ Model selection could not be saved", show_alert=True)
+                await self._answer(cb_id, _i18n.t("tg.kbd.model_not_saved"), show_alert=True)
 
             try:
                 from navig.commands.init import mark_chat_onboarding_step_completed
@@ -4075,22 +4137,22 @@ class CallbackHandler:
             rest = cb_data[len("mdl_page_") :]
             parts = rest.rsplit("_", 2)
             if len(parts) != 3:
-                await self._answer(cb_id, "⚠️ Bad page callback")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_page_cb"))
                 return
             prov_id, tier_code, page_str = parts
             if not prov_id:
-                await self._answer(cb_id, "⚠️ Bad page callback")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_page_cb"))
                 return
             if tier_code not in _TIER_CODE_MAP:
-                await self._answer(cb_id, "⚠️ Unknown tier")
+                await self._answer(cb_id, _i18n.t("tg.kbd.unknown_tier"))
                 return
             try:
                 page = int(page_str)
             except ValueError:
-                await self._answer(cb_id, "⚠️ Bad page index")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_page_index"))
                 return
             if page < 0:
-                await self._answer(cb_id, "⚠️ Bad page index")
+                await self._answer(cb_id, _i18n.t("tg.kbd.bad_page_index"))
                 return
             await self._answer(cb_id, "")
             await self.channel._show_models_model_list(
@@ -4114,7 +4176,7 @@ class CallbackHandler:
             return
 
         # Fallback
-        await self._answer(cb_id, "⚠️ Unknown models action")
+        await self._answer(cb_id, _i18n.t("tg.kbd.unknown_models_action"))
 
     async def _handle_debug_callback(
         self,
@@ -4127,16 +4189,18 @@ class CallbackHandler:
         """Handle debug button presses (dbg_* callbacks).
         dbg_trace → show /trace snapshot for the pressing user.
         """
-        await self._answer(cb_id, "🔍 Fetching trace...")
+        await self._answer(cb_id, _i18n.t("tg.kb.fetching_trace"))
         if cb_data == "dbg_trace":
             try:
                 await self.channel._handle_trace(chat_id, user_id)
             except Exception as exc:
                 logger.debug("Debug trace callback failed: %s", exc)
-                await self.channel.send_message(chat_id, "⚠️ Trace unavailable.", parse_mode=None)
+                await self.channel.send_message(
+                    chat_id, _i18n.t("tg.kb.trace_unavailable"), parse_mode=None
+                )
         else:
             await self.channel.send_message(
-                chat_id, f"⚠️ Unknown debug action: `{cb_data}`", parse_mode=None
+                chat_id, _i18n.t("tg.kb.unknown_debug_action", action=cb_data), parse_mode=None
             )
 
     async def _handle_trace_callback(
@@ -4149,7 +4213,7 @@ class CallbackHandler:
     ) -> None:
         """Handle /trace action buttons: refresh, providers, model, close."""
         if cb_data == "trace_refresh":
-            await self._answer(cb_id, "🔄 Refreshing…")
+            await self._answer(cb_id, _i18n.t("tg.kbd.refreshing"))
             # Refresh redraws the message it was pressed on. It used to delete and
             # re-send, which left a trail of dead traces in a busy chat.
             try:
@@ -4202,7 +4266,7 @@ class CallbackHandler:
         # an expired card failed deep inside getFile with an opaque error. Say what
         # happened instead; the user's fix is to send the file again.
         if not meta and action != "dismiss":
-            await self._answer(cb_id, "This card expired — send the file again.", show_alert=True)
+            await self._answer(cb_id, _i18n.t("tg.kbd.card_expired"), show_alert=True)
             return
 
         file_id = meta.get("file_id", short_id)
@@ -4216,12 +4280,15 @@ class CallbackHandler:
             # file still run concurrently — they are different requests.
             async with self._single_flight((chat_id, short_id, action)) as may_run:
                 if not may_run:
-                    await self._answer(cb_id, "Already working on that one…", show_alert=False)
+                    await self._answer(cb_id, _i18n.t("tg.kbd.already_working"), show_alert=False)
                     return
                 # Answer FIRST: Telegram spins the button until the callback is acknowledged,
                 # and re-encoding a long track takes far longer than that spinner tolerates.
                 await self._answer(
-                    cb_id, "⏩ Speeding up..." if action == "speed" else "🐢 Slowing down..."
+                    cb_id,
+                    _i18n.t("tg.kbd.speeding_up")
+                    if action == "speed"
+                    else _i18n.t("tg.kbd.slowing_down"),
                 )
                 ok, detail = await self.channel._edit_audio_and_reply(
                     chat_id, file_id, action, meta=meta, reply_to_message_id=message_id
@@ -4243,7 +4310,7 @@ class CallbackHandler:
             return
 
         if action == "transcribe":
-            await self._answer(cb_id, "🎤 Transcribing...")
+            await self._answer(cb_id, _i18n.t("tg.kbd.transcribing"))
             from navig.gateway.channels.task_card import (
                 StepState,
                 make_task,
@@ -4253,11 +4320,11 @@ class CallbackHandler:
 
             view = make_task(
                 [
-                    ("download", "Downloading audio file"),
-                    ("stt", "Running speech-to-text"),
-                    ("finalize", "Finalizing transcript"),
+                    ("download", _i18n.t("tg.kbd.step_download")),
+                    ("stt", _i18n.t("tg.kbd.step_stt")),
+                    ("finalize", _i18n.t("tg.kbd.step_finalize")),
                 ],
-                title="🎤 Transcribing Audio...",
+                title=_i18n.t("tg.kbd.transcribing_title"),
             )
 
             # Use raw message store if context data not easily available
@@ -4280,11 +4347,11 @@ class CallbackHandler:
 
                     await self.channel.send_message(
                         chat_id,
-                        f"📝 <b>Transcript:</b>\n{html.escape(transcript)}",
+                        _i18n.t("tg.kbd.transcript", text=html.escape(transcript)),
                         parse_mode="HTML",
                     )
                 else:
-                    view.set_step("finalize", StepState.FAILED, "No speech found")
+                    view.set_step("finalize", StepState.FAILED, _i18n.t("tg.kbd.no_speech"))
                     view.done = True
                     view.running = False
                     view.recompute_percent()
@@ -4292,7 +4359,7 @@ class CallbackHandler:
 
                     await self.channel.send_message(
                         chat_id,
-                        "⚠️ Transcription failed — this file may not contain speech.",
+                        _i18n.t("tg.kb.transcription_failed"),
                     )
             except Exception as exc:
                 import logging
@@ -4306,13 +4373,13 @@ class CallbackHandler:
 
                 await self.channel.send_message(
                     chat_id,
-                    "⚠️ Transcription failed — this file may not contain speech.",
+                    _i18n.t("tg.kb.transcription_failed"),
                 )
             return
 
         if action == "identify":
-            await self._answer(cb_id, "🔍 Looking it up...")
-            title = meta.get("title") or "an audio file"
+            await self._answer(cb_id, _i18n.t("tg.kbd.looking_up"))
+            title = meta.get("title") or _i18n.t("tg.kbd.an_audio_file")
             performer = meta.get("performer") or ""
             duration = int(meta.get("duration") or 0)
             mins, secs = divmod(duration, 60)
@@ -4332,15 +4399,15 @@ class CallbackHandler:
                     messages=[{"role": "user", "content": prompt}],
                     mode="chat",
                 )
-                await self.channel.send_message(chat_id, reply or "Nothing found.")
+                await self.channel.send_message(chat_id, reply or _i18n.t("tg.kb.nothing_found"))
             except Exception as exc:
                 logger.warning("audmsg:identify error: %s", exc)
-                await self.channel.send_message(chat_id, "⚠️ Couldn't look that up right now.")
+                await self.channel.send_message(chat_id, _i18n.t("tg.kb.lookup_failed"))
             return
 
         if action == "info":
             await self._answer(cb_id, "ℹ️")
-            title = meta.get("title") or "Unknown"
+            title = meta.get("title") or _i18n.t("tg.kb.unknown")
             performer = meta.get("performer") or "—"
             duration = int(meta.get("duration") or 0)
             file_size = int(meta.get("file_size") or 0)
@@ -4348,21 +4415,21 @@ class CallbackHandler:
             mins, secs = divmod(duration, 60)
             dur_str = f"{mins}:{secs:02d}" if duration else "—"
             size_str = f"{file_size // 1024:,} KB" if file_size else "—"
-            kind = "Voice recording" if is_speech else "Music file"
-            info_text = (
-                f"ℹ️ <b>File Info</b>\n"
-                f"Title: {html.escape(title)}\n"
-                f"Artist: {html.escape(performer)}\n"
-                f"Duration: {dur_str}\n"
-                f"Size: {size_str}\n"
-                f"MIME: <code>{html.escape(mime_type)}</code>\n"
-                f"Type: {kind}"
+            kind = _i18n.t("tg.kb.kind_voice" if is_speech else "tg.kb.kind_music")
+            info_text = _i18n.t(
+                "tg.kb.file_info",
+                title=html.escape(title),
+                artist=html.escape(performer),
+                duration=dur_str,
+                size=size_str,
+                mime=html.escape(mime_type),
+                kind=kind,
             )
             await self.channel.send_message(chat_id, info_text, parse_mode="HTML")
             return
 
         if action == "lang":
-            await self._answer(cb_id, "🌐 Detecting language...")
+            await self._answer(cb_id, _i18n.t("tg.kb.detecting_language"))
             try:
                 transcript = await self.channel._transcribe_audio_file(
                     chat_id, file_id, is_voice=True
@@ -4380,19 +4447,20 @@ class CallbackHandler:
                         )
                         await self.channel.send_message(
                             chat_id,
-                            f"🌐 Detected language: <b>{html.escape(lang_reply or 'Unknown')}</b>",
+                            _i18n.t(
+                                "tg.kb.detected_language",
+                                language=html.escape(lang_reply or _i18n.t("tg.kb.unknown")),
+                            ),
                             parse_mode="HTML",
                         )
                     except Exception as _lde:  # noqa: BLE001
                         logger.debug("audmsg:lang inner error: %s", _lde)
-                        await self.channel.send_message(chat_id, "⚠️ Language detection failed.")
+                        await self.channel.send_message(chat_id, _i18n.t("tg.kb.lang_failed"))
                 else:
-                    await self.channel.send_message(
-                        chat_id, "⚠️ Could not transcribe audio for language detection."
-                    )
+                    await self.channel.send_message(chat_id, _i18n.t("tg.kb.lang_no_transcript"))
             except Exception as exc:
                 logger.warning("audmsg:lang error: %s", exc)
-                await self.channel.send_message(chat_id, "⚠️ Language detection failed.")
+                await self.channel.send_message(chat_id, _i18n.t("tg.kb.lang_failed"))
             return
 
         await self._answer(cb_id, "")
@@ -4473,11 +4541,11 @@ class CallbackHandler:
         """Handle voice Heard: action cards."""
         if cb_data == "heard_process":
             # The transcript is in the message text; just dismiss and let the pipeline run
-            await self._answer(cb_id, "💡 Processing...")
+            await self._answer(cb_id, _i18n.t("tg.kbd.processing"))
         elif cb_data == "heard_retry":
-            await self._answer(cb_id, "🔁 Send a new voice message to re-transcribe.")
+            await self._answer(cb_id, _i18n.t("tg.kbd.heard_retry"))
         elif cb_data == "heard_edit":
-            await self._answer(cb_id, "📝 Reply to the Heard: message with your edited text.")
+            await self._answer(cb_id, _i18n.t("tg.kbd.heard_edit"))
         else:
             await self._answer(cb_id, "")
 
@@ -4500,12 +4568,12 @@ class CallbackHandler:
             session = sm.get_or_create_session(chat_id, user_id, is_group)
         except Exception as exc:
             logger.warning("Settings session error: %s", exc)
-            await self._answer(cb_id, "⚠️ Session error — please try again")
+            await self._answer(cb_id, _i18n.t("tg.kbd.session_error"))
             return
 
         # Close / dismiss
         if cb_data == "st_close":
-            await self._answer(cb_id, "✖ Settings closed")
+            await self._answer(cb_id, _i18n.t("tg.kbd.settings_closed"))
             try:
                 await self.channel._api_call(
                     "deleteMessage",
@@ -4546,30 +4614,35 @@ class CallbackHandler:
             "st_mode_r": ("ai_mode", "reason"),
             "st_mode_c": ("ai_mode", "code"),
         }
+
+        def _onoff(flag: bool) -> str:
+            return _i18n.t("tg.kbd.state_on" if flag else "tg.kbd.state_off")
+
         _TOAST = {
-            "st_voice": lambda s: f"🔊 Voice {'ON' if s.voice_enabled else 'OFF'}",
-            "st_stt": lambda s: f"🎙 Transcription {'ON' if s.stt_enabled else 'OFF'}",
-            "st_grp": lambda s: f"👥 Group voice {'ON' if s.voice_in_groups else 'OFF'}",
-            "st_vr": lambda s: f"🔊 Bot voice replies {'ON' if s.voice_replies else 'OFF'}",
-            "st_tts_a": lambda _: "⚡ TTS: Auto (Edge → Google fallback)",
-            "st_tts_g": lambda _: "☁️ TTS: Google Cloud",
-            "st_tts_e": lambda _: "🌐 TTS: Edge TTS (Microsoft, no key needed)",
-            "st_tts_o": lambda _: "🤖 TTS: OpenAI TTS-1",
-            "st_tts_d": lambda _: "🎙 TTS: Deepgram (API key required)",
-            "st_tts_r": lambda _: "🐟 TTS: OpenRouter Fish Audio (S2.1 Pro)",
-            "st_tts_m": lambda _: "🟠 TTS: Xiaomi MiMo (official, free in promo)",
-            "st_vrv_text": lambda _: "🎤 Voice messages will get text replies",
-            "st_vrv_voice": lambda _: "🎤 Voice messages will get voice replies",
-            "st_vrv_auto": lambda s: (
-                f"🎤 Voice messages set to auto ({'voice' if s.voice_replies else 'text'} fallback)"
+            "st_voice": lambda s: _i18n.t("tg.kbd.t_voice_toggle", state=_onoff(s.voice_enabled)),
+            "st_stt": lambda s: _i18n.t("tg.kbd.t_stt_toggle", state=_onoff(s.stt_enabled)),
+            "st_grp": lambda s: _i18n.t("tg.kbd.t_grp_toggle", state=_onoff(s.voice_in_groups)),
+            "st_vr": lambda s: _i18n.t("tg.kbd.t_vr_toggle", state=_onoff(s.voice_replies)),
+            "st_tts_a": lambda _: _i18n.t("tg.kbd.tts_auto"),
+            "st_tts_g": lambda _: _i18n.t("tg.kbd.tts_google"),
+            "st_tts_e": lambda _: _i18n.t("tg.kbd.tts_edge"),
+            "st_tts_o": lambda _: _i18n.t("tg.kbd.tts_openai"),
+            "st_tts_d": lambda _: _i18n.t("tg.kbd.tts_deepgram"),
+            "st_tts_r": lambda _: _i18n.t("tg.kbd.tts_fish"),
+            "st_tts_m": lambda _: _i18n.t("tg.kbd.tts_mimo"),
+            "st_vrv_text": lambda _: _i18n.t("tg.kbd.vrv_text"),
+            "st_vrv_voice": lambda _: _i18n.t("tg.kbd.vrv_voice"),
+            "st_vrv_auto": lambda s: _i18n.t(
+                "tg.kbd.vrv_auto",
+                fallback=_i18n.t("tg.kbd.fb_voice" if s.voice_replies else "tg.kbd.fb_text"),
             ),
-            "st_vrt_text": lambda _: "⌨️ Text messages will get text replies",
-            "st_vrt_voice": lambda _: "⌨️ Text messages will get voice replies",
-            "st_vrt_off": lambda _: "⌨️ Text-triggered replies are now off",
-            "st_mode_a": lambda _: "🔄 AI mode: Auto",
-            "st_mode_t": lambda _: "💬 AI mode: Talk",
-            "st_mode_r": lambda _: "🧠 AI mode: Reason",
-            "st_mode_c": lambda _: "💻 AI mode: Code",
+            "st_vrt_text": lambda _: _i18n.t("tg.kbd.vrt_text"),
+            "st_vrt_voice": lambda _: _i18n.t("tg.kbd.vrt_voice"),
+            "st_vrt_off": lambda _: _i18n.t("tg.kbd.vrt_off"),
+            "st_mode_a": lambda _: _i18n.t("tg.kbd.mode_a"),
+            "st_mode_t": lambda _: _i18n.t("tg.kbd.mode_t"),
+            "st_mode_r": lambda _: _i18n.t("tg.kbd.mode_r"),
+            "st_mode_c": lambda _: _i18n.t("tg.kbd.mode_c"),
         }
 
         # ── Navigation callbacks ───────────────────────────────────────────
@@ -4630,7 +4703,7 @@ class CallbackHandler:
             field, value = _SELECT[cb_data]
             setattr(session, field, value)
         else:
-            await self._answer(cb_id, "⚠️ Unknown setting")
+            await self._answer(cb_id, _i18n.t("tg.kbd.unknown_setting"))
             return
 
         # Persist
@@ -4671,7 +4744,7 @@ class CallbackHandler:
         and edit only the reply_markup of the original message in-place.
         The response text is never touched.
         """
-        await self._answer(cb_id, "💡 Generating fresh ideas…")
+        await self._answer(cb_id, _i18n.t("tg.kbd.gen_ideas"))
         try:
             prompt = _NEW_IDEAS_PROMPT.format(
                 user_message=entry.user_message,
@@ -4726,9 +4799,9 @@ class CallbackHandler:
             if not may_run:
                 # This one POSTS a message, so a double-tap is two LLM calls and two
                 # answers in the chat -- not a harmless repeat.
-                await self._answer(cb_id, "Already going deeper on that one…")
+                await self._answer(cb_id, _i18n.t("tg.kbd.already_deeper"))
                 return
-            await self._answer(cb_id, "📖 Going deeper…")
+            await self._answer(cb_id, _i18n.t("tg.kbd.going_deeper"))
             await self._dig_deeper(chat_id, user_id, cb_key, entry)
 
     async def _dig_deeper(
@@ -4743,7 +4816,7 @@ class CallbackHandler:
             )
             response = await self._get_ai_response(prompt, user_id)
             if not response:
-                await self.channel.send_message(chat_id, "❌ Couldn't generate a deeper response.")
+                await self.channel.send_message(chat_id, _i18n.t("tg.kb.deeper_failed"))
                 return
 
             # Extract and strip the follow-up question from the response.
@@ -4773,7 +4846,7 @@ class CallbackHandler:
                     )
                     followup_row = [
                         styled(
-                            {"text": _FOLLOWUP_BTN_LABEL, "callback_data": followup_cb},
+                            {"text": _i18n.t("tg.kbd.btn_ask_this"), "callback_data": followup_cb},
                             STYLE_PRIMARY,
                         )
                     ]
@@ -4804,12 +4877,12 @@ class CallbackHandler:
         """
         question = self.store.get(followup_key)
         if not question:
-            await self._answer(cb_id, "⏳ Question expired")
+            await self._answer(cb_id, _i18n.t("tg.kbd.question_expired"))
             return
 
         async with self._single_flight(("ask_followup", chat_id, user_id, followup_key)) as may_run:
             if not may_run:
-                await self._answer(cb_id, "Already answering that one…")
+                await self._answer(cb_id, _i18n.t("tg.kbd.already_answering"))
                 return
             await self._answer(cb_id, f"💭 {button_label(str(question), 60)}")
             await self._ask_followup(chat_id, user_id, question)
@@ -4824,7 +4897,7 @@ class CallbackHandler:
         so a tapped suggestion offers its own.
         """
         q = str(question)
-        is_ru = bool(re.search(r"[А-Яа-я]", q))
+        lang = _reply_language(q)
         header_html = f"💭 <i>{_html_escape(button_label(q, 80))}</i>"
         placeholder_id: int | None = None
         try:
@@ -4850,11 +4923,7 @@ class CallbackHandler:
                 logger.debug("Exception suppressed (typing task cancelled): %s", exc)
 
         if not response:
-            failed = (
-                "❌ Не удалось ответить на этот вопрос."
-                if is_ru
-                else "❌ Couldn't answer the follow-up question."
-            )
+            failed = _i18n.t_in(lang, "tg.kb.followup_failed")
             edit = getattr(self.channel, "edit_message", None)
             if placeholder_id is not None and edit is not None:
                 await edit(chat_id, placeholder_id, failed, parse_mode=None)
@@ -4946,7 +5015,7 @@ class CallbackHandler:
         "can't access web directly"."""
         payload = self.store.get(url_key)
         if not payload:
-            await self._answer(cb_id, "⏳ Link expired")
+            await self._answer(cb_id, _i18n.t("tg.kbd.link_expired"))
             return
 
         from urllib.parse import urlparse
@@ -4958,10 +5027,10 @@ class CallbackHandler:
         else:
             url, query = str(payload), ""
         if not url:
-            await self._answer(cb_id, "⏳ Link expired")
+            await self._answer(cb_id, _i18n.t("tg.kbd.link_expired"))
             return
         domain = (urlparse(url).netloc or url).replace("www.", "")
-        await self._answer(cb_id, f"🔎 Reading {domain}…")
+        await self._answer(cb_id, _i18n.t("tg.kbd.reading_site", domain=domain))
 
         # Summary cache: a re-tap of the same (url, query) — common now that the
         # summary offers sibling sources to hop between — returns the prior answer
@@ -4986,7 +5055,7 @@ class CallbackHandler:
                 if not text:
                     await self.channel.send_message(
                         chat_id,
-                        f"❌ Couldn't read <b>{domain}</b>: no readable content",
+                        _i18n.t("tg.kb.read_failed", domain=domain),
                         parse_mode="HTML",
                     )
                     return
@@ -5006,7 +5075,7 @@ class CallbackHandler:
                     self.store.put(sum_key, {"body": body}, ttl=_WEBFETCH_SUMMARY_TTL)
 
             # Link out to the real page (a URL button, not a callback).
-            open_row = [{"text": f"🔗 Open {domain}"[:40], "url": url}]
+            open_row = [{"text": _i18n.t("tg.kbd.open_site", domain=domain)[:40], "url": url}]
             keyboard = [open_row]
             # Offer the OTHER sources from the same search right here, so the user can
             # read the next one without scrolling back to the original message. Each
@@ -5030,7 +5099,7 @@ class CallbackHandler:
         except Exception as exc:  # noqa: BLE001
             logger.error("web_fetch callback failed: %s", exc)
             await self.channel.send_message(
-                chat_id, f"❌ Couldn't read <b>{domain}</b>.", parse_mode="HTML"
+                chat_id, _i18n.t("tg.kbd.read_failed", domain=domain), parse_mode="HTML"
             )
         finally:
             if typing_task is not None:

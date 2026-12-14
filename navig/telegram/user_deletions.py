@@ -850,7 +850,7 @@ async def handle_callback(channel: Any, cb_data: str, chat_id: Any, message_id: 
         try:
             set_mode("record")
         except ValueError:
-            return "⚠️ Could not change the mode"
+            return _t("tg.del.mode_failed") or "⚠️ Could not change the mode"
         note = _t("deletions.own.off_note") or (
             "Deletion alerts off. Deletions are still recorded — /deleted lists them; "
             "switch alerts back on with `navig telegram deletions mode digest`.")
@@ -868,10 +868,10 @@ async def handle_callback(channel: Any, cb_data: str, chat_id: Any, message_id: 
             rows = deleted_rows(store, limit=LIST_LIMIT)
         except Exception:  # noqa: BLE001
             logger.warning("deletion list read failed", exc_info=True)
-            return "⚠️ Could not read the deletions"
+            return _t("tg.del.read_failed") or "⚠️ Could not read the deletions"
         sent = await send_list(channel, chat_id, rows)
         return (_t("deletions.own.list.toast", n=len(rows)) or f"Showed {len(rows)}") if sent \
-            else "⚠️ Could not send the list"
+            else _t("tg.del.list_send_failed") or "⚠️ Could not send the list"
 
     return ""   # unknown sub-action: the caller answers with a generic toast
 

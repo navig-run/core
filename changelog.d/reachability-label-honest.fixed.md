@@ -1,1 +1,0 @@
-- **"Reachability" says `local-only` when nothing reaches this brain from outside.** The final setup screen and `navig service status` said `tunnel` on a default install — right after you chose "Local-only" — although the default daemon never opens a tunnel. The label now asks what the gateway asks: whether the daemon's gateway child runs, and whether the relay is allowed.

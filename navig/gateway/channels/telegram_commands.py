@@ -55,6 +55,20 @@ from navig.ui.icons import icon as _ni
 logger = logging.getLogger(__name__)
 
 
+def _tr(key: str, **fields: object) -> str:
+    """A shared-locale string in the operator's language.
+
+    Never raises: a command that fails to answer is worse than one answered with
+    its key, so a broken locale degrades to the key instead of an exception.
+    """
+    try:
+        from navig.core import i18n
+
+        return i18n.t(key, **fields)
+    except Exception:  # noqa: BLE001
+        return key
+
+
 # Bindings already pushed to the broker this process lifetime. Avoids
 # re-binding the same (user_id, api_key) tuple on every /start (idempotent
 # from the broker's perspective, but we don't need the round-trip).
@@ -327,8 +341,8 @@ def _format_bridge_status(online: bool, url: str) -> str:
     """Return a single HTML line describing Bridge Grid status."""
     _url = html.escape(url)
     if online:
-        return f"{_ni('bolt')} <b>Bridge:</b> online at <code>{_url}</code>"
-    return f"{_ni('bolt')} <b>Bridge:</b> offline (<code>{_url}</code>)"
+        return f"{_ni('bolt')} " + _tr("tg.cmdx.bridge.online", url=_url)
+    return f"{_ni('bolt')} " + _tr("tg.cmdx.bridge.offline", url=_url)
 
 
 def _escape_markdown_v2(text: str) -> str:
@@ -357,6 +371,16 @@ class SlashCommandEntry:
     no_args_cli: str = ""  # alternative CLI command used when user sends NO argument
     ai_capable: bool = False  # if True, the Deck Commands tab exposes an AI/Plain toggle
     ai_default: str = "plain"  # "ai" or "plain" — fallback when user hasn't picked
+
+    def localized_description(self) -> str:
+        """The description in the operator's language (``tg.cmddesc.<command>``).
+
+        The English ``description`` stays authoritative: it is the fallback when a
+        locale lacks the entry, so a missing key never leaks onto /help or the menu.
+        """
+        key = f"tg.cmddesc.{self.command}"
+        value = _tr(key)
+        return self.description if value == key else value
 
 
 _SLASH_REGISTRY: list[SlashCommandEntry] = [
@@ -1346,23 +1370,24 @@ def command_args(text: str) -> str:
 #: it is the most-guessed name for "where do I change things", so it must answer.
 ONE_SHOT_TIER_PREFIXES: frozenset[str] = frozenset({"big", "small", "coder"})
 
+#: Each value is a pair of locale KEYS (what, where) resolved when the notice is rendered.
 MOVED_COMMANDS: dict[str, tuple[str, str]] = {
-    "settings": ("⚙️ Settings", "Settings"),
-    "ai": ("⚙️ Model tier", "Settings → AI & Models → Model tier"),
-    "model": ("⚙️ Model tier", "Settings → AI & Models → Model tier"),
-    "models": ("⚙️ Model tier", "Settings → AI & Models → Model tier"),
-    "big": ("⚙️ Model tier", "Settings → AI & Models → Model tier"),
-    "small": ("⚙️ Model tier", "Settings → AI & Models → Model tier"),
-    "coder": ("⚙️ Model tier", "Settings → AI & Models → Model tier"),
-    "auto": ("⚙️ Model tier", "Settings → AI & Models → Model tier"),
-    "routing": ("⚙️ LLM routing", "Settings → AI & Models → LLM routing"),
-    "router": ("⚙️ LLM routing", "Settings → AI & Models → LLM routing"),
-    "provider": ("⚙️ LLM providers", "Settings → AI & Models → LLM providers"),
-    "providers": ("⚙️ LLM providers", "Settings → AI & Models → LLM providers"),
-    "persona": ("🎭 AI persona", "Settings → AI & Models → AI persona"),
-    "personas": ("🎭 AI persona", "Settings → AI & Models → AI persona"),
-    "voice": ("🎙 Voice & audio", "Settings → AI & Models → Voice & audio"),
-    "audio": ("🎙 Voice & audio", "Settings → AI & Models → Voice & audio"),
+    "settings": ("tg.cmdx.mv.what.settings", "tg.cmdx.mv.where.settings"),
+    "ai": ("tg.cmdx.mv.what.tier", "tg.cmdx.mv.where.tier"),
+    "model": ("tg.cmdx.mv.what.tier", "tg.cmdx.mv.where.tier"),
+    "models": ("tg.cmdx.mv.what.tier", "tg.cmdx.mv.where.tier"),
+    "big": ("tg.cmdx.mv.what.tier", "tg.cmdx.mv.where.tier"),
+    "small": ("tg.cmdx.mv.what.tier", "tg.cmdx.mv.where.tier"),
+    "coder": ("tg.cmdx.mv.what.tier", "tg.cmdx.mv.where.tier"),
+    "auto": ("tg.cmdx.mv.what.tier", "tg.cmdx.mv.where.tier"),
+    "routing": ("tg.cmdx.mv.what.routing", "tg.cmdx.mv.where.routing"),
+    "router": ("tg.cmdx.mv.what.routing", "tg.cmdx.mv.where.routing"),
+    "provider": ("tg.cmdx.mv.what.providers", "tg.cmdx.mv.where.providers"),
+    "providers": ("tg.cmdx.mv.what.providers", "tg.cmdx.mv.where.providers"),
+    "persona": ("tg.cmdx.mv.what.persona", "tg.cmdx.mv.where.persona"),
+    "personas": ("tg.cmdx.mv.what.persona", "tg.cmdx.mv.where.persona"),
+    "voice": ("tg.cmdx.mv.what.voice", "tg.cmdx.mv.where.voice"),
+    "audio": ("tg.cmdx.mv.what.voice", "tg.cmdx.mv.where.voice"),
 }
 
 
@@ -1374,8 +1399,8 @@ def moved_command_notice(text: str) -> str | None:
         return None
     what, where = hit
     if name == "settings":
-        return "⚙️ Settings live in the Mini App → Settings."
-    return f"{what} moved to the Mini App → {where}"
+        return _tr("tg.cmdx.mv.settings_notice")
+    return _tr("tg.cmdx.mv.notice", what=_tr(what), where=_tr(where))
 
 
 # ---------------------------------------------------------------------------
@@ -1743,11 +1768,13 @@ class TelegramCommandsMixin:
         "security": "sysops",
     }
 
+    # (answer key, i18n key of the question). The question text is shown to the operator only —
+    # answers are stored under the first element — so it resolves at render time.
     _INTAKE_QUESTIONS: tuple[tuple[str, str], ...] = (
-        ("goal", "What is your main goal for this space in the next 30 days?"),
-        ("horizon", "What valuable result should be visible by the end of tomorrow?"),
-        ("constraint", "What is your biggest constraint right now (time, money, energy, skills)?"),
-        ("assumption", "Which assumption might be wrong and should be challenged first?"),
+        ("goal", "tg.cmd.intake_q.goal"),
+        ("horizon", "tg.cmd.intake_q.horizon"),
+        ("constraint", "tg.cmd.intake_q.constraint"),
+        ("assumption", "tg.cmd.intake_q.assumption"),
     )
 
     _NAV_ROOT_SCREEN = "main"
@@ -1819,8 +1846,8 @@ class TelegramCommandsMixin:
             # Append nav footer for renderScreen context
             keyboard.append(
                 [
-                    {"text": "🔙 Back", "callback_data": "nav:back"},
-                    {"text": "🏠 Home", "callback_data": "nav:home"},
+                    {"text": _tr("tg.cmd.btn.back"), "callback_data": "nav:back"},
+                    {"text": _tr("status.button.home"), "callback_data": "nav:home"},
                 ]
             )
             if target_message_id:
@@ -1896,8 +1923,8 @@ class TelegramCommandsMixin:
                 chat_id=chat_id, user_id=user_id, message_id=target_message_id
             )
             return
-        text = f"{_ni('warn')} Something went wrong while opening that screen."
-        keyboard = [[{"text": "🏠 Home", "callback_data": "nav:home"}]]
+        text = f"{_ni('warn')} {_tr('tg.cmd.screen_failed')}"
+        keyboard = [[{"text": _tr("status.button.home"), "callback_data": "nav:home"}]]
         if target_message_id:
             if (
                 await self.edit_message(
@@ -1968,7 +1995,7 @@ class TelegramCommandsMixin:
         disabled commands vanish from Telegram's autocomplete on next register.
         """
         return [
-            {"command": e.command, "description": e.description}
+            {"command": e.command, "description": e.localized_description()}
             for e in _iter_unique_registry(visible_only=True)
             if command_is_live(e.command, e.category)
         ]
@@ -1979,13 +2006,13 @@ class TelegramCommandsMixin:
         import html as _html
 
         category_titles = {
-            "core": "🚀 Core",
-            "ai": f"{_ni('brain')} AI and Models",
-            "spaces": "🗂️ Spaces and Planning",
-            "plans": "🗂️ Spaces and Planning",
-            "tools": "🛠️ Operations",
-            "ops": "🛠️ Operations",
-            "system": "🛠️ Operations",
+            "core": _tr("tg.cmdx.help.cat.core"),
+            "ai": f"{_ni('brain')} " + _tr("tg.cmdx.help.cat.ai"),
+            "spaces": _tr("tg.cmdx.help.cat.spaces"),
+            "plans": _tr("tg.cmdx.help.cat.spaces"),
+            "tools": _tr("tg.cmdx.help.cat.ops"),
+            "ops": _tr("tg.cmdx.help.cat.ops"),
+            "system": _tr("tg.cmdx.help.cat.ops"),
         }
 
         grouped: dict[str, list[SlashCommandEntry]] = {}
@@ -2000,9 +2027,9 @@ class TelegramCommandsMixin:
             grouped.setdefault(entry.category, []).append(entry)
 
         lines: list[str] = [
-            "📋 <b>NAVIG Command Center</b>",
+            _tr("tg.cmdx.help.title"),
             "",
-            "Use a command below or type naturally.",
+            _tr("tg.cmdx.help.intro"),
             "",
         ]
 
@@ -2012,12 +2039,12 @@ class TelegramCommandsMixin:
             for entry in commands:
                 cmd = f"/{entry.command}"
                 desc = _html.escape(
-                    (entry.description or "").strip() or "No description", quote=False
+                    (entry.localized_description() or "").strip() or _tr("help.no_description"), quote=False
                 )
                 lines.append(f"• {cmd} — {desc}")
             lines.append("")
 
-        lines.append("💬 Natural language also works: show status, restart daemon, check docker.")
+        lines.append(_tr("tg.cmdx.help.footer"))
         return "\n".join(lines).rstrip()
 
     # -- Core slash handlers ---------------------------------------------------
@@ -2340,7 +2367,7 @@ class TelegramCommandsMixin:
                 rows.append(
                     {
                         "name": name,
-                        "description": entry.description or "",
+                        "description": entry.localized_description() or "",
                         "callback": f"help:d:{name}:{cat_key}",
                     }
                 )
@@ -2375,7 +2402,7 @@ class TelegramCommandsMixin:
             return {
                 "kind": "command",
                 "name": name,
-                "description": entry.description or "",
+                "description": entry.localized_description() or "",
                 "usage": entry.usage or f"/{name}",
                 "category_label": cat_label,
                 "back_callback": back,
@@ -2498,7 +2525,7 @@ class TelegramCommandsMixin:
         for cmd_name in cmds:
             entry = idx.get(cmd_name)
             if entry:
-                desc = entry.description or TelegramCommandsMixin._t("help.no_description")
+                desc = entry.localized_description() or TelegramCommandsMixin._t("help.no_description")
                 lines.append(f"• /{cmd_name} — {desc}")
             else:
                 lines.append(f"• /{cmd_name}")
@@ -2565,7 +2592,7 @@ class TelegramCommandsMixin:
                 import html as _html
 
                 desc = _html.escape(
-                    entry.description or TelegramCommandsMixin._t("help.no_description"),
+                    entry.localized_description() or TelegramCommandsMixin._t("help.no_description"),
                     quote=False,
                 )
                 lines.append(f"• /{cmd_name} — {desc}")
@@ -2621,7 +2648,7 @@ class TelegramCommandsMixin:
         import html as _html
 
         desc = _html.escape(
-            entry.description or TelegramCommandsMixin._t("help.no_description"), quote=False
+            entry.localized_description() or TelegramCommandsMixin._t("help.no_description"), quote=False
         )
         lines = [
             f"<b>/{entry.command}</b>",
@@ -2768,7 +2795,7 @@ class TelegramCommandsMixin:
 
     async def _handle_ping(self, chat_id: int, **_: Any) -> None:
         """Minimal alive heartbeat (/ping). Use /status for full diagnostics."""
-        await self.send_message(chat_id, "🏓 <b>pong</b> — NAVIG is live", parse_mode="HTML")
+        await self.send_message(chat_id, _tr("tg.cmd.pong"), parse_mode="HTML")
 
     # ── Habits: the tracker, reachable from the phone it already lives on ──────
 
@@ -2810,7 +2837,7 @@ class TelegramCommandsMixin:
             if created is None:
                 await self._api_call(
                     "sendMessage",
-                    {"chat_id": chat_id, "text": "Nothing to add \u2014 send /todo <task> [when]"},
+                    {"chat_id": chat_id, "text": _tr("tg.cmd.todo_empty")},
                 )
                 return
 
@@ -2946,9 +2973,9 @@ class TelegramCommandsMixin:
             logger.warning("status card render failed: %s", exc)
             text = (
                 f"{status_card.CARD_HEADER}\n"
-                "<i>snapshot unavailable right now — try again in a moment</i>"
+                + _tr("tg.cmd.snapshot_unavailable")
             )
-            nav_keyboard = [[{"text": "🔄 Refresh", "callback_data": "nav:open:status"}]]
+            nav_keyboard = [[{"text": _tr("status.button.refresh"), "callback_data": "nav:open:status"}]]
 
         # ── Deliver ───────────────────────────────────────────────────────────
         if message_id:
@@ -2991,11 +3018,11 @@ class TelegramCommandsMixin:
             text = status_card.render_detail(kind, snapshot)
         except Exception as exc:  # noqa: BLE001 — a detail card may never wedge a chat
             logger.warning("status detail %r failed: %s", kind, exc)
-            text = f"⚠️ Could not read the {kind} card right now."
+            text = _tr("tg.cmd.card_read_failed", kind=kind)
         keyboard = [
             [
-                {"text": "🔄 Status", "callback_data": "nav:open:status"},
-                {"text": "🏠 Home", "callback_data": "nav:home"},
+                {"text": _tr("tg.cmd.btn.status_refresh"), "callback_data": "nav:open:status"},
+                {"text": _tr("status.button.home"), "callback_data": "nav:home"},
             ]
         ]
         if message_id:
@@ -3017,7 +3044,7 @@ class TelegramCommandsMixin:
                 "answerCallbackQuery",
                 {
                     "callback_query_id": cb_id,
-                    "text": "⚠️ Invalid setup action",
+                    "text": _tr("tg.cmd.toast.setup_invalid"),
                     "show_alert": False,
                 },
             )
@@ -3045,7 +3072,7 @@ class TelegramCommandsMixin:
                 "answerCallbackQuery",
                 {
                     "callback_query_id": cb_id,
-                    "text": "✅ Already resolved",
+                    "text": _tr("tg.cmd.toast.setup_resolved"),
                     "show_alert": False,
                 },
             )
@@ -3057,7 +3084,7 @@ class TelegramCommandsMixin:
                 "answerCallbackQuery",
                 {
                     "callback_query_id": cb_id,
-                    "text": "⚠️ No command available",
+                    "text": _tr("tg.cmd.toast.setup_no_command"),
                     "show_alert": False,
                 },
             )
@@ -3078,7 +3105,7 @@ class TelegramCommandsMixin:
                 "answerCallbackQuery",
                 {
                     "callback_query_id": cb_id,
-                    "text": "⏳ Setup fix already running",
+                    "text": _tr("tg.cmd.toast.setup_running"),
                     "show_alert": False,
                 },
             )
@@ -3090,7 +3117,7 @@ class TelegramCommandsMixin:
             "answerCallbackQuery",
             {
                 "callback_query_id": cb_id,
-                "text": "🚀 Running setup fix",
+                "text": _tr("tg.cmd.toast.setup_start"),
                 "show_alert": False,
             },
         )
@@ -3100,10 +3127,10 @@ class TelegramCommandsMixin:
             in_flight.discard(inflight_key)
             await self.send_message(
                 chat_id,
-                "✅ Setup fix command finished. Refresh status to verify readiness.",
+                _tr("tg.cmd.setup_fix_done"),
                 parse_mode=None,
                 keyboard=[
-                    [{"text": "🔄 Refresh status", "callback_data": "nav:open:status"}],
+                    [{"text": _tr("tg.cmd.btn.refresh_status"), "callback_data": "nav:open:status"}],
                 ],
             )
 
@@ -3203,7 +3230,7 @@ class TelegramCommandsMixin:
         except Exception as exc:
             await self.send_message(
                 chat_id,
-                f"\u274c Could not load spaces progress: <code>{html.escape(str(exc))}</code>",
+                _tr("tg.cmd.spaces_progress_failed", error=html.escape(str(exc))),
                 parse_mode="HTML",
             )
             return
@@ -3288,7 +3315,7 @@ class TelegramCommandsMixin:
         if outcome == "failed":
             await self.send_message(
                 chat_id,
-                f"\u274c <b>Failed to add goal</b>\n<code>{html.escape(error_text)}</code>",
+                _tr("tg.cmd.goal_add_failed", error=html.escape(error_text)),
                 parse_mode="HTML",
             )
             return
@@ -3323,10 +3350,10 @@ class TelegramCommandsMixin:
 
         active = get_active_space()
         lines = [
-            "\U0001f5c2\ufe0f <b>Spaces</b>",
-            f"Active: <code>{html.escape(active)}</code>",
+            _tr("tg.cmdx.spaces.title"),
+            _tr("tg.cmdx.spaces.active", name=html.escape(active)),
             "",
-            "Tap a space to switch:",
+            _tr("tg.cmdx.spaces.tap"),
         ]
         for _sp_name in CANONICAL_SPACES:
             _marker = "\u25b8 " if _sp_name == active else "  "
@@ -3343,15 +3370,15 @@ class TelegramCommandsMixin:
 
         keyboard = rows + [
             [
-                {"text": "\U0001f9ed Intake", "callback_data": "nav:open:intake"},
-                {"text": "\U0001f5fa\ufe0f Plans", "callback_data": "nav:cmd:/plans"},
+                {"text": _tr("tg.cmd.btn.intake"), "callback_data": "nav:open:intake"},
+                {"text": _tr("tg.cmd.btn.plans_map"), "callback_data": "nav:cmd:/plans"},
             ],
         ]
         if message_id:
             keyboard.append(
                 [
-                    {"text": "\U0001f519 Back", "callback_data": "nav:back"},
-                    {"text": "\U0001f3e0 Home", "callback_data": "nav:home"},
+                    {"text": _tr("tg.cmd.btn.back"), "callback_data": "nav:back"},
+                    {"text": _tr("status.button.home"), "callback_data": "nav:home"},
                 ]
             )
             await self.edit_message(
@@ -3374,7 +3401,7 @@ class TelegramCommandsMixin:
         if not validate_space_name(arg):
             await self.send_message(
                 chat_id,
-                "Unknown space. Use <code>/spaces</code> to see valid names.",
+                _tr("tg.cmd.space_unknown"),
                 parse_mode="HTML",
             )
             return
@@ -3386,18 +3413,18 @@ class TelegramCommandsMixin:
 
         kickoff = build_space_kickoff(selected, space_path, cwd=Path.cwd(), max_items=3)
         lines = [
-            f"\u2705 <b>Active space: <code>{html.escape(selected)}</code></b>",
-            f"\U0001f3af Goal: <i>{html.escape(kickoff.goal)}</i>",
+            _tr("tg.cmdx.spaces.active_space", name=html.escape(selected)),
+            _tr("tg.cmdx.spaces.goal", goal=html.escape(kickoff.goal)),
         ]
         if kickoff.actions:
             lines.append("")
-            lines.append("<b>Top next actions:</b>")
+            lines.append(_tr("tg.cmdx.spaces.top_actions"))
             for index, action in enumerate(kickoff.actions, start=1):
                 lines.append(f"{index}. {html.escape(action)}")
         else:
             lines.append("")
-            lines.append("<i>No next actions found yet.</i>")
-            lines.append("Run <code>/intake</code> to build Vision/Roadmap/Phase.")
+            lines.append(_tr("tg.cmdx.spaces.no_actions"))
+            lines.append(_tr("tg.cmdx.spaces.run_intake"))
 
         from navig.store.runtime import get_runtime_store
 
@@ -3411,12 +3438,12 @@ class TelegramCommandsMixin:
 
         keyboard = [
             [
-                {"text": "\U0001f9ed Intake", "callback_data": "nav:open:intake"},
-                {"text": "\U0001f4dd Add Goal", "callback_data": "nav:open:plan"},
+                {"text": _tr("tg.cmd.btn.intake"), "callback_data": "nav:open:intake"},
+                {"text": _tr("tg.cmd.btn.add_goal_note"), "callback_data": "nav:open:plan"},
             ],
             [
-                {"text": "\U0001f5c2\ufe0f All Spaces", "callback_data": "nav:cmd:/spaces"},
-                {"text": "\U0001f4cb Plans", "callback_data": "nav:cmd:/plans"},
+                {"text": _tr("tg.cmd.btn.all_spaces"), "callback_data": "nav:cmd:/spaces"},
+                {"text": _tr("tg.cmd.btn.plans_list"), "callback_data": "nav:cmd:/plans"},
             ],
         ]
         await self.send_message(chat_id, "\n".join(lines), parse_mode="HTML", keyboard=keyboard)
@@ -3502,12 +3529,12 @@ class TelegramCommandsMixin:
                 await self.edit_message(
                     chat_id,
                     message_id,
-                    "🛑 Intake cancelled.",
+                    _tr("tg.cmd.intake_cancelled"),
                     parse_mode=None,
-                    keyboard=[[{"text": "🏠 Home", "callback_data": "nav:home"}]],
+                    keyboard=[[{"text": _tr("status.button.home"), "callback_data": "nav:home"}]],
                 )
             else:
-                await self.send_message(chat_id, "🛑 Intake cancelled.", parse_mode=None)
+                await self.send_message(chat_id, _tr("tg.cmd.intake_cancelled"), parse_mode=None)
             return
 
         selected_space = get_active_space()
@@ -3515,7 +3542,7 @@ class TelegramCommandsMixin:
             if not validate_space_name(arg):
                 await self.send_message(
                     chat_id,
-                    "Unknown space for intake. Use <code>/spaces</code> first.",
+                    _tr("tg.cmd.intake_unknown_space"),
                     parse_mode="HTML",
                 )
                 return
@@ -3533,14 +3560,18 @@ class TelegramCommandsMixin:
         }
         self._runtime_state_with_context(user_id, chat_id, context)
 
-        first_question = TelegramCommandsMixin._INTAKE_QUESTIONS[0][1]
+        first_question = _tr(TelegramCommandsMixin._INTAKE_QUESTIONS[0][1])
         text_payload = (
-            f"🧭 Intake started for <code>{html.escape(selected_space)}</code>.\n{first_question}"
+            _tr(
+                "tg.cmd.intake_started",
+                space=html.escape(selected_space),
+                question=first_question,
+            )
         )
         keyboard = [
             [
-                {"text": "🔙 Back", "callback_data": "nav:back"},
-                {"text": "❌ Cancel", "callback_data": "nav:cancel"},
+                {"text": _tr("tg.cmd.btn.back"), "callback_data": "nav:back"},
+                {"text": _tr("tg.cmd.btn.cancel_x"), "callback_data": "nav:cancel"},
             ],
         ]
         if message_id:
@@ -3586,7 +3617,7 @@ class TelegramCommandsMixin:
             intake["answers"] = answers
             context["intake"] = intake
             self._runtime_state_with_context(user_id, chat_id, context)
-            await self.send_message(chat_id, _IQ[next_step][1], parse_mode=None)
+            await self.send_message(chat_id, _tr(_IQ[next_step][1]), parse_mode=None)
             return True
 
         space = str(intake.get("space") or "life")
@@ -3602,35 +3633,35 @@ class TelegramCommandsMixin:
 
         esc = html.escape
         parts = [
-            f"✅ <b>Intake completed — <code>{esc(space)}</code></b>",
+            _tr("tg.cmd.intake_done", space=esc(space)),
             "",
         ]
         if answers.get("goal"):
-            parts += ["<b>30-day goal:</b>", f"  {esc(answers['goal'])}", ""]
+            parts += [_tr("tg.cmd.intake_goal_label"), f"  {esc(answers['goal'])}", ""]
         if answers.get("horizon"):
-            parts += ["<b>Tomorrow's outcome:</b>", f"  {esc(answers['horizon'])}", ""]
+            parts += [_tr("tg.cmd.intake_horizon_label"), f"  {esc(answers['horizon'])}", ""]
         detail_pairs = []
         if answers.get("constraint"):
-            detail_pairs.append(f"<b>Constraint:</b> {esc(answers['constraint'])}")
+            detail_pairs.append(_tr("tg.cmd.intake_constraint", text=esc(answers["constraint"])))
         if answers.get("assumption"):
-            detail_pairs.append(f"<b>Challenge:</b> {esc(answers['assumption'])}")
+            detail_pairs.append(_tr("tg.cmd.intake_challenge", text=esc(answers["assumption"])))
         parts += detail_pairs
         if kickoff.actions:
-            parts += ["", "<b>Top next actions:</b>"]
+            parts += ["", _tr("tg.cmd.intake_next_actions")]
             for idx, action in enumerate(kickoff.actions, start=1):
                 parts.append(f"  {idx}. {esc(action)}")
         parts += [
             "",
-            "<i>📄 Docs updated: VISION · ROADMAP · CURRENT_PHASE</i>",
+            _tr("tg.cmd.intake_docs_updated"),
         ]
         keyboard = [
             [
-                {"text": "📋 Briefing", "callback_data": "nav:open:briefing"},
-                {"text": "📊 Plans", "callback_data": "nav:open:plans"},
+                {"text": _tr("tg.cmd.btn.briefing"), "callback_data": "nav:open:briefing"},
+                {"text": _tr("tg.cmd.btn.plans_chart"), "callback_data": "nav:open:plans"},
             ],
             [
-                {"text": "🗂️ Spaces", "callback_data": "nav:cmd:/spaces"},
-                {"text": "➕ Add Goal", "callback_data": "nav:open:plan"},
+                {"text": _tr("tg.cmd.btn.spaces"), "callback_data": "nav:cmd:/spaces"},
+                {"text": _tr("tg.cmd.btn.add_goal"), "callback_data": "nav:open:plan"},
             ],
         ]
         await self.send_message(chat_id, "\n".join(parts), parse_mode="HTML", keyboard=keyboard)
@@ -3974,7 +4005,7 @@ class TelegramCommandsMixin:
                 ]
             )
         if rows:
-            rows.append([{"text": "🛑 Cancel", "callback_data": "nl_cancel", "style": "danger"}])
+            rows.append([{"text": _tr("tg.cmd.btn.cancel_stop"), "callback_data": "nl_cancel", "style": "danger"}])
         return rows
 
     async def _queue_nl_risky_command_confirmation(
@@ -4004,16 +4035,12 @@ class TelegramCommandsMixin:
         preview = f"/{command}" + (f" {args}" if args else "")
         await self.send_message(
             chat_id,
-            (
-                "⚠️ Risky action detected from natural language.\n"
-                f"Planned command: <code>{preview}</code>\n"
-                "Reply <code>yes</code> to run now or <code>cancel</code> to stop."
-            ),
+            _tr("tg.cmd.risky_action", preview=preview),
             parse_mode="HTML",
             keyboard=[
                 [
-                    {"text": "✅ Yes now", "callback_data": "nl_yes", "style": "success"},
-                    {"text": "🛑 Cancel", "callback_data": "nl_cancel", "style": "danger"},
+                    {"text": _tr("tg.cmd.btn.yes_now"), "callback_data": "nl_yes", "style": "success"},
+                    {"text": _tr("tg.cmd.btn.cancel_stop"), "callback_data": "nl_cancel", "style": "danger"},
                 ]
             ],
         )
@@ -4027,17 +4054,17 @@ class TelegramCommandsMixin:
         cmd = (command or "").strip().lower()
         entry = next((e for e in _iter_unique_registry() if e.command == cmd), None)
         if not cmd or not entry:
-            await self.send_message(chat_id, "Command not available.", parse_mode=None)
-            return "⚠️ Command unavailable"
+            await self.send_message(chat_id, _tr("tg.cmd.cmd_unavailable"), parse_mode=None)
+            return _tr("tg.cmdx.nl.unavailable")
 
         usage = entry.usage or f"/{cmd}"
         if cmd in TelegramCommandsMixin._NL_REQUIRED_ARGS_COMMANDS:
             await self.send_message(
                 chat_id,
-                f"This command needs arguments.\nUsage: <code>{usage}</code>",
+                _tr("tg.cmd.needs_args", usage=usage),
                 parse_mode="HTML",
             )
-            return "ℹ️ Needs arguments"
+            return _tr("tg.cmdx.nl.needs_args")
 
         if cmd in TelegramCommandsMixin._NL_RISKY_COMMANDS:
             await self._queue_nl_risky_command_confirmation(
@@ -4046,7 +4073,7 @@ class TelegramCommandsMixin:
                 command=cmd,
                 args="",
             )
-            return "⚠️ Confirmation required"
+            return _tr("tg.cmdx.nl.confirm")
 
         await self._execute_nl_registry_command(
             chat_id=chat_id,
@@ -4055,7 +4082,7 @@ class TelegramCommandsMixin:
             args="",
             text=f"/{cmd}",
         )
-        return f"✅ Running /{cmd}"
+        return _tr("tg.cmdx.nl.running", cmd=cmd)
 
     async def _execute_nl_registry_command(
         self,
@@ -4080,7 +4107,7 @@ class TelegramCommandsMixin:
             if not is_group:
                 await self.send_message(
                     chat_id,
-                    "This command is only available in business chats (groups/supergroups).",
+                    _tr("tg.cmd.business_only"),
                     parse_mode=None,
                 )
                 return
@@ -4089,7 +4116,7 @@ class TelegramCommandsMixin:
             ):
                 await self.send_message(
                     chat_id,
-                    "You need group admin rights for this command.",
+                    _tr("tg.cmd.admin_required"),
                     parse_mode=None,
                 )
                 return
@@ -4098,7 +4125,7 @@ class TelegramCommandsMixin:
 
         entry = next((e for e in _iter_unique_registry() if e.command == cmd), None)
         if not entry:
-            await self.send_message(chat_id, "Command not available.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.cmd_unavailable"), parse_mode=None)
             return
 
         if entry.handler:
@@ -4127,7 +4154,7 @@ class TelegramCommandsMixin:
 
         await self.send_message(
             chat_id,
-            f"This command is not executable via natural language yet: <code>/{cmd}</code>",
+            _tr("tg.cmd.nl_not_executable", cmd=cmd),
             parse_mode="HTML",
         )
 
@@ -4197,15 +4224,12 @@ class TelegramCommandsMixin:
                 logger.debug("nl intent card skipped: %s", _intent_exc)
                 await self.send_message(
                     chat_id,
-                    (
-                        f"🧭 Detected <code>{intent}</code> for <code>{space}</code>. "
-                        "Auto-starting in 3s. Reply <code>cancel</code> to stop or <code>yes</code> to run now."
-                    ),
+                    _tr("tg.cmd.nl_detected", intent=intent, space=space),
                     parse_mode="HTML",
                     keyboard=[
                         [
-                            {"text": "✅ Yes now", "callback_data": "nl_yes", "style": "success"},
-                            {"text": "🛑 Cancel", "callback_data": "nl_cancel", "style": "danger"},
+                            {"text": _tr("tg.cmd.btn.yes_now"), "callback_data": "nl_yes", "style": "success"},
+                            {"text": _tr("tg.cmd.btn.cancel_stop"), "callback_data": "nl_cancel", "style": "danger"},
                         ]
                     ],
                 )
@@ -4263,10 +4287,10 @@ class TelegramCommandsMixin:
                 except Exception as _amb_exc:  # noqa: BLE001 — fall back to the words
                     logger.debug("nl ambiguous card skipped: %s", _amb_exc)
                 lines = [
-                    "I found multiple matching commands.",
-                    "Tap a command below to run it.",
+                    _tr("tg.cmdx.nl.multiple"),
+                    _tr("tg.cmdx.nl.tap_to_run"),
                     "",
-                    "Pick one:",
+                    _tr("tg.cmdx.nl.pick_one"),
                 ]
                 for candidate in candidates:
                     usage = str(candidate.get("usage") or f"/{candidate.get('command')}")
@@ -4301,7 +4325,7 @@ class TelegramCommandsMixin:
                 logger.debug("nl missing-args card skipped: %s", _miss_exc)
             await self.send_message(
                 chat_id,
-                f"I can run this as <code>/{command}</code>, but it needs arguments.\nUsage: <code>{usage}</code>",
+                _tr("tg.cmd.nl_needs_args", command=command, usage=usage),
                 parse_mode="HTML",
             )
             return True
@@ -4388,14 +4412,14 @@ class TelegramCommandsMixin:
         if lowered in {"cancel", "stop", "abort", "no"}:
             pending_map.pop(user_id, None)
             await _delete_prompt()
-            await self.send_message(chat_id, "🛑 API key entry cancelled.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.apikey_cancelled"), parse_mode=None)
             return True
 
         api_key = text.strip()
         if len(api_key) < 10:
             await self.send_message(
                 chat_id,
-                "⚠️ That doesn't look like a valid API key (too short). Try again or send `cancel`.",
+                _tr("tg.cmd.apikey_invalid"),
                 parse_mode=None,
             )
             return True
@@ -4420,7 +4444,7 @@ class TelegramCommandsMixin:
             logger.warning("Failed to store API key for %s in vault: %s", provider_id, exc)
             await self.send_message(
                 chat_id,
-                f"⚠️ Could not save API key: {exc}\nTry `navig init` via CLI to set it.",
+                _tr("tg.cmd.apikey_save_failed", error=exc),
                 parse_mode=None,
             )
             return True
@@ -4440,14 +4464,14 @@ class TelegramCommandsMixin:
                 prov_name_disp = manifest.display_name if manifest else provider_id
                 await self.send_message(
                     chat_id,
-                    f"✅ API key for <b>{html.escape(prov_name_disp)}</b> saved. Use /provider to activate it.",
+                    _tr("tg.cmd.apikey_saved_for", provider=html.escape(prov_name_disp)),
                     parse_mode="HTML",
                 )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Post-key-entry activation failed for %s: %s", provider_id, exc)
             await self.send_message(
                 chat_id,
-                f"✅ API key saved. Use /provider to activate <b>{provider_id}</b>.",
+                _tr("tg.cmd.apikey_saved", provider=provider_id),
                 parse_mode="HTML",
             )
 
@@ -4487,7 +4511,7 @@ class TelegramCommandsMixin:
             habit_tracker.clear_journal_prompt(chat_id)
             await self.send_message(
                 chat_id,
-                f"Fine — {day} stays without an entry. The marks are already saved.",
+                _tr("tg.cmd.journal_skipped", day=day),
                 parse_mode=None,
             )
             return True
@@ -4501,7 +4525,7 @@ class TelegramCommandsMixin:
             logger.warning("journal write failed (chat=%s): %s", chat_id, exc)
             await self.send_message(
                 chat_id,
-                "⚠️ Could not write the journal file. Your entry is still in this chat.",
+                _tr("tg.cmd.journal_write_failed"),
                 parse_mode=None,
             )
             return True
@@ -4509,10 +4533,12 @@ class TelegramCommandsMixin:
         habit_tracker.clear_journal_prompt(chat_id)
         # The confirmation names the file. "Saved" alone is unverifiable, and this
         # is a system whose whole point is that the record exists on disk.
-        note = "Written to" if written else "Already in"
         await self.send_message(
             chat_id,
-            f"✅ {note} journal/{path.name}. The day is recorded.",
+            _tr(
+                "tg.cmd.journal_written" if written else "tg.cmd.journal_already",
+                name=path.name,
+            ),
             parse_mode=None,
         )
 
@@ -4678,10 +4704,8 @@ class TelegramCommandsMixin:
             # Echo the text back: it is the only copy left, and the operator can
             # retype it somewhere that persists rather than lose the day's entry.
             confirm = (
-                "⚠️ <b>Couldn't save that</b> — the evening log wasn't written.\n\n"
                 # User text into an HTML-parsed message — escape it.
-                f"<i>{html.escape(text.strip())}</i>\n\n"
-                "Try again in a moment; if it keeps failing, check <code>navig doctor</code>."
+                _tr("tg.cmd.evening_save_failed", text=html.escape(text.strip()))
             )
 
         context["eve_pending"] = {"active": False}
@@ -4728,7 +4752,7 @@ class TelegramCommandsMixin:
             context["nl_pending"] = {"active": False}
             self._runtime_state_with_context(user_id, chat_id, context)
             await self.send_message(
-                chat_id, "🛑 Natural-language action cancelled.", parse_mode=None
+                chat_id, _tr("tg.cmd.nl_cancelled"), parse_mode=None
             )
             return True
 
@@ -4751,7 +4775,7 @@ class TelegramCommandsMixin:
 
         await self.send_message(
             chat_id,
-            "Pending natural-language action. Reply <code>yes</code> to run now or <code>cancel</code> to stop.",
+            _tr("tg.cmd.nl_pending"),
             parse_mode="HTML",
         )
         return True
@@ -4816,7 +4840,7 @@ class TelegramCommandsMixin:
                 "answerCallbackQuery",
                 {
                     "callback_query_id": cb_id,
-                    "text": "✅ Running now",
+                    "text": _tr("tg.cmd.btn.running_now"),
                     "show_alert": False,
                 },
             )
@@ -4827,7 +4851,7 @@ class TelegramCommandsMixin:
             "answerCallbackQuery",
             {
                 "callback_query_id": cb_id,
-                "text": "🛑 Cancelled",
+                "text": _tr("tg.cmd.btn.cancelled"),
                 "show_alert": False,
             },
         )
@@ -4837,32 +4861,38 @@ class TelegramCommandsMixin:
         is_group = chat_id != user_id
 
         # ── Identity ──────────────────────────────────────────────────────
-        header = "👤 <b>User Profile</b>"
+        header = _tr("tg.cmdx.user.title")
         if username:
             header += f" — @{username}"
         lines: list[str] = [header, ""]
-        lines.append(f"🆔 User ID: <code>{user_id}</code>")
+        lines.append(_tr("tg.cmdx.user.user_id", id=user_id))
         if is_group:
-            lines.append(f"💬 Chat ID: <code>{chat_id}</code> <i>(group)</i>")
+            lines.append(_tr("tg.cmdx.user.chat_id", id=chat_id))
 
         # ── Auth ──────────────────────────────────────────────────────────
         if getattr(self, "allowed_users", None):
             is_allowed = user_id in self.allowed_users
-            auth_label = f"{_ni('tick')} Allowed" if is_allowed else "⛔ Not in allowed list"
+            auth_label = (
+                f"{_ni('tick')} " + _tr("tg.cmdx.user.allowed")
+                if is_allowed
+                else _tr("tg.cmdx.user.not_allowed")
+            )
         else:
-            auth_label = f"{_ni('tick')} Open access"
-        lines.append(f"{_ni('auth')} Auth: {auth_label}")
+            auth_label = f"{_ni('tick')} " + _tr("tg.cmdx.user.open_access")
+        lines.append(f"{_ni('auth')} " + _tr("tg.cmdx.user.auth", label=auth_label))
 
         # ── AI settings ───────────────────────────────────────────────────
         lines.append("")
-        lines.append("<b>AI Settings</b>")
+        lines.append(_tr("tg.cmdx.user.ai_settings"))
 
         # Model tier preference
         if hasattr(self, "_get_user_tier_pref"):
             tier = self._get_user_tier_pref(chat_id, user_id)
         else:
             tier = (getattr(self, "_user_model_prefs", {}) or {}).get(user_id, "")
-        lines.append(f"{_ni('brain')} Model tier: <code>{tier or 'auto'}</code>")
+        lines.append(
+            f"{_ni('brain')} " + _tr("tg.cmdx.user.model_tier", tier=tier or "auto")
+        )
 
         # Active provider from LLM router
         active_prov = ""
@@ -4876,7 +4906,12 @@ class TelegramCommandsMixin:
                     active_prov = _m.provider
         except Exception:  # noqa: BLE001
             pass
-        lines.append(f"🤖 Provider: <code>{active_prov or 'not set'}</code>")
+        lines.append(
+            _tr(
+                "tg.cmdx.user.provider",
+                provider=active_prov or _tr("tg.cmdx.user.not_set"),
+            )
+        )
 
         # ── Preferences (from session metadata) ───────────────────────────
         if _HAS_SESSIONS:
@@ -4894,31 +4929,37 @@ class TelegramCommandsMixin:
                 mode = mode if mode in ("standard", "creative") else DEFAULT_MODE
                 msg_count = getattr(session, "message_count", 0)
                 lines.append("")
-                lines.append("<b>Preferences</b>")
-                lines.append(f"{_ni('voice')} Voice replies: {'🔊 on' if voice_on else '🔇 off'}")
-                lines.append(f"{_ni('focus')} Agent mode: <code>{mode}</code>")
+                lines.append(_tr("tg.cmdx.user.preferences"))
+                lines.append(
+                    f"{_ni('voice')} "
+                    + _tr(
+                        "tg.cmdx.user.voice_replies",
+                        state=_tr("tg.cmdx.user.on") if voice_on else _tr("tg.cmdx.user.off"),
+                    )
+                )
+                lines.append(f"{_ni('focus')} " + _tr("tg.cmdx.user.agent_mode", mode=mode))
                 if msg_count:
-                    lines.append(f"{_ni('note')} Messages in session: {msg_count}")
+                    lines.append(f"{_ni('note')} " + _tr("tg.cmdx.user.msgs", n=msg_count))
             except Exception as _e:  # noqa: BLE001
                 logger.debug("_handle_user session fetch failed: %s", _e)
 
         # Debug mode flag
         if getattr(self, "_debug_users", None) and user_id in self._debug_users:
-            lines.append(f"{_ni('debug')} Debug mode: on")
+            lines.append(f"{_ni('debug')} " + _tr("tg.cmdx.user.debug_on"))
 
         # ── Inline keyboard ───────────────────────────────────────────────
         keyboard = [
             [
-                {"text": "⚙️ Settings", "callback_data": "st_goto_settings"},
-                {"text": "🔊 Voice", "callback_data": "st_goto_voice"},
-                {"text": "🎯 Focus", "callback_data": "st_goto_focus"},
+                {"text": _tr("tg.cmd.btn.settings"), "callback_data": "st_goto_settings"},
+                {"text": _tr("tg.cmd.btn.voice"), "callback_data": "st_goto_voice"},
+                {"text": _tr("tg.cmd.btn.focus"), "callback_data": "st_goto_focus"},
             ],
             [
-                {"text": "🤖 Provider", "callback_data": "st_goto_providers"},
-                {"text": "📝 Models", "callback_data": "st_goto_model"},
-                {"text": "📊 Status", "callback_data": "helpme"},
+                {"text": _tr("tg.cmd.btn.provider"), "callback_data": "st_goto_providers"},
+                {"text": _tr("tg.cmd.btn.models"), "callback_data": "st_goto_model"},
+                {"text": _tr("tg.cmd.btn.status"), "callback_data": "helpme"},
             ],
-            [{"text": "✖ Close", "callback_data": "prov_close"}],
+            [{"text": _tr("tg.cmd.btn.close"), "callback_data": "prov_close"}],
         ]
         await self.send_message(chat_id, "\n".join(lines), parse_mode="HTML", keyboard=keyboard)
 
@@ -4952,15 +4993,13 @@ class TelegramCommandsMixin:
 
         if not mode_arg or mode_arg.lower() in ("help", "list"):
             current = _current()
-            lines = ["<b>Agent Modes</b>\n"]
+            lines = [_tr("tg.cmdx.mode.title") + "\n"]
             for mid, fm in AGENT_MODES.items():
-                active_marker = " <b>· active</b>" if mid == current else ""
+                active_marker = " " + _tr("tg.cmdx.mode.active") if mid == current else ""
                 lines.append(
                     f"{fm.emoji} <code>{mid}</code>{active_marker}\n<i>{fm.description}</i>"
                 )
-            lines.append(
-                "\n<code>/mode &lt;name&gt;</code> to switch  ·  <code>/mode auto</code> to reset"
-            )
+            lines.append("\n" + _tr("tg.cmdx.mode.footer"))
             await self.send_message(chat_id, "\n\n".join(lines), parse_mode="HTML")
             return
 
@@ -4969,7 +5008,7 @@ class TelegramCommandsMixin:
             available = "  ".join(f"<code>{k}</code>" for k in AGENT_MODES)
             await self.send_message(
                 chat_id,
-                f"Unknown mode: <code>{html.escape(mode_arg)}</code>\n\nAvailable: {available}",
+                _tr("tg.cmd.unknown_mode", mode=html.escape(mode_arg), available=available),
                 parse_mode="HTML",
             )
             return
@@ -4994,8 +5033,11 @@ class TelegramCommandsMixin:
         if was_legacy:
             await self.send_message(
                 chat_id,
-                f"⌛ <code>{html.escape(mode_arg)}</code> has retired — NAVIG now has "
-                f"Standard and Creative.\n{fm.confirmation}",
+                _tr(
+                    "tg.cmd.mode_retired",
+                    mode=html.escape(mode_arg),
+                    confirmation=fm.confirmation,
+                ),
                 parse_mode="HTML",
             )
             return
@@ -5016,8 +5058,7 @@ class TelegramCommandsMixin:
         except ImportError:
             await self.send_message(
                 chat_id,
-                "The testing centre needs the navig-distribution plugin, which is not "
-                "installed in this profile.",
+                _tr("tg.cmd.testing_centre"),
                 parse_mode=None,
             )
             return
@@ -5038,7 +5079,7 @@ class TelegramCommandsMixin:
         deleted messages, and a group is not the place to read them back."""
         if is_group:
             await self.send_message(
-                chat_id, "🔒 /deleted answers in a private chat with the bot.", parse_mode=None)
+                chat_id, _tr("tg.cmd.deleted_private"), parse_mode=None)
             return
         from navig.telegram import user_deletions as ud  # noqa: PLC0415
 
@@ -5053,10 +5094,10 @@ class TelegramCommandsMixin:
             rows = ud.deleted_rows(store, limit=limit)
         except Exception:  # noqa: BLE001 — answer the operator, never the model
             logger.warning("/deleted: catalog read failed", exc_info=True)
-            await self.send_message(chat_id, "⚠️ Could not read the deletions.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.deletions_read_failed"), parse_mode=None)
             return
         if not await ud.send_list(self, chat_id, rows):
-            await self.send_message(chat_id, "⚠️ Could not send the list.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.list_send_failed"), parse_mode=None)
 
     async def _handle_lang(
         self,
@@ -5107,7 +5148,7 @@ class TelegramCommandsMixin:
             logger.warning("/lang could not save the language: %s", exc)
             await self.send_message(
                 chat_id,
-                "⚠️ Couldn't save the language setting — the config is not writable.",
+                _tr("tg.cmd.language_save_failed"),
                 parse_mode=None,
             )
             return
@@ -5142,14 +5183,14 @@ class TelegramCommandsMixin:
         if cmd not in {"/big", "/small", "/coder", "/auto"}:
             await self.send_message(
                 chat_id,
-                "Use <code>/big</code>, <code>/small</code>, <code>/coder</code>, or <code>/auto</code>.",
+                _tr("tg.cmdx.tier.use"),
                 parse_mode="HTML",
             )
             return
         if not hasattr(self, "_handle_tier_command"):
             await self.send_message(
                 chat_id,
-                "Tier command handler unavailable in this channel build.",
+                _tr("tg.cmd.tier_handler_missing"),
                 parse_mode=None,
             )
             return
@@ -5170,7 +5211,7 @@ class TelegramCommandsMixin:
                 )
             except Exception as _e:  # noqa: BLE001
                 logger.debug("_handle_voiceon_cmd session update failed: %s", _e)
-        await self.send_message(chat_id, "🔊 Voice replies enabled.", parse_mode=None)
+        await self.send_message(chat_id, _tr("tg.cmd.voice_on"), parse_mode=None)
 
     async def _handle_incognito_cmd(
         self,
@@ -5183,7 +5224,7 @@ class TelegramCommandsMixin:
         if not _HAS_SESSIONS:
             await self.send_message(
                 chat_id,
-                "Incognito isn't available: the session store is not loaded.",
+                _tr("tg.cmd.incognito_unavailable"),
                 parse_mode=None,
             )
             return
@@ -5199,7 +5240,9 @@ class TelegramCommandsMixin:
             elif arg in ("", "toggle"):
                 on = not current
             else:
-                await self.send_message(chat_id, "Usage: /incognito [on|off]", parse_mode=None)
+                await self.send_message(
+                    chat_id, _tr("tg.cmdx.incognito.usage"), parse_mode=None
+                )
                 return
             # None clears the key, so an off chat carries no flag at all.
             sm.set_session_metadata(
@@ -5208,17 +5251,15 @@ class TelegramCommandsMixin:
         except Exception as exc:  # noqa: BLE001
             logger.warning("incognito toggle failed: %s", exc)
             await self.send_message(
-                chat_id, "Couldn't change incognito mode — nothing was changed.", parse_mode=None
+                chat_id, _tr("tg.cmd.incognito_failed"), parse_mode=None
             )
             return
         if on:
             msg = (
-                "🕶 Incognito on. From now on I won't use or save memories, this chat "
-                "starts fresh, and its messages aren't kept in my history or catalog. "
-                "/incognito off to leave."
+                _tr("tg.cmd.incognito_on")
             )
         else:
-            msg = "👤 Incognito off. Memory and history are back on for new messages."
+            msg = _tr("tg.cmd.incognito_off")
         await self.send_message(chat_id, msg, parse_mode=None)
 
     async def _handle_voiceoff_cmd(
@@ -5238,7 +5279,7 @@ class TelegramCommandsMixin:
                 logger.debug("_handle_voiceoff_cmd session update failed: %s", _e)
         await self.send_message(
             chat_id,
-            "🔇 Voice replies disabled. You'll receive text only.",
+            _tr("tg.cmd.voice_off"),
             parse_mode=None,
         )
 
@@ -5257,7 +5298,7 @@ class TelegramCommandsMixin:
             logger.debug("_handle_autoheal delegation failed: %s", _e)
             await self.send_message(
                 chat_id,
-                "⚠️ Auto-Heal module unavailable in this build.",
+                _tr("tg.cmd.autoheal_unavailable"),
                 parse_mode=None,
             )
 
@@ -5273,9 +5314,7 @@ class TelegramCommandsMixin:
             self._set_debug_mode(user_id, True)
             await self.send_message(
                 chat_id,
-                "🔬 Debug mode <b>ON</b> — every message now shows what NAVIG "
-                "decided, which tools ran, and the tokens/cost, under the reply.\n"
-                "Run <code>/trace debug off</code> to disable.",
+                _tr("tg.cmd.debug_on"),
                 parse_mode="HTML",
             )
             return
@@ -5283,7 +5322,7 @@ class TelegramCommandsMixin:
             self._set_debug_mode(user_id, False)
             await self.send_message(
                 chat_id,
-                "🔬 Debug mode <b>OFF</b> — the X-ray is hidden.",
+                _tr("tg.cmd.debug_off"),
                 parse_mode="HTML",
             )
             return
@@ -5303,7 +5342,7 @@ class TelegramCommandsMixin:
         if hasattr(self, "_handle_restart"):
             await self._handle_restart(chat_id, user_id, metadata or {}, restart_arg)
             return
-        await self.send_message(chat_id, "Restart handler unavailable.", parse_mode=None)
+        await self.send_message(chat_id, _tr("tg.cmd.restart_unavailable"), parse_mode=None)
 
     async def _handle_doctor_cmd(self, chat_id: int, user_id: int = 0, text: str = "") -> None:
         """/doctor - the engine's health check, with Heal / Re-check / Restart buttons."""
@@ -5329,7 +5368,7 @@ class TelegramCommandsMixin:
         if hasattr(self, "_handle_skill"):
             await self._handle_skill(chat_id, user_id, skill_arg, metadata or {})
             return
-        await self.send_message(chat_id, "Skill handler unavailable.", parse_mode=None)
+        await self.send_message(chat_id, _tr("tg.cmd.skill_unavailable"), parse_mode=None)
 
     # -- Model routing UI ------------------------------------------------------
 
@@ -5376,7 +5415,7 @@ class TelegramCommandsMixin:
             s.close()
             return ok, f"127.0.0.1:{port}"
         except Exception:
-            return False, "not configured"
+            return False, _tr("tg.cmdx.mem.swap_not_configured")
 
     async def _handle_models_command(
         self,
@@ -5436,10 +5475,10 @@ class TelegramCommandsMixin:
     ) -> None:
         """Show a compact provider picker when /models has no active provider."""
         lines = [
-            "📝 <b>Configure Models</b>",
+            _tr("tg.cmdx.models.configure"),
             "",
-            "No provider is active yet.",
-            "Choose a provider to start:",
+            _tr("tg.cmdx.models.no_provider"),
+            _tr("tg.cmdx.models.choose_provider"),
         ]
 
         keyboard_rows: list = []
@@ -5476,14 +5515,14 @@ class TelegramCommandsMixin:
                 )
         except Exception:  # noqa: BLE001
             lines.append("")
-            lines.append("⚠️ Could not load providers.")
+            lines.append(_tr("tg.cmdx.models.providers_failed"))
 
         if not keyboard_rows:
             lines.append("")
-            lines.append("ℹ️ No providers are ready. Use /provider to configure one.")
+            lines.append(_tr("tg.cmdx.models.none_ready"))
 
-        keyboard_rows.append([{"text": "🎛️ Providers", "callback_data": "mdl_chgprov"}])
-        keyboard_rows.append([{"text": "✖ Close", "callback_data": "mdl_close"}])
+        keyboard_rows.append([{"text": _tr("tg.cmd.btn.providers"), "callback_data": "mdl_chgprov"}])
+        keyboard_rows.append([{"text": _tr("tg.cmd.btn.close"), "callback_data": "mdl_close"}])
 
         text_payload = "\n".join(lines)
         if message_id:
@@ -5538,26 +5577,26 @@ class TelegramCommandsMixin:
             logger.debug("Failed to read LLM mode router for tier summary", exc_info=True)
 
         lines = [
-            f"📝 <b>Models — {emoji} {html.escape(name)}</b>",
+            _tr("tg.cmdx.models.title", emoji=emoji, name=html.escape(name)),
             "",
-            f"⚡ Small: <code>{current['small']}</code>",
-            f"🧠 Big: <code>{current['big']}</code>",
-            f"💻 Code: <code>{current['coder_big']}</code>",
+            _tr("tg.cmdx.models.line_small", model=current["small"]),
+            _tr("tg.cmdx.models.line_big", model=current["big"]),
+            _tr("tg.cmdx.models.line_code", model=current["coder_big"]),
             "",
-            "Tap a tier to change its model:",
+            _tr("tg.cmdx.models.tap_tier"),
         ]
 
         keyboard = [
-            [{"text": f"⚡ Small — {current['small']}", "callback_data": f"mdl_tier_{prov_id}_s"}],
-            [{"text": f"🧠 Big — {current['big']}", "callback_data": f"mdl_tier_{prov_id}_b"}],
+            [{"text": _tr("tg.cmd.btn.tier_small", model=current["small"]), "callback_data": f"mdl_tier_{prov_id}_s"}],
+            [{"text": _tr("tg.cmd.btn.tier_big", model=current["big"]), "callback_data": f"mdl_tier_{prov_id}_b"}],
             [
                 {
-                    "text": f"💻 Code — {current['coder_big']}",
+                    "text": _tr("tg.cmd.btn.tier_code", model=current["coder_big"]),
                     "callback_data": f"mdl_tier_{prov_id}_c",
                 }
             ],
-            [{"text": "🎛️ Change provider", "callback_data": "mdl_chgprov"}],
-            [{"text": "✖ Close", "callback_data": "mdl_close"}],
+            [{"text": _tr("tg.cmd.btn.change_provider"), "callback_data": "mdl_chgprov"}],
+            [{"text": _tr("tg.cmd.btn.close"), "callback_data": "mdl_close"}],
         ]
 
         text_payload = "\n".join(lines)
@@ -5587,9 +5626,9 @@ class TelegramCommandsMixin:
         PAGE_SIZE = 8
 
         tier_map: dict[str, tuple[str, str]] = {
-            "s": ("small", "⚡ Small"),
-            "b": ("big", "🧠 Big"),
-            "c": ("coder_big", "💻 Code"),
+            "s": ("small", _tr("tg.kb.tier_small")),
+            "b": ("big", _tr("tg.kb.tier_big")),
+            "c": ("coder_big", _tr("tg.kb.tier_code")),
         }
         if tier_code not in tier_map:
             return
@@ -5644,14 +5683,14 @@ class TelegramCommandsMixin:
                 f"📝 <b>{html.escape(tier_label)} — {emoji} {html.escape(name)}</b>",
                 "",
                 (
-                    "⚠️ Could not load models for this provider right now."
+                    _tr("tg.cmdx.models.load_failed")
                     if resolution_failed
-                    else "⚠️ No models available for this provider."
+                    else _tr("tg.cmdx.models.none_available")
                 ),
             ]
             keyboard = [
-                [{"text": "← Back", "callback_data": f"mdl_back_tiers_{prov_id}"}],
-                [{"text": "✖ Close", "callback_data": "mdl_close"}],
+                [{"text": _tr("tg.cmd.btn.back_arrow"), "callback_data": f"mdl_back_tiers_{prov_id}"}],
+                [{"text": _tr("tg.cmd.btn.close"), "callback_data": "mdl_close"}],
             ]
             text_payload = "\n".join(lines)
             if message_id:
@@ -5733,9 +5772,9 @@ class TelegramCommandsMixin:
         lines = [
             f"📝 <b>{tier_label} — {emoji} {html.escape(name)}</b>",
             "",
-            f"Page {page + 1}/{total_pages} · {len(models)} models",
+            _tr("tg.cmdx.models.page", page=page + 1, total=total_pages, count=len(models)),
             "",
-            "Tap a model to assign it:",
+            _tr("tg.cmdx.models.tap_model"),
         ]
 
         keyboard: list = []
@@ -5757,17 +5796,17 @@ class TelegramCommandsMixin:
         nav_row: list = []
         if page > 0:
             nav_row.append(
-                {"text": "◀ Prev", "callback_data": f"mdl_page_{prov_id}_{tier_code}_{page - 1}"}
+                {"text": _tr("tg.cmd.btn.prev"), "callback_data": f"mdl_page_{prov_id}_{tier_code}_{page - 1}"}
             )
         if page < total_pages - 1:
             nav_row.append(
-                {"text": "Next ▶", "callback_data": f"mdl_page_{prov_id}_{tier_code}_{page + 1}"}
+                {"text": _tr("tg.cmd.btn.next"), "callback_data": f"mdl_page_{prov_id}_{tier_code}_{page + 1}"}
             )
         if nav_row:
             keyboard.append(nav_row)
 
-        keyboard.append([{"text": "← Back to tiers", "callback_data": f"mdl_back_tiers_{prov_id}"}])
-        keyboard.append([{"text": "✖ Close", "callback_data": "mdl_close"}])
+        keyboard.append([{"text": _tr("tg.cmd.btn.back_tiers"), "callback_data": f"mdl_back_tiers_{prov_id}"}])
+        keyboard.append([{"text": _tr("tg.cmd.btn.close"), "callback_data": "mdl_close"}])
 
         text_payload = "\n".join(lines)
         if message_id:
@@ -5813,7 +5852,7 @@ class TelegramCommandsMixin:
                 if big and getattr(big, "model", None):
                     short = (big.model or "").split("/")[-1].split(":")[-1]
                     prov = getattr(big, "provider", "") or ""
-                    model_summary = f"\nActive: <code>{prov}:{short}</code>"
+                    model_summary = "\n" + _tr("tg.cmdx.ai.active", model=f"{prov}:{short}")
         except Exception:  # noqa: BLE001
             pass
 
@@ -5826,20 +5865,20 @@ class TelegramCommandsMixin:
         }.get(current_tier, current_tier)
 
         lines = [
-            "🤖 <b>AI Tier</b>",
+            _tr("tg.cmdx.ai.title"),
             "",
-            f"Current: <code>{tier_label}</code>{model_summary}",
+            _tr("tg.cmdx.ai.current", tier=tier_label) + model_summary,
             "",
-            "Tap to switch:",
+            _tr("tg.cmdx.ai.tap"),
         ]
 
         # Build tier-picker keyboard (2 buttons per row)
         tier_rows: list = []
         tier_order = [
-            ("small", "⚡ Small"),
-            ("big", "🧠 Big"),
-            ("coder_big", "💻 Coder"),
-            ("", "🔄 Auto"),
+            ("small", _tr("tg.kb.tier_small")),
+            ("big", _tr("tg.kb.tier_big")),
+            ("coder_big", _tr("tg.cmdx.ai.btn_coder")),
+            ("", _tr("tg.cmdx.ai.btn_auto")),
         ]
         row: list = []
         for tier_key, btn_label in tier_order:
@@ -5858,13 +5897,13 @@ class TelegramCommandsMixin:
 
         tier_rows.append(
             [
-                {"text": "🎛️ Providers", "callback_data": "nav:providers"},
-                {"text": "📝 Models", "callback_data": "nav:models"},
+                {"text": _tr("tg.cmd.btn.providers"), "callback_data": "nav:providers"},
+                {"text": _tr("tg.cmd.btn.models"), "callback_data": "nav:models"},
             ]
         )
         tier_rows.append(
             [
-                {"text": "✖ Close", "callback_data": "ai_close"},
+                {"text": _tr("tg.cmd.btn.close"), "callback_data": "ai_close"},
             ]
         )
 
@@ -5902,7 +5941,7 @@ class TelegramCommandsMixin:
         if provider_arg:
             await self.send_message(
                 chat_id,
-                f"<b>Provider: <code>{html.escape(provider_arg)}</code></b>\n\nConfigure connection details in the Mini App \u2192 Settings \u2192 AI &amp; Models \u2192 LLM providers, or check <code>~/.navig/config.yaml</code> under <code>llm_router.modes</code>.",
+                _tr("tg.cmd.provider_configure", provider=html.escape(provider_arg)),
                 parse_mode="HTML",
             )
             return
@@ -5988,9 +6027,9 @@ class TelegramCommandsMixin:
             llm_router = get_llm_router()
             if llm_router:
                 for route_label, mode_key in (
-                    ("⚡ Small talk", "small_talk"),
-                    ("🧠 Big tasks", "big_tasks"),
-                    ("💻 Coding", "coding"),
+                    (_tr("tg.cmdx.route.small_talk"), "small_talk"),
+                    (_tr("tg.cmdx.route.big_tasks"), "big_tasks"),
+                    (_tr("tg.cmdx.route.coding"), "coding"),
                 ):
                     mode = llm_router.modes.get_mode(mode_key)
                     routes.append(
@@ -6110,7 +6149,7 @@ class TelegramCommandsMixin:
             note=(
                 ""
                 if ready_provider_count
-                else "ℹ️ No vault-backed cloud providers are ready."
+                else _tr("tg.cmdx.prov.none_vault")
             ),
             message_id=message_id,
         )
@@ -6164,22 +6203,21 @@ class TelegramCommandsMixin:
             return m.split("/")[-1].split(":")[-1] if m else "—"
 
         lines = [
-            f"✅ <b>{emoji} {html.escape(name)} activated!</b>",
+            _tr("tg.cmdx.prov.activated", emoji=emoji, name=html.escape(name)),
             "",
-            f"⚡ Small: <code>{_short(defaults.get('small', ''))}</code>",
-            f"🧠 Big: <code>{_short(defaults.get('big', ''))}</code>",
-            f"💻 Code: <code>{_short(defaults.get('coder_big', ''))}</code>",
+            _tr("tg.cmdx.models.line_small", model=_short(defaults.get("small", ""))),
+            _tr("tg.cmdx.models.line_big", model=_short(defaults.get("big", ""))),
+            _tr("tg.cmdx.models.line_code", model=_short(defaults.get("coder_big", ""))),
             "",
-            "<i>Saved to config. Customise per tier in the Mini App → Settings → "
-            "AI &amp; Models → Model tier.</i>",
+            _tr("tg.cmdx.models.saved_note"),
         ]
 
         keyboard = [
             [
-                {"text": "📝 Customize models", "callback_data": f"prov_customize_{prov_id}"},
-                {"text": "← Providers", "callback_data": "prov_back"},
+                {"text": _tr("tg.cmd.btn.customize_models"), "callback_data": f"prov_customize_{prov_id}"},
+                {"text": _tr("tg.cmd.btn.providers_arrow"), "callback_data": "prov_back"},
             ],
-            [{"text": "✖ Close", "callback_data": "prov_close"}],
+            [{"text": _tr("tg.cmd.btn.close"), "callback_data": "prov_close"}],
         ]
 
         text_payload = "\n".join(lines)
@@ -6715,7 +6753,7 @@ class TelegramCommandsMixin:
 
         if not models:
             await self.send_message(
-                chat_id, f"{_ni('warn')} No models found for {prov_id}.", parse_mode=None
+                chat_id, f"{_ni('warn')} {_tr('tg.cmd.no_models_for', provider=prov_id)}", parse_mode=None
             )
             return
 
@@ -6827,7 +6865,7 @@ class TelegramCommandsMixin:
             current=current,
             selected_tier=tier_name,
             show_models=show_models,
-            key_hint=f"API key not configured — set {_key_hint}" if _key_missing else "",
+            key_hint=_tr("tg.cmdx.models.key_hint", hint=_key_hint) if _key_missing else "",
             active=_is_active_prov,
         )
         keyboard_rows = card.keyboard()
@@ -6858,7 +6896,7 @@ class TelegramCommandsMixin:
                 list_connected_providers,
             )
         except Exception:  # noqa: BLE001
-            await self.send_message(chat_id, "⚠️ Provider discovery not available.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.provider_discovery_unavailable"), parse_mode=None)
             return
 
         providers = list_connected_providers()
@@ -6875,7 +6913,11 @@ class TelegramCommandsMixin:
             pass
 
         tier_emoji = {"small": "⚡", "big": "🧠", "coder_big": "💻"}
-        tier_label = {"small": "Small", "big": "Big", "coder_big": "Code"}
+        tier_label = {
+            "small": _tr("tg.cmdx.tier.small"),
+            "big": _tr("tg.cmdx.tier.big"),
+            "coder_big": _tr("tg.cmdx.tier.code"),
+        }
 
         # Check if hybrid router is active in the current process
         _hybrid_active = False
@@ -6912,16 +6954,19 @@ class TelegramCommandsMixin:
             tier_buttons
         ) + routing_card.button_rows(pick_buttons, per_row=2)
         if not _hybrid_active:
-            action_rows.append([("🔛 Enable Hybrid Routing", "hyb_enable", "primary")])
+            action_rows.append([(_tr("tg.cmdx.hyb.enable"), "hyb_enable", "primary")])
         if session_overrides:
             action_rows.append(
                 [
-                    ("💾 Save as default", "hyb_save", "primary"),
-                    ("🔄 Reset session", "hyb_reset", None),
+                    (_tr("tg.cmdx.hyb.save_default"), "hyb_save", "primary"),
+                    (_tr("tg.cmdx.hyb.reset_session"), "hyb_reset", None),
                 ]
             )
         action_rows.append(
-            [("🔙 Back", "nav:back", None), ("✖ Close", "prov_close", None)]
+            [
+                (_tr("tg.cmd.btn.back"), "nav:back", None),
+                (_tr("tg.cmd.btn.close"), "prov_close", None),
+            ]
         )
 
         card = routing_card.hybrid_card(
@@ -6945,7 +6990,7 @@ class TelegramCommandsMixin:
             from navig.providers.capabilities import Capability
             from navig.providers.discovery import list_available_models, resolve_vision_model
         except Exception:  # noqa: BLE001
-            await self.send_message(chat_id, "⚠️ Provider discovery not available.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.provider_discovery_unavailable"), parse_mode=None)
             return
 
         # Get session overrides for current resolution
@@ -6999,7 +7044,10 @@ class TelegramCommandsMixin:
                 ]
             )
         action_rows.append(
-            [("🔙 Providers", "nav:providers", None), ("✖ Close", "prov_close", None)]
+            [
+                (_tr("tg.cmd.btn.providers_back"), "nav:providers", None),
+                (_tr("tg.cmd.btn.close"), "prov_close", None),
+            ]
         )
 
         card = routing_card.vision_card(
@@ -7028,7 +7076,7 @@ class TelegramCommandsMixin:
                 resolve_vision_model,
             )
         except Exception:  # noqa: BLE001
-            await self.send_message(chat_id, "⚠️ Provider discovery not available.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.provider_discovery_unavailable"), parse_mode=None)
             return
 
         session_overrides: dict = {}
@@ -7056,12 +7104,18 @@ class TelegramCommandsMixin:
                 effective[tier] = tier_assignments[tier]
 
         action_rows: list[list[tuple[str, str, str | None]]] = [
-            [("🔀 Hybrid", "pu_hybrid", "primary"), ("👁 Vision", "pu_vision", None)]
+            [
+                (_tr("tg.cmdx.hyb.hybrid"), "pu_hybrid", "primary"),
+                (_tr("tg.cmdx.hyb.vision"), "pu_vision", None),
+            ]
         ]
         if session_overrides:
-            action_rows.append([("🔄 Reset session", "pu_reset_session", None)])
+            action_rows.append([(_tr("tg.cmdx.hyb.reset_session"), "pu_reset_session", None)])
         action_rows.append(
-            [("🔙 Providers", "nav:providers", None), ("✖ Close", "prov_close", None)]
+            [
+                (_tr("tg.cmd.btn.providers_back"), "nav:providers", None),
+                (_tr("tg.cmd.btn.close"), "prov_close", None),
+            ]
         )
 
         card = routing_card.routing_card(
@@ -7095,22 +7149,22 @@ class TelegramCommandsMixin:
 
         if count > 0:
             lines = [
-                "✅ <b>Session reset</b>",
+                _tr("tg.cmdx.reset.title"),
                 "",
-                f"Cleared {count} session override{'s' if count != 1 else ''}.",
-                "Routing is now using saved config defaults.",
+                _tr("tg.cmdx.reset.cleared_one" if count == 1 else "tg.cmdx.reset.cleared_many", count=count),
+                _tr("tg.cmdx.reset.now_defaults"),
             ]
         else:
             lines = [
-                "ℹ️ <b>No session overrides</b>",
+                _tr("tg.cmdx.reset.none_title"),
                 "",
-                "Nothing to clear — already using config defaults.",
+                _tr("tg.cmdx.reset.none_body"),
             ]
 
         keyboard: list[list[dict[str, str]]] = [
             [
-                {"text": "🔙 Providers", "callback_data": "nav:providers"},
-                {"text": "✖ Close", "callback_data": "prov_close"},
+                {"text": _tr("tg.cmd.btn.providers_back"), "callback_data": "nav:providers"},
+                {"text": _tr("tg.cmd.btn.close"), "callback_data": "prov_close"},
             ]
         ]
 
@@ -7144,8 +7198,7 @@ class TelegramCommandsMixin:
         if not active_prov:
             await self.send_message(
                 chat_id,
-                "⚠️ No active provider detected. Activate one first in the Mini App → "
-                "Settings → AI & Models → LLM providers.",
+                _tr("tg.cmd.no_active_provider"),
                 parse_mode=None,
             )
             return
@@ -7161,7 +7214,7 @@ class TelegramCommandsMixin:
         if not models:
             await self.send_message(
                 chat_id,
-                f"⚠️ No models found for {active_prov}.",
+                f"⚠️ {_tr('tg.cmd.no_models_for', provider=active_prov)}",
                 parse_mode=None,
             )
             return
@@ -7189,22 +7242,21 @@ class TelegramCommandsMixin:
             return m.split("/")[-1].split(":")[-1] if m else "—"
 
         lines = [
-            f"✅ <b>Models reset for {active_prov}</b>",
+            _tr("tg.cmdx.prov.models_reset", provider=active_prov),
             "",
-            f"⚡ Small: <code>{_short(defaults.get('small', ''))}</code>",
-            f"🧠 Big: <code>{_short(defaults.get('big', ''))}</code>",
-            f"💻 Code: <code>{_short(defaults.get('coder_big', ''))}</code>",
+            _tr("tg.cmdx.models.line_small", model=_short(defaults.get("small", ""))),
+            _tr("tg.cmdx.models.line_big", model=_short(defaults.get("big", ""))),
+            _tr("tg.cmdx.models.line_code", model=_short(defaults.get("coder_big", ""))),
             "",
-            "<i>Saved to config. Customise per tier in the Mini App → Settings → "
-            "AI &amp; Models → Model tier.</i>",
+            _tr("tg.cmdx.models.saved_note"),
         ]
 
         keyboard: list[list[dict[str, str]]] = [
             [
-                {"text": "🎛️ Providers", "callback_data": "nav:providers"},
-                {"text": "📝 Models", "callback_data": "nav:models"},
+                {"text": _tr("tg.cmd.btn.providers"), "callback_data": "nav:providers"},
+                {"text": _tr("tg.cmd.btn.models"), "callback_data": "nav:models"},
             ],
-            [{"text": "✖ Close", "callback_data": "prov_close"}],
+            [{"text": _tr("tg.cmd.btn.close"), "callback_data": "prov_close"}],
         ]
 
         text_payload = "\n".join(lines)
@@ -7238,9 +7290,9 @@ class TelegramCommandsMixin:
             import navig as _navig_pkg
 
             ver = getattr(_navig_pkg, "__version__", "unknown")
-            lines.append(f"Version: <code>{ver}</code>")
+            lines.append(_tr("tg.cmdx.version.version", ver=ver))
         except Exception as e:
-            lines.append(f"Version: <i>unknown ({e})</i>")
+            lines.append(_tr("tg.cmdx.version.unknown", err=e))
 
         lines.append(f"Python: <code>{sys.version.split()[0]}</code>")
 
@@ -7249,14 +7301,16 @@ class TelegramCommandsMixin:
             from navig.config import get_config_manager
 
             active_host = get_config_manager().get_active_host() or "—"
-            lines.append(f"Active host: <code>{html.escape(str(active_host))}</code>")
+            lines.append(_tr("tg.cmdx.version.host", host=html.escape(str(active_host))))
         except Exception as _host_exc:  # noqa: BLE001
             logger.debug("active host lookup skipped for /debug: %s", _host_exc)
 
         # Platform
         import platform
 
-        lines.append(f"Platform: <code>{platform.system()} {platform.machine()}</code>")
+        lines.append(
+            _tr("tg.cmdx.version.platform", platform=f"{platform.system()} {platform.machine()}")
+        )
 
         await self.send_message(chat_id, "\n".join(lines), parse_mode="HTML")
 
@@ -7341,9 +7395,9 @@ class TelegramCommandsMixin:
 
                 llm_router = get_llm_router()
                 _TIER_NAMES = {
-                    "small_talk": "Small",
-                    "big_tasks": "Big",
-                    "coding": "Code",
+                    "small_talk": _tr("tg.cmdx.tier.small"),
+                    "big_tasks": _tr("tg.cmdx.tier.big"),
+                    "coding": _tr("tg.cmdx.tier.code"),
                 }
                 if llm_router:
                     for mode_name, label in _TIER_NAMES.items():
@@ -7552,18 +7606,18 @@ class TelegramCommandsMixin:
     async def _handle_tier_command(self, chat_id: int, user_id: int, cmd: str) -> None:
         """Handle /big /small /coder /auto - set or clear persistent model tier."""
         tier_map = {
-            "/big": ("big", "- Big", "next messages will use the large smart model."),
+            "/big": ("big", "- " + _tr("tg.cmdx.tier.big"), _tr("tg.cmd.tier_note_big")),
             "/small": (
                 "small",
-                "- Small",
-                "next messages will use the fast lightweight model.",
+                "- " + _tr("tg.cmdx.tier.small"),
+                _tr("tg.cmd.tier_note_small"),
             ),
             "/coder": (
                 "coder_big",
-                "- Coder",
-                "next messages will use the coder model.",
+                "- " + _tr("tg.cmdx.tier.coder"),
+                _tr("tg.cmd.tier_note_coder"),
             ),
-            "/auto": ("", "- Auto", "model selection is back on automatic."),
+            "/auto": ("", "- " + _tr("tg.cmdx.tier.auto"), _tr("tg.cmd.tier_note_auto")),
         }
         tier_key, label, note = tier_map[cmd]
         if hasattr(self, "_set_user_tier_pref"):
@@ -7575,7 +7629,7 @@ class TelegramCommandsMixin:
                 del self._user_model_prefs[user_id]
         await self.send_message(
             chat_id,
-            f"{label} - {note}\nSend your message normally now.",
+            f"{label} - {note}\n{_tr('tg.cmd.send_normally')}",
             parse_mode=None,
         )
 
@@ -7604,7 +7658,7 @@ class TelegramCommandsMixin:
         if target in DAEMON_ALIASES:
             # Dynamic countdown: send initial message then edit it each second
             msg = await self.send_message(
-                chat_id, "\U0001f504 Restarting NAVIG in 3s\u2026", parse_mode=None
+                chat_id, _tr("tg.cmd.restart_3s"), parse_mode=None
             )
             msg_id = (msg or {}).get("message_id")
             for remaining in (2, 1):
@@ -7613,7 +7667,7 @@ class TelegramCommandsMixin:
                     await self.edit_message(
                         chat_id,
                         msg_id,
-                        f"\U0001f504 Restarting NAVIG in {remaining}s\u2026",
+                        _tr("tg.cmd.restarting_in", seconds=remaining),
                         parse_mode=None,
                     )
             await asyncio.sleep(1)
@@ -7621,7 +7675,7 @@ class TelegramCommandsMixin:
                 await self.edit_message(
                     chat_id,
                     msg_id,
-                    "\U0001f504 Restarting NAVIG now\u2026",
+                    _tr("tg.cmd.restarting_now"),
                     parse_mode=None,
                 )
             # One restart path for every surface (deck, NAVIG OS, here): on Windows
@@ -7646,7 +7700,7 @@ class TelegramCommandsMixin:
         if not _HAS_KEYBOARDS or not _HAS_SESSIONS:
             await self.send_message(
                 chat_id,
-                "- Audio settings requires the keyboard + session modules.",
+                _tr("tg.cmd.audio_settings_unavailable"),
                 parse_mode=None,
             )
             return
@@ -7657,8 +7711,8 @@ class TelegramCommandsMixin:
         keyboard_rows = list(keyboard_rows)
         keyboard_rows.append(
             [
-                {"text": "🔙 Back", "callback_data": "nav:back"},
-                {"text": "🏠 Home", "callback_data": "nav:home"},
+                {"text": _tr("tg.cmd.btn.back"), "callback_data": "nav:back"},
+                {"text": _tr("status.button.home"), "callback_data": "nav:home"},
             ]
         )
         if message_id:
@@ -7688,8 +7742,8 @@ class TelegramCommandsMixin:
                 keyboard = list(_audio_screen_a_kb(cfg))
                 keyboard.append(
                     [
-                        {"text": "🔙 Back", "callback_data": "nav:back"},
-                        {"text": "🏠 Home", "callback_data": "nav:home"},
+                        {"text": _tr("tg.cmd.btn.back"), "callback_data": "nav:back"},
+                        {"text": _tr("status.button.home"), "callback_data": "nav:home"},
                     ]
                 )
                 if message_id:
@@ -7765,8 +7819,8 @@ class TelegramCommandsMixin:
                     return True
             return False
 
-        lines = ["\U0001f3a4 <b>Voice API Providers</b>", ""]
-        lines.append("STT \u2014 Speech to Text  |  TTS \u2014 Text to Speech")
+        lines = [_tr("tg.cmdx.voiceprov.title"), ""]
+        lines.append(_tr("tg.cmdx.voiceprov.legend"))
         lines.append("")
 
         keyboard_rows: list[list[dict]] = []
@@ -7775,10 +7829,10 @@ class TelegramCommandsMixin:
             status = "\u2705" if has else "\U0001f512"
             lines.append(f"{status} <b>{prov['label']}</b> \u2014 <code>{prov['role']}</code>")
             if not has:
-                lines.append("  <i>No key found — tap to add</i>")
+                lines.append("  " + _tr("tg.cmdx.voiceprov.no_key"))
                 cb = f"voice_prov_add:{prov['id']}"
             else:
-                lines.append("  <i>Key stored in vault</i>")
+                lines.append("  " + _tr("tg.cmdx.voiceprov.stored"))
                 cb = f"voice_prov_check:{prov['id']}"
             keyboard_rows.append(
                 [
@@ -7790,12 +7844,12 @@ class TelegramCommandsMixin:
             )
 
         lines.append("")
-        lines.append("<i>Tap a provider to add or validate its key.</i>")
+        lines.append(_tr("tg.cmdx.voiceprov.tap"))
 
         keyboard_rows.append(
             [
-                {"text": "\U0001f399 /voice settings", "callback_data": "st_goto_voice"},
-                {"text": "\u2715 Close", "callback_data": "st_close"},
+                {"text": _tr("tg.cmd.btn.voice_settings"), "callback_data": "st_goto_voice"},
+                {"text": _tr("card.close"), "callback_data": "st_close"},
             ]
         )
 
@@ -7820,7 +7874,7 @@ class TelegramCommandsMixin:
         if not _HAS_KEYBOARDS or not _HAS_SESSIONS:
             await self.send_message(
                 chat_id,
-                "- Settings hub requires keyboard + session modules.",
+                _tr("tg.cmd.settings_hub_unavailable"),
                 parse_mode=None,
             )
             return
@@ -7831,8 +7885,8 @@ class TelegramCommandsMixin:
         keyboard_rows = list(keyboard_rows)
         keyboard_rows.append(
             [
-                {"text": "🔙 Back", "callback_data": "nav:back"},
-                {"text": "🏠 Home", "callback_data": "nav:home"},
+                {"text": _tr("tg.cmd.btn.back"), "callback_data": "nav:back"},
+                {"text": _tr("status.button.home"), "callback_data": "nav:home"},
             ]
         )
         if message_id:
@@ -7880,7 +7934,7 @@ class TelegramCommandsMixin:
             keyboard = build_formatter_settings_keyboard(prefs)
             await self.send_message(
                 chat_id,
-                "<b>Markdown Formatter Settings</b>\n\nSend <code>/format &lt;text&gt;</code> to convert, or adjust preferences below.",
+                _tr("tg.cmd.format_settings"),
                 parse_mode="HTML",
                 keyboard=keyboard,
             )
@@ -7914,7 +7968,7 @@ class TelegramCommandsMixin:
         if not topic:
             await self.send_message(
                 chat_id,
-                "Usage: <code>/think &lt;your topic or question&gt;</code>\n\nI'll reason through it step by step, delivered as swipeable cards.",
+                _tr("tg.cmd.think_usage"),
                 parse_mode="HTML",
             )
             return
@@ -7936,7 +7990,7 @@ class TelegramCommandsMixin:
 
         if not llm_text:
             await self.send_message(
-                chat_id, "- Unable to generate reasoning output.", parse_mode=None
+                chat_id, _tr("tg.cmd.think_failed"), parse_mode=None
             )
             return
 
@@ -7961,7 +8015,7 @@ class TelegramCommandsMixin:
         if not topic:
             await self.send_message(
                 chat_id,
-                "Usage: <code>/refine &lt;your text or idea&gt;</code>\n\nI'll ask 3 clarifying questions, then produce a refined version.",
+                _tr("tg.cmd.refine_usage"),
                 parse_mode="HTML",
             )
             return
@@ -7987,8 +8041,8 @@ class TelegramCommandsMixin:
         try:
             hostname = socket.gethostname()
             local_ip = socket.gethostbyname(hostname)
-            lines.append(f"<b>Hostname:</b> <code>{hostname}</code>")
-            lines.append(f"<b>Local IP:</b> <code>{local_ip}</code>")
+            lines.append(_tr("tg.cmdx.ip.hostname", value=hostname))
+            lines.append(_tr("tg.cmdx.ip.local", value=local_ip))
         except Exception:
             pass
 
@@ -8029,13 +8083,13 @@ class TelegramCommandsMixin:
                 pass
 
         if public_ip:
-            lines.append(f"<b>Public IP:</b> <code>{public_ip}</code>")
+            lines.append(_tr("tg.cmdx.ip.public", value=public_ip))
         else:
-            lines.append("<b>Public IP:</b> <i>unavailable</i>")
+            lines.append(_tr("tg.cmdx.ip.public_unavailable"))
 
         await self.send_command_output(
             chat_id,
-            "🌐 <b>Server IP Info</b>\n\n" + "\n".join(lines),
+            _tr("tg.cmdx.ip.title") + "\n\n" + "\n".join(lines),
             command="ip",
             ai_hint="Server IP information. Preserve hostname and IP addresses exactly.",
             parse_mode="HTML",
@@ -8085,7 +8139,7 @@ class TelegramCommandsMixin:
         if not domain:
             await self.send_message(
                 chat_id,
-                "Usage: <code>/dns &lt;domain&gt;</code>\nExample: <code>/dns github.com</code>",
+                _tr("tg.cmd.dns_usage"),
                 parse_mode="HTML",
             )
             return
@@ -8178,7 +8232,7 @@ class TelegramCommandsMixin:
         if not part:
             await self.send_message(
                 chat_id,
-                "Usage: <code>/ssl &lt;domain&gt;</code>\nExample: <code>/ssl github.com</code>",
+                _tr("tg.cmd.ssl_usage"),
                 parse_mode="HTML",
             )
             return
@@ -8251,7 +8305,9 @@ class TelegramCommandsMixin:
 
         except ssl.SSLCertVerificationError as exc:
             await _deliver(
-                nettools_card.ssl_failure_card(domain, f"Verification failed — {exc}", port=port)
+                nettools_card.ssl_failure_card(
+                    domain, _tr("tg.cmdx.ssl.verification_failed", error=exc), port=port
+                )
             )
         except (ssl.SSLError, OSError) as exc:
             await _deliver(nettools_card.ssl_failure_card(domain, str(exc), port=port))
@@ -8276,7 +8332,7 @@ class TelegramCommandsMixin:
         if not domain:
             await self.send_message(
                 chat_id,
-                "Usage: <code>/whois &lt;domain&gt;</code>\nExample: <code>/whois github.com</code>",
+                _tr("tg.cmd.whois_usage"),
                 parse_mode="HTML",
             )
             return
@@ -8392,10 +8448,12 @@ class TelegramCommandsMixin:
 
         sep = "\u2501" * 26
         active_label = (
-            f"  \u2022 <i>active:</i> <code>{html.escape(active)}</code>" if active else ""
+            "  \u2022 " + _tr("tg.cmdx.hosts.active", name=html.escape(active)) if active else ""
         )
         lines: list[str] = [
-            f"{sep}\n\U0001f5a5\ufe0f  <b>Configured Hosts</b>  ({len(host_names)}){active_label}\n{sep}",
+            f"{sep}\n\U0001f5a5\ufe0f  "
+            + _tr("tg.cmdx.hosts.title", count=len(host_names))
+            + f"{active_label}\n{sep}",
         ]
 
         host_data: list[tuple[str, bool]] = []
@@ -8414,7 +8472,7 @@ class TelegramCommandsMixin:
             host_data.append((name, is_active))
 
         now_str = datetime.now(timezone.utc).strftime("%H:%M UTC")
-        lines.append(f"\n<i>\u2500 Updated {now_str} \u2500</i>")
+        lines.append("\n" + _tr("tg.cmdx.mon.updated", time=now_str))
 
         # Per-host switch buttons (2 per row, check-mark for active)
         keyboard: list[list[dict[str, str]]] = []
@@ -8429,8 +8487,8 @@ class TelegramCommandsMixin:
             keyboard.append(row)
         keyboard.append(
             [
-                {"text": "\U0001f504 Refresh", "callback_data": "slash:hosts"},
-                {"text": "\U0001f4e1 Test Active", "callback_data": "slash:hosttest"},
+                {"text": _tr("status.button.refresh"), "callback_data": "slash:hosts"},
+                {"text": _tr("tg.cmd.btn.test_active"), "callback_data": "slash:hosttest"},
             ]
         )
 
@@ -8462,18 +8520,24 @@ class TelegramCommandsMixin:
             host_name, is_local = "localhost", True
 
         sep = "\u2501" * 26
-        header = f"{sep}\n\U0001f4e1  <b>Connectivity Test</b>  <code>{html.escape(host_name)}</code>\n{sep}"
+        header = (
+            f"{sep}\n\U0001f4e1  "
+            + _tr("tg.cmdx.hosttest.title", host=html.escape(host_name))
+            + f"\n{sep}"
+        )
         keyboard = [
             [
-                {"text": "\U0001f504 Refresh", "callback_data": "slash:hosttest"},
-                {"text": "\U0001f5a5\ufe0f Hosts", "callback_data": "slash:hosts"},
+                {"text": _tr("status.button.refresh"), "callback_data": "slash:hosttest"},
+                {"text": _tr("tg.cmd.btn.hosts"), "callback_data": "slash:hosts"},
             ]
         ]
 
         # Send or edit-in-place placeholder
         if message_id is None:
             ack = await self.send_message(
-                chat_id, f"{header}\n\u23f3 <i>Testing\u2026</i>", parse_mode="HTML"
+                chat_id,
+                f"{header}\n\u23f3 " + _tr("tg.cmdx.hosttest.testing"),
+                parse_mode="HTML",
             )
             message_id = (ack or {}).get("message_id")
 
@@ -8482,7 +8546,7 @@ class TelegramCommandsMixin:
             import sys as _sys
 
             if is_local:
-                result_line = "\U0001f7e2 <b>localhost</b> \u2014 local host, no SSH needed"
+                result_line = "\U0001f7e2 " + _tr("tg.cmdx.hosttest.local")
             else:
                 ip = server_config.get("host", host_name)
                 proc = await asyncio.to_thread(  # blocking CLI call — never on the loop
@@ -8494,12 +8558,16 @@ class TelegramCommandsMixin:
                 )
                 out = (proc.stdout or "").strip() or (proc.stderr or "").strip()
                 if proc.returncode == 0:
-                    result_line = f"\U0001f7e2 <b>{html.escape(host_name)}</b> <code>{html.escape(ip)}</code> \u2014 SSH OK"
+                    result_line = "\U0001f7e2 " + _tr(
+                        "tg.cmdx.hosttest.ssh_ok", host=html.escape(host_name), ip=html.escape(ip)
+                    )
                 else:
-                    first_err = out.split("\n")[0][:120] if out else "connection failed"
+                    first_err = (
+                        out.split("\n")[0][:120] if out else _tr("tg.cmdx.hosttest.conn_failed")
+                    )
                     result_line = f"\U0001f534 <b>{html.escape(host_name)}</b> \u2014 {html.escape(first_err)}"
         except Exception as exc:
-            result_line = f"\U0001f534 Error: {html.escape(str(exc)[:100])}"
+            result_line = "\U0001f534 " + _tr("tg.cmdx.err", error=html.escape(str(exc)[:100]))
 
         now_str = datetime.now(timezone.utc).strftime("%H:%M UTC")
         body = f"{header}\n{result_line}\n\n<i>\u2500 {now_str} \u2500</i>"
@@ -8534,7 +8602,7 @@ class TelegramCommandsMixin:
             cfg = get_config_manager()
         except Exception as exc:
             await self.send_message(
-                chat_id, f"❌ Config error: <i>{html.escape(str(exc))}</i>", parse_mode="HTML"
+                chat_id, _tr("tg.cmd.config_error", error=html.escape(str(exc))), parse_mode="HTML"
             )
             return
 
@@ -8553,22 +8621,32 @@ class TelegramCommandsMixin:
                 )
                 if proc.returncode == 0:
                     active = cfg.get_active_host() or arg
-                    header = TelegramCommandsMixin._mon_header("🔀", "Host Switched", active)
+                    header = TelegramCommandsMixin._mon_header(
+                        "🔀", _tr("tg.cmdx.use.switched_title"), active
+                    )
                     now = datetime.now(timezone.utc).strftime("%H:%M UTC")
                     body = (
-                        f"{header}\n🟢 Now using <b>{html.escape(active)}</b>\n\n<i>─ {now} ─</i>"
+                        f"{header}\n🟢 "
+                        + _tr("tg.cmdx.use.now_using", name=html.escape(active))
+                        + f"\n\n<i>─ {now} ─</i>"
                     )
                 else:
                     err = (
-                        (proc.stdout or proc.stderr or "unknown error").strip().split("\n")[0][:120]
+                        (proc.stdout or proc.stderr or _tr("tg.cmdx.unknown_error"))
+                        .strip()
+                        .split("\n")[0][:120]
                     )
-                    body = f"❌ <b>Could not switch to</b> <code>{html.escape(arg)}</code>\n<i>{html.escape(err)}</i>"
+                    body = (
+                        "❌ "
+                        + _tr("tg.cmdx.use.could_not", name=html.escape(arg))
+                        + f"\n<i>{html.escape(err)}</i>"
+                    )
             except Exception as exc:
                 body = f"❌ <i>{html.escape(str(exc))}</i>"
             keyboard = [
                 [
-                    {"text": "🖥 Host List", "callback_data": "slash:hosts"},
-                    {"text": "📡 Test Now", "callback_data": "slash:hosttest"},
+                    {"text": _tr("tg.cmd.btn.host_list"), "callback_data": "slash:hosts"},
+                    {"text": _tr("tg.cmd.btn.test_now"), "callback_data": "slash:hosttest"},
                 ]
             ]
             await TelegramCommandsMixin._send_monitor_card(
@@ -8611,21 +8689,21 @@ class TelegramCommandsMixin:
         except Exception:
             apps, active_app, host_name = [], "", "localhost"
 
-        header = TelegramCommandsMixin._mon_header("📦", "Applications", host_name)
+        header = TelegramCommandsMixin._mon_header("📦", _tr("tg.cmdx.apps.title"), host_name)
         now = datetime.now(timezone.utc).strftime("%H:%M UTC")
 
         if not apps:
             body = (
                 f"{header}\n"
-                f"⚠️  <b>No apps configured</b> for <code>{html.escape(host_name)}</code>\n\n"
-                f"  To add an app:\n"
+                f"⚠️  " + _tr("tg.cmdx.apps.none", host=html.escape(host_name)) + "\n\n"
+                f"  " + _tr("tg.cmdx.apps.to_add") + "\n"
                 f"  <code>/run navig app add --host {html.escape(host_name)}</code>\n\n"
                 f"<i>─ {now} ─</i>"
             )
             keyboard = [
                 [
-                    {"text": "🔄 Refresh", "callback_data": "slash:apps"},
-                    {"text": "🖥 Hosts", "callback_data": "slash:hosts"},
+                    {"text": _tr("status.button.refresh"), "callback_data": "slash:apps"},
+                    {"text": _tr("tg.cmd.btn.hosts"), "callback_data": "slash:hosts"},
                 ]
             ]
             await TelegramCommandsMixin._send_monitor_card(
@@ -8637,7 +8715,7 @@ class TelegramCommandsMixin:
         for app in apps:
             is_active = app == active_app
             icon = "🟢" if is_active else "🔵"
-            suffix = "  <i>← active</i>" if is_active else ""
+            suffix = "  " + _tr("tg.cmdx.apps.active_marker") if is_active else ""
             lines.append(f"{icon} <b>{html.escape(app)}</b>{suffix}")
 
         lines.append(f"\n<i>─ {now} ─</i>")
@@ -8655,8 +8733,8 @@ class TelegramCommandsMixin:
             keyboard.append(row)
         keyboard.append(
             [
-                {"text": "🔄 Refresh", "callback_data": "slash:apps"},
-                {"text": "🖥 Hosts", "callback_data": "slash:hosts"},
+                {"text": _tr("status.button.refresh"), "callback_data": "slash:apps"},
+                {"text": _tr("tg.cmd.btn.hosts"), "callback_data": "slash:hosts"},
             ]
         )
         await TelegramCommandsMixin._send_monitor_card(
@@ -8695,22 +8773,32 @@ class TelegramCommandsMixin:
                     timeout=10,
                 )
                 if proc.returncode == 0:
-                    header = TelegramCommandsMixin._mon_header("📦", "App Switched", arg)
+                    header = TelegramCommandsMixin._mon_header(
+                        "📦", _tr("tg.cmdx.apps.switched_title"), arg
+                    )
                     now = datetime.now(timezone.utc).strftime("%H:%M UTC")
                     body = (
-                        f"{header}\n🟢 Now using app <b>{html.escape(arg)}</b>\n\n<i>─ {now} ─</i>"
+                        f"{header}\n🟢 "
+                        + _tr("tg.cmdx.apps.now_using", name=html.escape(arg))
+                        + f"\n\n<i>─ {now} ─</i>"
                     )
                 else:
                     err = (
-                        (proc.stdout or proc.stderr or "unknown error").strip().split("\n")[0][:120]
+                        (proc.stdout or proc.stderr or _tr("tg.cmdx.unknown_error"))
+                        .strip()
+                        .split("\n")[0][:120]
                     )
-                    body = f"❌ <b>Could not switch to</b> <code>{html.escape(arg)}</code>\n<i>{html.escape(err)}</i>"
+                    body = (
+                        "❌ "
+                        + _tr("tg.cmdx.use.could_not", name=html.escape(arg))
+                        + f"\n<i>{html.escape(err)}</i>"
+                    )
             except Exception as exc:
                 body = f"❌ <i>{html.escape(str(exc))}</i>"
             keyboard = [
                 [
-                    {"text": "📦 App List", "callback_data": "slash:apps"},
-                    {"text": "🖥 Hosts", "callback_data": "slash:hosts"},
+                    {"text": _tr("tg.cmd.btn.app_list"), "callback_data": "slash:apps"},
+                    {"text": _tr("tg.cmd.btn.hosts"), "callback_data": "slash:hosts"},
                 ]
             ]
             await TelegramCommandsMixin._send_monitor_card(
@@ -8767,7 +8855,7 @@ class TelegramCommandsMixin:
         except Exception:
             host_name, is_local = "localhost", True
 
-        header = TelegramCommandsMixin._mon_header("📁", "Files", host_name)
+        header = TelegramCommandsMixin._mon_header("📁", _tr("tg.cmdx.files.title"), host_name)
         now = datetime.now(timezone.utc).strftime("%H:%M UTC")
 
         if is_local:
@@ -8776,12 +8864,12 @@ class TelegramCommandsMixin:
             try:
                 entries = sorted(resolved.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
             except PermissionError:
-                entries_err = f"⛔ Permission denied: <code>{html.escape(str(resolved))}</code>"
+                entries_err = "⛔ " + _tr("tg.cmdx.files.denied", path=html.escape(str(resolved)))
                 await TelegramCommandsMixin._send_monitor_card(
                     self,
                     chat_id,
                     f"{header}\n{entries_err}\n\n<i>─ {now} ─</i>",
-                    [[{"text": "🏠 Home", "callback_data": "slash:files"}]],
+                    [[{"text": _tr("status.button.home"), "callback_data": "slash:files"}]],
                     message_id=message_id,
                 )
                 return
@@ -8790,7 +8878,7 @@ class TelegramCommandsMixin:
                     self,
                     chat_id,
                     f"{header}\n❌ {html.escape(str(exc))}\n\n<i>─ {now} ─</i>",
-                    [[{"text": "🏠 Home", "callback_data": "slash:files"}]],
+                    [[{"text": _tr("status.button.home"), "callback_data": "slash:files"}]],
                     message_id=message_id,
                 )
                 return
@@ -8830,7 +8918,7 @@ class TelegramCommandsMixin:
                 shown += 1  # noqa: SIM113
 
             if len(list(resolved.iterdir())) > 50 if resolved.is_dir() else False:
-                lines.append("  <i>… and more</i>")
+                lines.append("  " + _tr("tg.cmdx.files.and_more"))
             lines.append(f"\n<i>─ {now} ─</i>")
         else:
             # ── Remote: use navig file list ──────────────────────────────────
@@ -8856,12 +8944,12 @@ class TelegramCommandsMixin:
         parent = str(pathlib.Path(target).expanduser().parent) if is_local else "~"
         keyboard = [
             [
-                {"text": "🏠 Home", "callback_data": "slash:files"},
-                {"text": "⬆ Parent", "callback_data": f"slash:files:{html.escape(parent)}"},
+                {"text": _tr("status.button.home"), "callback_data": "slash:files"},
+                {"text": _tr("tg.cmd.btn.parent"), "callback_data": f"slash:files:{html.escape(parent)}"},
             ],
             [
-                {"text": "🔄 Refresh", "callback_data": f"slash:files:{html.escape(target)}"},
-                {"text": "🖥 Hosts", "callback_data": "slash:hosts"},
+                {"text": _tr("status.button.refresh"), "callback_data": f"slash:files:{html.escape(target)}"},
+                {"text": _tr("tg.cmd.btn.hosts"), "callback_data": "slash:hosts"},
             ],
         ]
         await TelegramCommandsMixin._send_monitor_card(
@@ -8896,17 +8984,17 @@ class TelegramCommandsMixin:
         if not arg:
             DIV = "━" * 26
             usage = (
-                f"{DIV}\n📄  <b>File Viewer</b>\n{DIV}\n\n"
-                f"  <b>Usage:</b>  <code>/cat &lt;path&gt;</code>\n\n"
-                f"  <b>Examples:</b>\n"
+                f"{DIV}\n📄  " + _tr("tg.cmdx.cat.title") + f"\n{DIV}\n\n"
+                f"  " + _tr("tg.cmdx.usage_label") + "  <code>/cat &lt;path&gt;</code>\n\n"
+                f"  " + _tr("tg.cmdx.examples_label") + "\n"
                 f"    <code>/cat /etc/hosts</code>\n"
                 f"    <code>/cat ~/.navig/config.yaml</code>\n"
                 f"    <code>/cat /var/log/nginx/error.log</code>"
             )
             keyboard = [
                 [
-                    {"text": "📁 Browse Files", "callback_data": "slash:files"},
-                    {"text": "❌ Close", "callback_data": "slash:close"},
+                    {"text": _tr("tg.cmd.btn.browse_files"), "callback_data": "slash:files"},
+                    {"text": _tr("tg.cmd.btn.close_x"), "callback_data": "slash:close"},
                 ]
             ]
             await TelegramCommandsMixin._send_monitor_card(
@@ -8927,7 +9015,7 @@ class TelegramCommandsMixin:
         except Exception:
             host_name, is_local = "localhost", True
 
-        header = TelegramCommandsMixin._mon_header("📄", "File", arg)
+        header = TelegramCommandsMixin._mon_header("📄", _tr("tg.cmdx.cat.file"), arg)
         now = datetime.now(timezone.utc).strftime("%H:%M UTC")
 
         if is_local:
@@ -8936,10 +9024,18 @@ class TelegramCommandsMixin:
                 content = p.read_text(encoding="utf-8", errors="replace")
                 lines_c = content.splitlines()
                 shown = "\n".join(lines_c[:80])
-                suffix = f"\n\n<i>… {len(lines_c) - 80} more lines</i>" if len(lines_c) > 80 else ""
+                suffix = (
+                    "\n\n" + _tr("tg.cmdx.cat.more_lines", n=len(lines_c) - 80)
+                    if len(lines_c) > 80
+                    else ""
+                )
                 body = f"{header}\n<pre>{html.escape(shown)}</pre>{suffix}\n\n<i>─ {now} ─</i>"
             except FileNotFoundError:
-                body = f"{header}\n❌ File not found: <code>{html.escape(arg)}</code>\n\n<i>─ {now} ─</i>"
+                body = (
+                    f"{header}\n❌ "
+                    + _tr("tg.cmdx.cat.not_found", path=html.escape(arg))
+                    + f"\n\n<i>─ {now} ─</i>"
+                )
             except Exception as exc:
                 body = f"{header}\n❌ {html.escape(str(exc))}\n\n<i>─ {now} ─</i>"
         else:
@@ -8958,8 +9054,8 @@ class TelegramCommandsMixin:
 
         keyboard = [
             [
-                {"text": "📁 Browse", "callback_data": "slash:files"},
-                {"text": "🔄 Refresh", "callback_data": f"slash:cat:{html.escape(arg)}"},
+                {"text": _tr("tg.cmd.btn.browse"), "callback_data": "slash:files"},
+                {"text": _tr("status.button.refresh"), "callback_data": f"slash:cat:{html.escape(arg)}"},
             ]
         ]
         await TelegramCommandsMixin._send_monitor_card(
@@ -8993,19 +9089,19 @@ class TelegramCommandsMixin:
         DIV = "━" * 26
         if not arg:
             usage = (
-                f"{DIV}\n⚡  <b>Remote Execute</b>\n{DIV}\n\n"
-                f"  <b>Usage:</b>  <code>/run &lt;command&gt;</code>\n\n"
-                f"  <b>Examples:</b>\n"
+                f"{DIV}\n⚡  " + _tr("tg.cmdx.run.title") + f"\n{DIV}\n\n"
+                f"  " + _tr("tg.cmdx.usage_label") + "  <code>/run &lt;command&gt;</code>\n\n"
+                f"  " + _tr("tg.cmdx.examples_label") + "\n"
                 f"    <code>/run df -h</code>\n"
                 f"    <code>/run systemctl status nginx</code>\n"
                 f"    <code>/run ps aux | grep python</code>\n"
                 f"    <code>/run tail -n 50 /var/log/syslog</code>\n\n"
-                f"  <i>Runs on the active host via navig CLI.</i>"
+                f"  " + _tr("tg.cmdx.run.runs_on")
             )
             keyboard = [
                 [
-                    {"text": "🖥 Hosts", "callback_data": "slash:hosts"},
-                    {"text": "❌ Close", "callback_data": "slash:close"},
+                    {"text": _tr("tg.cmd.btn.hosts"), "callback_data": "slash:hosts"},
+                    {"text": _tr("tg.cmd.btn.close_x"), "callback_data": "slash:close"},
                 ]
             ]
             await TelegramCommandsMixin._send_monitor_card(
@@ -9023,14 +9119,16 @@ class TelegramCommandsMixin:
         except Exception:
             host_name = "localhost"
 
-        header = TelegramCommandsMixin._mon_header("⚡", f"Run on {host_name}", arg[:60])
+        header = TelegramCommandsMixin._mon_header(
+            "⚡", _tr("tg.cmdx.run.run_on", host=host_name), arg[:60]
+        )
         now = datetime.now(timezone.utc).strftime("%H:%M UTC")
 
         # Send placeholder immediately
         if message_id is None:
             ack = await self.send_message(
                 chat_id,
-                f"{header}\n⏳ <i>Executing…</i>",
+                f"{header}\n⏳ " + _tr("tg.cmdx.run.executing"),
                 parse_mode="HTML",
             )
             message_id = (ack or {}).get("message_id")
@@ -9045,11 +9143,13 @@ class TelegramCommandsMixin:
             )
             out = (proc.stdout or "").strip() or (proc.stderr or "").strip()
             rc_icon = "✅" if proc.returncode == 0 else "❌"
-            rc_line = f"\n{rc_icon} Exit <code>{proc.returncode}</code>  ·  <i>─ {now} ─</i>"
-            out_block = f"<pre>{html.escape(out[:2500])}</pre>" if out else "<i>(no output)</i>"
+            rc_line = f"\n{rc_icon} " + _tr("tg.cmdx.run.exit", code=proc.returncode, time=now)
+            out_block = (
+                f"<pre>{html.escape(out[:2500])}</pre>" if out else _tr("tg.cmdx.run.no_output")
+            )
         except subprocess.TimeoutExpired:
-            out_block = "⏱ <i>Command timed out after 30s</i>"
-            rc_line = f"\n❌ Timeout  ·  <i>─ {now} ─</i>"
+            out_block = "⏱ " + _tr("tg.cmdx.run.timed_out")
+            rc_line = f"\n❌ " + _tr("tg.cmdx.run.timeout", time=now)
         except Exception as exc:
             out_block = f"❌ <i>{html.escape(str(exc))}</i>"
             rc_line = f"\n<i>─ {now} ─</i>"
@@ -9057,8 +9157,8 @@ class TelegramCommandsMixin:
         body = f"{header}\n{out_block}{rc_line}"
         keyboard = [
             [
-                {"text": "🔄 Re-run", "callback_data": f"slash:run:{html.escape(arg[:80])}"},
-                {"text": "🖥 Hosts", "callback_data": "slash:hosts"},
+                {"text": _tr("tg.cmd.btn.rerun"), "callback_data": f"slash:run:{html.escape(arg[:80])}"},
+                {"text": _tr("tg.cmd.btn.hosts"), "callback_data": "slash:hosts"},
             ]
         ]
         await TelegramCommandsMixin._send_monitor_card(
@@ -9092,7 +9192,7 @@ class TelegramCommandsMixin:
         except Exception:
             host_name = "localhost"
 
-        header = TelegramCommandsMixin._mon_header("💾", "Backup Status", host_name)
+        header = TelegramCommandsMixin._mon_header("💾", _tr("tg.cmdx.backup.title"), host_name)
         now = datetime.now(timezone.utc).strftime("%H:%M UTC")
 
         try:
@@ -9110,10 +9210,10 @@ class TelegramCommandsMixin:
         if not out or "no configuration exports found" in out.lower() or "no backup" in out.lower():
             body = (
                 f"{header}\n\n"
-                f"📭  <b>No backups found</b>\n\n"
-                f"  <b>Run a backup:</b>\n"
+                f"📭  " + _tr("tg.cmdx.backup.none") + "\n\n"
+                f"  " + _tr("tg.cmdx.backup.run") + "\n"
                 f"    <code>/run navig backup run --all</code>\n\n"
-                f"  <b>Export NAVIG config:</b>\n"
+                f"  " + _tr("tg.cmdx.backup.export") + "\n"
                 f"    <code>/run navig backup export</code>\n\n"
                 f"<i>─ {now} ─</i>"
             )
@@ -9122,12 +9222,12 @@ class TelegramCommandsMixin:
 
         keyboard = [
             [
-                {"text": "🔄 Refresh", "callback_data": "slash:backup"},
-                {"text": "▶ Run Backup", "callback_data": "slash:run:navig backup run --all"},
+                {"text": _tr("status.button.refresh"), "callback_data": "slash:backup"},
+                {"text": _tr("tg.cmd.btn.run_backup"), "callback_data": "slash:run:navig backup run --all"},
             ],
             [
-                {"text": "📤 Export Config", "callback_data": "slash:run:navig backup export"},
-                {"text": "🖥 Hosts", "callback_data": "slash:hosts"},
+                {"text": _tr("tg.cmd.btn.export_config"), "callback_data": "slash:run:navig backup export"},
+                {"text": _tr("tg.cmd.btn.hosts"), "callback_data": "slash:hosts"},
             ],
         ]
         await TelegramCommandsMixin._send_monitor_card(
@@ -9283,7 +9383,7 @@ class TelegramCommandsMixin:
     ) -> None:
         """Rich disk usage card (/disk /df)."""
         host_name, _server_config, is_local = self._mon_host_ctx()
-        lines: list = [self._mon_header("💽", "Disk Usage", host_name)]
+        lines: list = [self._mon_header("💽", _tr("tg.cmdx.disk.title"), host_name)]
         try:  # the card kit ships with this branch; an older wheel keeps the text
             from navig.telegram import monitor_card as _mc
         except Exception:  # noqa: BLE001
@@ -9292,7 +9392,7 @@ class TelegramCommandsMixin:
         # Send ⏳ placeholder immediately on fresh requests; refresh edits in-place
         if message_id is None:
             _ack = await self.send_message(
-                chat_id, "⏳ <i>Fetching disk info…</i>", parse_mode="HTML"
+                chat_id, _tr("tg.cmd.fetching_disk"), parse_mode="HTML"
             )
             message_id = (_ack or {}).get("message_id")
 
@@ -9324,18 +9424,23 @@ class TelegramCommandsMixin:
                     lines.append(
                         f"\n{icon} <b>{html.escape(str(d['mountpoint']))}</b>  {pct:.0f}%\n"
                         f"<code>{bar}</code>\n"
-                        f"  {d['used_gb']:.1f} GB used / {d['total_gb']:.1f} GB total"
+                        + "  "
+                        + _tr(
+                            "tg.cmdx.disk.used_total",
+                            used=f"{d['used_gb']:.1f}",
+                            total=f"{d['total_gb']:.1f}",
+                        )
                     )
                     shown += 1
                 if not shown:
-                    lines.append("<i>No accessible partitions found</i>")
-                    broken = "No accessible partition answered."
+                    lines.append(_tr("tg.cmdx.disk.none"))
+                    broken = _tr("tg.cmdx.disk.none_answered")
             except ImportError:
-                lines.append("<i>psutil not available — install it with: pip install psutil</i>")
-                broken = "psutil is not installed, so no volume can be measured."
+                lines.append(_tr("tg.cmdx.mon.no_psutil"))
+                broken = _tr("tg.cmdx.disk.no_psutil")
             except Exception as exc:
-                lines.append(f"<i>Disk info error: {html.escape(str(exc))}</i>")
-                broken = f"Disk info could not be read: {exc}"
+                lines.append(_tr("tg.cmdx.disk.error", error=html.escape(str(exc))))
+                broken = _tr("tg.cmdx.disk.unreadable", error=exc)
         else:
             await self._handle_cli_command(
                 chat_id, user_id, metadata or {}, "host monitor show --disk"
@@ -9343,27 +9448,24 @@ class TelegramCommandsMixin:
             return
 
         now_str = datetime.now(timezone.utc).strftime("%H:%M UTC")
-        lines.append(f"\n<i>─ Updated {now_str} ─</i>")
+        lines.append("\n" + _tr("tg.cmdx.mon.updated", time=now_str))
         keyboard = [
             [
-                {"text": "🔄 Refresh", "callback_data": "slash:disk"},
-                {"text": "🧠 Memory", "callback_data": "slash:memory"},
+                {"text": _tr("status.button.refresh"), "callback_data": "slash:disk"},
+                {"text": _tr("tg.cmd.btn.memory"), "callback_data": "slash:memory"},
             ],
             [
-                {"text": "⚡ CPU", "callback_data": "slash:cpu"},
-                {"text": "🔌 Ports", "callback_data": "slash:ports"},
+                {"text": _tr("tg.cmd.btn.cpu"), "callback_data": "slash:cpu"},
+                {"text": _tr("tg.cmd.btn.ports"), "callback_data": "slash:ports"},
             ],
         ]
         fullest = max(meters, key=lambda m: m[1]) if meters else None
         if fullest is not None and fullest[1] >= _mc.RED_PCT:
-            verdict = (
-                f"{fullest[0]} is {fullest[1]:.0f} % full — "
-                "that is the volume to clean before it starts refusing writes."
-            )
+            verdict = _tr("tg.cmdx.disk.verdict_full", mount=fullest[0], pct=f"{fullest[1]:.0f}")
         elif fullest is not None:
-            verdict = (
-                f"{len(meters)} volume{'s' if len(meters) != 1 else ''} measured; "
-                "nothing is close to full."
+            verdict = _tr(
+                "tg.cmdx.disk.verdict_ok_one" if len(meters) == 1 else "tg.cmdx.disk.verdict_ok_many",
+                count=len(meters),
             )
         else:
             verdict = broken
@@ -9371,13 +9473,13 @@ class TelegramCommandsMixin:
         if _mc is not None:
             card = _mc.meter_card(
                 "💽",
-                "Disk Usage",
+                _tr("tg.cmdx.disk.title"),
                 meta=f"{host_name} · {now_str}",
                 meters=[
                     _mc.Meter(label, pct, used, total) for label, pct, used, total in meters
                 ],
                 verdict=verdict,
-                footer="Refresh after a cleanup — this card edits itself.",
+                footer=_tr("tg.cmdx.disk.footer"),
                 buttons=_mc.buttons_from_keyboard(keyboard),
             )
         await self._send_monitor_card(
@@ -9402,7 +9504,7 @@ class TelegramCommandsMixin:
     ) -> None:
         """Rich memory usage card (/memory)."""
         host_name, _server_config, is_local = self._mon_host_ctx()
-        lines: list = [self._mon_header("🧠", "Memory Status", host_name)]
+        lines: list = [self._mon_header("🧠", _tr("tg.cmdx.mem.title"), host_name)]
         try:  # the card kit ships with this branch; an older wheel keeps the text
             from navig.telegram import monitor_card as _mc
         except Exception:  # noqa: BLE001
@@ -9423,13 +9525,22 @@ class TelegramCommandsMixin:
                 ram_used = vm.used / (1024**3)
                 ram_total = vm.total / (1024**3)
                 ram_avail = vm.available / (1024**3)
-                meters.append(("RAM", ram_pct, ram_used, ram_total, f"{ram_avail:.1f} GB free"))
+                meters.append(
+                    (
+                        "RAM",
+                        ram_pct,
+                        ram_used,
+                        ram_total,
+                        _tr("tg.cmdx.mem.free", value=f"{ram_avail:.1f}"),
+                    )
+                )
 
                 lines.append(
                     f"\n{ram_icon} <b>RAM</b>  {ram_pct:.0f}%\n"
                     f"<code>{ram_bar}</code>\n"
-                    f"  Used: {ram_used:.1f} GB  /  Total: {ram_total:.1f} GB\n"
-                    f"  Available: {ram_avail:.1f} GB"
+                    + _tr("tg.cmd.mem_used_total", used=f"{ram_used:.1f}", total=f"{ram_total:.1f}")
+                    + "\n"
+                    + _tr("tg.cmd.mem_available", value=f"{ram_avail:.1f}")
                 )
 
                 if sw.total > 0:
@@ -9438,57 +9549,61 @@ class TelegramCommandsMixin:
                     sw_bar = self._mon_bar(sw_pct)
                     sw_used = sw.used / (1024**3)
                     sw_total = sw.total / (1024**3)
-                    meters.append(("Swap", sw_pct, sw_used, sw_total, ""))
+                    meters.append((_tr("tg.cmdx.mem.swap"), sw_pct, sw_used, sw_total, ""))
                     lines.append(
-                        f"\n{sw_icon} <b>Swap</b>  {sw_pct:.0f}%\n"
+                        f"\n{sw_icon} <b>" + _tr("tg.cmdx.mem.swap") + f"</b>  {sw_pct:.0f}%\n"
                         f"<code>{sw_bar}</code>\n"
-                        f"  Used: {sw_used:.1f} GB  /  Total: {sw_total:.1f} GB"
+                        + _tr("tg.cmd.mem_used_total", used=f"{sw_used:.1f}", total=f"{sw_total:.1f}")
                     )
                 else:
-                    lines.append("\n<i>Swap: not configured</i>")
+                    lines.append("\n" + _tr("tg.cmd.swap_not_configured"))
             except ImportError:
-                lines.append("<i>psutil not available — install it with: pip install psutil</i>")
-                broken = "psutil is not installed, so memory cannot be measured."
+                lines.append(_tr("tg.cmdx.mon.no_psutil"))
+                broken = _tr("tg.cmdx.mem.no_psutil")
             except Exception as exc:
-                lines.append(f"<i>Memory info error: {html.escape(str(exc))}</i>")
-                broken = f"Memory could not be read: {exc}"
+                lines.append(_tr("tg.cmdx.mem.error", error=html.escape(str(exc))))
+                broken = _tr("tg.cmdx.mem.unreadable", error=exc)
         else:
             await self._handle_cli_command(chat_id, user_id, metadata or {}, 'run "free -h"')
             return
 
         now_str = datetime.now(timezone.utc).strftime("%H:%M UTC")
-        lines.append(f"\n<i>─ Updated {now_str} ─</i>")
+        lines.append("\n" + _tr("tg.cmdx.mon.updated", time=now_str))
         keyboard = [
             [
-                {"text": "🔄 Refresh", "callback_data": "slash:memory"},
-                {"text": "💽 Disk", "callback_data": "slash:disk"},
+                {"text": _tr("status.button.refresh"), "callback_data": "slash:memory"},
+                {"text": _tr("tg.cmd.btn.disk"), "callback_data": "slash:disk"},
             ],
             [
-                {"text": "⚡ CPU", "callback_data": "slash:cpu"},
-                {"text": "🕐 Uptime", "callback_data": "slash:uptime"},
+                {"text": _tr("tg.cmd.btn.cpu"), "callback_data": "slash:cpu"},
+                {"text": _tr("tg.cmd.btn.uptime"), "callback_data": "slash:uptime"},
             ],
         ]
         ram = meters[0] if meters else None
         low_ram = ram is not None and _mc is not None and ram[1] >= _mc.RED_PCT
         if low_ram:
-            verdict = f"RAM is {ram[1]:.0f} % used — something is holding memory it should give back."
+            verdict = _tr("tg.cmdx.mem.verdict_low", pct=f"{ram[1]:.0f}")
         elif ram is not None:
-            swap = "in play" if len(meters) > 1 else "not configured"
-            verdict = f"RAM is {ram[1]:.0f} % used; swap is {swap}."
+            swap = (
+                _tr("tg.cmdx.mem.swap_in_play")
+                if len(meters) > 1
+                else _tr("tg.cmdx.mem.swap_not_configured")
+            )
+            verdict = _tr("tg.cmdx.mem.verdict_ok", pct=f"{ram[1]:.0f}", swap=swap)
         else:
             verdict = broken
         card = None
         if _mc is not None:
             card = _mc.meter_card(
                 "🧠",
-                "Memory Status",
+                _tr("tg.cmdx.mem.title"),
                 meta=f"{host_name} · {now_str}",
                 meters=[
                     _mc.Meter(label, pct, used, total, note=note)
                     for label, pct, used, total, note in meters
                 ],
                 verdict=verdict,
-                footer="Refresh to re-measure — this card edits itself.",
+                footer=_tr("tg.cmdx.mem.footer"),
                 buttons=_mc.buttons_from_keyboard(keyboard),
             )
         await self._send_monitor_card(
@@ -9513,7 +9628,7 @@ class TelegramCommandsMixin:
     ) -> None:
         """Rich CPU & load card (/cpu /top)."""
         host_name, _server_config, is_local = self._mon_host_ctx()
-        lines: list = [self._mon_header("⚡", "CPU & Load", host_name)]
+        lines: list = [self._mon_header("⚡", _tr("tg.cmdx.cpu.title"), host_name)]
         try:  # the card kit ships with this branch; an older wheel keeps the text
             from navig.telegram import monitor_card as _mc
         except Exception:  # noqa: BLE001
@@ -9538,12 +9653,13 @@ class TelegramCommandsMixin:
                 cpu_bar = self._mon_bar(cpu_pct)
                 physical = cpu.get("physical_cores", 0)
                 logical = cpu.get("logical_cores", 0)
-                cpu_meter = (cpu_pct, f"{physical} physical / {logical} logical cores")
+                cores_note = _tr("tg.cmdx.cpu.cores_note", physical=physical, logical=logical)
+                cpu_meter = (cpu_pct, cores_note)
 
                 lines.append(
                     f"\n{cpu_icon} <b>CPU</b>  {cpu_pct:.0f}%\n"
                     f"<code>{cpu_bar}</code>\n"
-                    f"  {physical} physical / {logical} logical cores"
+                    f"  {cores_note}"
                 )
 
                 # Per-core (up to 8)
@@ -9553,30 +9669,38 @@ class TelegramCommandsMixin:
                     for i, pct in enumerate(per_core[:8]):
                         c_icon = "🔴" if pct >= 80 else ("🟡" if pct >= 50 else "🟢")
                         core_strs.append(f"[{i}{c_icon}{pct:.0f}%]")
-                    sheet.append(("Cores", "  ".join(core_strs)))
-                    lines.append(f"\n<b>Cores:</b> {'  '.join(core_strs)}")
+                    sheet.append((_tr("tg.cmdx.cpu.cores"), "  ".join(core_strs)))
+                    lines.append("\n" + _tr("tg.cmdx.cpu.cores_line", value="  ".join(core_strs)))
 
                 freq = cpu.get("freq_mhz")
                 if freq:
                     freq_max = cpu.get("freq_max_mhz")
                     text = f"{freq:.0f} MHz" + (f" (max {freq_max:.0f} MHz)" if freq_max else "")
-                    sheet.append(("Frequency", text))
+                    sheet.append((_tr("tg.cmdx.cpu.frequency"), text))
                     lines.append(
-                        f"\n<b>Freq:</b> {freq:.0f} MHz"
-                        + (f"  (max {freq_max:.0f} MHz)" if freq_max else "")
+                        "\n"
+                        + _tr(
+                            "tg.cmdx.cpu.freq_line",
+                            value=f"{freq:.0f} MHz"
+                            + (f"  (max {freq_max:.0f} MHz)" if freq_max else ""),
+                        )
                     )
 
                 load = cpu.get("load_avg")  # None on Windows
                 if load:
                     text = f"{load[0]:.2f}  {load[1]:.2f}  {load[2]:.2f} (1m 5m 15m)"
-                    sheet.append(("Load average", f"<code>{text}</code>"))
+                    sheet.append((_tr("tg.cmdx.cpu.load_average"), f"<code>{text}</code>"))
                     lines.append(
-                        f"\n<b>Load avg:</b> <code>{load[0]:.2f}  {load[1]:.2f}  {load[2]:.2f}</code>  (1m 5m 15m)"
+                        "\n"
+                        + _tr(
+                            "tg.cmdx.cpu.load_line",
+                            value=f"{load[0]:.2f}  {load[1]:.2f}  {load[2]:.2f}",
+                        )
                     )
 
                 top = cpu.get("top_processes") or []
                 if top:
-                    lines.append("\n<b>Top processes:</b>")
+                    lines.append("\n" + _tr("tg.cmdx.cpu.top"))
                     for p in top:
                         pname = html.escape(str(p.get("name") or "?")[:20])
                         ppct = float(p.get("cpu_percent") or 0.0)
@@ -9586,25 +9710,25 @@ class TelegramCommandsMixin:
                         )
 
             except ImportError:
-                lines.append("<i>psutil not available — install it with: pip install psutil</i>")
-                broken = "psutil is not installed, so the CPU cannot be sampled."
+                lines.append(_tr("tg.cmdx.mon.no_psutil"))
+                broken = _tr("tg.cmdx.cpu.no_psutil")
             except Exception as exc:
-                lines.append(f"<i>CPU info error: {html.escape(str(exc))}</i>")
-                broken = f"CPU info could not be read: {exc}"
+                lines.append(_tr("tg.cmdx.cpu.error", error=html.escape(str(exc))))
+                broken = _tr("tg.cmdx.cpu.unreadable", error=exc)
         else:
             await self._handle_cli_command(chat_id, user_id, metadata or {}, 'run "uptime"')
             return
 
         now_str = datetime.now(timezone.utc).strftime("%H:%M UTC")
-        lines.append(f"\n<i>─ Updated {now_str} ─</i>")
+        lines.append("\n" + _tr("tg.cmdx.mon.updated", time=now_str))
         keyboard = [
             [
-                {"text": "🔄 Refresh", "callback_data": "slash:cpu"},
-                {"text": "🧠 Memory", "callback_data": "slash:memory"},
+                {"text": _tr("status.button.refresh"), "callback_data": "slash:cpu"},
+                {"text": _tr("tg.cmd.btn.memory"), "callback_data": "slash:memory"},
             ],
             [
-                {"text": "💽 Disk", "callback_data": "slash:disk"},
-                {"text": "⚙️ Services", "callback_data": "slash:services"},
+                {"text": _tr("tg.cmd.btn.disk"), "callback_data": "slash:disk"},
+                {"text": _tr("tg.cmd.btn.services"), "callback_data": "slash:services"},
             ],
         ]
         card = None
@@ -9616,23 +9740,20 @@ class TelegramCommandsMixin:
                 [_mc.Meter("CPU", cpu_meter[0], note=cpu_meter[1])] if cpu_meter is not None else []
             )
             if cpu_meter is not None and cpu_meter[0] >= _mc.RED_PCT:
-                verdict = (
-                    f"CPU is {cpu_meter[0]:.0f} % busy — "
-                    "read the top processes before adding load."
-                )
+                verdict = _tr("tg.cmdx.cpu.verdict_busy", pct=f"{cpu_meter[0]:.0f}")
             elif cpu_meter is not None:
-                verdict = f"CPU is {cpu_meter[0]:.0f} % busy; the machine has room."
+                verdict = _tr("tg.cmdx.cpu.verdict_ok", pct=f"{cpu_meter[0]:.0f}")
             else:
                 verdict = broken
             card = _mc.meter_card(
                 "⚡",
-                "CPU & Load",
+                _tr("tg.cmdx.cpu.title"),
                 meta=f"{host_name} · {now_str}",
                 meters=meters,
-                notes=[*sheet, ("Updated", f"<i>{now_str}</i>")],
+                notes=[*sheet, (_tr("tg.cmdx.cpu.updated"), f"<i>{now_str}</i>")],
                 extras=extras,
                 verdict=verdict,
-                footer="Refresh to re-sample — this card edits itself.",
+                footer=_tr("tg.cmdx.cpu.footer"),
                 buttons=_mc.buttons_from_keyboard(keyboard),
             )
         await self._send_monitor_card(
@@ -9657,7 +9778,7 @@ class TelegramCommandsMixin:
     ) -> None:
         """Server uptime card (/uptime)."""
         host_name, _server_config, is_local = self._mon_host_ctx()
-        lines: list = [self._mon_header("🕐", "Server Uptime", host_name)]
+        lines: list = [self._mon_header("🕐", _tr("tg.cmdx.uptime.title"), host_name)]
 
         if is_local:
             try:
@@ -9673,22 +9794,24 @@ class TelegramCommandsMixin:
                 minutes, _ = divmod(rem, 60)
 
                 if days > 0:
-                    uptime_str = f"{days}d {hours}h {minutes}m"
+                    uptime_str = _tr("tg.cmdx.uptime.dhm", d=days, h=hours, m=minutes)
                 elif hours > 0:
-                    uptime_str = f"{hours}h {minutes}m"
+                    uptime_str = _tr("tg.cmdx.uptime.hm", h=hours, m=minutes)
                 else:
-                    uptime_str = f"{minutes}m"
+                    uptime_str = _tr("tg.cmdx.uptime.m", m=minutes)
 
                 lines.append(
-                    f"\n🟢 <b>Up for:</b> {uptime_str}\n"
-                    f"  <b>Since:</b> <code>{boot_dt.strftime('%Y-%m-%d %H:%M UTC')}</code>"
+                    "\n🟢 "
+                    + _tr("tg.cmdx.uptime.up_for", value=uptime_str)
+                    + "\n  "
+                    + _tr("tg.cmdx.uptime.since", value=boot_dt.strftime("%Y-%m-%d %H:%M UTC"))
                 )
 
                 # Logged-in users
                 try:
                     users = psutil.users()
                     if users:
-                        lines.append(f"\n<b>Logged in users:</b> {len(users)}")
+                        lines.append("\n" + _tr("tg.cmdx.uptime.users", n=len(users)))
                         for u in users[:3]:
                             lines.append(
                                 f"  {html.escape(u.name)} @ {html.escape(u.terminal or '?')}"
@@ -9697,23 +9820,23 @@ class TelegramCommandsMixin:
                     pass
 
             except ImportError:
-                lines.append("<i>psutil not available — install it with: pip install psutil</i>")
+                lines.append(_tr("tg.cmdx.mon.no_psutil"))
             except Exception as exc:
-                lines.append(f"<i>Uptime error: {html.escape(str(exc))}</i>")
+                lines.append(_tr("tg.cmdx.uptime.error", error=html.escape(str(exc))))
         else:
             await self._handle_cli_command(chat_id, user_id, metadata or {}, 'run "uptime -p"')
             return
 
         now_str = datetime.now(timezone.utc).strftime("%H:%M UTC")
-        lines.append(f"\n<i>─ Updated {now_str} ─</i>")
+        lines.append("\n" + _tr("tg.cmdx.mon.updated", time=now_str))
         keyboard = [
             [
-                {"text": "🔄 Refresh", "callback_data": "slash:uptime"},
-                {"text": "⚡ CPU", "callback_data": "slash:cpu"},
+                {"text": _tr("status.button.refresh"), "callback_data": "slash:uptime"},
+                {"text": _tr("tg.cmd.btn.cpu"), "callback_data": "slash:cpu"},
             ],
             [
-                {"text": "🧠 Memory", "callback_data": "slash:memory"},
-                {"text": "💽 Disk", "callback_data": "slash:disk"},
+                {"text": _tr("tg.cmd.btn.memory"), "callback_data": "slash:memory"},
+                {"text": _tr("tg.cmd.btn.disk"), "callback_data": "slash:disk"},
             ],
         ]
         await self._send_monitor_card(
@@ -9737,7 +9860,7 @@ class TelegramCommandsMixin:
     ) -> None:
         """Running services card (/services)."""
         host_name, _server_config, is_local = self._mon_host_ctx()
-        lines: list = [self._mon_header("⚙️", "Running Services", host_name)]
+        lines: list = [self._mon_header("⚙️", _tr("tg.cmdx.svc.title"), host_name)]
 
         if is_local:
             # ONE collector for both platforms — `monitor` already owns the Windows
@@ -9750,15 +9873,15 @@ class TelegramCommandsMixin:
                 info = await asyncio.to_thread(get_services_info, 20)
                 svcs = info.get("services") or []
                 if not svcs:
-                    lines.append("\n<i>No running services found</i>")
+                    lines.append("\n" + _tr("tg.cmdx.svc.none"))
                 else:
                     total = info.get("count", len(svcs))
-                    lines.append(f"\n🟢 <b>{total} running services</b> (showing up to 20)\n")
+                    lines.append("\n🟢 " + _tr("tg.cmdx.svc.count", total=total) + "\n")
                     for svc in svcs:
                         name = str(svc.get("display_name") or svc.get("name") or "")
                         lines.append(f"  • {html.escape(name[:44])}")
             except Exception as exc:
-                lines.append(f"<i>Service list error: {html.escape(str(exc))}</i>")
+                lines.append(_tr("tg.cmdx.svc.error", error=html.escape(str(exc))))
         else:
             await self._handle_cli_command(
                 chat_id,
@@ -9769,15 +9892,15 @@ class TelegramCommandsMixin:
             return
 
         now_str = datetime.now(timezone.utc).strftime("%H:%M UTC")
-        lines.append(f"\n<i>─ Updated {now_str} ─</i>")
+        lines.append("\n" + _tr("tg.cmdx.mon.updated", time=now_str))
         keyboard = [
             [
-                {"text": "🔄 Refresh", "callback_data": "slash:services"},
-                {"text": "🔌 Ports", "callback_data": "slash:ports"},
+                {"text": _tr("status.button.refresh"), "callback_data": "slash:services"},
+                {"text": _tr("tg.cmd.btn.ports"), "callback_data": "slash:ports"},
             ],
             [
-                {"text": "⚡ CPU", "callback_data": "slash:cpu"},
-                {"text": "💽 Disk", "callback_data": "slash:disk"},
+                {"text": _tr("tg.cmd.btn.cpu"), "callback_data": "slash:cpu"},
+                {"text": _tr("tg.cmd.btn.disk"), "callback_data": "slash:disk"},
             ],
         ]
         await self._send_monitor_card(chat_id, "\n".join(lines), keyboard, message_id=message_id)
@@ -9794,7 +9917,7 @@ class TelegramCommandsMixin:
     ) -> None:
         """Listening ports card (/ports)."""
         host_name, _server_config, is_local = self._mon_host_ctx()
-        lines: list = [self._mon_header("🔌", "Listening Ports", host_name)]
+        lines: list = [self._mon_header("🔌", _tr("tg.cmdx.ports.title"), host_name)]
 
         if is_local:
             # Shared collector, off the loop: net_connections() plus a Process(pid)
@@ -9806,9 +9929,9 @@ class TelegramCommandsMixin:
 
                 ports = await asyncio.to_thread(get_ports_info, 20)
                 if not ports:
-                    lines.append("\n<i>No listening ports found</i>")
+                    lines.append("\n" + _tr("tg.cmdx.ports.none"))
                 else:
-                    lines.append(f"\n🟢 <b>{len(ports)} listening ports</b> (showing up to 20)\n")
+                    lines.append("\n🟢 " + _tr("tg.cmdx.ports.count", total=len(ports)) + "\n")
                     lines.append("<code>PORT      ADDR               PID   PROCESS</code>")
                     lines.append("<code>──────────────────────────────────────────</code>")
                     for p in ports:
@@ -9820,7 +9943,7 @@ class TelegramCommandsMixin:
                             f" {html.escape(pname)}"
                         )
             except Exception as exc:
-                lines.append(f"<i>Ports error: {html.escape(str(exc))}</i>")
+                lines.append(_tr("tg.cmdx.ports.error", error=html.escape(str(exc))))
         else:
             await self._handle_cli_command(
                 chat_id, user_id, metadata or {}, 'run "ss -tlnp | head -30"'
@@ -9828,15 +9951,15 @@ class TelegramCommandsMixin:
             return
 
         now_str = datetime.now(timezone.utc).strftime("%H:%M UTC")
-        lines.append(f"\n<i>─ Updated {now_str} ─</i>")
+        lines.append("\n" + _tr("tg.cmdx.mon.updated", time=now_str))
         keyboard = [
             [
-                {"text": "🔄 Refresh", "callback_data": "slash:ports"},
-                {"text": "⚙️ Services", "callback_data": "slash:services"},
+                {"text": _tr("status.button.refresh"), "callback_data": "slash:ports"},
+                {"text": _tr("tg.cmd.btn.services"), "callback_data": "slash:services"},
             ],
             [
-                {"text": "⚡ CPU", "callback_data": "slash:cpu"},
-                {"text": "🧠 Memory", "callback_data": "slash:memory"},
+                {"text": _tr("tg.cmd.btn.cpu"), "callback_data": "slash:cpu"},
+                {"text": _tr("tg.cmd.btn.memory"), "callback_data": "slash:memory"},
             ],
         ]
         await self._send_monitor_card(chat_id, "\n".join(lines), keyboard, message_id=message_id)
@@ -9924,7 +10047,7 @@ class TelegramCommandsMixin:
         # Parse callback_data: "kill_confirm:<group>:<mode>"
         parts = callback_data.split(":", 2)
         if len(parts) < 3:
-            await self.send_message(chat_id, "❌ Invalid kill confirmation.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.kill_invalid"), parse_mode=None)
             return
         target = parts[1]
         force = parts[2] == "force"
@@ -9974,9 +10097,9 @@ class TelegramCommandsMixin:
         try:
             import platform as _pf
 
-            host = _pf.node() or "this machine"
+            host = _pf.node() or _tr("tg.cmdx.brief.this_machine")
         except Exception:  # noqa: BLE001
-            host = "this machine"
+            host = _tr("tg.cmdx.brief.this_machine")
 
         sheet: list[tuple[str, str]] = []
 
@@ -10016,8 +10139,10 @@ class TelegramCommandsMixin:
         if not daemon_text:
             # No unit reported active, yet this process is answering the command:
             # say both things rather than claiming a state we did not observe.
-            daemon_text = "running (this process; no system unit reported active)"
-        sheet.append(("Daemon", f"{monitor_card.check_icon(True)} {daemon_text}"))
+            daemon_text = _tr("tg.cmdx.brief.daemon_running")
+        sheet.append(
+            (_tr("tg.cmdx.brief.daemon"), f"{monitor_card.check_icon(True)} {daemon_text}")
+        )
 
         try:
             from navig.providers.bridge_grid_reader import get_llm_port
@@ -10035,20 +10160,29 @@ class TelegramCommandsMixin:
                 sock.close()
             except Exception:  # noqa: BLE001
                 bridge_ok = False
-        sheet.append(("LLM bridge", monitor_card.bridge_fact(bridge_port, bridge_ok)))
+        sheet.append(
+            (_tr("tg.cmdx.brief.bridge"), monitor_card.bridge_fact(bridge_port, bridge_ok))
+        )
 
         try:
             from navig.vault import get_vault
 
             vault = get_vault()
             key_count = len(vault.list()) if hasattr(vault, "list") else "?"
-            sheet.append(("Vault", f"{key_count} keys"))
+            sheet.append(
+                (_tr("tg.cmdx.brief.vault"), _tr("tg.cmdx.brief.keys", count=key_count))
+            )
         except Exception:  # noqa: BLE001
             pass  # best-effort; the briefing stays useful without it
 
         if _HAS_SESSIONS:
             try:
-                sheet.append(("Sessions", f"{len(get_session_manager().sessions)} active"))
+                sheet.append(
+                    (
+                        _tr("tg.cmdx.brief.sessions"),
+                        _tr("tg.cmdx.brief.active", count=len(get_session_manager().sessions)),
+                    )
+                )
             except Exception:  # noqa: BLE001
                 pass  # best-effort
 
@@ -10074,11 +10208,11 @@ class TelegramCommandsMixin:
                 delta = now - booted
                 days, rest = divmod(int(delta.total_seconds()), 86400)
                 hours, rest = divmod(rest, 3600)
-                uptime = f"{days}d {hours}h {rest // 60}m"
+                uptime = _tr("tg.cmdx.uptime.dhm", d=days, h=hours, m=rest // 60)
             except Exception:  # noqa: BLE001
                 uptime = ""
         if uptime:
-            sheet.append(("Uptime", uptime))
+            sheet.append((_tr("tg.cmdx.brief.uptime"), uptime))
 
         disk: monitor_card.Meter | None = None
         try:
@@ -10103,7 +10237,7 @@ class TelegramCommandsMixin:
                         disk = monitor_card.Meter(
                             "/",
                             float(pct_text),
-                            note=f"{parts[0]} used · {parts[1]} free",
+                            note=_tr("tg.cmdx.brief.disk_note", used=parts[0], free=parts[1]),
                         )
         except Exception:  # noqa: BLE001
             # Fallback for Windows (no `df` command)
@@ -10147,13 +10281,13 @@ class TelegramCommandsMixin:
         # install served entirely by cloud providers has no local bridge to lose.
         problems: list[str] = []
         if bridge_port is not None and not bridge_ok:
-            problems.append(f"the LLM bridge is not answering on port {bridge_port}")
+            problems.append(_tr("tg.cmdx.brief.problem_bridge", port=bridge_port))
         if disk is not None and disk.pct >= monitor_card.RED_PCT:
-            problems.append(f"the root disk is {disk.pct:.0f}% full")
+            problems.append(_tr("tg.cmdx.brief.problem_disk", pct=f"{disk.pct:.0f}"))
         if problems:
-            verdict = "Needs attention: " + "; ".join(problems) + "."
+            verdict = _tr("tg.cmdx.brief.needs_attention", problems="; ".join(problems))
         else:
-            verdict = "Everything answers — daemon, vault and disk. No action needed."
+            verdict = _tr("tg.cmdx.brief.all_ok")
 
         extras = []
         recent_list = monitor_card.bullets(recent[-5:])
@@ -10162,22 +10296,22 @@ class TelegramCommandsMixin:
         else:
             from navig.telegram.card_doc import Para
 
-            extras.append(Para("No command history yet.", style="italic"))
+            extras.append(Para(_tr("tg.cmdx.brief.no_history"), style="italic"))
 
         card = monitor_card.meter_card(
             "📋",
-            "System Briefing",
+            _tr("tg.cmdx.brief.title"),
             meta=f"{ts} · {host}",
             meters=[disk] if disk is not None else (),
             notes=sheet,
             extras=extras,
             verdict=verdict,
-            footer=f"Recent commands shown for {host}. Refresh rewrites this card in place.",
+            footer=_tr("tg.cmdx.brief.footer", host=host),
             buttons=(
-                ("🔄 Refresh", "nav:open:briefing"),
-                ("📊 Status", "nav:open:status"),
-                ("🖥️ Meters", "nav:cmd:/disk"),
-                ("📋 Plans", "nav:cmd:/plans"),
+                (_tr("status.button.refresh"), "nav:open:briefing"),
+                (_tr("tg.cmd.btn.status"), "nav:open:status"),
+                (_tr("tg.cmdx.brief.btn_meters"), "nav:cmd:/disk"),
+                (_tr("tg.cmd.btn.plans_list"), "nav:cmd:/plans"),
             ),
         )
         rows = card.keyboard()
@@ -10335,7 +10469,7 @@ class TelegramCommandsMixin:
         if not is_group:
             await self.send_message(
                 chat_id,
-                "📌 <code>/pin</code> works in group and supergroup chats only.",
+                _tr("tg.cmd.pin_group_only"),
                 parse_mode="HTML",
             )
             return
@@ -10357,7 +10491,7 @@ class TelegramCommandsMixin:
         if not msg_id:
             await self.send_message(
                 chat_id,
-                "📌 No recent bot message found to pin. Reply directly to pin a message.",
+                _tr("tg.cmd.pin_no_message"),
                 parse_mode=None,
             )
             return
@@ -10367,11 +10501,11 @@ class TelegramCommandsMixin:
             {"chat_id": chat_id, "message_id": msg_id, "disable_notification": True},
         )
         if pin_result is not None:
-            await self.send_message(chat_id, "📌 Pinned.", parse_mode=None)
+            await self.send_message(chat_id, _tr("reply.pinned"), parse_mode=None)
         else:
             await self.send_message(
                 chat_id,
-                "📌 Could not pin — check that I have admin rights in this group.",
+                _tr("tg.cmd.pin_failed"),
                 parse_mode=None,
             )
 
@@ -10381,14 +10515,14 @@ class TelegramCommandsMixin:
         if deck_url:
             await self.send_message(
                 chat_id,
-                "-opening the deck.",
+                _tr("tg.cmd.deck_opening"),
                 parse_mode=None,
-                keyboard=[[{"text": "- Open Deck", "web_app": {"url": deck_url}}]],
+                keyboard=[[{"text": _tr("tg.cmd.btn.open_deck"), "web_app": {"url": deck_url}}]],
             )
         else:
             await self.send_message(
                 chat_id,
-                "-deck not configured yet. set `telegram.deck_url` in config.",
+                _tr("tg.cmd.deck_not_configured"),
                 parse_mode=None,
             )
 
@@ -10428,7 +10562,11 @@ class TelegramCommandsMixin:
                 )
                 await self.send_message(
                     chat_id,
-                    f"❌ Skill <code>{html.escape(skill_id)}</code> not found.\n\nAvailable:\n{available}",
+                    _tr(
+                        "tg.cmd.skill_not_found",
+                        skill=html.escape(skill_id),
+                        available=available,
+                    ),
                 )
                 return
         except Exception:  # noqa: BLE001
@@ -10465,14 +10603,14 @@ class TelegramCommandsMixin:
                 msg = (
                     f"{header}\n\n<pre>{safe_output}</pre>"
                     if output_text
-                    else f"{header}\n✅ Done."
+                    else f"{header}\n" + _tr("tg.cmdx.skill.done")
                 )
                 await self.send_message(chat_id, msg)
             else:
-                await self.send_message(chat_id, f"- Skill error:\n{result.error}", parse_mode=None)
+                await self.send_message(chat_id, _tr("tg.cmd.skill_error", error=result.error), parse_mode=None)
 
         except Exception as exc:
-            await self.send_message(chat_id, f"- /skill crashed: {exc}", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.skill_crashed", error=exc), parse_mode=None)
 
     async def _skill_list(self, chat_id: int) -> None:
         """Send a paginated list of all available skills."""
@@ -10481,13 +10619,13 @@ class TelegramCommandsMixin:
 
             skills = load_all_skills()
         except Exception as exc:
-            await self.send_message(chat_id, f"- Could not load skills: {exc}", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.skills_load_failed", error=exc), parse_mode=None)
             return
 
         if not skills:
             await self.send_message(
                 chat_id,
-                "No skills found.\n\nInstall community skill packs or check your `.navig/skills/` folder.",
+                _tr("tg.cmd.no_skills"),
                 parse_mode=None,
             )
             return
@@ -10496,16 +10634,14 @@ class TelegramCommandsMixin:
         for skill in sorted(skills, key=lambda s: (s.category, s.id)):
             by_cat.setdefault(skill.category, []).append(skill)
 
-        lines: list[str] = ["<b>Available Skills</b>\n"]
+        lines: list[str] = [_tr("tg.cmd.skills_title") + "\n"]
         for cat, cat_skills in sorted(by_cat.items()):
             lines.append(f"\n<b>{cat.title()}</b>")
             for s in cat_skills:
                 safety_icon = {"safe": "-", "elevated": "-", "destructive": "-"}.get(s.safety, "-")
                 lines.append(f"  {safety_icon} <code>{s.id}</code> - {s.name}")
 
-        lines.append(
-            "\n\nUsage: <code>/skill &lt;id&gt;</code> for info - <code>/skill &lt;id&gt; &lt;command&gt;</code> to run"
-        )
+        lines.append("\n\n" + _tr("tg.cmd.skills_usage"))
         await self.send_message(chat_id, "\n".join(lines))
 
     # -- CLI command dispatch --------------------------------------------------
@@ -10765,9 +10901,9 @@ class TelegramCommandsMixin:
                     )
                 await self.send_message(chat_id, rendered_response, parse_mode="HTML")
             else:
-                await self.send_message(chat_id, "-no output.", parse_mode=None)
+                await self.send_message(chat_id, _tr("tg.cmd.no_output"), parse_mode=None)
         else:
-            await self.send_message(chat_id, "-gateway not connected.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.gateway_disconnected"), parse_mode=None)
 
     # -- Bot registration ------------------------------------------------------
 
@@ -10855,7 +10991,7 @@ class TelegramCommandsMixin:
                 {
                     "menu_button": {
                         "type": "web_app",
-                        "text": "- Deck",
+                        "text": _tr("tg.cmd.btn.deck"),
                         "web_app": {"url": deck_url},
                     },
                 },
@@ -10914,16 +11050,7 @@ class TelegramCommandsMixin:
     async def _handle_about(self, chat_id: int) -> None:
         """Learn about NAVIG (/about)."""
         msg = (
-            "🧭 <b>NAVIG</b>  ·  Operational Intelligence\n\n"
-            "Your infrastructure, commands, and AI — unified in one surface.\n\n"
-            "<b>What it does</b>\n"
-            "• SSH into any server and run commands instantly\n"
-            "• Query databases, manage Docker containers\n"
-            "• Set reminders, search the web, explain anything\n"
-            "• Full AI assistant — talk naturally, get real results\n\n"
-            "<b>Where it works</b>\n"
-            "Telegram  ·  CLI  ·  MCP server\n\n"
-            "Type <code>/help</code> to explore — or just ask anything."
+            _tr("tg.cmd.about")
         )
         await self.send_message(chat_id, msg, parse_mode="HTML")
 
@@ -10949,12 +11076,11 @@ class TelegramCommandsMixin:
                 available = []
             if role not in available:
                 listing = (
-                    ", ".join(f"<code>{html.escape(n)}</code>" for n in available) or "none found"
+                    ", ".join(f"<code>{html.escape(n)}</code>" for n in available) or _tr("tg.cmd.none_found")
                 )
                 await self.send_message(
                     chat_id,
-                    f"❌ No persona named <code>{html.escape(role)}</code>. Auto mode is still off.\n"
-                    f"Available: {listing}",
+                    _tr("tg.cmd.persona_unknown", persona=html.escape(role), available=listing),
                     parse_mode="HTML",
                 )
                 return
@@ -10972,8 +11098,7 @@ class TelegramCommandsMixin:
                 logger.warning("persona switch during /auto_start failed: %s", exc)
                 await self.send_message(
                     chat_id,
-                    f"❌ Couldn't switch to persona <code>{html.escape(role)}</code>. "
-                    "Auto mode is still off.",
+                    _tr("tg.cmd.persona_switch_failed", persona=html.escape(role)),
                     parse_mode="HTML",
                 )
                 return
@@ -10990,16 +11115,12 @@ class TelegramCommandsMixin:
             )
         except Exception as e:
             logger.error("Failed to start auto-reply state: %s", e)
-            await self.send_message(chat_id, "❌ Failed to activate auto-replies.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.auto_activate_failed"), parse_mode=None)
             return
 
         await self.send_message(
             chat_id,
-            f"✅ Auto mode <b>ACTIVATED</b> with persona <code>{html.escape(role)}</code>.\n"
-            "<i>In groups I now reply without an @mention. "
-            "/continue lets me keep going on my own; /auto_stop turns it all off. "
-            "To change persona without auto mode: Mini App → Settings → AI &amp; Models → "
-            "AI persona.</i>",
+            _tr("tg.cmd.auto_activated", persona=html.escape(role)),
             parse_mode="HTML",
         )
 
@@ -11009,10 +11130,10 @@ class TelegramCommandsMixin:
             from navig.store.runtime import get_runtime_store
 
             get_runtime_store().clear_ai_state(user_id)
-            await self.send_message(chat_id, "🛑 Auto-replies deactivated.")
+            await self.send_message(chat_id, _tr("tg.cmd.auto_deactivated"))
         except Exception as e:
             logger.error("Failed to stop auto-reply state: %s", e)
-            await self.send_message(chat_id, "🛑 Auto-replies halted.")
+            await self.send_message(chat_id, _tr("tg.cmd.auto_halted"))
 
     async def _handle_auto_status(self, chat_id: int, user_id: int) -> None:
         """Check current auto-reply status."""
@@ -11054,11 +11175,11 @@ class TelegramCommandsMixin:
                 cont += f", last_skip={last_skip_reason}"
             await self.send_message(
                 chat_id,
-                f"✅ AI is currently <b>ACTIVE</b> in <code>{role}</code> mode.\nContinuation: <code>{cont}</code>",
+                _tr("tg.cmd.auto_active", role=role, cont=cont),
             )
             return
 
-        await self.send_message(chat_id, "🛑 AI auto-reply is currently <b>INACTIVE</b>.")
+        await self.send_message(chat_id, _tr("tg.cmd.auto_inactive"))
 
     async def _handle_continue(self, chat_id: int, user_id: int, text: str = "") -> None:
         """Enable continuation policy with optional profile and space focus.
@@ -11086,7 +11207,7 @@ class TelegramCommandsMixin:
             if state.get("mode") != "active":
                 await self.send_message(
                     chat_id,
-                    "Start auto mode first with <code>/auto_start [persona]</code>.",
+                    _tr("tg.cmd.auto_start_first"),
                     parse_mode="HTML",
                 )
                 return
@@ -11132,15 +11253,20 @@ class TelegramCommandsMixin:
             )
             await self.send_message(
                 chat_id,
-                f"▶️ Autonomous continuation <b>enabled</b> (profile <code>{profile}</code>)."
-                + f"\nPolicy: cooldown={policy.cooldown_seconds}s, max_turns={policy.max_turns}, "
-                + f"suppression(wait={windows.get('wait', 0)}s, blocked={windows.get('blocked', 0)}s), "
-                + f"decision={sensitivity}"
-                + (f"\nSpace focus: <code>{preferred_space}</code>" if preferred_space else ""),
+                _tr("tg.cmd.continuation_enabled", profile=profile)
+                + _tr(
+                    "tg.cmd.continuation_policy",
+                    cooldown=policy.cooldown_seconds,
+                    max_turns=policy.max_turns,
+                    wait=windows.get("wait", 0),
+                    blocked=windows.get("blocked", 0),
+                    decision=sensitivity,
+                )
+                + (_tr("tg.cmd.space_focus", space=preferred_space) if preferred_space else ""),
             )
         except Exception as e:
             logger.error("Failed to enable continuation: %s", e)
-            await self.send_message(chat_id, "❌ Failed to enable continuation.")
+            await self.send_message(chat_id, _tr("tg.cmd.continuation_enable_failed"))
 
     async def _handle_pause(self, chat_id: int, user_id: int) -> None:
         """Pause continuation policy without disabling auto mode."""
@@ -11159,11 +11285,11 @@ class TelegramCommandsMixin:
                 context=context,
             )
             await self.send_message(
-                chat_id, "⏸️ Continuation paused. Use <code>/continue</code> to resume."
+                chat_id, _tr("tg.cmd.continuation_paused")
             )
         except Exception as e:
             logger.error("Failed to pause continuation: %s", e)
-            await self.send_message(chat_id, "❌ Failed to pause continuation.")
+            await self.send_message(chat_id, _tr("tg.cmd.continuation_pause_failed"))
 
     async def _handle_skip(self, chat_id: int, user_id: int) -> None:
         """Skip the next continuation trigger."""
@@ -11181,10 +11307,10 @@ class TelegramCommandsMixin:
                 persona=state.get("persona"),  # None keeps the stored persona
                 context=context,
             )
-            await self.send_message(chat_id, "⏭️ Next continuation turn will be skipped.")
+            await self.send_message(chat_id, _tr("tg.cmd.continuation_skip"))
         except Exception as e:
             logger.error("Failed to set skip-next continuation: %s", e)
-            await self.send_message(chat_id, "❌ Failed to set skip-next continuation.")
+            await self.send_message(chat_id, _tr("tg.cmd.continuation_skip_failed"))
 
     # ── Persona commands ──────────────────────────────────────────────────────
 
@@ -11226,7 +11352,7 @@ class TelegramCommandsMixin:
                 roles = "• <code>default</code>\n• <code>assistant</code>\n• <code>tyler</code>\n• <code>storyteller</code>"
             await self.send_message(
                 chat_id,
-                f"🎭 <b>Available AI Personas:</b>\n\n{roles}\n\nUse <code>/persona &lt;name&gt;</code> to switch.",
+                _tr("tg.cmd.personas_list", roles=roles),
             )
 
     async def _handle_persona_switch(self, chat_id: int, user_id: int, name: str) -> None:
@@ -11249,7 +11375,11 @@ class TelegramCommandsMixin:
             logger.error("Failed to switch persona to %r: %s", name, e)
             await self.send_message(
                 chat_id,
-                f"❌ Could not switch to persona <b>{html.escape(name)}</b>: {html.escape(str(e))}",
+                _tr(
+                    "tg.cmd.persona_switch_error",
+                    name=html.escape(name),
+                    error=html.escape(str(e)),
+                ),
                 parse_mode="HTML",
             )
 
@@ -11265,7 +11395,7 @@ class TelegramCommandsMixin:
             await self.send_message(chat_id, msg)
         except Exception as e:
             logger.error("_handle_persona_info error: %s", e)
-            await self.send_message(chat_id, "❌ Could not load persona info.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.cmd.persona_info_failed"), parse_mode=None)
 
     async def _handle_persona_reset(self, chat_id: int, user_id: int) -> None:
         """Reset persona to the built-in default."""
@@ -11276,7 +11406,7 @@ class TelegramCommandsMixin:
         if not topic:
             await self.send_message(
                 chat_id,
-                "Please provide a topic. Example: <code>/explain_ai quantum computing</code>",
+                _tr("tg.cmd.explain_usage"),
                 parse_mode="HTML",
             )
             return
@@ -11316,7 +11446,7 @@ class TelegramCommandsMixin:
             if not str(llm_text or "").strip():
                 await self.send_message(
                     chat_id,
-                    "🤔 Couldn't generate an explanation right now. Try again in a moment.",
+                    _tr("tg.cmd.explain_failed"),
                     parse_mode=None,
                 )
                 return
@@ -11327,14 +11457,14 @@ class TelegramCommandsMixin:
             logger.warning("/explain_ai failed: %s", e)
             await self.send_message(
                 chat_id,
-                "🤔 Couldn't generate an explanation right now. Try again in a moment.",
+                _tr("tg.cmd.explain_failed"),
                 parse_mode=None,
             )
 
     async def _handle_music(self, chat_id: int) -> None:
         await self.send_message(
             chat_id,
-            "🎵 <b>Music Conversion</b>\n\nIntegration with Spotify/Apple Music APIs pending migration.",
+            _tr("tg.cmd.music_pending"),
             parse_mode="HTML",
         )
 
@@ -11343,14 +11473,14 @@ class TelegramCommandsMixin:
         if not prompt:
             await self.send_message(
                 chat_id,
-                "Please provide a prompt. Example: <code>/imagegen cybernetic city sunset</code>",
+                _tr("tg.cmd.imagegen_usage"),
                 parse_mode="HTML",
             )
             return
         await self.send_typing(chat_id)
         await self.send_message(
             chat_id,
-            "🎨 Image generation model not yet bridged to the current workspace.",
+            _tr("tg.cmd.imagegen_unavailable"),
             parse_mode=None,
         )
 
@@ -11360,22 +11490,22 @@ class TelegramCommandsMixin:
     async def _handle_quote(self, chat_id: int) -> None:
         await self.send_message(
             chat_id,
-            "💬 Quote storage is currently being initialized in the new database.",
+            _tr("tg.cmd.quotes_initializing"),
             parse_mode=None,
         )
 
     async def _handle_respect(self, chat_id: int) -> None:
-        await self.send_message(chat_id, "✊ Respect system ledger is syncing...", parse_mode=None)
+        await self.send_message(chat_id, _tr("tg.cmd.respect_syncing"), parse_mode=None)
 
     async def _handle_currency(self, chat_id: int, text: str) -> None:
         await self.send_message(
-            chat_id, "💹 Real-time fiat exchange rates are offline.", parse_mode=None
+            chat_id, _tr("tg.cmd.fx_offline"), parse_mode=None
         )
 
     async def _handle_crypto_list(self, chat_id: int) -> None:
         await self.send_message(
             chat_id,
-            "🪙 <b>Crypto Reference:</b>\n• BTC - Bitcoin\n• ETH - Ethereum\n• SOL - Solana\n\n(Price feed offline)",
+            _tr("tg.cmd.crypto_ref"),
             parse_mode="HTML",
         )
 
@@ -11433,7 +11563,7 @@ class TelegramCommandsMixin:
     async def _handle_remindme(self, chat_id: int, user_id: int, text: str) -> None:
         remind_at, message, err = self._parse_remindme_request(text)
         if err or remind_at is None:
-            await self.send_message(chat_id, err or "Invalid reminder format.", parse_mode="HTML")
+            await self.send_message(chat_id, err or _tr("tg.cmd.reminder_invalid"), parse_mode="HTML")
             return
 
         from navig.pim.clock import local_now, to_local
@@ -11479,7 +11609,7 @@ class TelegramCommandsMixin:
         if not arg:
             await self.send_message(
                 chat_id,
-                "Usage: <code>/cancelreminder &lt;id&gt;</code> or <code>/cancelreminder all</code>",
+                _tr("tg.cmd.cancelreminder_usage"),
                 parse_mode="HTML",
             )
             return
@@ -11491,7 +11621,7 @@ class TelegramCommandsMixin:
         if arg.lower() == "all":
             reminders = store.get_user_reminders(user_id) or []
             if not reminders:
-                await self.send_message(chat_id, "No active reminders to cancel.", parse_mode=None)
+                await self.send_message(chat_id, _tr("tg.cmd.no_reminders_to_cancel"), parse_mode=None)
                 return
             for r in reminders:
                 rid = r.get("id") if isinstance(r, dict) else getattr(r, "id", None)
@@ -11499,7 +11629,12 @@ class TelegramCommandsMixin:
                     store.cancel_reminder(rid, user_id)
             await self.send_message(
                 chat_id,
-                f"✅ Cancelled {len(reminders)} reminder{'s' if len(reminders) != 1 else ''}.",
+                _tr(
+                    "tg.cmdx.rem.cancelled_one"
+                    if len(reminders) == 1
+                    else "tg.cmdx.rem.cancelled_many",
+                    count=len(reminders),
+                ),
                 parse_mode=None,
             )
             return
@@ -11507,7 +11642,7 @@ class TelegramCommandsMixin:
         if not arg.isdigit():
             await self.send_message(
                 chat_id,
-                "Usage: <code>/cancelreminder &lt;id&gt;</code> or <code>/cancelreminder all</code>",
+                _tr("tg.cmd.cancelreminder_usage"),
                 parse_mode="HTML",
             )
             return
@@ -11515,11 +11650,11 @@ class TelegramCommandsMixin:
         reminder_id = int(arg)
         deleted = store.cancel_reminder(reminder_id, user_id)
         if deleted:
-            await self.send_message(chat_id, f"✅ Reminder <code>{reminder_id}</code> cancelled.")
+            await self.send_message(chat_id, _tr("tg.cmdx.rem.cancelled", id=reminder_id))
         else:
             await self.send_message(
                 chat_id,
-                f"❌ No active reminder found for id <code>{reminder_id}</code>.",
+                _tr("tg.cmd.reminder_not_found", id=reminder_id),
                 parse_mode=None,
             )
 
@@ -11535,7 +11670,7 @@ class TelegramCommandsMixin:
             body, keyboard = extension_actions.build_list()
         except Exception as exc:  # noqa: BLE001
             logger.warning("/extensions could not read the module registry: %s", exc)
-            await self.send_message(chat_id, "⚠️ Could not read the extension list.")
+            await self.send_message(chat_id, _tr("tg.cmd.ext_list_failed"))
             return
         # `keyboard=`, not `reply_markup=` — send_message's parameter is `keyboard`
         # and _reply_markup passes an already-built markup dict through unchanged.
@@ -11588,14 +11723,13 @@ class TelegramCommandsMixin:
             body, keyboard = habit_actions.build_pause_menu()
         except Exception as exc:  # noqa: BLE001
             logger.warning("/habits could not read the scheduler: %s", exc)
-            await self.send_message(chat_id, "⚠️ Could not read habit data.")
+            await self.send_message(chat_id, _tr("tg.cmd.habit_read_failed"))
             return
 
         if not keyboard.get("inline_keyboard"):
             await self.send_message(
                 chat_id,
-                "No habits configured yet.\n\nUse <code>navig habit templates</code> "
-                "to see the options, then <code>navig habit add wake</code>.",
+                _tr("tg.cmd.no_habits"),
                 parse_mode="HTML",
             )
             return
@@ -11682,7 +11816,7 @@ class TelegramCommandsMixin:
             bm.upsert(path, day, {"weight_kg": f"{value:g}"})
         except Exception as exc:  # noqa: BLE001
             logger.warning("/weigh could not write: %s", exc)
-            await self.send_message(chat_id, "⚠️ Could not record that.")
+            await self.send_message(chat_id, _tr("tg.cmd.record_failed"))
             return
         # The weight answers the morning's question too. While that prompt still
         # exists its force_reply box keeps re-arming in the client, so it reads as
@@ -11718,7 +11852,7 @@ class TelegramCommandsMixin:
             text, keyboard = ba.build_weekly_card(path, day)
         except Exception as exc:  # noqa: BLE001
             logger.warning("/body could not build the card: %s", exc)
-            await self.send_message(chat_id, "⚠️ Could not read the body record.")
+            await self.send_message(chat_id, _tr("tg.cmd.body_read_failed"))
             return
         result = await self.send_message(chat_id, text, parse_mode="HTML", keyboard=keyboard)
         # The card is answered by taps handled in THIS process, but resolve_target
@@ -11734,7 +11868,7 @@ class TelegramCommandsMixin:
             text, markup = ci.list_card(chat_id)
         except Exception as exc:  # noqa: BLE001
             logger.warning("/checkins could not build the card: %s", exc)
-            await self.send_message(chat_id, "⚠️ Could not read the check-ins.")
+            await self.send_message(chat_id, _tr("tg.cmd.checkins_read_failed"))
             return
         payload: dict = {"chat_id": chat_id, "text": text, "parse_mode": "HTML"}
         if markup:
@@ -11775,7 +11909,7 @@ class TelegramCommandsMixin:
         )
         if not sent:
             card = poll_card.usage_card(
-                note="Telegram refused that poll — nothing was posted.",
+                note=_tr("tg.cmdx.poll.refused"),
                 buttons=poll_card.default_rows(),
             )
             await card_transport.send_card(self, chat_id, card)
@@ -11852,7 +11986,7 @@ class TelegramCommandsMixin:
                 )
             except Exception as exc:
                 await self.send_message(
-                    chat_id, f"⚠️ Could not create habit: {exc}", parse_mode=None
+                    chat_id, _tr("tg.cmd.habit_create_failed", error=exc), parse_mode=None
                 )
             return
 
@@ -11885,7 +12019,7 @@ class TelegramCommandsMixin:
             rid = get_runtime_store().create_reminder(
                 user_id=user_id,
                 chat_id=chat_id,
-                message="💪 Time to work out! Consistency beats intensity.",
+                message=_tr("tg.cmdx.workout.message"),
                 remind_at=remind_local.astimezone(timezone.utc),
             )
             from navig.telegram import card_transport, workout_card  # noqa: PLC0415
@@ -11902,14 +12036,14 @@ class TelegramCommandsMixin:
         await card_transport.send_card(self, chat_id, workout_card.usage_card())
 
     async def _handle_stats_global(self, chat_id: int) -> None:
-        await self.send_message(chat_id, "📊 Global chat statistics are gathering data...")
+        await self.send_message(chat_id, _tr("tg.cmd.global_stats"))
 
     async def _handle_choice(self, chat_id: int, text: str) -> None:
         args = text[len("/choice") :].strip()
         if not args:
             await self.send_message(
                 chat_id,
-                "Usage: <code>/choice pizza or burger</code>  — also accepts <code>,</code> or <code>|</code> as separators.",
+                _tr("tg.cmd.choice_usage"),
                 parse_mode="HTML",
             )
             return
@@ -11923,19 +12057,19 @@ class TelegramCommandsMixin:
         if len(choices) < 2:
             await self.send_message(
                 chat_id,
-                "Please give me at least two options. Example: <code>/choice tea or coffee</code>",
+                _tr("tg.cmd.choice_min"),
                 parse_mode="HTML",
             )
             return
         await self.send_message(
-            chat_id, f"🎲 I choose: <b>{html.escape(random.choice(choices))}</b>", parse_mode="HTML"
+            chat_id, _tr("tg.cmd.choice_result", choice=html.escape(random.choice(choices))), parse_mode="HTML"
         )
 
     async def _handle_kick(self, chat_id: int, text: str) -> None:
         target = text[len("/kick") :].strip()
         await self.send_message(
             chat_id,
-            f"👢 Core restriction: Bot requires channel Admin rights to ban <code>{html.escape(target)}</code>.",
+            _tr("tg.cmd.restrict_ban", target=html.escape(target)),
             parse_mode="HTML",
         )
 
@@ -11943,7 +12077,7 @@ class TelegramCommandsMixin:
         target = text[len("/mute") :].strip()
         await self.send_message(
             chat_id,
-            f"🔇 Core restriction: Bot requires channel Admin rights to restrict <code>{html.escape(target)}</code>.",
+            _tr("tg.cmd.restrict_mute", target=html.escape(target)),
             parse_mode="HTML",
         )
 
@@ -11951,7 +12085,7 @@ class TelegramCommandsMixin:
         target = text[len("/unmute") :].strip()
         await self.send_message(
             chat_id,
-            f"🔊 Core restriction: Bot requires channel Admin rights to pardon <code>{html.escape(target)}</code>.",
+            _tr("tg.cmd.restrict_unmute", target=html.escape(target)),
             parse_mode="HTML",
         )
 
@@ -11959,7 +12093,7 @@ class TelegramCommandsMixin:
         query = text[len("/search") :].strip()
         await self.send_message(
             chat_id,
-            f"🔍 User search proxy offline for query: <code>{html.escape(query)}</code>",
+            _tr("tg.cmd.search_offline", query=html.escape(query)),
             parse_mode="HTML",
         )
 

@@ -563,6 +563,59 @@ async def handle_deck_vault_logins_list(request: "web.Request") -> "web.Response
         return web.json_response({"error": str(exc)}, status=500)
 
 
+_DISCOVER_BROWSERS = ("chrome", "edge", "brave")
+
+
+async def handle_deck_vault_logins_discover(request: "web.Request") -> "web.Response":
+    """GET ?browser=chrome — sites the browser on the DAEMON's machine looks signed into.
+
+    Read-only: cookie names and sites from a temporary copy of the cookie database,
+    never values (``navig vault login discover``). Sites already in the vault are
+    left out. ``browser_found:false`` means no such browser on the daemon's host
+    (a headless brain), which is not the same as "nothing signed in".
+    ``?probe=1`` answers only ``browser_found`` (a directory check, no cookie read) —
+    the Vault card asks it once to decide whether to offer discovery at all.
+    """
+    browser = (request.query.get("browser") or "chrome").strip().lower()
+    if browser not in _DISCOVER_BROWSERS:
+        return web.json_response(
+            {"error": f"browser must be one of {', '.join(_DISCOVER_BROWSERS)}"}, status=400
+        )
+    try:
+        from navig.browser import signed_in_sites as _sis  # noqa: PLC0415
+    except Exception as exc:  # noqa: BLE001
+        return web.json_response({"error": f"browser engine unavailable: {exc}"}, status=500)
+    discover_signed_in_sites = _sis.discover_signed_in_sites
+    # navig-browser < 0.3.5 has no browser_found: still discover, just without the
+    # "no such browser on this host" distinction (core pins navig-browser>=0.1.0).
+    browser_found = getattr(_sis, "browser_found", None)
+
+    probe = request.query.get("probe") in ("1", "true")
+
+    def _scan() -> dict:
+        if browser_found is not None and not browser_found(browser):
+            return {"browser": browser, "browser_found": False, "sites": []}
+        if probe:
+            return {"browser": browser, "browser_found": True, "sites": []}
+        sites = discover_signed_in_sites(browser)
+        return {
+            "browser": browser,
+            "browser_found": True,
+            "sites": [
+                {"domain": s.domain, "profile": s.profile, "signals": len(s.auth_cookie_names)}
+                for s in sites
+                if not s.saved
+            ],
+        }
+
+    try:
+        # Copies and reads a SQLite file — off the event loop.
+        return web.json_response(await asyncio.to_thread(_scan))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("vault login discover route: %s", exc)
+        return web.json_response({"error": str(exc)}, status=500)
+
+
 async def handle_deck_vault_login_capture(request: "web.Request") -> "web.Response":
     """POST {domain, username?, idp?, idp_user?, url?} — two-phase SSO capture.
 

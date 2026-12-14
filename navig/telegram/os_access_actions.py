@@ -67,8 +67,8 @@ def _t(key: str, **fields: Any) -> str:
 
 
 def _prompt_text(req: dict[str, Any]) -> str:
-    name = html.escape(req.get("name") or "A device")
-    email = html.escape(req.get("email") or "your account")
+    name = html.escape(req.get("name") or _t("tg.osaccess.a_device") or "A device")
+    email = html.escape(req.get("email") or _t("tg.osaccess.your_account") or "your account")
     title = _t("osaccess.prompt.title") or "🔐 <b>New device wants to use NAVIG OS</b>"
     body = _t("osaccess.prompt.body", name=name, email=email) or (
         f"<b>{name}</b> signed in as {email}.\n\n"
@@ -80,7 +80,7 @@ def _prompt_text(req: dict[str, Any]) -> str:
 
 
 def _decided_text(req: dict[str, Any], approved: bool, where: str) -> str:
-    name = html.escape(req.get("name") or "The device")
+    name = html.escape(req.get("name") or _t("tg.osaccess.the_device") or "The device")
     place = html.escape(where)
     if approved:
         return _t("osaccess.decided.allowed", name=name, where=place) or (

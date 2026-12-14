@@ -14,6 +14,15 @@ from navig.gateway.channels.telegram import TelegramChannel
 pytestmark = pytest.mark.unit
 
 
+@pytest.fixture(autouse=True)
+def _french(monkeypatch):
+    """The intake was written for French paper mail and its tests assert the
+    French wording; since 2026-12-14 it follows ``user.language``, so pin it."""
+    from navig.core import i18n
+
+    monkeypatch.setattr(i18n, "current_language", lambda: "fr")
+
+
 class _Chan:
     """The three things the intake touches on a channel."""
 

@@ -36,6 +36,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from navig.core.i18n import t as _t
 from navig.gateway.channels.telegram_utils import answer_callback_query
 
 logger = logging.getLogger(__name__)
@@ -172,19 +173,19 @@ def build_nav_keyboard(
     # Navigation row
     nav_row: list[dict] = []
     if idx > 0:
-        nav_row.append({"text": "◀ Prev", "callback_data": f"card:prev:{key}"})
+        nav_row.append({"text": _t("tg.nav.prev"), "callback_data": f"card:prev:{key}"})
     nav_row.append({"text": f"📄 {idx + 1}/{total}", "callback_data": f"card:jump:{key}:{idx}"})
     if idx < total - 1:
-        nav_row.append({"text": "Next ▶", "callback_data": f"card:next:{key}"})
+        nav_row.append({"text": _t("tg.nav.next"), "callback_data": f"card:next:{key}"})
     rows.append(nav_row)
 
     # Last card action row
     if idx == total - 1:
         rows.append(
             [
-                {"text": "✅ Accept", "callback_data": f"card:accept:{key}"},
-                {"text": "♻️ Refine", "callback_data": f"card:refine:{key}"},
-                {"text": "📋 All", "callback_data": f"card:copy:{key}"},
+                {"text": _t("tg.nav.accept"), "callback_data": f"card:accept:{key}"},
+                {"text": _t("tg.nav.refine"), "callback_data": f"card:refine:{key}"},
+                {"text": _t("tg.nav.all"), "callback_data": f"card:copy:{key}"},
             ]
         )
 
@@ -193,9 +194,9 @@ def build_nav_keyboard(
 
 def _card_header(idx: int, total: int, topic: str) -> str:
     topic_short = textwrap.shorten(topic, width=40, placeholder="…") if topic else ""
-    header = f"<b>{'💭 ' if topic_short else ''}思 Card {idx + 1} of {total}</b>"
+    header = _t("tg.nav.card_of", idx=idx + 1, total=total, icon="💭 " if topic_short else "")
     if topic_short:
-        header = f"<b>💭 {html.escape(topic_short)}</b> — card {idx + 1}/{total}"
+        header = _t("tg.nav.card_topic", topic=html.escape(topic_short), idx=idx + 1, total=total)
     return header
 
 
@@ -388,7 +389,7 @@ async def handle_card_callback(
     entry = cb_store.get(session_key)
     if not entry:
         try:
-            await _answer_callback(cb_id, "⚠️ Session expired")
+            await _answer_callback(cb_id, _t("tg.nav.session_expired"))
         except Exception:  # noqa: BLE001
             pass  # best-effort; failure is non-critical
         return
@@ -397,7 +398,7 @@ async def handle_card_callback(
         session = CardSession.deserialise(entry.get("session", "{}"))
     except Exception as exc:
         logger.warning("handle_card_callback: deserialise error: %s", exc)
-        await _answer_callback(cb_id, "⚠️ Session error")
+        await _answer_callback(cb_id, _t("tg.nav.session_error"))
         return
 
     nav = CardNavigator(channel, cb_store)
@@ -421,11 +422,11 @@ async def handle_card_callback(
     elif action == "copy":
         full_text = "\n\n───\n\n".join(session.cards)
         await channel.send_message(chat_id, full_text)
-        await _answer_callback(cb_id, "📋 Full text sent")
+        await _answer_callback(cb_id, _t("tg.nav.full_sent"))
 
     elif action == "accept":
         # Edit card to accepted state
-        text = _format_card(session, session.current) + "\n\n✅ _Accepted_"
+        text = _format_card(session, session.current) + "\n\n" + _t("tg.nav.accepted_mark")
         try:
             await channel.edit_message(
                 chat_id,
@@ -437,7 +438,7 @@ async def handle_card_callback(
         except Exception:  # noqa: BLE001
             pass  # best-effort; failure is non-critical
         cb_store.remove(session_key)
-        await _answer_callback(cb_id, "✅ Accepted")
+        await _answer_callback(cb_id, _t("tg.nav.accepted"))
 
     elif action == "refine":
         # Hand off to RefinementEngine
@@ -446,7 +447,7 @@ async def handle_card_callback(
 
             full_text = "\n\n".join(session.cards)
             refiner = RefinementEngine(channel, cb_store)
-            await _answer_callback(cb_id, "♻️ Starting refinement…")
+            await _answer_callback(cb_id, _t("tg.nav.refining"))
             await refiner.start(
                 chat_id=session.chat_id,
                 user_id=session.user_id,
@@ -455,6 +456,6 @@ async def handle_card_callback(
             )
         except Exception as exc:
             logger.error("handle_card_callback refine error: %s", exc)
-            await _answer_callback(cb_id, "⚠️ Refine error")
+            await _answer_callback(cb_id, _t("tg.nav.refine_error"))
     else:
         await _answer_callback(cb_id, "")

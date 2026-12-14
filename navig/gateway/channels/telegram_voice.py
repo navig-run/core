@@ -37,6 +37,13 @@ from navig.gateway.channels.telegram_utils import escape_mdv2
 
 logger = logging.getLogger(__name__)
 
+
+def _t(key: str, **fields: object) -> str:
+    """Operator-facing text in the install's language (lazy import keeps startup light)."""
+    from navig.core import i18n  # noqa: PLC0415
+
+    return i18n.t(key, **fields)
+
 _mdv2_escape = escape_mdv2
 
 # Metadata cache for received audio files: short_id -> dict.
@@ -268,7 +275,7 @@ class TelegramVoiceMixin:
 
         file_id = voice_data.get("file_id") if voice_data else None
         if not file_id:
-            await self.send_message(chat_id, "🎙️ Couldn't read the voice message.", parse_mode=None)
+            await self.send_message(chat_id, _t("tg.voice.read_failed"), parse_mode=None)
             return None, ""
 
         # ── Rate-limit: max 1 transcription per 2 s per user ─────────────────
@@ -321,11 +328,7 @@ class TelegramVoiceMixin:
         if stt_provider is None:
             await self.send_message(
                 chat_id,
-                "🎙️ <b>Voice transcription not configured.</b>\n\n"
-                "Add a speech-to-text key to your vault, then restart:\n"
-                "• <code>navig vault set deepgram &lt;key&gt;</code> — blazing fast, recommended\n"
-                "• <code>navig vault set openai &lt;key&gt;</code> — Whisper API fallback\n"
-                "• <code>pip install openai-whisper</code> — offline, no key needed",
+                _t("tg.voice.not_configured"),
                 parse_mode="HTML",
             )
             return None, ""
@@ -339,27 +342,27 @@ class TelegramVoiceMixin:
             file_info = await self._api_call("getFile", {"file_id": file_id})
             if not file_info:
                 await self.send_message(
-                    chat_id, "🎙️ Couldn't retrieve the voice file.", parse_mode=None
+                    chat_id, _t("tg.voice.file_failed"), parse_mode=None
                 )
                 return None, ""
             file_path = file_info.get("file_path", "")
             if not file_path:
                 await self.send_message(
-                    chat_id, "🎙️ Couldn't retrieve the voice file.", parse_mode=None
+                    chat_id, _t("tg.voice.file_failed"), parse_mode=None
                 )
                 return None, ""
 
             dl_url = f"https://api.telegram.org/file/bot{self._bot_token}/{file_path}"
             if not self._session:
                 await self.send_message(
-                    chat_id, "🎙️ Internal error: no HTTP session.", parse_mode=None
+                    chat_id, _t("tg.voice.no_session"), parse_mode=None
                 )
                 return None, ""
 
             async with self._session.get(dl_url) as dl_resp:
                 if dl_resp.status != 200:
                     await self.send_message(
-                        chat_id, "🎙️ Failed to download voice message.", parse_mode=None
+                        chat_id, _t("tg.voice.download_failed"), parse_mode=None
                     )
                     return None, ""
                 audio_bytes = await dl_resp.read()
@@ -378,7 +381,7 @@ class TelegramVoiceMixin:
             )
             if not audio_bytes:
                 await self.send_message(
-                    chat_id, "🎙️ Voice file is empty — try again.", parse_mode=None
+                    chat_id, _t("tg.voice.empty"), parse_mode=None
                 )
                 return None, ""
 
@@ -397,19 +400,15 @@ class TelegramVoiceMixin:
                 raw_err = result.error or ""
                 logger.warning("STT transcription failed (provider=%s): %s", stt_provider, raw_err)
                 if "whisper not installed" in raw_err or "No module named 'whisper'" in raw_err:
-                    user_msg = (
-                        "🎙️ Transcription failed: local Whisper is not installed.\n"
-                        "Run <code>pip install openai-whisper</code>, or add <code>DEEPGRAM_KEY</code> / "
-                        "<code>OPENAI_API_KEY</code> to <code>~/.navig/.env</code>."
-                    )
+                    user_msg = _t("tg.voice.no_whisper")
                 elif "API key" in raw_err or "not set" in raw_err or "not configured" in raw_err:
-                    user_msg = "🎙️ Transcription failed: no STT API key — type your message instead."
+                    user_msg = _t("tg.voice.no_key")
                 elif "timeout" in raw_err.lower():
-                    user_msg = "🎙️ Transcription timed out — try a shorter clip or type it out."
+                    user_msg = _t("tg.voice.timeout")
                 elif "too large" in raw_err:
-                    user_msg = f"🎙️ Audio file too large — {raw_err.split(':', 1)[-1].strip()}"
+                    user_msg = _t("tg.voice.too_large", detail=raw_err.split(":", 1)[-1].strip())
                 else:
-                    user_msg = "🎙️ Couldn't transcribe audio — try again or type it out."
+                    user_msg = _t("tg.voice.transcribe_failed")
                 await self.send_message(chat_id, user_msg, parse_mode="HTML")
                 return None, ""
 
@@ -438,14 +437,14 @@ class TelegramVoiceMixin:
             if _debug_active:
                 heard_kb = [
                     [
-                        {"text": "💡 Process", "callback_data": "heard_process"},
-                        {"text": "🔁 Re-transcribe", "callback_data": "heard_retry"},
-                        {"text": "📝 Edit", "callback_data": "heard_edit"},
+                        {"text": _t("tg.voice.btn_process"), "callback_data": "heard_process"},
+                        {"text": _t("tg.voice.btn_retry"), "callback_data": "heard_retry"},
+                        {"text": _t("tg.voice.btn_edit"), "callback_data": "heard_edit"},
                     ]
                 ]
                 await self.send_message(
                     chat_id,
-                    f"🎙️ <b>Heard:</b>\n<i>{_html.escape(transcript)}</i>",
+                    _t("tg.voice.heard", text=_html.escape(transcript)),
                     parse_mode="HTML",
                     keyboard=heard_kb,
                 )
@@ -456,7 +455,7 @@ class TelegramVoiceMixin:
             logger.error("Voice transcription error: %s", e)
             await self.send_message(
                 chat_id,
-                "🎙️ Something went wrong processing your voice message — please try again.",
+                _t("tg.voice.error"),
                 parse_mode=None,
             )
             return None, ""
@@ -957,11 +956,11 @@ class TelegramVoiceMixin:
         size = int(meta.get("file_size") or 0)
         if size and size > self.TELEGRAM_DOWNLOAD_LIMIT:
             mb = self.TELEGRAM_DOWNLOAD_LIMIT // (1024 * 1024)
-            return False, f"That file is larger than {mb} MB — Telegram won't let a bot download it."
+            return False, _t("tg.voice.op_too_large", mb=mb)
 
         src = await self._download_telegram_file(file_id)
         if not src:
-            return False, "Couldn't download that file from Telegram."
+            return False, _t("tg.voice.op_download_failed")
 
         stem = os.path.splitext(os.path.basename(src))[0]
         ext = os.path.splitext(src)[1] or ".mp3"
@@ -975,7 +974,7 @@ class TelegramVoiceMixin:
         try:
             if mode == "slowed":
                 result = await asyncio.to_thread(slowed, Path(src), Path(dst))
-                label, title = "🐢 Slowed", f"{base_title} (slowed)"
+                label, title = _t("tg.voice.btn_slowed"), _t("tg.voice.title_slowed", title=base_title)
             else:
                 result = await asyncio.to_thread(speed, Path(src), Path(dst), _SPEED_UP_RATE)
                 label, title = f"⏩ {_SPEED_UP_RATE:g}×", f"{base_title} ({_SPEED_UP_RATE:g}x)"
@@ -1002,7 +1001,7 @@ class TelegramVoiceMixin:
             except OSError:
                 pass
         if not sent:
-            return False, "Converted it, but Telegram refused the upload."
+            return False, _t("tg.voice.op_upload_refused")
         return True, label
 
     async def _handle_audio_file_message(
@@ -1021,7 +1020,7 @@ class TelegramVoiceMixin:
             return
 
         file_id = audio_data.get("file_id", "")
-        title = audio_data.get("title") or audio_data.get("file_name") or "Unknown file"
+        title = audio_data.get("title") or audio_data.get("file_name") or _t("tg.voice.unknown_file")
         performer = audio_data.get("performer") or ""
         duration_sec = int(audio_data.get("duration") or 0)
         file_size = int(audio_data.get("file_size") or 0)
@@ -1051,11 +1050,11 @@ class TelegramVoiceMixin:
         size_str = f"{file_size // 1024:,} KB" if file_size else "—"
 
         if kind == "voice_recording":
-            header = "🎤 <b>Voice recording</b>"
+            header = _t("tg.voice.recording_header")
         elif kind == "music":
             header = f"🎵 <b>{_html.escape(title)}</b>"
             if performer:
-                header += f"\nby {_html.escape(performer)}"
+                header += _t("tg.voice.by", performer=_html.escape(performer))
         else:
             header = f"🎵 <b>{_html.escape(title)}</b>"
 
@@ -1067,29 +1066,29 @@ class TelegramVoiceMixin:
 
         # First row: Transcribe + Identify
         row1 = [
-            {"text": "🎤 Transcribe", "callback_data": f"audmsg:transcribe:{short_id}"},
-            {"text": "🔍 Identify", "callback_data": f"audmsg:identify:{short_id}"},
+            {"text": _t("tg.voice.btn_transcribe"), "callback_data": f"audmsg:transcribe:{short_id}"},
+            {"text": _t("tg.voice.btn_identify"), "callback_data": f"audmsg:identify:{short_id}"},
         ]
         # Second row: Info + optional Detect Language
         row2 = [
-            {"text": "ℹ️ Info", "callback_data": f"audmsg:info:{short_id}"},
+            {"text": _t("tg.voice.btn_info"), "callback_data": f"audmsg:info:{short_id}"},
         ]
         if is_speech:
             row2.append(
                 {
-                    "text": "🌐 Detect Language",
+                    "text": _t("tg.voice.btn_lang"),
                     "callback_data": f"audmsg:lang:{short_id}",
                 }
             )
         # Third row: re-timing. Two presets only — the CLI (`navig audio speed|slowed`)
         # takes any rate, and a keyboard of rates would bury the actions people came for.
         row3 = [
-            {"text": f"⏩ {_SPEED_UP_RATE:g}× faster", "callback_data": f"audmsg:speed:{short_id}"},
-            {"text": "🐢 Slowed", "callback_data": f"audmsg:slowed:{short_id}"},
+            {"text": _t("tg.voice.btn_faster", rate=f"{_SPEED_UP_RATE:g}"), "callback_data": f"audmsg:speed:{short_id}"},
+            {"text": _t("tg.voice.btn_slowed"), "callback_data": f"audmsg:slowed:{short_id}"},
         ]
         # Fourth row: Dismiss
         row4 = [
-            {"text": "❌ Dismiss", "callback_data": f"audmsg:dismiss:{short_id}"},
+            {"text": _t("tg.voice.btn_dismiss"), "callback_data": f"audmsg:dismiss:{short_id}"},
         ]
         keyboard = [row1, row2, row3, row4]
 
@@ -1121,7 +1120,7 @@ class TelegramVoiceMixin:
         from navig.gateway.channels.task_card import StepState, update_task_card
 
         if task_view:
-            task_view.set_step("download", StepState.ACTIVE, "Locating file...")
+            task_view.set_step("download", StepState.ACTIVE, _t("tg.voice.step_locating"))
             task_view.recompute_percent()
             await update_task_card(self, chat_id, task_view)
 
@@ -1129,7 +1128,7 @@ class TelegramVoiceMixin:
             file_path = await self._get_file_path(file_id)
         except Exception as exc:
             if task_view:
-                task_view.set_step("download", StepState.FAILED, "File path resolution failed")
+                task_view.set_step("download", StepState.FAILED, _t("tg.voice.step_path_failed"))
                 await update_task_card(self, chat_id, task_view, force=True)
             logger.warning("_transcribe_audio_file: get_file_path failed: %s", exc)
             return None
@@ -1147,7 +1146,7 @@ class TelegramVoiceMixin:
 
         try:
             if task_view:
-                task_view.set_step("download", StepState.ACTIVE, "Downloading from Telegram...")
+                task_view.set_step("download", StepState.ACTIVE, _t("tg.voice.step_downloading"))
                 task_view.recompute_percent()
                 await update_task_card(self, chat_id, task_view)
 
@@ -1157,7 +1156,7 @@ class TelegramVoiceMixin:
                         task_view.set_step(
                             "download",
                             StepState.FAILED,
-                            f"Download HTTP {resp.status}",
+                            _t("tg.voice.step_http_failed", status=resp.status),
                         )
                         await update_task_card(self, chat_id, task_view, force=True)
                     logger.warning(
@@ -1171,7 +1170,7 @@ class TelegramVoiceMixin:
 
             if task_view:
                 task_view.set_step("download", StepState.DONE)
-                task_view.set_step("stt", StepState.ACTIVE, "Running Whisper model...")
+                task_view.set_step("stt", StepState.ACTIVE, _t("tg.voice.step_whisper"))
                 task_view.recompute_percent()
                 await update_task_card(self, chat_id, task_view, force=True)
 

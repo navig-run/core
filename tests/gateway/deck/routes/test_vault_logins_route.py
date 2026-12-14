@@ -20,12 +20,14 @@ from navig.gateway.deck.routes.vault import (
     _login_json_from_output,
     handle_deck_vault_login_capture,
     handle_deck_vault_login_remove,
+    handle_deck_vault_logins_discover,
     handle_deck_vault_logins_list,
 )
 
 ROUTE_LIST = "/api/deck/vault/logins"
 ROUTE_CAPTURE = "/api/deck/vault/logins/capture"
 ROUTE_REMOVE = "/api/deck/vault/logins/remove"
+ROUTE_DISCOVER = "/api/deck/vault/logins/discover"
 
 
 def _app() -> web.Application:
@@ -33,6 +35,7 @@ def _app() -> web.Application:
     app.router.add_get(ROUTE_LIST, handle_deck_vault_logins_list)
     app.router.add_post(ROUTE_CAPTURE, handle_deck_vault_login_capture)
     app.router.add_post(ROUTE_REMOVE, handle_deck_vault_login_remove)
+    app.router.add_get(ROUTE_DISCOVER, handle_deck_vault_logins_discover)
     return app
 
 
@@ -187,3 +190,78 @@ def test_json_from_output_plain_and_wrapped():
     assert _login_json_from_output(b'log\n{\n  "a": 2\n}\ntail')["a"] == 2
     assert _login_json_from_output(b"") is None
     assert _login_json_from_output(b"no json here") is None
+
+
+# ── discover ─────────────────────────────────────────────────────────────────
+
+
+async def _get(path: str):
+    async with TestClient(TestServer(_app())) as client:
+        resp = await client.get(path)
+        return resp.status, await resp.json()
+
+
+async def test_discover_lists_unsaved_sites_without_cookie_values(monkeypatch):
+    from navig.browser.signed_in_sites import SignedInSite
+
+    sites = [
+        SignedInSite(domain="notion.so", profile="Default",
+                     auth_cookie_names=["token_v2", "notion_user_id"]),
+        SignedInSite(domain="github.com", profile="Profile 2",
+                     auth_cookie_names=["user_session"], saved=True),
+    ]
+    monkeypatch.setattr("navig.browser.signed_in_sites.browser_found", lambda app: True)
+    monkeypatch.setattr(
+        "navig.browser.signed_in_sites.discover_signed_in_sites", lambda app, **_: sites
+    )
+    status, body = await _get(ROUTE_DISCOVER)
+    assert status == 200
+    assert body["browser"] == "chrome" and body["browser_found"] is True
+    # already-saved sites are left out; only a COUNT of signals leaves the daemon
+    assert body["sites"] == [{"domain": "notion.so", "profile": "Default", "signals": 2}]
+    assert "token_v2" not in json.dumps(body)
+
+
+async def test_discover_says_when_the_daemon_host_has_no_browser(monkeypatch):
+    called = {"scan": False}
+
+    def _scan(app, **_):
+        called["scan"] = True
+        return []
+
+    monkeypatch.setattr("navig.browser.signed_in_sites.browser_found", lambda app: False)
+    monkeypatch.setattr("navig.browser.signed_in_sites.discover_signed_in_sites", _scan)
+    status, body = await _get(ROUTE_DISCOVER + "?browser=edge")
+    assert status == 200
+    assert body == {"browser": "edge", "browser_found": False, "sites": []}
+    assert called["scan"] is False
+
+
+async def test_discover_rejects_an_unknown_browser():
+    status, body = await _get(ROUTE_DISCOVER + "?browser=../../etc")
+    assert status == 400 and "browser must be one of" in body["error"]
+
+
+async def test_discover_still_works_with_an_engine_older_than_browser_found(monkeypatch):
+    from navig.browser.signed_in_sites import SignedInSite
+
+    monkeypatch.delattr("navig.browser.signed_in_sites.browser_found")
+    monkeypatch.setattr(
+        "navig.browser.signed_in_sites.discover_signed_in_sites",
+        lambda app, **_: [SignedInSite(domain="figma.com", profile="Default",
+                                       auth_cookie_names=["session"])],
+    )
+    status, body = await _get(ROUTE_DISCOVER)
+    assert status == 200 and body["browser_found"] is True
+    assert [s["domain"] for s in body["sites"]] == ["figma.com"]
+
+
+async def test_discover_probe_answers_browser_found_without_scanning(monkeypatch):
+    def _scan(app, **_):
+        raise AssertionError("a probe must not read the cookie database")
+
+    monkeypatch.setattr("navig.browser.signed_in_sites.browser_found", lambda app: True)
+    monkeypatch.setattr("navig.browser.signed_in_sites.discover_signed_in_sites", _scan)
+    status, body = await _get(ROUTE_DISCOVER + "?probe=1")
+    assert status == 200
+    assert body == {"browser": "chrome", "browser_found": True, "sites": []}

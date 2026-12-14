@@ -29,6 +29,8 @@ _FALLBACK = {
     "workout.card.manage": "Manage with navig habit list",
     "workout.card.habits": "💪 Habits",
     "workout.card.bad_time": "Time must be 24h",
+    "workout.card.what": "What it does",
+    "tg.workout.col_command": "Command",
     "workout.card.bad_time_hint": "Use a time like 07:30 — hours 0–23, minutes 0–59.",
 }
 
@@ -38,6 +40,14 @@ DAILY = "/workout daily 07:30"
 
 def _t(key: str, **fields: object) -> str:
     text = _FALLBACK.get(key, "")
+    try:
+        from navig.core.i18n import t
+
+        localized = str(t(key) or "")
+    except Exception:  # noqa: BLE001 - a missing catalog must not cost the card
+        localized = ""
+    if localized and localized != key:
+        text = localized
     for name, value in fields.items():
         text = text.replace("{" + name + "}", str(value))
     return text
@@ -51,7 +61,7 @@ def usage_card(*, note: str = "") -> Card:
     card.add(Para(Raw(f"<b>{_t('workout.card.forms')}</b>")))
     card.add(
         Table(
-            header=["Command", "What it does"],
+            header=[_t("tg.workout.col_command"), _t("workout.card.what")],
             rows=[
                 [Raw(f"<code>{ONE_OFF}</code>"), _t("workout.card.one_off")],
                 [Raw(f"<code>{DAILY}</code>"), _t("workout.card.daily")],

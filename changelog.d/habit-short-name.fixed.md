@@ -1,1 +1,0 @@
-- **Habit rows carry a short name** — `/api/deck/apps/tasks` habits gain `name` ("Weekend walk"), so a client no longer has to title the row with the whole reminder sentence; `title` is unchanged.

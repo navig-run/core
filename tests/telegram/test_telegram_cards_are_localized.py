@@ -68,19 +68,26 @@ LETTER = re.compile(r"[A-Za-z]")
 ALLOWED = frozenset({
     "\n\n",
     " — /todo",  # appointments' plain fallback names the command a user types
+    "NAVIG Deck",  # the product's name on the chat menu button
+    "<code>navig backup show</code>",  # a command, substituted into a localized line
+    "[dry-run] continuation would run here.",  # a developer trace, dry-run only
 })
 
 
 def scope() -> list[Path]:
     """Every Telegram card module, discovered from disk.
 
-    `telegram_extensions` lives under `gateway/channels/` rather than here, and is
-    included by name because it IS a card the operator reads — the extensions
-    screen. It is the one exception to the directory rule, and it is named rather
-    than pattern-matched so the exception cannot quietly grow.
+    Plus every ``gateway/channels/telegram*.py`` — the channel's own command,
+    keyboard, voice and error surfaces. They were exempt until 2026-12-14, behind
+    a tripwire that failed once they were localized; they now are, so the
+    exemption is gone rather than kept as a place to hide things.
     """
     files = sorted(p for p in TELEGRAM_DIR.glob("*.py") if p.name != "__init__.py")
-    files.append(Path(telegram_extensions.__file__))
+    # The gateway channel itself — /help, the model and provider menus, the voice
+    # and photo errors. Its 14 modules held 561 English literals the day this
+    # widened (2026-12-14): the directory rule above never reached them, so the
+    # surfaces the operator sees most were the ones no guard read.
+    files += sorted(Path(telegram_extensions.__file__).parent.glob("telegram*.py"))
     return files
 
 
@@ -300,37 +307,3 @@ def test_the_card_button_rule_has_teeth(tmp_path: Path) -> None:
     _messages, buttons, _sends, seen = _scan(sample)
     assert seen == 4, f"not every CardButton was read: {seen}"
     assert len(buttons) == 2 and "Run now" in buttons[0] and "Close" in buttons[1], buttons
-
-
-def test_the_command_surface_is_out_of_scope_and_says_why() -> None:
-    """⚠ A tripwire on the exemption, because an exemption is a claim.
-
-    `gateway/channels/telegram_*` — `telegram_commands.py` (10.7k lines) above all —
-    is NOT covered. That is a measurement, not an oversight: the same two rules
-    score **539 findings across 33 modules** there, and this repo has twice measured
-    a code at ~310 findings and rejected it as ungateable, because a baseline that
-    large stops being a record and becomes a place to hide things.
-
-    Those 539 are real English, not artifacts — the `/help`, `/apps` and `/start`
-    surfaces are simply not localized yet. So this asserts the exemption is still
-    TRUE rather than trusting the sentence above: if the count falls far enough that
-    the surface has actually been localized, this fails and tells you to widen
-    `scope()`. It can only fire on an improvement.
-    """
-    channels = Path(telegram_extensions.__file__).parent
-    total = 0
-    scanned_files = 0
-    for path in sorted(channels.glob("telegram*.py")):
-        if path.name == "telegram_extensions.py":
-            continue  # in scope above
-        messages, buttons, _sends, _seen = _scan(path)
-        total += len(messages) + len(buttons)
-        scanned_files += 1
-
-    assert scanned_files >= 15, f"only scanned {scanned_files} channel modules"
-    assert total > 200, (
-        f"the Telegram command surface now has only {total} English literals "
-        f"(was 539 when this guard was written). It may be localized enough to "
-        f"gate — widen scope() to include gateway/channels/telegram_*.py and "
-        f"delete this test."
-    )

@@ -1,1 +1,0 @@
-- **`navig repo remove` no longer refuses over a sibling worktree's processes** — a process counted as running from a worktree by bare string prefix, so `<slug>` was refused while a land ran in `<slug>c`; containment now ends at a path separator.

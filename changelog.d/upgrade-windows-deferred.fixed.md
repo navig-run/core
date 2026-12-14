@@ -1,1 +1,0 @@
-- **`navig upgrade` works on Windows.** Windows will not let a running `navig.exe` be replaced, and uv's launcher keeps its own file open, so the upgrade failed with "being used by another process (os error 32)". On Windows it now finishes the upgrade as soon as the command exits, tells you so, and logs the result to `upgrade.log`.

@@ -55,6 +55,12 @@ class TestIsClickAbort:
             from click.exceptions import Abort
         except ImportError:
             pytest.skip("click not installed alongside typer")
+        import typer
+
+        if typer.Abort is Abort:
+            # Typer before 0.27 (core allows >=0.14) runs on this very click, so its
+            # Abort IS the one NAVIG's prompts raise — there is no foreign class here.
+            pytest.skip("typer uses the installed click; no foreign Abort exists")
         assert _is_click_abort(Abort()) is False
 
     def test_returns_true_for_typer_abort(self):

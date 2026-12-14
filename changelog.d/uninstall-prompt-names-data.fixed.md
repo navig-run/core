@@ -1,1 +1,0 @@
-- **The Linux/macOS uninstaller says what it deletes before you confirm.** It asked only "Really uninstall NAVIG?" and then removed all of `~/.navig`, the encrypted vault included. The prompt now names `~/.navig` and the vault, hosts and settings in it.

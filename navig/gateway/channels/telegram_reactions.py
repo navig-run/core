@@ -44,6 +44,13 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+def _t(key: str, **fields: object) -> str:
+    """Operator-facing text in the install's language (lazy import keeps startup light)."""
+    from navig.core import i18n  # noqa: PLC0415
+
+    return i18n.t(key, **fields)
+
 # ---------------------------------------------------------------------------
 # Dispatch table — emoji → bound-method name (single source of truth)
 # ---------------------------------------------------------------------------
@@ -283,7 +290,7 @@ class TelegramReactionsMixin:
         if not original_query:
             await self.send_message(
                 chat_id,
-                "🔄 Got it — reply to my message <i>or</i> ask me again and I'll try harder.",
+                _t("tg.react.retry_hint"),
                 parse_mode="HTML",
             )
             return
@@ -344,14 +351,14 @@ class TelegramReactionsMixin:
                     "---\n\n"
                     f"{reply_text}\n",
                 )
-                await self.send_message(chat_id, "🔥 Added to wiki inbox.", parse_mode=None)
+                await self.send_message(chat_id, _t("tg.react.wiki_added"), parse_mode=None)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Wiki bookmark failed: %s", exc)
-                await self.send_message(chat_id, "🔥 noted.", parse_mode=None)
+                await self.send_message(chat_id, _t("tg.react.noted_short"), parse_mode=None)
         else:
             await self.send_message(
                 chat_id,
-                "🔥 Noted — reply to my message if you'd like to save specific text.",
+                _t("tg.react.noted"),
                 parse_mode=None,
             )
 
@@ -369,7 +376,7 @@ class TelegramReactionsMixin:
         if not reply_text and not getattr(self, "on_message", None):
             await self.send_message(
                 chat_id,
-                "🤔 Could not find that message — please reply to it and ask me to expand.",
+                _t("tg.react.not_found"),
                 parse_mode=None,
             )
             return
@@ -407,7 +414,7 @@ class TelegramReactionsMixin:
         if not self._is_group_chat_id(chat_id):
             await self.send_message(
                 chat_id,
-                "📌 Pinning a message works in group or supergroup chats.",
+                _t("tg.react.pin_groups_only"),
                 parse_mode=None,
             )
             return
@@ -426,14 +433,14 @@ class TelegramReactionsMixin:
             else:
                 await self.send_message(
                     chat_id,
-                    "📌 Could not pin — make sure I have admin rights in this group.",
+                    _t("tg.react.pin_no_rights"),
                     parse_mode=None,
                 )
         except Exception as exc:  # noqa: BLE001
             logger.warning("Reaction pin failed for msg=%s chat=%s: %s", msg_id, chat_id, exc)
             await self.send_message(
                 chat_id,
-                "📌 Pin failed — check my admin permissions.",
+                _t("tg.react.pin_failed"),
                 parse_mode=None,
             )
 

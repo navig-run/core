@@ -169,7 +169,7 @@ def usage_card(*, note: str = "", buttons: Sequence[Sequence[tuple[str, str, str
     if note:
         card.add(PullQuote(note))
     card.add(Para(Raw(f"<b>{_label('poll.card.usage', 'Usage')}</b>")))
-    card.add(Code(USAGE, language="text"))
+    card.add(Code(_label("tg.poll.usage", USAGE), language="text"))
     card.add(Para(Raw(f"<b>{_label('poll.card.flags', 'Flags')}</b>")))
     card.add(
         Table(

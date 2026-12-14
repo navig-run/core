@@ -188,6 +188,42 @@ def pytest_sessionfinish(session, exitstatus):  # noqa: ARG001
         debug_log.removeHandler(h)
 
 
+def _group_collection_args_by_directory(config) -> None:
+    """Order the command-line paths so every directory's files are contiguous.
+
+    Measured on pytest 9.1.1 with ``--import-mode=importlib`` (2026-12-14): when a
+    file directly under ``tests/`` sits BETWEEN two files of the same package
+    directory on the command line — ``tests/llm/a.py tests/test_x.py tests/llm/b.py``
+    — the files collected after the interloper lose that directory conftest's
+    autouse fixtures. Every one of the 11 autouse fixtures in the 9 directory
+    conftests detached this way (auth-store, claim-store, client-link and
+    telegram state isolation among them), so those tests could run against real
+    state. The gate passes a RANKED file list, which produces exactly that
+    sandwich; this is how ``tests/agent/conftest.py``'s reset reached 0 of 269
+    items (#2136).
+
+    A stable sort on the path components keeps every directory subtree
+    contiguous, so no ancestor-level file can split one. Node ids of one file
+    keep their relative order. Run order across files carries no meaning here
+    (xdist redistributes it anyway). Guarded by
+    ``tests/test_collection_args_grouping.py``.
+    """
+    args = getattr(config, "args", None)
+    if not args or len(args) < 2:
+        return
+    base = Path(config.invocation_params.dir)
+
+    def _key(arg: str) -> tuple[str, ...]:
+        path_part = arg.split("::", 1)[0]
+        try:
+            resolved = (base / path_part).resolve()
+        except (OSError, ValueError):
+            return (path_part,)
+        return tuple(part.casefold() for part in resolved.parts)
+
+    args[:] = sorted(args, key=_key)
+
+
 def pytest_configure(config):  # noqa: ARG001
     """Pre-disable the argon2-cffi probe in navig.vault.crypto.
 
@@ -202,6 +238,8 @@ def pytest_configure(config):  # noqa: ARG001
 
     This does NOT affect production behaviour; only the test session.
     """
+    _group_collection_args_by_directory(config)
+
     try:
         import navig.vault.crypto as _vc  # noqa: PLC0415
 

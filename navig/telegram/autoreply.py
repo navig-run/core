@@ -39,6 +39,19 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+
+def _loc(key: str, default: str, **fields: Any) -> str:
+    """Operator-language copy for ``key``; the English *default* when the key is absent."""
+    try:
+        from navig.core import i18n  # noqa: PLC0415
+
+        text = i18n.t(key, **fields)
+        if text != key:
+            return text
+    except Exception:  # noqa: BLE001 — a notice must never fail on a locale read
+        pass
+    return default.format(**fields) if fields else default
+
 # Config keys (non-secret, global)
 CFG_ACTIVE = "telegram.business.autoreply.active"   # {str(chat_id): {role, lang}}
 CFG_ROLES = "telegram.business.autoreply.roles"     # {name: system-prompt}  (custom)
@@ -297,16 +310,19 @@ async def handle_command(channel: Any, msg: dict, *, is_owner: bool, owner_id: i
         return True
     if parsed["toggle"] is False:
         _clear_active(chat_id)
-        await _notify_owner(channel, owner_id, "🛑 <b>Pro mode OFF</b> for this chat.")
+        await _notify_owner(channel, owner_id, _loc("tg.autoreply.off_done", "🛑 <b>Pro mode OFF</b> for this chat."))
         return True
 
     role, lang = parsed["role"], parsed["lang"]
     _set_active(chat_id, role, lang)
-    lang_label = f" · <code>{lang}</code>" if lang else " · their language"
+    lang_label = f" · <code>{lang}</code>" if lang else " · " + _loc(
+        "tg.autoreply.their_language", "their language")
     await _notify_owner(
         channel, owner_id,
-        f"🟢 <b>Pro mode ON</b> — role <b>{role}</b>{lang_label}.\n"
-        "I'll reply as you with human-like timing. Send <code>role off</code> to stop.",
+        _loc("tg.autoreply.on_set",
+             "🟢 <b>Pro mode ON</b> — role <b>{role}</b>{lang_label}.\n"
+             "I'll reply as you with human-like timing. Send <code>role off</code> to stop.",
+             role=role, lang_label=lang_label),
     )
     return True
 
@@ -319,8 +335,9 @@ def _status_text(chat_id: int | None) -> str:
     import html  # noqa: PLC0415
 
     roles = ", ".join(f"<code>{html.escape(r)}</code>" for r in available_roles())
-    usage = (
-        f"\n\n<b>Roles:</b> {roles}\n"
+    usage = _loc(
+        "tg.autoreply.usage",
+        "\n\n<b>Roles:</b> {roles}\n"
         "• Reply to one of their messages with a role name — <code>tyler</code> — and I "
         "answer that message once, as you. Text, photos, videos and voice notes; "
         "in the language they wrote or spoke.\n"
@@ -328,13 +345,15 @@ def _status_text(chat_id: int | None) -> str:
         "voice — same meaning — and remove your original once the new one is sent.\n"
         "• <code>role tyler on</code> answers everything they send until "
         "<code>role off</code>.\n"
-        "• Add a language only to answer in a different one: <code>tyler fr</code>."
+        "• Add a language only to answer in a different one: <code>tyler fr</code>.",
+        roles=roles,
     )
     a = get_active(chat_id)
     if not a:
-        return "⚪️ <b>Pro mode OFF</b> for this chat." + usage
-    lang = a.get("lang") or "their language"
-    return f"🟢 <b>Pro mode ON</b> — role <b>{html.escape(str(a.get('role')))}</b> · {lang}." + usage
+        return _loc("tg.autoreply.status_off", "⚪️ <b>Pro mode OFF</b> for this chat.") + usage
+    lang = a.get("lang") or _loc("tg.autoreply.their_language", "their language")
+    return _loc("tg.autoreply.status_on", "🟢 <b>Pro mode ON</b> — role <b>{role}</b> · {lang}.",
+                role=html.escape(str(a.get("role"))), lang=lang) + usage
 
 
 # ── counterparty auto-reply ──────────────────────────────────────────────────
@@ -513,7 +532,8 @@ async def maybe_role_reply(channel: Any, msg: dict, *, is_owner: bool, owner_id:
         await _delete(channel, bcid, chat_id, trigger_id)
         await _notify_owner(
             channel, owner_id,
-            f"⚠️ That message has nothing for <b>{role}</b> to answer — nothing was sent.",
+            _loc("tg.autoreply.nothing_to_answer",
+                 "⚠️ That message has nothing for <b>{role}</b> to answer — nothing was sent.", role=role),
         )
         return True
 
@@ -532,8 +552,9 @@ async def maybe_role_reply(channel: Any, msg: dict, *, is_owner: bool, owner_id:
         await _delete(channel, bcid, chat_id, trigger_id)
         await _notify_owner(
             channel, owner_id,
-            f"↩️ Nothing for <b>{role}</b> to rewrite — that is your own media with no "
-            "caption. Reply to one of <b>their</b> messages to get an answer.",
+            _loc("tg.autoreply.nothing_to_rewrite",
+                 "↩️ Nothing for <b>{role}</b> to rewrite — that is your own media with no "
+                 "caption. Reply to one of <b>their</b> messages to get an answer.", role=role),
         )
         return True
 
@@ -670,8 +691,9 @@ async def _within_deadline(
         if not state.get("applied"):
             await _notify_owner(
                 channel, owner_id,
-                f"⚠️ <b>{role}</b> timed out while applying its answer — check the chat, "
-                "it may not have gone through.",
+                _loc("tg.autoreply.timeout_applying",
+                     "⚠️ <b>{role}</b> timed out while applying its answer — check the chat, "
+                     "it may not have gone through.", role=role),
             )
 
 
@@ -682,7 +704,8 @@ async def _run_role_rewrite(
     state: dict[str, bool] = {}
     await _within_deadline(
         "rewrite", role, channel, chat_id, bcid, placeholder, owner_id,
-        f"⚠️ <b>{role}</b> took too long — your message was left as it was.",
+        _loc("tg.autoreply.rewrite_timeout",
+             "⚠️ <b>{role}</b> took too long — your message was left as it was.", role=role),
         _role_rewrite(channel, chat_id, bcid, target, role, lang, owner_id, placeholder, state),
         state,
     )
@@ -705,7 +728,8 @@ async def _role_rewrite(
         if not original:
             _outcome("rewrite", role, chat_id, "unreadable")
             await _give_up(channel, chat_id, bcid, placeholder, owner_id,
-                           f"⚠️ Couldn't read that message for <b>{role}</b> — it was left as it was.")
+                           _loc("tg.autoreply.rewrite_unreadable",
+                                "⚠️ Couldn't read that message for <b>{role}</b> — it was left as it was.", role=role))
             return
         context = _recent_context(chat_id, owner_id)
         rewritten = await _while_typing(
@@ -715,7 +739,8 @@ async def _role_rewrite(
         if not rewritten:
             _outcome("rewrite", role, chat_id, "generation empty")
             await _give_up(channel, chat_id, bcid, placeholder, owner_id,
-                           f"⚠️ Couldn't rewrite that as <b>{role}</b> — your message was left as it was.")
+                           _loc("tg.autoreply.rewrite_failed",
+                                "⚠️ Couldn't rewrite that as <b>{role}</b> — your message was left as it was.", role=role))
             return
         if rewritten.strip() == original.strip():
             # A one-word or one-symbol message ("*") comes back as it was. Telegram
@@ -723,7 +748,8 @@ async def _role_rewrite(
             # "send it again, delete the original" — the same text, resent.
             _outcome("rewrite", role, chat_id, "unchanged")
             await _give_up(channel, chat_id, bcid, placeholder, owner_id,
-                           f"↩️ <b>{role}</b> had nothing to change in that one — it was left as it was.")
+                           _loc("tg.autoreply.rewrite_unchanged",
+                                "↩️ <b>{role}</b> had nothing to change in that one — it was left as it was.", role=role))
             return
         state["applying"] = True
         mid = target.get("message_id")
@@ -745,13 +771,15 @@ async def _role_rewrite(
         if not done:
             _outcome("rewrite", role, chat_id, "edit and send refused")
             await _notify_owner(channel, owner_id,
-                                f"⚠️ The <b>{role}</b> version could not be applied — your message was left as it was.")
+                                _loc("tg.autoreply.rewrite_not_applied",
+                                "⚠️ The <b>{role}</b> version could not be applied — your message was left as it was.", role=role))
             return
         if original_kept:
             _outcome("rewrite", role, chat_id, "sent, original could not be removed")
             await _notify_owner(channel, owner_id,
-                                f"⚠️ The <b>{role}</b> version was sent, but your original could not "
-                                "be removed — both are in the chat now.")
+                                _loc("tg.autoreply.rewrite_original_kept",
+                                     "⚠️ The <b>{role}</b> version was sent, but your original could not "
+                                     "be removed — both are in the chat now.", role=role))
             return
         _outcome("rewrite", role, chat_id, "rewritten in place")
     except Exception:  # noqa: BLE001
@@ -788,7 +816,8 @@ async def _run_role_reply(
     state: dict[str, bool] = {}
     await _within_deadline(
         "role reply", role, channel, chat_id, bcid, placeholder, owner_id,
-        f"⚠️ <b>{role}</b> took too long — nothing was sent.",
+        _loc("tg.autoreply.reply_timeout",
+             "⚠️ <b>{role}</b> took too long — nothing was sent.", role=role),
         _role_reply(channel, chat_id, bcid, target, role, lang, reply_to, owner_id,
                     placeholder, state),
         state,
@@ -807,7 +836,8 @@ async def _role_reply(
         if not incoming:
             _outcome("role reply", role, chat_id, "unreadable")
             await _give_up(channel, chat_id, bcid, placeholder, owner_id,
-                           f"⚠️ Couldn't read that message for <b>{role}</b> — nothing was sent.")
+                           _loc("tg.autoreply.reply_unreadable",
+                                "⚠️ Couldn't read that message for <b>{role}</b> — nothing was sent.", role=role))
             return
         if placeholder is not None and _has_media(target):
             # 👀 → ✍️ once the photo/voice has been read. Only then: a text message
@@ -822,7 +852,8 @@ async def _role_reply(
         if not reply:
             _outcome("role reply", role, chat_id, "generation empty")
             await _give_up(channel, chat_id, bcid, placeholder, owner_id,
-                           f"⚠️ Couldn't write a reply as <b>{role}</b> — nothing was sent.")
+                           _loc("tg.autoreply.reply_failed",
+                                "⚠️ Couldn't write a reply as <b>{role}</b> — nothing was sent.", role=role))
             return
         state["applying"] = True
         if placeholder is not None:
@@ -843,7 +874,8 @@ async def _role_reply(
             return
         _outcome("role reply", role, chat_id, "send refused")
         await _give_up(channel, chat_id, bcid, placeholder, owner_id,
-                       f"⚠️ The <b>{role}</b> reply could not be sent — Telegram refused it.")
+                       _loc("tg.autoreply.send_refused",
+                                "⚠️ The <b>{role}</b> reply could not be sent — Telegram refused it.", role=role))
     except Exception:  # noqa: BLE001
         logger.warning("role reply background task failed", exc_info=True)
 

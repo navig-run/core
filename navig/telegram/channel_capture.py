@@ -28,6 +28,12 @@ logger = logging.getLogger("navig.telegram.channel_capture")
 _OWN_PREFIXES = ("⏰", "✅", "⚠️", "📝")
 
 
+def _t(key: str, **fields: object) -> str:
+    from navig.core import i18n
+
+    return i18n.t(key, **fields)
+
+
 def capture_post(chat_id: int, message_id: int, text: str) -> dict[str, Any]:
     """Save *text* as a task. Returns ``{status, title, when}``.
 
@@ -61,14 +67,11 @@ def _reply_text(result: dict[str, Any]) -> str | None:
     when = html.escape(result.get("when") or "")
     status = result.get("status")
     if status == "scheduled":
-        return f"✅ Reminder set — <b>{when}</b>\n{title}"
+        return _t("tg.capture.reminder_set", when=when, title=title)
     if status == "added":
-        return (
-            f"📝 Added to your tasks: {title}\n"
-            "<i>No time found, so no reminder — post e.g. “tomorrow 9:00 dentist”.</i>"
-        )
+        return _t("tg.capture.task_added", title=title)
     if status == "past":
-        return f"⚠️ Saved “{title}”, but {when} has already passed — no reminder will ring."
+        return _t("tg.capture.past", title=title, when=when)
     return None  # duplicate: say nothing a second time
 
 
@@ -93,7 +96,10 @@ _DONE_WORDS = frozenset({"done", "complete", "completed", "ok", "ready", "✓", 
 _CANCEL_WORDS = frozenset({"cancel", "delete", "del", "remove", "stop", "abort"})
 _SNOOZE_WORDS = frozenset({"snooze", "later", "remind", "remindme"})
 
-_HINT = "Reply <code>done</code>, <code>cancel</code> or <code>snooze 1h</code> to manage it."
+def _hint() -> str:
+    return _t("tg.capture.hint")
+
+
 _MANAGE_HEADS = _DONE_WORDS | _CANCEL_WORDS | _SNOOZE_WORDS
 
 
@@ -180,24 +186,24 @@ def apply_manage(task_id: str, text: str) -> str:
     try:
         item = service.get(task_id)
     except Exception:  # noqa: BLE001 — NotFound, or the store moved on since
-        return "That task is gone — it was already done or removed."
+        return _t("tg.capture.gone")
 
     title = html.escape(str(item.get("title") or "").strip() or "task")
     try:
         if head in _DONE_WORDS:
             service.complete(task_id)
-            return f"✅ Done — {title}"
+            return _t("tg.capture.done", title=title)
         if head in _CANCEL_WORDS:
             service.delete(task_id, actor_is_owner=True)
-            return f"🗑 Removed — {title}"
+            return _t("tg.capture.removed", title=title)
         if head in _SNOOZE_WORDS:
             # get_todo reports completion as `completed_at`; `done` is only a
             # subtask column, so reading `item["done"]` here never fired.
             if item.get("completed_at"):
-                return f"Already done: {title}"
+                return _t("tg.capture.already_done", title=title)
             secs = _parse_duration(arg)
             if secs is None:
-                return "That snooze length didn't read. Try <code>snooze 30m</code>, <code>snooze 2h</code> or <code>snooze 1d</code>."
+                return _t("tg.capture.bad_snooze")
             from navig.pim.clock import to_utc_iso
 
             due = from_utc_iso(item.get("due_at"))
@@ -208,11 +214,12 @@ def apply_manage(task_id: str, text: str) -> str:
             base = now_utc if due is None or due < now_utc else due  # type: ignore[operator]
             new_due = base + timedelta(seconds=secs)  # type: ignore[operator]
             service.update(task_id, {"due_at": new_due})
-            return f"⏰ Moved to <b>{html.escape(format_local(to_local(new_due), local_now()))}</b> — {title}"
+            when = html.escape(format_local(to_local(new_due), local_now()))
+            return _t("tg.capture.moved", when=when, title=title)
     except Exception as exc:  # noqa: BLE001
         logger.warning("reminder channel manage %s failed: %s", head, exc)
-        return f"⚠️ Couldn't do that: {html.escape(str(exc))}"
-    return _HINT
+        return _t("tg.capture.failed", error=html.escape(str(exc)))
+    return _hint()
 
 
 async def _say(channel: Any, chat_id: int, reply_to: int, text: str) -> None:
@@ -273,7 +280,7 @@ async def handle_channel_post(channel: Any, post: dict[str, Any]) -> bool:
             await _say(channel, chat_id, message_id, await asyncio.to_thread(apply_manage, task_id, text))
             return True
         if _is_manage_word(text):
-            await _say(channel, chat_id, message_id, _HINT + " (Reply to one of my ✅ confirmations.)")
+            await _say(channel, chat_id, message_id, _hint() + _t("tg.capture.hint_reply"))
             return True
 
     try:
@@ -281,7 +288,7 @@ async def handle_channel_post(channel: Any, post: dict[str, Any]) -> bool:
         reply = _reply_text(result)
     except Exception as exc:  # noqa: BLE001 — PlannerError and store errors both reach the user
         logger.warning("reminder channel capture failed: %s", exc)
-        reply = f"⚠️ Couldn't add that: {html.escape(str(exc))}"
+        reply = _t("tg.capture.add_failed", error=html.escape(str(exc)))
 
     if reply:
         try:

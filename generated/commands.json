@@ -88362,6 +88362,53 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig text channel pull"
+      ],
+      "handler": "channel_pull",
+      "module": "navig_text.commands.channel",
+      "options": [
+        {
+          "flags": [
+            "--workspace",
+            "-C"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--master"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--check"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig text channel pull",
+      "since": "",
+      "status": "stable",
+      "summary": "Rebuild the master's episodes from what the code renders, into the next revision.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig text channel sweep"
       ],
       "handler": "channel_sweep",
@@ -96179,7 +96226,7 @@
       "tags": []
     }
   ],
-  "generated_at": "2026-12-13T12:56:41.781384+00:00",
+  "generated_at": "2026-12-13T21:30:54.085798+00:00",
   "groups": {
     "action": "Manage quick actions (stored shortcuts)",
     "agent": "Manage autonomous agent mode",
@@ -96390,5 +96437,5 @@
     "wut": "Show what NAVIG thinks is happening (context snapshot)"
   },
   "schema_version": "1.0.0",
-  "total": 2761
+  "total": 2762
 }

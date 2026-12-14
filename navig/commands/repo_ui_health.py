@@ -33,7 +33,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from pathlib import Path
 
-MODES = ("dark", "light")
+MODES = ("dark", "light", "app")
 # A batch must start inside [:15, :18] — after the :13:57 sweep, with ~43 minutes of
 # runway before the next :01:00 one. os-ui-health.mjs re-checks before every batch.
 WINDOW_START_MIN = 15

@@ -1,1 +1,0 @@
-- **Listing top processes no longer stalls under a non-admin account on Windows** — for every process the account may not open, psutil re-reads the whole process table, so the walk grew with the square of the process count and took over 30 seconds on a busy machine. The walk now stops after 1 second and ranks the processes it reached.

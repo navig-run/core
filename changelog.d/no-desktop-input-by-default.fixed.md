@@ -1,1 +1,0 @@
-- **MCP `cdp_click`, `cdp_type` and `cdp_key`** with no browser attached now fail and send nothing, instead of silently typing and clicking on the operator's real desktop (into whatever window had focus). Pass `desktop: true` to use the OS keyboard and mouse on purpose; `navig cdp click/type/key --os` is the CLI equivalent (navig-browser 0.3.3).

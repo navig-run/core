@@ -1,1 +1,0 @@
-- **Platform**: `navig.platform.navig_cli` no longer hands back a `.cmd`/`.bat` launcher as the entry point. The sibling lookup accepted whatever sat next to the interpreter, while the PATH lookup refuses the same shim because `CreateProcess` appends only `.exe` — the two answers now agree, and a Windows install falls through to `sys.executable -m navig`, which always launches.

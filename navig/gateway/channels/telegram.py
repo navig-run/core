@@ -26,6 +26,7 @@ from typing import Any, NamedTuple
 
 from navig.core.background import spawn
 from navig.core.coerce import coerce_id_rejects, coerce_id_set
+from navig.core.i18n import t as _tr
 from navig.gateway.dedupe import UpdateDedupe
 from navig.providers.bridge_grid_reader import (
     BRIDGE_DEFAULT_PORT,  # noqa: F401  # re-exported; bridge port constant
@@ -1467,7 +1468,7 @@ class TelegramChannel:
 
                 _result = await _notify_dispatch(
                     "reminder",
-                    "Reminder",
+                    _tr("tg.mainx.reminder_title"),
                     msg,
                     data={"reminder_id": reminder_id},
                     only_channels=_others,
@@ -2239,7 +2240,7 @@ class TelegramChannel:
                         "answerCallbackQuery",
                         {
                             "callback_query_id": callback_query["id"],
-                            "text": f"\u2713 Switched to {host_name_cb}",
+                            "text": _tr("tg.main.switched_to", name=host_name_cb),
                             "show_alert": False,
                         },
                     )
@@ -2277,7 +2278,7 @@ class TelegramChannel:
                         "answerCallbackQuery",
                         {
                             "callback_query_id": callback_query["id"],
-                            "text": f"✓ Switched to {app_name_cb}",
+                            "text": _tr("tg.main.switched_to", name=app_name_cb),
                             "show_alert": False,
                         },
                     )
@@ -2385,7 +2386,7 @@ class TelegramChannel:
                         if not is_group and chat_id:
                             await self.send_message(
                                 chat_id,
-                                "Voice notes are switched off.\nTurn them back on: /extensions",
+                                _tr("tg.main.voice_off"),
                                 parse_mode=None,
                             )
                         return
@@ -2678,8 +2679,7 @@ class TelegramChannel:
                 if state_chat_id is None or int(state_chat_id) == int(chat_id):
                     await self.send_message(
                         chat_id,
-                        "ℹ️ Your previous AI session expired after 24h of inactivity. "
-                        "Send /auto_start to turn auto-replies back on.",
+                        _tr("tg.main.session_expired"),
                         parse_mode=None,
                     )
             if auto_state and auto_state.get("mode") == "active":
@@ -3158,7 +3158,7 @@ class TelegramChannel:
 
                     await self.send_message(
                         chat_id,
-                        "🔔 No-AI mode expects a command. Use /help for shortcuts, or send <code>navig &lt;command&gt;</code>.",
+                        _tr("tg.main.no_ai_expects_cmd"),
                         parse_mode="HTML",
                     )
                     return
@@ -3186,14 +3186,13 @@ class TelegramChannel:
 
                 logger.error("Message handler error: %s\n%s", e, traceback.format_exc())
                 # Friendly error — no robotic entity-speak
-                err_msg = random.choice(
-                    [
-                        f"sorry, something went wrong — {e}",
-                        f"oops, hit an error: {e}",
-                        f"ran into a problem. {e}",
-                    ]
+                err_text = _tr(
+                    random.choice(
+                        ["tg.mainx.err_sorry", "tg.mainx.err_oops", "tg.mainx.err_problem"]
+                    ),
+                    error=e,
                 )
-                await self.send_message(chat_id, f"❌ {err_msg}", parse_mode=None)
+                await self.send_message(chat_id, err_text, parse_mode=None)
 
         else:
             # on_message handler not configured — respond contextually instead
@@ -3204,28 +3203,25 @@ class TelegramChannel:
             if _cmd == "/help":
                 await self.send_message(
                     chat_id,
-                    "ℹ️ Available commands:\n/start — begin setup\n/help — show this help",
+                    _tr("tg.main.fallback_help"),
                     parse_mode=None,
                 )
             elif _cmd == "/start":
                 await self.send_message(
                     chat_id,
-                    "👋 AI is not configured yet. Complete setup first, then send a message.\n"
-                    "Use /help to see available commands.",
+                    _tr("tg.main.ai_not_configured_start"),
                     parse_mode=None,
                 )
             elif _cmd.startswith("/"):
                 await self.send_message(
                     chat_id,
-                    "❌ That command is not available yet because AI is not configured. "
-                    "Use /help to see available commands or /start to begin setup.",
+                    _tr("tg.main.cmd_unavailable_no_ai"),
                     parse_mode=None,
                 )
             else:
                 await self.send_message(
                     chat_id,
-                    "❌ AI is not configured yet. Use /help to see available commands "
-                    "or /start to begin setup.",
+                    _tr("tg.main.ai_not_configured"),
                     parse_mode=None,
                 )
 
@@ -3849,7 +3845,7 @@ class TelegramChannel:
                 ),
             }
         debug_krow = (
-            [{"text": "🔍 Debug", "callback_data": "dbg_trace"}]
+            [{"text": _tr("tg.main.btn_debug"), "callback_data": "dbg_trace"}]
             if self._is_debug_mode(user_id)
             else None
         )
@@ -4116,7 +4112,7 @@ class TelegramChannel:
                 _enriched_text = _enriched_text + _NO_WEB_GROUNDING_HINT
 
         _extra_krow: list[dict[str, str]] = (
-            [{"text": "🔍 Debug", "callback_data": "dbg_trace"}]
+            [{"text": _tr("tg.main.btn_debug"), "callback_data": "dbg_trace"}]
             if self._is_debug_mode(user_id)
             else []
         )
@@ -4184,7 +4180,7 @@ class TelegramChannel:
             metadata["tier_override"] = "coder_big"
 
         intro = await self.send_message(
-            chat_id, "🔧 [CODER] Scaffolding solution...", parse_mode=None
+            chat_id, _tr("tg.main.coder_scaffolding"), parse_mode=None
         )
         intro_id = (intro or {}).get("message_id")
 
@@ -4210,9 +4206,13 @@ class TelegramChannel:
 
         if self._is_debug_mode(user_id):
             model_name = self._resolve_model_name(metadata)
-            suffix = f"\n\n✅ Done · Model: {model_name}" if model_name else "\n\n✅ Done"
+            suffix = (
+                _tr("tg.mainx.done_model", model=model_name)
+                if model_name
+                else "\n\n" + _tr("tg.fmt.done")
+            )
         else:
-            suffix = "\n\n✅ Done"
+            suffix = "\n\n" + _tr("tg.fmt.done")
         if HAS_KEYBOARDS:
             # CODE renders no explore buttons — but a model that saw the marker in
             # earlier turns still appends it. Never show the instruction itself.
@@ -4254,7 +4254,7 @@ class TelegramChannel:
         # Send the initial sentinel message
         sentinel = await self.send_message(
             chat_id,
-            "⬛⬛⬛⬛⬛⬛⬛⬛⬛⬛ Initializing...",
+            _tr("tg.mainx.initializing"),
             parse_mode=None,
         )
         sentinel_id = (sentinel or {}).get("message_id")
@@ -4281,8 +4281,8 @@ class TelegramChannel:
             url = extract_url(text)
 
             await renderer.update(
-                "Connecting to target...",
-                detail=f"{len(tools_to_call)} tool(s) queued",
+                _tr("tg.mainx.connecting"),
+                detail=_tr("tg.mainx.tools_queued", count=len(tools_to_call)),
                 progress=1,
                 icon="🔗",
             )
@@ -4295,7 +4295,7 @@ class TelegramChannel:
                     if url:
                         args["url"] = url
                     else:
-                        await renderer.warn(tool_name, "no URL found in message")
+                        await renderer.warn(tool_name, _tr("tg.mainx.no_url"))
                         tool_errors.append(tool_name)
                         continue
                 elif tool_name == "search":
@@ -4310,7 +4310,7 @@ class TelegramChannel:
                         args["code"] = code_m.group(1)
                         args["language"] = "python"
                     else:
-                        await renderer.warn(tool_name, "no code block found")
+                        await renderer.warn(tool_name, _tr("tg.mainx.no_code"))
                         tool_errors.append(tool_name)
                         continue
 
@@ -4325,13 +4325,13 @@ class TelegramChannel:
                 if result.success:
                     tool_results.append(result)
                     await renderer.update(
-                        f"{tool_name} complete",
+                        _tr("tg.mainx.tool_complete", tool=tool_name),
                         detail=self._summarize_tool_result(result),
                         progress=progress_val,
                         icon="✅",
                     )
                 else:
-                    await renderer.warn(tool_name, result.error or "unknown error")
+                    await renderer.warn(tool_name, result.error or _tr("tg.mainx.unknown_error"))
                     tool_errors.append(tool_name)
 
         except Exception as tool_exc:
@@ -4339,7 +4339,7 @@ class TelegramChannel:
             await renderer.warn("tool_pipeline", str(tool_exc))
 
         # ── Step 2: call LLM with tool context ──
-        await renderer.update("Analyzing results...", progress=8, icon="🧠")
+        await renderer.update(_tr("tg.mainx.analyzing"), progress=8, icon="🧠")
 
         tool_context = self._build_act_tool_context(tool_results)
 
@@ -4487,7 +4487,7 @@ class TelegramChannel:
     def _summarize_tool_result(self, result) -> str:
         """Compact, tool-specific summary for ACT step progress lines."""
         if not result.success:
-            return f"⚠️ {result.error or 'unknown error'}"
+            return f"⚠️ {result.error or _tr('tg.mainx.unknown_error')}"
 
         output = result.output
         if isinstance(output, dict):
@@ -4698,8 +4698,7 @@ class TelegramChannel:
         if not vision:
             await self.send_message(
                 chat_id,
-                "👁 No vision model available. "
-                "Use /provider_vision to pick one, or connect a vision-capable provider.",
+                _tr("tg.main.no_vision"),
                 parse_mode="HTML",
             )
             return
@@ -4710,12 +4709,12 @@ class TelegramChannel:
         # Get the largest photo variant
         photos = message.get("photo", [])
         if not photos:
-            await self.send_message(chat_id, "⚠️ Could not read photo.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.main.photo_unreadable"), parse_mode=None)
             return
         best_photo = max(photos, key=lambda p: p.get("file_size", 0))
         file_id = best_photo.get("file_id")
         if not file_id:
-            await self.send_message(chat_id, "⚠️ Could not read photo.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.main.photo_unreadable"), parse_mode=None)
             return
 
         # Signal we're processing
@@ -4729,31 +4728,31 @@ class TelegramChannel:
             file_info = await self._api_call("getFile", {"file_id": file_id})
             if not file_info:
                 await self.send_message(
-                    chat_id, "⚠️ Could not retrieve photo from Telegram.", parse_mode=None
+                    chat_id, _tr("tg.main.photo_no_fetch"), parse_mode=None
                 )
                 return
             file_path = file_info.get("file_path", "")
             if not file_path:
                 await self.send_message(
-                    chat_id, "⚠️ Could not retrieve photo from Telegram.", parse_mode=None
+                    chat_id, _tr("tg.main.photo_no_fetch"), parse_mode=None
                 )
                 return
 
             dl_url = f"https://api.telegram.org/file/bot{self.bot_token}/{file_path}"
             if not self._session:
                 await self.send_message(
-                    chat_id, "⚠️ Internal error: no HTTP session.", parse_mode=None
+                    chat_id, _tr("tg.main.no_http_session"), parse_mode=None
                 )
                 return
 
             async with self._session.get(dl_url) as dl_resp:
                 if dl_resp.status != 200:
-                    await self.send_message(chat_id, "⚠️ Failed to download photo.", parse_mode=None)
+                    await self.send_message(chat_id, _tr("tg.main.photo_download_failed"), parse_mode=None)
                     return
                 image_bytes = await dl_resp.read()
         except Exception as exc:
             logger.warning("Photo download failed for chat %s: %s", chat_id, exc)
-            await self.send_message(chat_id, "⚠️ Failed to download photo.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.main.photo_download_failed"), parse_mode=None)
             return
 
         ocr_text = self._extract_photo_ocr_text(image_bytes)
@@ -4784,7 +4783,7 @@ class TelegramChannel:
             else:
                 await self.send_message(
                     chat_id,
-                    "⚠️ Vision analysis failed — the model could not process this image.",
+                    _tr("tg.main.vision_failed"),
                     parse_mode=None,
                 )
 
@@ -5161,7 +5160,7 @@ class TelegramChannel:
 
         file_id = voice_data.get("file_id") if voice_data else None
         if not file_id:
-            await self.send_message(chat_id, "🎙️ Couldn't read the voice message.", parse_mode=None)
+            await self.send_message(chat_id, _tr("tg.main.voice_unreadable"), parse_mode=None)
             return None, ""
 
         # ── Resolve which STT provider to use based on available keys ────────
@@ -5211,11 +5210,7 @@ class TelegramChannel:
         if stt_provider is None:
             await self.send_message(
                 chat_id,
-                "🎙️ <b>Voice transcription not configured.</b>\n\n"
-                "Add a speech-to-text key to your vault, then restart:\n"
-                "• <code>navig vault set deepgram &lt;key&gt;</code> — blazing fast, recommended\n"
-                "• <code>navig vault set openai &lt;key&gt;</code> — Whisper API fallback\n"
-                "• <code>pip install openai-whisper</code> — offline, no key needed",
+                _tr("tg.main.voice_not_configured"),
                 parse_mode="HTML",
             )
             return None, ""
@@ -5232,13 +5227,13 @@ class TelegramChannel:
             file_info = await self._api_call("getFile", {"file_id": file_id})
             if not file_info:
                 await self.send_message(
-                    chat_id, "🎙️ Couldn't retrieve the voice file.", parse_mode=None
+                    chat_id, _tr("tg.main.voice_no_file"), parse_mode=None
                 )
                 return None, ""
             file_path = file_info.get("file_path", "")
             if not file_path:
                 await self.send_message(
-                    chat_id, "🎙️ Couldn't retrieve the voice file.", parse_mode=None
+                    chat_id, _tr("tg.main.voice_no_file"), parse_mode=None
                 )
                 return None, ""
 
@@ -5246,14 +5241,14 @@ class TelegramChannel:
             dl_url = f"https://api.telegram.org/file/bot{self.bot_token}/{file_path}"
             if not self._session:
                 await self.send_message(
-                    chat_id, "🎙️ Internal error: no HTTP session.", parse_mode=None
+                    chat_id, _tr("tg.main.voice_no_http_session"), parse_mode=None
                 )
                 return None, ""
 
             async with self._session.get(dl_url) as dl_resp:
                 if dl_resp.status != 200:
                     await self.send_message(
-                        chat_id, "🎙️ Failed to download voice message.", parse_mode=None
+                        chat_id, _tr("tg.main.voice_download_failed"), parse_mode=None
                     )
                     return None, ""
                 audio_bytes = await dl_resp.read()
@@ -5278,18 +5273,16 @@ class TelegramChannel:
                 raw_err = result.error or ""
                 if "whisper not installed" in raw_err or "No module named 'whisper'" in raw_err:
                     user_msg = (
-                        "🎙️ Transcription failed: local Whisper is not installed.\n"
-                        "Run `pip install openai-whisper` on the server, or add a "
-                        "`DEEPGRAM_KEY` / `OPENAI_API_KEY` to `~/.navig/.env`."
+                        _tr("tg.main.stt_no_whisper")
                     )
                 elif "API key" in raw_err or "not set" in raw_err or "not configured" in raw_err:
-                    user_msg = "🎙️ Transcription failed: no STT API key configured — type your message instead."
+                    user_msg = _tr("tg.main.stt_no_key")
                 elif "timeout" in raw_err.lower():
-                    user_msg = "🎙️ Transcription timed out — try a shorter clip or type it out."
+                    user_msg = _tr("tg.main.stt_timeout")
                 elif "too large" in raw_err:
-                    user_msg = f"🎙️ Audio file too large — {raw_err.split(':', 1)[-1].strip()}"
+                    user_msg = _tr("tg.main.stt_too_large", detail=raw_err.split(":", 1)[-1].strip())
                 else:
-                    user_msg = "🎙️ Couldn't transcribe audio — try again or type it out."
+                    user_msg = _tr("tg.main.stt_failed")
                 await self.send_message(chat_id, user_msg, parse_mode=None)
                 return None, ""
 
@@ -5312,14 +5305,14 @@ class TelegramChannel:
             if _debug_active:
                 heard_kb = [
                     [
-                        {"text": "💡 Process", "callback_data": "heard_process"},
-                        {"text": "🔁 Re-transcribe", "callback_data": "heard_retry"},
-                        {"text": "📝 Edit", "callback_data": "heard_edit"},
+                        {"text": _tr("tg.main.btn_process"), "callback_data": "heard_process"},
+                        {"text": _tr("tg.main.btn_retranscribe"), "callback_data": "heard_retry"},
+                        {"text": _tr("tg.main.btn_edit"), "callback_data": "heard_edit"},
                     ],
                 ]
             await self.send_message(
                 chat_id,
-                f"🎙️ <b>Heard:</b> <i>{html.escape(transcript)}</i>",
+                _tr("tg.mainx.heard", text=html.escape(transcript)),
                 parse_mode="HTML",
                 keyboard=heard_kb,
             )
@@ -5330,7 +5323,7 @@ class TelegramChannel:
             logger.error("Voice transcription error: %s", e)
             await self.send_message(
                 chat_id,
-                "🎙️ Something went wrong processing your voice message — please try again.",
+                _tr("tg.main.voice_error"),
                 parse_mode=None,
             )
             return None, ""
@@ -6348,7 +6341,7 @@ class TelegramChannel:
             # a prompt that swallows the answer with no reply is the failure the
             # disk-backed prompt exists to prevent.
             if pending_ok:
-                await self.send_message(chat_id, "⚠️ Could not record that.")
+                await self.send_message(chat_id, _tr("tg.main.record_failed"))
                 return True
             return False
 
@@ -6447,7 +6440,7 @@ class TelegramChannel:
             receipt = await ci.consume_reply(self, chat_id, reply_to_message_id, text)
         except Exception as exc:  # noqa: BLE001
             logger.warning("check-in reply failed (chat=%s): %s", chat_id, exc)
-            await self.send_message(chat_id, "⚠️ Could not record that.")
+            await self.send_message(chat_id, _tr("tg.main.record_failed"))
             return True
         if receipt is None:
             return False
@@ -7012,8 +7005,7 @@ class TelegramChannel:
         if cmd_bare in get_disabled_commands():
             await self.send_message(
                 chat_id,
-                f"/{cmd_bare} is switched off.\n"
-                "Turn it back on: Deck → Social → Telegram → Commands",
+                _tr("tg.main.cmd_switched_off", cmd=cmd_bare),
                 parse_mode=None,
             )
             return True
@@ -7087,14 +7079,14 @@ class TelegramChannel:
         if cmd_bare in business_chat_only and not is_group:
             await self.send_message(
                 chat_id,
-                "This command is only available in business chats (groups/supergroups).",
+                _tr("tg.main.business_only"),
                 parse_mode=None,
             )
             return True
         if cmd_bare in business_chat_only and not await self._is_group_admin(chat_id, user_id):
             await self.send_message(
                 chat_id,
-                "Admin permissions are required for this command in group chats.",
+                _tr("tg.main.admin_required"),
                 parse_mode=None,
             )
             return True
@@ -7130,7 +7122,7 @@ class TelegramChannel:
                 logger.exception("plugin command /%s failed", cmd_bare)
                 await self.send_message(
                     chat_id,
-                    f"⚠️ /{cmd_bare} failed — see the daemon log.",
+                    _tr("tg.main.cmd_failed", cmd=cmd_bare),
                     parse_mode=None,
                 )
             return True
@@ -7176,7 +7168,7 @@ class TelegramChannel:
                 chat_id,
                 notice,
                 parse_mode=None,
-                keyboard=[[{"text": "⚙️ Open Settings", "web_app": {"url": deck_url}}]],
+                keyboard=[[{"text": _tr("tg.main.btn_open_settings"), "web_app": {"url": deck_url}}]],
             )
         else:
             await self.send_message(chat_id, notice, parse_mode=None)
@@ -8391,7 +8383,7 @@ def create_telegram_channel(gateway, config: dict[str, Any]) -> TelegramChannel 
     ) -> tuple[bool, str]:
         manager = getattr(gateway, "approval_manager", None)
         if not manager:
-            return False, "⚠️ Approval system unavailable"
+            return False, _tr("tg.mainx.appr_unavail")
 
         resolved_id = (request_id or "").strip()
         if not resolved_id:
@@ -8418,9 +8410,9 @@ def create_telegram_channel(gateway, config: dict[str, Any]) -> TelegramChannel 
             if len(pending) == 1:
                 resolved_id = str(pending[0].get("id", "")).strip()
             elif len(pending) > 1:
-                return False, "⚠️ Multiple pending approvals; specify a request ID."
+                return False, _tr("tg.mainx.appr_multiple")
             else:
-                return False, "⚠️ No pending approval found."
+                return False, _tr("tg.mainx.appr_none")
 
         # AUDIT DECISION:
         # Is this the correct implementation? Yes — request ownership and channel are
@@ -8434,9 +8426,9 @@ def create_telegram_channel(gateway, config: dict[str, Any]) -> TelegramChannel 
                 request_user = str(request.get("user_id", ""))
                 request_channel = str(request.get("channel", ""))
                 if request_user and request_user != str(user_id):
-                    return False, "⚠️ That approval request belongs to a different user."
+                    return False, _tr("tg.mainx.appr_other_user")
                 if request_channel and request_channel != "telegram":
-                    return False, "⚠️ Approval request channel mismatch."
+                    return False, _tr("tg.mainx.appr_channel")
 
         try:
             success = await manager.respond(request_id=resolved_id, approved=approved)
@@ -8445,9 +8437,9 @@ def create_telegram_channel(gateway, config: dict[str, Any]) -> TelegramChannel 
             success = await manager.respond(resolved_id, approved)
 
         if not success:
-            return False, "⚠️ Approval request expired or not found."
+            return False, _tr("tg.mainx.appr_expired")
 
-        verdict = "✅ Approved" if approved else "❌ Denied"
+        verdict = _tr("tg.mainx.appr_approved" if approved else "tg.mainx.appr_denied")
         return True, f"{verdict} ({resolved_id})"
 
 

@@ -30,6 +30,8 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from navig.core.i18n import t as _t
+
 logger = logging.getLogger(__name__)
 
 # ─────────────────────────────────────────────────────────────────
@@ -389,34 +391,34 @@ def build_formatter_settings_keyboard(
     # Row: Heading symbols
     rows.append(
         [
-            {"text": f"H1: {prefs.h1_symbol}", "callback_data": "fmt:h1"},
-            {"text": f"H2: {prefs.h2_symbol}", "callback_data": "fmt:h2"},
-            {"text": f"H3: {prefs.h3_symbol}", "callback_data": "fmt:h3"},
-            {"text": f"H4: {prefs.h4_symbol}", "callback_data": "fmt:h4"},
+            {"text": _t("tg.fmt.heading", level="1", symbol=prefs.h1_symbol), "callback_data": "fmt:h1"},
+            {"text": _t("tg.fmt.heading", level="2", symbol=prefs.h2_symbol), "callback_data": "fmt:h2"},
+            {"text": _t("tg.fmt.heading", level="3", symbol=prefs.h3_symbol), "callback_data": "fmt:h3"},
+            {"text": _t("tg.fmt.heading", level="4", symbol=prefs.h4_symbol), "callback_data": "fmt:h4"},
         ]
     )
 
     # Row: Bullet + numbered style
     rows.append(
         [
-            {"text": f"Bullet: {prefs.bullet_style}", "callback_data": "fmt:bullet"},
-            {"text": f"Nums: {prefs.numbered_style}", "callback_data": "fmt:nums"},
+            {"text": _t("tg.fmt.bullet", value=prefs.bullet_style), "callback_data": "fmt:bullet"},
+            {"text": _t("tg.fmt.nums", value=prefs.numbered_style), "callback_data": "fmt:nums"},
         ]
     )
 
     # Row: Output format
     fmt_labels = {
-        OUTPUT_FORMAT_PLAIN: "📄 Plain",
+        OUTPUT_FORMAT_PLAIN: _t("tg.fmt.plain"),
         OUTPUT_FORMAT_MDV2: "✏️ MDv2",
         OUTPUT_FORMAT_HTML: "🌐 HTML",
     }
     rows.append(
         [
             {
-                "text": f"Format: {fmt_labels.get(prefs.output_format, prefs.output_format)}",
+                "text": _t("tg.fmt.format", value=fmt_labels.get(prefs.output_format, prefs.output_format)),
                 "callback_data": "fmt:outfmt",
             },
-            {"text": "✅ Done", "callback_data": "fmt:done"},
+            {"text": _t("tg.fmt.done"), "callback_data": "fmt:done"},
         ]
     )
 
@@ -443,7 +445,7 @@ def build_symbol_picker_keyboard(heading_level: str, current: str) -> list[list[
             row = []
     if row:
         rows.append(row)
-    rows.append([{"text": "⬅ Back", "callback_data": "fmt:back"}])
+    rows.append([{"text": _t("tg.fmt.back"), "callback_data": "fmt:back"}])
     return rows
 
 
@@ -454,14 +456,14 @@ def build_bullet_picker_keyboard(current: str) -> list[list[dict]]:
     for opt in options:
         marker = "✓ " if opt == current else ""
         row.append({"text": f"{marker}{opt}", "callback_data": f"fmt:bul:{opt}"})
-    return [row, [{"text": "⬅ Back", "callback_data": "fmt:back"}]]
+    return [row, [{"text": _t("tg.fmt.back"), "callback_data": "fmt:back"}]]
 
 
 def build_numbered_picker_keyboard(current: str) -> list[list[dict]]:
     options = [
-        (NUMBERED_STYLE_EMOJI, "1️⃣ Emoji"),
-        (NUMBERED_STYLE_PLAIN, "1. Plain"),
-        (NUMBERED_STYLE_ROMAN, "i. Roman"),
+        (NUMBERED_STYLE_EMOJI, _t("tg.fmt.num_emoji")),
+        (NUMBERED_STYLE_PLAIN, _t("tg.fmt.num_plain")),
+        (NUMBERED_STYLE_ROMAN, _t("tg.fmt.num_roman")),
     ]
     row = [
         {
@@ -470,12 +472,12 @@ def build_numbered_picker_keyboard(current: str) -> list[list[dict]]:
         }
         for val, label in options
     ]
-    return [row, [{"text": "⬅ Back", "callback_data": "fmt:back"}]]
+    return [row, [{"text": _t("tg.fmt.back"), "callback_data": "fmt:back"}]]
 
 
 def build_outfmt_picker_keyboard(current: str) -> list[list[dict]]:
     options = [
-        (OUTPUT_FORMAT_PLAIN, "📄 Plain"),
+        (OUTPUT_FORMAT_PLAIN, _t("tg.fmt.plain")),
         (OUTPUT_FORMAT_MDV2, "✏️ MdV2"),
         (OUTPUT_FORMAT_HTML, "🌐 HTML"),
     ]
@@ -486,7 +488,7 @@ def build_outfmt_picker_keyboard(current: str) -> list[list[dict]]:
         }
         for val, label in options
     ]
-    return [row, [{"text": "⬅ Back", "callback_data": "fmt:back"}]]
+    return [row, [{"text": _t("tg.fmt.back"), "callback_data": "fmt:back"}]]
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -510,10 +512,7 @@ _LEVEL_FIELD: dict[str, str] = {
 #: so a value that is not on the keyboard cannot be written by a hand-made payload.
 BULLET_OPTIONS: tuple[str, ...] = ("•", "▪", "◾", "🔹", "▸", "›", "—")
 
-SETTINGS_TEXT = (
-    "<b>Markdown Formatter Settings</b>\n\n"
-    "Send <code>/format &lt;text&gt;</code> to convert, or adjust preferences below."
-)
+SETTINGS_TEXT_KEY = "tg.fmt.settings_text"
 
 
 async def handle_fmt_callback(
@@ -536,7 +535,7 @@ async def handle_fmt_callback(
     if user_id is None:
         # Prefs are keyed by user. Writing under a synthetic 0 would silently mix
         # two people's settings together.
-        return "Can't save preferences here"
+        return _t("tg.fmt.toast_no_save")
 
     store = get_formatter_store()
     prefs = store.get(user_id)
@@ -548,7 +547,7 @@ async def handle_fmt_callback(
             {
                 "chat_id": chat_id,
                 "message_id": message_id,
-                "text": SETTINGS_TEXT,
+                "text": _t(SETTINGS_TEXT_KEY),
                 "parse_mode": "HTML",
                 "reply_markup": {"inline_keyboard": keyboard},
             },
@@ -584,7 +583,7 @@ async def handle_fmt_callback(
         level, _, symbol = tail.partition(":")
         field = _LEVEL_FIELD.get(level)
         if field is None or symbol not in SYMBOL_POOL:
-            return "Unknown symbol"
+            return _t("tg.fmt.toast_bad_symbol")
         setattr(prefs, field, symbol)
         store.save(user_id, prefs)
         await _edit(build_formatter_settings_keyboard(prefs))
@@ -593,29 +592,29 @@ async def handle_fmt_callback(
     if rest.startswith("bul:"):
         value = rest[len("bul:"):]
         if value not in BULLET_OPTIONS:
-            return "Unknown bullet"
+            return _t("tg.fmt.toast_bad_bullet")
         prefs.bullet_style = value
         store.save(user_id, prefs)
         await _edit(build_formatter_settings_keyboard(prefs))
-        return f"Bullet → {value}"
+        return _t("tg.fmt.toast_bullet", value=value)
 
     if rest.startswith("numstyle:"):
         value = rest[len("numstyle:"):]
         if value not in (NUMBERED_STYLE_EMOJI, NUMBERED_STYLE_PLAIN, NUMBERED_STYLE_ROMAN):
-            return "Unknown numbering"
+            return _t("tg.fmt.toast_bad_numbering")
         prefs.numbered_style = value
         store.save(user_id, prefs)
         await _edit(build_formatter_settings_keyboard(prefs))
-        return f"Numbering → {value}"
+        return _t("tg.fmt.toast_numbering", value=value)
 
     if rest.startswith("of:"):
         value = rest[len("of:"):]
         if value not in (OUTPUT_FORMAT_PLAIN, OUTPUT_FORMAT_MDV2, OUTPUT_FORMAT_HTML):
-            return "Unknown output format"
+            return _t("tg.fmt.toast_bad_output")
         prefs.output_format = value
         store.save(user_id, prefs)
         await _edit(build_formatter_settings_keyboard(prefs))
-        return f"Output → {value}"
+        return _t("tg.fmt.toast_output", value=value)
 
     # ── navigation ───────────────────────────────────────────────────────────
     if rest == "back":
@@ -627,12 +626,12 @@ async def handle_fmt_callback(
             {
                 "chat_id": chat_id,
                 "message_id": message_id,
-                "text": "<b>Formatter settings saved.</b>",
+                "text": _t("tg.fmt.saved"),
                 "parse_mode": "HTML",
                 "reply_markup": {"inline_keyboard": []},
             },
         )
-        return "Saved"
+        return _t("tg.fmt.toast_saved")
 
     # An unrecognised payload is inert, never a crash: an old card from a previous
     # release must not raise inside the callback router.

@@ -1,1 +1,0 @@
-- **Memory usage no longer disappears when swap cannot be read** — on Windows, reading swap needs a performance counter that a service account may not be allowed to open. RAM and swap were read together, so that failure also dropped the RAM figure, and `mem_pct` went missing from local resource checks. RAM is now read on its own.

@@ -1214,7 +1214,7 @@ async def handle_callback(channel: Any, cb_data: str, chat_id: Any, message_id: 
         try:
             set_mode("off")
         except ValueError:
-            return "⚠️ Could not change the mode"
+            return _t("tg.del.mode_failed") or "⚠️ Could not change the mode"
         note = _t("deletions.off.note") or (
             "Deletion alerts off. The record is still kept — see them with "
             "`navig telegram business deleted`, or turn alerts back on with "
@@ -1232,9 +1232,9 @@ async def handle_callback(channel: Any, cb_data: str, chat_id: Any, message_id: 
                                          **_digest_scope())
         except Exception:  # noqa: BLE001
             logger.warning("deletion digest detail read failed", exc_info=True)
-            return "⚠️ Could not read the deletions"
+            return _t("tg.del.read_failed") or "⚠️ Could not read the deletions"
         if not rows:
-            return "Nothing left to show"
+            return _t("tg.del.nothing_left") or "Nothing left to show"
         # Group by chat so each report reads like the instant alert it replaces.
         by_chat: dict[Any, list[Any]] = {}
         for r in rows:
@@ -1261,7 +1261,9 @@ async def handle_callback(channel: Any, cb_data: str, chat_id: Any, message_id: 
                 shown += len(ids)
         if posted:
             await _offer_clear(channel, chat_id, posted)
-        return f"Showed {shown}" if shown else "⚠️ Could not deliver the detail"
+        if shown:
+            return _t("deletions.own.list.toast", n=shown) or f"Showed {shown}"
+        return _t("tg.del.detail_failed") or "⚠️ Could not deliver the detail"
 
     if payload.startswith("clr:"):
         return await _clear_reveal(channel, chat_id, payload[len("clr:"):], message_id)

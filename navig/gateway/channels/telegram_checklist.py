@@ -112,7 +112,9 @@ def _derive_checklist_title(text: str, query: str) -> str:
     candidate = (query.strip() or text.strip().splitlines()[0]).strip()
     # Strip markdown symbols
     candidate = re.sub(r"[*_`#]+", "", candidate).strip()
-    return candidate[:_CHECKLIST_MAX_TITLE_LEN] or "Tasks"
+    from navig.core.i18n import t as _t  # noqa: PLC0415
+
+    return candidate[:_CHECKLIST_MAX_TITLE_LEN] or _t("tg.checklist.default_title")
 
 
 def _tasks_to_html_fallback(title: str, tasks: list[str]) -> str:

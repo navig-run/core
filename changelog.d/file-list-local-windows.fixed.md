@@ -1,1 +1,0 @@
-- **`navig file list` and `navig file list --tree` work on the local Windows machine.** They sent POSIX `ls`/`find | head` pipelines through cmd ("'ls' is not recognized") and exited 0. A local Windows host is now listed directly (hidden items only with `--all`, as Explorer does), and a remote listing that fails exits non-zero.

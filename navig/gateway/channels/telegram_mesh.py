@@ -34,6 +34,13 @@ if TYPE_CHECKING:
 
 logger = get_debug_logger()
 
+
+def _t(key: str, **fields: object) -> str:
+    """Operator-facing text in the install's language (lazy import keeps startup light)."""
+    from navig.core import i18n  # noqa: PLC0415
+
+    return i18n.t(key, **fields)
+
 _mdv2_escape = escape_mdv2
 
 # Local gateway base URL for mesh routes — resolved at CALL time (not import
@@ -77,28 +84,34 @@ class TelegramMeshMixin:
             if not peers:
                 await self.send_message(
                     chat_id,
-                    "<i>no mesh peers discovered yet</i>",
+                    _t("tg.mesh.no_peers"),
                     parse_mode="HTML",
                 )
                 return
 
-            lines = ["<b>mesh peers:</b>\n"]
+            lines = [_t("tg.mesh.peers_header")]
             for p in peers:
                 role_symbol = "👑" if p.get("role") == "leader" else "⏳"
                 load = p.get("load", 0.0)
                 host = p.get("hostname", p.get("node_id", "?"))
-                is_self = " <i>(you)</i>" if p.get("is_self") else ""
+                is_self = _t("tg.mesh.you") if p.get("is_self") else ""
                 capabilities = ", ".join(p.get("capabilities", []) or []) or "—"
                 lines.append(
-                    f"{role_symbol} <code>{html.escape(str(host))}</code>{is_self} — "
-                    f"load {load:.0%} — {html.escape(capabilities)}"
+                    _t(
+                        "tg.mesh.peer_row",
+                        symbol=role_symbol,
+                        host=html.escape(str(host)),
+                        you=is_self,
+                        load=f"{load:.0%}",
+                        caps=html.escape(capabilities),
+                    )
                 )
 
             await self.send_message(chat_id, "\n".join(lines), parse_mode="HTML")
 
         except Exception as exc:
             logger.error("[mesh] /nodes handler error: %s", exc)
-            await self.send_message(chat_id, "<i>couldn't fetch peer list</i>")
+            await self.send_message(chat_id, _t("tg.mesh.peers_failed"))
 
     # ── /leader ───────────────────────────────────────────────────────────────
 
@@ -120,21 +133,21 @@ class TelegramMeshMixin:
             if not leader:
                 await self.send_message(
                     chat_id,
-                    "<i>no leader elected yet</i>",
+                    _t("tg.mesh.no_leader"),
                     parse_mode="HTML",
                 )
                 return
 
             host = leader.get("hostname") or leader.get("node_id", "?")
-            mine = " <i>(you)</i>" if leader.get("is_self") else ""
+            mine = _t("tg.mesh.you") if leader.get("is_self") else ""
             await self.send_message(
                 chat_id,
-                f"👑 leader: <code>{html.escape(str(host))}</code>{mine}",
+                _t("tg.mesh.leader", host=html.escape(str(host)), you=mine),
                 parse_mode="HTML",
             )
         except Exception as exc:
             logger.error("[mesh] /leader handler error: %s", exc)
-            await self.send_message(chat_id, "<i>couldn't determine the leader</i>")
+            await self.send_message(chat_id, _t("tg.mesh.leader_failed"))
 
     # ── /mesh ─────────────────────────────────────────────────────────────────
 
@@ -168,8 +181,12 @@ class TelegramMeshMixin:
                 icon = "🟢" if enabled else "⚫"
                 await self.send_message(
                     chat_id,
-                    f"{icon} mesh <b>{'active' if enabled else 'inactive'}</b> — "
-                    f"role: <code>{html.escape(str(role))}</code> — peers: {peer_count}",
+                    _t(
+                        "tg.mesh.status_active" if enabled else "tg.mesh.status_inactive",
+                        icon=icon,
+                        role=html.escape(str(role)),
+                        peers=peer_count,
+                    ),
                     parse_mode="HTML",
                 )
                 return
@@ -181,23 +198,23 @@ class TelegramMeshMixin:
                 # scope is gated on Phase 2. Say so, with the command that does work.
                 await self.send_message(
                     chat_id,
-                    "<i>this build can't toggle mesh from chat — no config endpoint. "
-                    "Set it with</i> <code>navig config set mesh.enabled "
-                    f"{'true' if action == 'on' else 'false'}</code><i> and restart the "
-                    "gateway.</i>",
+                    _t(
+                        "tg.mesh.toggle_unavailable",
+                        value="true" if action == "on" else "false",
+                    ),
                     parse_mode="HTML",
                 )
                 return
 
             await self.send_message(
                 chat_id,
-                "<i>usage: /mesh [on|off|status]</i>",
+                _t("tg.mesh.usage"),
                 parse_mode="HTML",
             )
 
         except Exception as exc:
             logger.error("[mesh] /mesh handler error: %s", exc)
-            await self.send_message(chat_id, "<i>mesh command failed</i>")
+            await self.send_message(chat_id, _t("tg.mesh.failed"))
 
     # ── /switch ───────────────────────────────────────────────────────────────
 
@@ -212,12 +229,10 @@ class TelegramMeshMixin:
         which reads as the mesh refusing rather than the feature not existing.
         """
         target = (text.split(" ", 1)[1].strip() if " " in text else "") or None
-        named = f" to <code>{html.escape(target)}</code>" if target else ""
+        named = _t("tg.mesh.switch_to", target=html.escape(target)) if target else ""
         await self.send_message(
             chat_id,
-            f"<i>handoff{named} isn't available in this build — no mesh handoff "
-            "endpoint. Use</i> <code>/nodes</code><i> to see peers and </i>"
-            "<code>/leader</code><i> for the current leader.</i>",
+            _t("tg.mesh.handoff_unavailable", named=named),
             parse_mode="HTML",
         )
 

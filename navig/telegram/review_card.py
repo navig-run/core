@@ -10,7 +10,7 @@ indexes.
 
 from __future__ import annotations
 
-from typing import Sequence
+import re
 
 from navig.telegram.card_doc import Button, Card, Para, Raw, Table
 
@@ -58,11 +58,31 @@ FAMILIES: tuple[tuple[str, str, str], ...] = (
 PER_PAGE = 6
 
 
+def _loc(key: str, fallback: str) -> str:
+    """The operator's-language string for *key*, or *fallback* when the catalog lacks it."""
+    try:
+        from navig.core.i18n import t
+
+        text = str(t(key) or "")
+    except Exception:  # noqa: BLE001 - a missing catalog must not cost the card
+        return fallback
+    return fallback if text in ("", key) else text
+
+
 def _t(key: str, **fields: object) -> str:
-    text = _FALLBACK.get(key, "")
+    text = _loc(f"tg.{key}", _FALLBACK.get(key, ""))
     for name, value in fields.items():
         text = text.replace("{" + name + "}", str(value))
     return text
+
+
+def _family_text(label: str, command: str, what: str) -> tuple[str, str]:
+    """A family's label and blurb in the operator's language (keyed by its command)."""
+    slug = re.sub(r"[^a-z0-9]+", "_", command.lower()).strip("_")
+    return (
+        _loc(f"tg.cards.fam.{slug}.label", label),
+        _loc(f"tg.cards.fam.{slug}.what", what),
+    )
 
 
 def page_count(per_page: int = PER_PAGE) -> int:
@@ -81,7 +101,10 @@ def review_card(page: int = 0, per_page: int = PER_PAGE) -> Card:
     size = max(1, per_page)
     pages = page_count(size)
     current = min(max(0, page), pages - 1)
-    families: Sequence[tuple[str, str, str]] = page_families(current, size)
+    families: list[tuple[str, str, str]] = []
+    for label, command, what in page_families(current, size):
+        shown_label, shown_what = _family_text(label, command, what)
+        families.append((shown_label, command, shown_what))
 
     card = Card(
         _t("cards.card.title"),

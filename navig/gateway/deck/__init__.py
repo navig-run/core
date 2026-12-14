@@ -410,6 +410,7 @@ from navig.gateway.deck.routes.vault import (
     handle_deck_vault_list,
     handle_deck_vault_login_capture,
     handle_deck_vault_login_remove,
+    handle_deck_vault_logins_discover,
     handle_deck_vault_logins_list,
     handle_deck_vault_references,
     handle_deck_vault_test,
@@ -977,6 +978,7 @@ def register_deck_routes(
         # Website logins — static paths BEFORE /vault/{cred_id} so "logins" is
         # never swallowed by the dynamic credential-id routes.
         app.router.add_get("/api/deck/vault/logins", handle_deck_vault_logins_list)
+        app.router.add_get("/api/deck/vault/logins/discover", handle_deck_vault_logins_discover)
         app.router.add_post("/api/deck/vault/logins/capture", handle_deck_vault_login_capture)
         app.router.add_post("/api/deck/vault/logins/remove", handle_deck_vault_login_remove)
         # Local-only (checked in the handler): returns sealed secrets + their passphrase.

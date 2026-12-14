@@ -35,6 +35,13 @@ from typing import Any, Awaitable, Callable
 
 logger = logging.getLogger("navig.gateway.telegram.courrier")
 
+
+def _t(key: str, **fields: object) -> str:
+    """Operator-facing text in the install's language (lazy import keeps startup light)."""
+    from navig.core import i18n  # noqa: PLC0415
+
+    return i18n.t(key, **fields)
+
 INTAKE_COMMANDS = ("/courrier", "/lettre", "/paper")
 DOWNLOAD_LIMIT = 20 * 1024 * 1024  # Telegram Bot API getFile ceiling
 SCAN_TIMEOUT = 300
@@ -219,41 +226,39 @@ def _esc(s: str) -> str:
 
 def render_result(payload: dict[str, Any], row: dict[str, Any] | None, *, saved_as: str) -> str:
     if row:
-        who = row.get("emetteur_label") or "Émetteur inconnu"
+        who = row.get("emetteur_label") or _t("tg.courrier.unknown_sender")
         objet = Path(str(row.get("dest_rel") or saved_as)).stem
-        due = f"\n🗓 échéance <b>{_esc(str(row['echeance']))}</b>" if row.get("echeance") else ""
+        due = _t("tg.courrier.due", date=_esc(str(row["echeance"]))) if row.get("echeance") else ""
         action = row.get("action") or "info"
         dest = str(Path(str(row.get("dest_rel") or "")).parent.as_posix())
         return (
-            f"📬 <b>{_esc(who)}</b> · {_esc(objet[:80])}{due}\n"
-            f"action : {_esc(action)} → <code>{_esc(dest)}/</code>"
+            _t(
+                "tg.courrier.result",
+                who=_esc(who),
+                subject=_esc(objet[:80]),
+                due=due,
+                action=_esc(action),
+                dest=_esc(dest),
+            )
         )
     decisions = payload.get("decisions") or {}
     if payload.get("scanned", 0) == 0:
-        return f"⚠️ Rien à lire dans <code>{_esc(saved_as)}</code> (fichier vide ou illisible)."
+        return _t("tg.courrier.nothing_read", name=_esc(saved_as))
     if decisions.get("handoff"):
-        return (
-            f"↪️ <code>{_esc(saved_as)}</code> est un document de la société — inscrit au manifeste "
-            f"de passation (<code>navig paperwork handoff --to company</code>)."
-        )
-    return (
-        f"🔎 <code>{_esc(saved_as)}</code> reçu mais pas classé automatiquement "
-        f"(décisions : {_esc(json.dumps(decisions, ensure_ascii=False))}).\n"
-        f"À vérifier : <code>navig paperwork review --needs-review --space {_esc(paper_space() or '<espace>')}</code>"
+        return _t("tg.courrier.handoff", name=_esc(saved_as))
+    return _t(
+        "tg.courrier.unfiled",
+        name=_esc(saved_as),
+        decisions=_esc(json.dumps(decisions, ensure_ascii=False)),
+        space=_esc(paper_space() or _t("tg.courrier.space_placeholder")),
     )
 
 
 def help_text(space: str) -> str:
     where = (
-        f"<code>{_esc(space)}</code>" if space else "<i>(mailroom.paper_space non configuré)</i>"
+        f"<code>{_esc(space)}</code>" if space else _t("tg.courrier.space_unset")
     )
-    return (
-        "📬 <b>/courrier</b> — classer une lettre papier\n"
-        "Envoie la <b>photo</b> ou le <b>PDF</b> de la lettre avec la légende <code>/courrier</code>.\n"
-        f"Elle est rangée dans {where} → <code>inbox/</code>, lue par OCR local, classée sous "
-        "<code>personal/&lt;rubrique&gt;/</code>, et l'échéance rejoint le radar.\n"
-        "Aucun modèle de vision n'est appelé sur ce chemin."
-    )
+    return _t("tg.courrier.help", where=where)
 
 
 async def handle_courrier_intake(
@@ -272,15 +277,14 @@ async def handle_courrier_intake(
     if not space:
         await channel.send_message(
             chat_id,
-            "⚠️ Aucun espace papier configuré. Dans <code>~/.navig/config.yaml</code> :\n"
-            "<code>mailroom:\n  paper_space: company</code>",
+            _t("tg.courrier.no_space"),
             parse_mode="HTML",
         )
         return
     root = resolve_space_root(space)
     if root is None:
         await channel.send_message(
-            chat_id, f"⚠️ Espace introuvable : <code>{_esc(space)}</code>", parse_mode="HTML"
+            chat_id, _t("tg.courrier.space_missing", space=_esc(space)), parse_mode="HTML"
         )
         return
     picked = pick_file(message)
@@ -290,7 +294,7 @@ async def handle_courrier_intake(
     file_id, unique_id, suggested, size = picked
     if size and size > DOWNLOAD_LIMIT:
         await channel.send_message(
-            chat_id, "⚠️ Fichier trop gros pour Telegram (limite 20 Mo).", parse_mode="HTML"
+            chat_id, _t("tg.courrier.too_big"), parse_mode="HTML"
         )
         return
 
@@ -305,7 +309,7 @@ async def handle_courrier_intake(
     except Exception as exc:  # noqa: BLE001 — report, never crash the poller
         logger.warning("courrier intake: download failed: %s", exc)
         await channel.send_message(
-            chat_id, f"⚠️ Téléchargement impossible : {_esc(str(exc))}", parse_mode="HTML"
+            chat_id, _t("tg.courrier.download_failed", error=_esc(str(exc))), parse_mode="HTML"
         )
         return
 
@@ -315,8 +319,12 @@ async def handle_courrier_intake(
         logger.warning("courrier intake: scan failed: %s", exc)
         await channel.send_message(
             chat_id,
-            f"📥 Enregistré dans <code>inbox/{_esc(dest.name)}</code>, mais le classement a échoué : "
-            f"{_esc(str(exc)[:300])}\nRelancer : <code>navig paperwork scan inbox --space {_esc(space)} --apply --yes</code>",
+            _t(
+                "tg.courrier.scan_failed",
+                name=_esc(dest.name),
+                error=_esc(str(exc)[:300]),
+                space=_esc(space),
+            ),
             parse_mode="HTML",
         )
         return

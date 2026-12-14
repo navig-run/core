@@ -2527,6 +2527,7 @@ navig telemetry enable
 navig test
 navig text channel data
 navig text channel lint
+navig text channel pull
 navig text channel sweep
 navig text channel sync
 navig text check

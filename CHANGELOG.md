@@ -9,7 +9,576 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- Do NOT add entries here by hand: drop a fragment in changelog.d/<slug>.<kind>.md (see changelog.d/README.md) -->
 <!-- and fold them in with `npm run changelog:assemble`. Direct edits of this block collide on every rebase. -->
 <!-- This file merges by UNION (.gitattributes): two branches inserting at the same line keep both entries on rebase. -->
-<!-- Run: git log v3.33.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+<!-- Run: git log v3.34.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+
+## [3.34.0] — 2026-12-14
+
+### Added
+- **Campaigns own their people, and a claim is not a verification.** `distribution testers` keeps one
+  identity per person with per-campaign memberships, onboarding states that carry provenance, and
+  suppression with a scope that survives archiving; `testers verify` records a Play group or
+  TestFlight roster as a reading and only a matched reading marks an opt-in verified, while
+  `testers continuity` reports how long the opted-in floor has actually held.
+- **A testing campaign speaks through one gate.** A `testing`-kind campaign may address a
+  `telegram_user` only when the person is an adopted, consenting, unsuppressed lead whose approval
+  hash matches the exact words about to leave, once per day per person.
+- **`/testing` puts the campaign in Telegram.** Overview, tester list and detail, pending approvals,
+  the exact words of a reply, Send / Skip / Reject, Mark verified and Suppress — every screen states
+  when it was last synchronised and never renders a report as a verification.
+- **Vacation mode intakes, classifies, drafts and never sends.** Fifteen intents, an opt-out and a
+  wrong person acted on at once (without a reply), everything else drafted for the owner; `intake`
+  stores before it classifies, `recover` turns an interrupted send into a question rather than a
+  second message, and quiet hours, the daily cap and the digest come from stored rows only.
+- **`vacation sync` reads only personal messages, and only drafts for a known person.** A stranger is
+  parked with no draft; an opted-out person is stored and never answered; a re-read of the same
+  Telegram message stores nothing twice.
+- **An approved reply leaves through the campaign gate.** `vacation send` resolves the person's own
+  target, records the consent they actually gave, and refuses when any pre-send check fails; a
+  refusal leaves the draft waiting and nothing transmitted.
+- **The scheduler carries the intake.** `vacation install-jobs` registers the periodic sync and the
+  daily digest on the existing scheduler, so a closed laptop changes nothing, and `vacation digest
+  --send` writes the digest into the owner's own Saved Messages.
+- **A console that publishes only a number is still evidence.** `testers reading --people 12
+  --source play_console_summary` records what the Play Console says without inventing
+  identities: it can satisfy "at least N opted in" and it can never verify a person, and
+  switching between an aggregate and a per-person reading restarts the streak instead of
+  assuming the same people stayed in.
+- **An edited draft is a new decision.** `vacation edit <id> --text` replaces the words and
+  returns the message to `drafted`, so the card shows the edited text and the Send press
+  belongs to *that* text; the edited words are what actually leave, which the delivery test
+  pins.
+- **The runner's send journal becomes history, not consent.** `testers import-journal` turns
+  each `sends.jsonl` line into a `legacy_send` event and can move `last_interaction`
+  forward; it never creates an identity, never marks anyone opted in, and re-importing the
+  same file changes nothing.
+- **A scheduler cannot authorise a message.** `vacation send` accepts only a named human
+  approver (`telegram card`, `cli`, `operator`, `owner`); a scheduler, retry worker or agent
+  that calls it is refused before the transport is touched, and a refused approval leaves the
+  draft waiting rather than consuming it.
+- **A campaign says what it is for.** `campaign new --kind testing|reply|outreach|general` makes
+  the kind a first-class CLI decision, and only a `testing` campaign may address a person.
+- **The testing kind is enforced where it matters.** The telegram gate now blocks a
+  `telegram_user` destination unless the target records `campaign_kind="testing"`, so a
+  general campaign can no longer message a private chat; a lead added before the rule is
+  upgraded (keeping its consent and evidence) the next time it is addressed.
+- **The digest is quiet unless there is news.** `vacation digest --send` writes into the owner's own
+  Saved Messages only when the report differs from the last one it sent, and never during quiet
+  hours unless `--force` says otherwise; the card and the CLI report the reason it stayed silent.
+- **One approval count, not two.** The `/testing` overview counts campaign posts *and* drafted
+  replies in "Approvals waiting", so the first number the owner sees matches the queue behind it.
+- **The vacation intake speaks the campaign's own fifteen intents.** wants_to_join, already_joined,
+  installed, cannot_access_link, invitation_problem, login_problem, crash_or_bug, wants_ios,
+  wants_android, general_question, feedback_submitted, not_interested, opt_out, spam, needs_owner —
+  with rows written under the older names still read correctly. A message no rule fits becomes
+  `needs_owner` with no canned reply, because "I am away from the keyboard" is not an answer to
+  an offer, a complaint or a stranger.
+- **Nothing sits in the database unseen.** The `/testing` overview states how many messages need a
+  person ("Needs owner: N") and opens a screen listing them with their own words, so a message no
+  rule fits is visible instead of quietly occupying a row.
+- **A reply is drafted in the language the person wrote in.** The vacation intake detects Cyrillic
+  and falls back to the tester's stored language, so a Russian message gets a Russian draft from a
+  parallel template set (and a missing translation stays visible in review instead of silently
+  falling back mid-thread).
+- **The intake reads only the campaign's own contacts.** The Telegram account behind the campaign is a
+  real person's account, so `vacation sync` now drops every chat the directory knows nothing about —
+  family conversations and "Login code: …" messages are not campaign data — and reports how many it
+  left alone. `--everyone` exists for a one-off audit, never for a schedule.
+- **A second press answers, and cannot send twice.** The card catches every failure and says
+  "Not sent" with the reason instead of raising into the channel, and a retry after a refused or
+  edited approval rebuilds the draft and takes a fresh approval rather than dying on a duplicate
+  draft id — one message, one draft row.
+- **A sender must name the recipient it means.** `vacation send --expect-chat <id>` (and
+  `deliver(expect_chat_id=…)`) refuses when the message belongs to a different chat, so a script that
+  walks the approval queue cannot post to the wrong person by accident; a mismatch sends nothing and
+  leaves the draft waiting.
+- **Timestamps in cards read like timestamps.** `2026-10-27T15:17:23+00:00` is now shown as
+  `2026-10-27 15:17` instead of being truncated mid-digit (`…T15:1…`), and a missing moment says
+  "never" rather than "None".
+- **The daily digest states the floors.** Alongside received/pending it now carries one line per
+  campaign platform ("GAZE android: 12 opted in · floor met", "GAZE ios: nothing read yet") and how
+  many messages no rule fitted — a digest that reports activity without progress is not a report.
+- **What the scheduler may run is a value, not a convention.** The `install-jobs` plan is built by
+  one function whose verbs are an explicit allow-list (`sync`, `digest`), and a test fails if a
+  scheduled command ever contains `send`, `deliver`, `post`, `publish` or `approve` — so a cron job
+  cannot message a tester even if somebody edits the templates later.
+- **The owner can answer a message with no draft, from the card.** A message no rule fitted shows
+  its words and a **✍️ Write the answer** button: typing a reply in the chat turns it into a draft
+  that is shown once more with Send/Skip, so a written answer is approved like any other — and an
+  empty message changes nothing.
+- **A falling floor is reported the moment it is seen.** `testers reading` compares the new count with
+  the reading before it; a lower number prints the drop (`12 -> 9, 3 lost`) and says Play's 14-day run
+  restarts from the new date, and `--notify` writes the same alert into the owner's own messages. The
+  reading is stored either way — losing evidence is worse than losing an alert.
+- **The tester card shows where a fact came from.** A membership says `o self-reported — nobody has
+  checked this yet` until someone actually checks it, then `✅ verified <when> by <who>`; the change
+  trail carries its evidence (`from <roster>`, `owner confirmed`) and its timestamps read as dates.
+- **One command answers "is it still alive?".** `navig distribution vacation doctor` checks the
+  `/testing` registry entry *and* the channel shim that makes it reachable, the card prefix and the
+  module switch, database integrity, the intake queue, the three scheduled jobs with their next run,
+  how fresh the last sync is, the newest backup, and each platform floor — then exits non-zero if any
+  check failed. It is the check that would have caught the unreachable `/testing` immediately.
+- **The Sent card names the message it sent.** `post_approved` reports the id on the post, not at
+  the top level, so the card said "message " with nothing after it — the one screen where an empty
+  field reads as "nothing went out".
+- **The doctor watches `/tmp`.** Outpost's `/tmp` is a 5 GB tmpfs quota; when it fills, the health probe
+  cannot write its cookie jar and the box reports a phantom outage instead of "disk full". The doctor
+  now names the space that user holds there, so that failure mode is diagnosed before it looks like a
+  network fault.
+- **The context-menu toolbox is generated, sorted and fully switchable** — `NAVIG
+  Tools` is no longer a hand-written list. `core/tools/gen_tool_catalog.py` derives
+  `navig/contextmenu/tool_catalog.py` from the devtools manifest, the command manifest and
+  the vendor registrations, so a new NAVIG command reaches the menu by regenerating, not by
+  editing the profile. `navig system context-menu tools --json` lists every row with its
+  contexts, required program, submenu and live state (`shown`/`off`/`opt-in`/
+  `missing-program`/`over-limit`/`palette-only`); `hide`/`unhide` accept a catalogue id and
+  remember the choice in `~/.navig/contextmenu/tools.json`; `exec` runs one tool exactly as
+  its menu entry would. Windows renders at most 16 items from one registry cascade
+  (measured), so the menu is **two sibling one-level roots** — `NAVIG Tools` (open · edit ·
+  convert) and `NAVIG Actions` (clipboard · git · network · dev · diagnostics · tweaks) —
+  with the cap enforced and reported by the planner instead of letting the shell drop items
+  silently. Per-file-type menus now cover Image, Audio, PDF, Video, Archive, Code and Docs,
+  register only tools whose programs exist, and — after a real defect was found and fixed —
+  use the shell's `%1` placeholder instead of a literal `{TARGET}`. Anchor reads the same
+  catalogue: its Command Center lists every tool under `NAVIG · <Category>` (with a target
+  step for tools that act on a file) and its Context menu settings pane gains a browser to
+  add a tool the profile does not ship by default.
+- **Third-party menus folded, not duplicated** — Easy Context Menu's own `Tools` submenu
+  (Reduce Memory, Copy IP) is registered verbatim under `NAVIG Actions` and its vendor root
+  is hidden per user; PowerToys File Locksmith's handler is blocked per user because
+  NAVIG's own Unlock File replaces it; TeraCopy's duplicate stays resolved by a per-user
+  `LegacyDisable`. The desktop/folder-background menu now holds NAVIG's two roots and no
+  third NAVIG-adjacent menu. `core/tools/probe-menu.ps1` gained `-Background` so that
+  surface can be read back too.
+- **Classic menu switch** — the Windows 11 menu draws a “Loading…” row for every shell
+  extension that has not answered yet, so it opens tall and collapses item by item.
+  `navig system context-menu classic --yes` switches the shell to the synchronous classic
+  menu (one reversible `HKCU` value, also in Anchor's Context menu pane), where NAVIG's
+  full toolbox renders in one pass; `--off`/`rollback` restores the modern menu.
+- **Windows context menus** — `navig system context-menu` audits every Explorer right-click
+  registration (files, folders, folder background, drives, navigation pane, legacy
+  `ContextMenuHandlers`, packaged extensions), classifies what is broken or duplicated, and
+  applies a **profile** instead of a one-off registry script. `plan` prints the exact
+  before/after diff first; `apply` snapshots every value it will replace, writes, reads it back
+  and records a transaction; `rollback` restores the snapshot and refuses when the registry
+  drifted since. Hides and renames are per-user overrides in `HKCU`, so no vendor key, COM
+  registration or application is touched, and each transaction emits a standalone PowerShell
+  recovery script under `~/.navig/contextmenu/` that works without NAVIG. The same engine backs
+  the `desktop_context_menu_audit|plan|apply|verify|rollback|status` MCP tools (apply and
+  rollback are `dangerous`, approval-gated and require `confirm: true`) and a panel in NAVIG OS
+  › Settings › Developer. `developer-optimized` hides broken and redundant launchers, keeps
+  `Permanently Delete`, `Delete`, `Open with Code`, `Compress`, BitLocker and one `TeraCopy`
+  entry, relabels BleachBit to *Destruct (BleachBit)* without touching its shred command, and
+  registers the surviving developer tools under a single `NAVIG Tools` submenu.
+- **`navig doctor` says when installed code cannot be traced to a checkout or an index** — a
+  regular (non-editable) `pip install <dir>` copies the code and only remembers the folder. On
+  a shared workstation, 37 of 46 navig packages turned out to come from temporary folders and 9
+  from folders that no longer existed, so nobody could tell what code `navig` was running; one
+  scratch build of navig-browser changed rendering for every session. A new Runtime row reports
+  each kind once (temporary / gone / unreadable record) with counts, names and the reinstall
+  command, plus folders pip left behind (`~name`) when an uninstall died half-way. Warnings, not
+  failures — the code still runs.
+- **Formations: an agent can name its Claude Code model.** `navig formation sync` writes a
+  `model:` line when an agent's `agent.json` has `flags.claude_model` (or `claude_model`):
+  `sonnet`, `haiku`, `opus`, `fable`, `inherit` or a full model id. Without it a rendered
+  subagent runs on the session's model. A value that is not a model is left out.
+- **A standing goal's cycle report arrives on Telegram as a card with buttons.** The
+  `navig goal` progress note used to be one block of text cut mid-word at 1,500 characters.
+  It is now laid out by section, with what needs you first, and carries **Run now**,
+  **Pause** / **Resume**, **Mark done** and **Full report**. Each press edits the card in
+  place and runs the same code as the `navig goal` command.
+- **Goals: `navig goal edit`, and a waiting goal reminds you.** `navig goal edit <id>` changes a
+  standing goal's objective, title, schedule or cycle limit and keeps its cycles, reports and
+  receipts. A goal that pauses itself because it is waiting on you now keeps its schedule and
+  re-sends what it needs at each scheduled time (no cycle spent) until you resume it;
+  `navig goal pause` stops those reminders.
+- **`navig goal`** — a goal that is only waiting on you now pauses itself: the agent can close a cycle with `STATUS: BLOCKED`, the card says what it needs and offers **Resume**, and no further cycles are spent until you resume it. `navig goal history <id>` lists every cycle on record (when, how it ended, its receipt) and `--cycle <n>` prints that cycle's full report. A goal stopped by three failed cycles can be resumed (`navig goal resume`, or **Resume** on its card) while it has cycles left. The card shows when the next cycle is due.
+- **Goals that build on their own: `navig goal build` and the `full` grant.** A standing goal
+  given `full` writes files, runs commands and drives a headless browser without asking, from
+  its own folder that carries over between cycles. `navig goal files <id>` lists what it made
+  and `navig goal open <id>` opens its page. The DeepSeek Harness, restarting the brain and
+  changing a grant stay refused, `missions.denied_commands` adds your own patterns, and every
+  call is audited. Other goals keep their grants.
+- **A build goal's report card carries a link to what it built.** `view it: <link>` in Telegram and
+  `navig goal link <id>` open the goal's page from any device through your edge: signed, read-only,
+  one goal's folder, 7 days, served in a browser sandbox. `goals.share_links false` turns it off.
+- **`navig goal grant <id> [readonly|workspace]`** — a standing goal can now be allowed to write your own records. Under the new `workspace` grant its cycles may save notes, write wiki pages, add tasks and mark a task done; files, state-changing commands and deleting anything stay refused, and every such write is recorded in the audit log against the goal. Goals stay read-only until you change them, and a read-only goal is now refused those writes instead of being left to the tool defaults.
+- **Image Lab — `navig generate restore · look-check · sizes · fix-text · stamp · remove ·
+  bg-swap · product-set · character · cover`.** Restore a photo with local 4× super-resolution
+  and see exactly where the model invented detail; measure every image's distance from a brand
+  palette and move it closer; export one photo at every platform's size around its subject;
+  replace garbled text with the right words and read it back to prove it; stamp files as
+  AI-generated (IPTC DigitalSourceType) with alt text, re-reading what was written; take an
+  object out of a photo with the untouched area hash-proven; swap backgrounds with the subject
+  kept in front; build product sets where each shot re-pastes and verifies the product's own
+  pixels; keep a character consistent with reference images scored by cosine (with optional
+  re-rolls); and generate cover art from the track's own key, tempo and spectrum. Cloud steps
+  need `--allow-cloud`; generated results are recorded in the media store unless `--no-ingest`.
+- **Email**: a one-time code in the priority notice can now be read from Telegram. The notice
+  shows the code masked (`🔑 ••2913`) and offers **👁 Show code**, which answers with a popup — the
+  full code never becomes a message, so it stays out of the chat history and any forwarded copy.
+  The code is the extractor's own winner (not the first digit run on the page), it lives only in
+  the button's local token for 30 minutes, and the press is audited as "code revealed" without the
+  code itself.
+- **`navig repo ui-health` writes the NAVIG OS interface-health report** (pixel drift + contrast) for a checkout — what the nightly scheduled task now runs. It waits for the window the hourly browser sweeps leave free, gives `apps/os` its own `bun install` (removing a leftover `node_modules` junction to another checkout, which had blanked every surface), then runs the report and exits with its code.
+- **`navig serve` — a loopback OpenAI-compatible endpoint (127.0.0.1:8788/v1).** Any
+  OpenAI-shaped coding client (Kilo, opencode, Cline, Roo, crush, goose, Continue, Aider,
+  OpenHands) talks to NAVIG instead of to a provider: NAVIG holds the keys, prices the call
+  and enforces a per-token budget. `navig serve token new --budget <usd>` mints an `nv_` token
+  once, `navig serve info` prints the exact settings per client, `navig serve status` reports
+  listening/spent/tokens. The refusals are the safety: a non-loopback peer is 403 before auth
+  is attempted, an unknown or revoked token is 401, an exhausted budget is 429 before the
+  upstream call, and a corrupt token store refuses to serve rather than serving open.
+  `stream: true` answers `text/event-stream` with OpenAI's `chat.completion.chunk` shape,
+  a `finish_reason`, a metered charge and `data: [DONE]`. See `docs/reference/navig-serve.md`.
+- **z.ai (GLM) and DeepSeek join the provider catalog, priced.** `zai:glm-5.3*` and
+  `deepseek:deepseek-flash` / `deepseek-v4-pro` get builtin catalog entries, factory
+  implementations and env keys, and `PRICE_TABLE` gains audited rows for them plus MiMo — an
+  unpriced turn used to read $0.000000 while the real bill was not zero. `navig cost history`
+  re-prices zero-cost sessions on read.
+- **`navig ai route [--explain]` dry-runs the router without spending a token.** Two offline
+  readings of one prompt: the class (`routing_strategy`: SIMPLE → AGENTIC with score,
+  confidence and the signals that earned it) and the slot (`model_router`'s pick from
+  `navig mode route show`), plus the price the meter itself will bill — so the number quoted
+  can never be lower than what `navig cost` records. `--explain` adds the signals, the slot's
+  reason, the `PRICE_TABLE` row and the provider's key/env var; `--json` is one parseable
+  document with nothing else on stdout. A model with no price row says so instead of reading
+  $0.00 as if free.
+- **Telegram**: the deletion record and the block evidence ledger answer in the bot chat — `/deleted`, `/sweep`, `/blocked`, `/blockcheck`, plus plain wording such as "what was deleted" or "who blocked me".
+- **The own-account deletion alert has buttons.** "🗑 Deleted: N · chats: M" used to be plain text
+  ending in a CLI pointer. Sent by the bot it now carries **📋 Full list** (posts the recent
+  deletions with what they said), **🗑 Delete** (removes this card; the record stays) and, on its own
+  row, **🔕 Stop these alerts** (switches to record-only, so `/deleted` keeps working, and says how
+  to switch back). An alert the account itself sends (Saved Messages, a target chat) cannot carry
+  bot buttons and keeps the plain-text pointer.
+- **`navig telegram deletions` detects deleted messages on your own MTProto account.**
+  A sweep asks Telegram which catalogued ids still exist, classifies each disappearance as
+  an ordinary deletion, an auto-delete timer or a cleared chat, records it in the catalog,
+  and can alert to Saved Messages; `navig telegram deletions watch` adds a live fast path
+  on top of the sweep. `navig telegram blocked` keeps a separate evidence ledger (last-seen
+  state, read-receipt refusals) with a confidence label and never claims to know that
+  someone blocked you, because MTProto does not report it.
+- **`navig repo ui-health --mode app` diffs the whole NAVIG OS app at every window size** — the nightly interface-health report now has an `app` row and a whole-app drift section, attributed to the commits that moved it. The per-surface passes could not see a layout change of the whole window, so the app screenshots drifted for days unnoticed.
+- **NAVIG OS Vault: "Find sites I'm signed into in Chrome".** The Website logins card lists the
+  sites the browser on the daemon's machine looks signed into and that the vault does not hold
+  yet; **Save** on a row starts the normal two-phase capture for that site. It reads cookie
+  names and sites only, never values, and only when you press the button. On a host with no
+  Chrome profile (a headless brain) it says so instead of showing an empty list. Backed by
+  `GET /api/deck/vault/logins/discover?browser=chrome|edge|brave`.
+
+### Changed
+- **`/deleted` in the bot sends the formatted deletion list.** It used to relay the CLI table,
+  which a phone wraps into noise and which showed UTC; it now sends the same grouped card as the
+  alert's "Full list" button (one shared `send_list`), answers only in a private chat, and
+  `/deleted N` caps the rows. The CLI table shows local time too (navig-telegram 0.1.4).
+- **Telegram deletion list and alerts are formatted.** The bot's "Full list" and deletion alerts are now Telegram HTML: messages grouped per chat with a bold chat name and local time ("today 20:00"), your own messages labelled "You", the words in (expandable) quotes, Saved Messages and dash-named chats given real names, and timer-expired bot ads folded into one footer line instead of crowding the list. A refused rich message is resent as the old plain text.
+- **Goals look things up before they ask.** Each cycle is told where your profile, spaces, notes,
+  wiki pages and tasks are, and every goal can now read notes and wiki pages. A `full` goal is also
+  pointed at the vault (`navig vault list` / `navig vault run`). The goal browser now keeps its
+  logins between cycles by saving and restoring cookies; its first live run failed to start because
+  the persistent-profile launch it used had never worked.
+- **On the OpenRouter route a tool loop's conversation is cached too.** A second cache marker now
+  sits on the newest message, so each turn reads everything before it from cache, not only the
+  system prompt and tool definitions.
+
+### Removed
+- **Removed two pieces of code that could never run.** The Telegram autoheal report imported an
+  `analyze_error` function that does not exist, so its "Suggested solutions" section never
+  appeared; `navig/contextmenu/legacy_tools.py` had no reader left after its entries moved to the
+  tool catalog.
+
+### Fixed
+- **Russian and French wording reviewed across the Telegram bot** — 70 corrections to this week's translations: grammar and gender agreement, literal calques, a "Prev" button that read "Back", an untranslated "Heard:" label, and one term per concept (model tier, threads, overrides, persona).
+- **`navig generate stamp` reports why a file was refused.** A read-only, empty, non-image or
+  mis-named file now shows exiftool's own reason, and no stray `.alt.txt` is left beside it.
+- **The Vault card's "Find sites I'm signed into in Chrome" only appears where it can work.**
+  It used to show on every install; on a headless brain (no Chrome) it could only answer "no
+  Chrome profile", and against a daemon without the route it showed an error. The card now asks
+  once (`GET /api/deck/vault/logins/discover?probe=1`, a directory check that reads no cookie)
+  and offers the button only when the daemon's machine has a Chrome profile.
+- **Installing the Windows accept guard twice no longer stops the server from accepting** — a second install wrapped its own wrapper, so every accept recursed forever. The guard now marks its wrappers and never wraps one again.
+- **Anchor and NAVIG OS**: the settings copy and the context-menu client no longer carry mangled text. The Anchor settings files had been saved after their UTF-8 was decoded as cp1251, so every em dash, arrow and box-drawing rule reached the window as mojibake; the NAVIG OS context-menu client held a literal BEL byte where the word `applyProfile` belonged. `tests/quality/test_no_mojibake_in_source.py` and `tests/quality/test_no_stray_control_chars.py` pass again.
+- **Telegram**: `navig telegram blocked scan` now walks the people the account actually talks to (and `--catalog-only` restores the old behaviour), so the evidence ledger is no longer limited to chats another surface happened to catalogue.
+- **Missions: one claim, one execution, an honest end after a crash.** A mission claim is now a
+  compare-and-set on the store ON DISK under its lock (`RuntimeStore.claim_mission`), so the
+  gateway and `navig missions work` can no longer both win the same mission, and a stale
+  `flush()` no longer rolls a claim back to `queued` or drops missions another process created
+  (rows merge on a per-mission `metadata.revision`). A claim carries a token and a deadline: a
+  retried claim or completion with the same token is idempotent (the first receipt is
+  replayed), a node whose claim was timed out or superseded is refused with `409 stale_claim`,
+  and a claim past its deadline is closed `timed_out`. A mission RUNNING when the Brain stopped
+  is closed `failed` ("interrupted") at the next boot — never re-run automatically. Missions
+  addressed to a node are left for that node's claimer instead of being run by the Brain's
+  executor, and the executor refuses to start work when the Brain fence is stale or unknown.
+- **A Brain that loses a takeover while running stands down.** The lease heartbeat reports a
+  proven takeover (stale epoch — an authority outage never counts), and the gateway stops
+  Telegram delivery and the mission scheduler and records a `brain_ownership_refused`
+  incident; board runs are fenced too (`MissionRefused`). Interrupted-mission recovery now
+  runs even with the autonomous loop off (the scheduler's recovery-only mode).
+- **Sub-agents no longer read or write the shared chat history.** A coordinator worker or a delegated child was built on the one persisted `default` conversation, so it started with the last lines of whatever ran before it and appended its own task for the next reader. Each now gets a private, unsaved history, as missions already do.
+- **Dashboard suggestions no longer repeat one idea with a drifting count** — a proposal's id hashed the evidence count, so `navig tasks tick` run 239×, 249× and 254× became three open suggestions, filled the five-slot open cap, and a dismissed suggestion came back once its count moved. Proposals now dedupe on the friction itself (verdict, goal, evidence kind and detail): a repeat refreshes the open card's count, a dismissal holds, and stores that already hold duplicates list each friction once.
+- **`navig doctor` → Daemon freshness is honest about a pip-installed daemon.** A
+  daemon running the installed build records `install: pip` + version and **never a
+  commit**, so "no commit" reached the branch that told the operator to *"restart once to
+  enable tracking"* — advice a restart can never satisfy (it writes the same
+  `install: pip`, no commit), which made the row permanently unfixable and so easy to
+  skim past. It now compares what is actually verifiable: the two versions, then the
+  build's own files against the newest commit touching `core/navig` — green when the
+  build is newer, `STALE … predates core changes` when it is not, and the old message
+  only for a daemon that recorded nothing at all.
+- **The daily tip reads in the operator's language** — its feature name, description and "Try:" line came from an English registry whatever `user.language` said. Each feature now has Russian and French entries (English stays the fallback), and the tip card still pulls the example command out in every language.
+- **Habits are named on the dashboard, not shown as raw tracker keys** — Recent wins read `wake`, `spark_am` for habits whose reminder carries no message. The deck API now answers with the habit's English word ("Wake", "Morning spark") even when the brain's global language is Russian, and adds the raw `key`. New: `navig.core.i18n.t_in(lang, key)` looks a string up in an explicit language.
+- **The dashboards' data endpoints no longer stall the daemon, and stop reporting a fake 0.**
+  `GET /api/deck/apps/goals` walked every space and parsed every `ROADMAP.md` on the event
+  loop (now a worker thread, re-parsing a roadmap only when its mtime/size changes, and a
+  JSON 500 instead of aiohttp's bare error page); `/apps/health` re-read the body CSV on the
+  loop four times per request (now one worker-thread pass) and let a habit-schedule read
+  failure escape as a bare 500; `/apps/tasks` reported a server failure as 400 and every
+  habit's `streak` as a literal `0` — it is now counted from the space's `habits.csv` (today
+  included when the deck tick marked it done), and `null` when there is no history.
+  `/monitor?scope=vitals` returns CPU/RAM/disk/uptime only, so the dashboards' 5 s poll no
+  longer enumerates services and listening ports; `/bizops/invoices` gained `?limit=`,
+  orders paid invoices newest-payment-first, and runs its sqlite read off the loop.
+- **The daily briefing never makes a request wait for the LLM.** A first-run `GET
+  /api/deck/briefing` returned only after the model polish (measured past 4 minutes; the
+  desktop proxy cuts at 15 s, so the card said "couldn't load"). It now serves the
+  facts-only briefing at once and polishes in the background. `POST /briefing/regenerate`
+  returns `202` immediately instead of holding the request through the model call, and a
+  press during a background refresh joins it instead of queuing a second LLM call. Every
+  response carries `refreshing: true|false` so clients poll until the new one lands.
+- **The daemon no longer runs at below-normal priority.** Its Task Scheduler task had no
+  `<Priority>`, so Windows ran it at 7 — BELOW_NORMAL CPU and LOW I/O — and every child
+  inherited it. On a busy machine that starved the brain: the deck's CPU/RAM/Disk snapshot
+  took 18–42 s inside the daemon against 0.3 s in a normal process, while trivial routes
+  still answered in milliseconds. Both task definitions now set priority 5, and the daemon
+  raises itself to normal at startup, so an existing install heals without a reinstall.
+- **A habit ticked on the deck is now written to the space's `habits.csv`.** The tick only
+  stamped the job's `last_run`, which holds a single day, so a streak kept by tapping the
+  deck reset daily and `navig habit streak` never saw it. A value already logged from the
+  CLI for today is kept. `habits.csv` is now replaced atomically; it was truncated and
+  rewritten in place, so an interrupted write could lose the whole history.
+- **An expired Cloudflare login is no longer reported as a missing Workers AI permission** — when a Lighthouse OAuth login lapsed and its refresh failed, the decision model (Clef) got HTTP 401 and told you to add a permission you already had. A 401 now says the credential is expired or revoked and to re-run `navig lighthouse login`; a 403 keeps the permission hint, and `navig decider status` and the config-health incident say which.
+- **Setup, `navig service status` and `navig deck open` no longer promise a Deck UI that is not installed.** A PyPI install has no Deck UI bundle, so the gateway serves only its status page, yet setup said "(the Deck API + UI)" and the status page blamed a missing Telegram token. They now say "no Deck UI installed", and `navig deck open` warns before opening the browser.
+- **`navig telegram deletions deleted` reported "nothing recorded yet" while deletions were
+  being recorded.** The record fetched the newest rows, then filtered the business catcher's
+  rows out of that page, so those rows crowded out every other kind and the view could come
+  back empty. It now shows every kind newest-first, and `deletions status` counts the whole
+  record instead of the first 500 rows.
+- **`navig doctor` no longer calls a fresh install an "older core".** The default daemon runs no event processor (it starts with the daemon's gateway child), and doctor reported that as "older core — restart the gateway after upgrading" on every new machine. It now says the processor is off and how to turn it on.
+- **Spoken voice and dictation through the gateway.** `/api/deck/voice/speak` retries another
+  voice of the same language on a free engine when one gives no audio (Edge refuses some sentences
+  per voice), reporting it in `X-Navig-Voice-Fallback`. `/api/voice/transcribe` keeps the uploaded
+  clip's real container (Echo's WebM was saved as `.oga`/`.wav`).
+- **`navig --help` lists only commands that do what it says.** Its two examples `navig cert renew --host prod-01` and `navig logs api --tail 200` failed with "No such command" on a fresh install, and eleven entries were compatibility aliases described by features their target never had (`cert` opened the web-server group, `stats` showed install statistics, `proxy` was an SSH tunnel). The menu now lists canonical commands, adds `doctor` and `space`, and a test resolves every name and example — verbs and flags — through the real CLI. The aliases still run.
+- **`navig file list` and `navig file list --tree` work on the local Windows machine.** They sent POSIX `ls`/`find | head` pipelines through cmd ("'ls' is not recognized") and exited 0. A local Windows host is now listed directly (hidden items only with `--all`, as Explorer does), and a remote listing that fails exits non-zero.
+- **An unattended agent can search files by several names again.** The read-only check refused
+  `find … -name a -o -name b` as "carries a flag that writes": it read find's logical OR as an
+  output-file flag. `find -delete`, `-exec` and `-fprint` are still refused.
+- **Build goals: the picture arrives, a linked machine can open the result, and a report carries no
+  secret.** A cycle's newest screenshot is sent to the goal's Telegram chat. `navig goal files` and
+  `navig goal open` now read a goal on your brain over the machine's own link (they answered 401).
+  A `full` goal's report is scrubbed of secret-shaped text before it is stored or sent. The browser
+  plugin's persistent-profile launch passed Playwright an argument that does not exist.
+- **The goal card is now in your language, and you can answer it from Telegram.** The standing-goal
+  card is in `user.language` (`/lang`): the meta line, notes, buttons, dates, footer and the
+  report's headings. Before, it was English around a report the model wrote in Russian. The cycle
+  prompt now asks for the report in that language. The card framework's own **Close** / **Back**
+  buttons follow the language too, on every card. A goal that is waiting on you now offers
+  **💬 Answer**. Your next message is given to the goal, the goal resumes, and a cycle runs with
+  your answer. Before, Resume → Run now asked the same question again and paused again. Every press
+  now shows a toast right away, and a cycle started from the card writes how it ended back onto
+  that card. The localization guard now also reads `CardButton(...)` labels.
+- **A standing goal no longer files a half-sentence as a successful report** — when the agent repeated a tool call, timed out, or hit an LLM error, the loop returned whatever text it had ("Good, company space exists. Let me check…") with no incomplete flag, so the goal cycle was recorded as succeeded and the next cycle read that sentence back as memory. Those exits now mark the run incomplete, so the mission fails honestly and the goal keeps its last good report. Missions also get one no-tools wrap-up call that turns the evidence they already gathered into the answer before giving up.
+- **A failed standing-goal cycle no longer erases what the goal had learned.** The error used
+  to replace the goal's last report, which is the only thing the next cycle is given; it now
+  goes to its own field (`last_error`, shown by `navig goal show`) and the last good report stays.
+- **Goal cycles get 16 agent turns instead of 8** (`missions.goal.max_iterations`). A wide goal
+  ran out of turns mid-survey, the cycle counted as failed, and three in a row stop a goal.
+- **A goal's `STATUS: DONE` line is read even with a note after it.** The cycle prompt showed
+  the line with a note in brackets, and a line copied that way was read as CONTINUE, so the
+  goal could never finish. The prompt now asks for a bare line and both forms parse.
+- **A goal cycle that times out is recorded and reported.** It used to leave no record and no
+  message, and held the goal's claim for 45 minutes while the retry logged success.
+- **Goal reports are cut on a line, with a note saying so**, never mid-word.
+- **`navig goal`** — a daemon restart in the middle of a cycle no longer counts as a failed cycle toward the three-failure stop. A failed or timed-out cycle is no longer retried five minutes later, which ran a cycle nobody scheduled. A cycle's mission now always ends before the scheduler's timeout, so a timed-out cycle keeps its receipt. A cycle that returned only its status line no longer replaces the goal's last report with nothing. A goal card that needs you, reports a failure or changes the goal's state is no longer removed by the next day's chat tidy.
+- **`navig goal list` stays readable in a narrow terminal.** At 80 columns (the usual width over SSH) every column shrank: the goal id was cut, so it could not be copied into the next command, and the goal name disappeared. Below 110 columns the list now keeps the id, name, state, cycles and next run, and leaves the schedule and last run to `navig goal show`.
+- **`navig goal remove` no longer leaves a build goal's folder behind unmentioned.** It says where
+  the folder is and how many files it holds, and `--files` deletes it with the goal.
+- **`navig goal run` reaches the running daemon again.** Its liveness probe expected an envelope
+  the status route never sends, so a manual cycle always ran inside the CLI process: unaudited,
+  with no Telegram screenshot, writing the daemon's mission store from outside. A manual run of a
+  build goal now also waits the build goal's own time limit, and a cycle that does run outside
+  the gateway still writes its audit lines.
+- **A build goal's screenshot reaches your Telegram direct message.** With no route set for goal
+  reports (the usual case) the picture sender found no chat and gave up without a word; it now
+  uses the same direct message the report card goes to, and says so in the log when there is none.
+- **The log says whether a build goal's screenshot went out.** A sent picture, a refused one and a
+  cycle with no Telegram channel each leave a line; before, only asking the operator could tell.
+- **`navig goal show` and `navig goal files` say where a build goal's work is and print its link.**
+  From a linked machine, asking for a goal the brain does not have now says "no standing goal
+  matches" instead of telling you to upgrade the brain.
+- **A goal waiting on you shows when it reminds next.** `navig goal show` said "Next cycle: none
+  while paused" for a goal that keeps its schedule; it now shows the next reminder, `navig goal
+  list` has a Next column, and the Telegram card says "reminds you <day>".
+- **Habits read done from the record everywhere** — a deck tick now writes the habits.csv the check-ins and Health read (it wrote the active space's default, so ticks never reached the record and streaks read empty), and Life and the habit list count done from that record instead of `last_run`, which the scheduler also stamps when a reminder merely fires.
+- **Habit rows carry a short name** — `/api/deck/apps/tasks` habits gain `name` ("Weekend walk"), so a client no longer has to title the row with the whole reminder sentence; `title` is unchanged.
+- **Image Lab: non-Latin text, padding and transparency (`navig generate …`).** `fix-text` reads back
+  and draws Cyrillic/accented text (it reported every non-Latin fix as unreadable); `sizes --pad`
+  scales small images up to the frame; `remove` and `restore` keep a cut-out's transparency;
+  `character` keeps a paid attempt when a re-roll fails; `look-check --apply` reports the new ΔE.
+- **Image Lab errors and crops (`navig generate remove`, `bg-swap`, `character`, `sizes`).**
+  Provider failures are one-line errors instead of tracebacks; an empty mask or scene is refused
+  before a billed call; `sizes` keeps every face (or the largest) inside each crop.
+- **Image Lab edges and text (`navig generate …`).** `bg-swap` and `product-set` un-mix the subject's
+  soft edge from the old backdrop, so no fringe of it survives the swap; `stamp` stores non-Latin
+  notes, alt text and file names exactly on Windows; `cover` colours flat-named keys correctly.
+- **`navig generate sizes`, `bg-swap`, `restore` and `look-check` handle odd input.** A tall,
+  narrow image no longer exhausts memory in `sizes`; `bg-swap` stops with a clear error when no
+  subject can be cut out instead of saving the bare new background; `restore` names a too-small
+  image as such; `look-check` on a folder skips its own earlier `.look` copies.
+- **Image Lab keeps paid work (`navig generate …`).** `product-set` and `cover` keep the images
+  already made when a later one fails; `bg-swap` refuses a file and a prompt together;
+  `stamp --describe` sends a bounded, upright copy to the vision model; `product-set` exits 1 on
+  a failed proof in table view too.
+- **`navig generate restore` refuses a bad input first.** A missing or oversized image no longer
+  costs an upscale-model download before the refusal.
+- **Image Lab review fixes (`navig generate …`).** `remove` reported its "untouched area unchanged"
+  proof from misaligned bytes and only a quarter of the image; phone photos (EXIF-rotated) sent the
+  provider a different frame than the mask; `sizes` crops sat off-centre; palette/greyscale images
+  crashed `fix-text`; `cover` generated without `--allow-cloud`; `character --count` was ignored;
+  `stamp --describe` gave every file the first file's alt text. All fixed, each with a regression
+  test, and every pixel proof now checks the saved file.
+- **Image Lab reads what is visible (`navig generate look-check`, `bg-swap`).** `look-check`
+  scores and colour-moves a transparent image by its visible pixels only, and `bg-swap` names
+  the reason when Recraft fails and the local cutter is used instead.
+- **`navig generate stamp` verifies WebP and TIFF.** Neither format holds a comment exiftool can
+  write, so every WebP stamp was reported failed; the provenance line now also goes to XMP and
+  is checked from there. A failed cut-out in `navig generate product-set` is a one-line error.
+- **`navig init` status no longer reports skipped integrations as on.** Leaving Matrix or SMTP blank during setup showed `matrix=on, email=on`. Setup now also ends by pointing at `navig init --provider` when the AI provider was skipped (instead of a full re-run), and the telemetry opt-out hint is written in PowerShell syntax on Windows.
+- **The Windows installer no longer closes your PowerShell window.** Run as `iwr … | iex`, it executes inside your own session, and its `exit` on uninstall or on any failure closed the window (or Windows Terminal tab) before the message could be read. It now reports through `$LASTEXITCODE` there, and still exits with the code when run as a file.
+- **The installer no longer puts its private Python ahead of yours on PATH.** `uv python install` linked `python3.12` into `~/.local/bin`, so on Ubuntu the system's own `python3.12` silently became NAVIG's interpreter, and an uninstall left the link dangling. The runtime is now installed without PATH links (Linux and Windows), and uninstall removes any such link that points into NAVIG's runtime — nothing else.
+- **The Linux/macOS installer tells you when this terminal cannot see `navig` yet.** On a fresh Ubuntu, `~/.local/bin` does not exist at login, so the `navig --version` the installer suggests answered "Command 'navig' not found" in the terminal that just ran it. The closing box now says so and prints the one line that fixes the current terminal.
+- **Platform**: `navig.platform.navig_cli` no longer hands back a `.cmd`/`.bat` launcher as the entry point. The sibling lookup accepted whatever sat next to the interpreter, while the PATH lookup refuses the same shim because `CreateProcess` appends only `.exe` — the two answers now agree, and a Windows install falls through to `sys.executable -m navig`, which always launches.
+- **Telegram**: `navig telegram blocked ledger` counts the peers that actually carry suspicion, and reports the observed-but-cleared ones separately instead of calling all of them "with evidence".
+- **`navig miniapp deploy` builds the Deck from your checkout again** — `--dir`, `$NAVIG_DECK_DIR` and the repo-root search now resolve against where you ran navig, not the active space it switches into. Before, a deploy from the repo silently uploaded the stale prebuilt wheel bundle; a `--dir` that is not a deck source now says so.
+- **Each mission starts with a clean conversation.** Goal cycles and other missions built their agent
+  on the one shared, saved chat history, so a cycle began with the previous runs' prompts and
+  reports, paid for them, and left its own behind in your chat history.
+- **Memory usage no longer disappears when swap cannot be read** — on Windows, reading swap needs a performance counter that a service account may not be allowed to open. RAM and swap were read together, so that failure also dropped the RAM figure, and `mem_pct` went missing from local resource checks. RAM is now read on its own.
+- **Listing top processes no longer stalls under a non-admin account on Windows** — for every process the account may not open, psutil re-reads the whole process table, so the walk grew with the square of the process count and took over 30 seconds on a busy machine. The walk now stops after 1 second and ranks the processes it reached.
+- **MCP `cdp_click`, `cdp_type` and `cdp_key`** with no browser attached now fail and send nothing, instead of silently typing and clicking on the operator's real desktop (into whatever window had focus). Pass `desktop: true` to use the OS keyboard and mouse on purpose; `navig cdp click/type/key --os` is the CLI equivalent (navig-browser 0.3.3).
+- **`navig init` resumes an interrupted setup instead of calling it done.** Closing the terminal mid-wizard left `onboarding.json` behind, and `navig init` then said "NAVIG is already configured" and never offered the remaining steps. It now continues where setup stopped, without re-asking questions you already answered or chose to skip; `--reconfigure` still asks everything.
+- **Prompt caching works for Claude models reached through OpenRouter.** The caching check only
+  knew `claude-sonnet-4-5`, not `openrouter:anthropic/claude-sonnet-4.5`, and the OpenRouter route
+  never sent the cache marker, so every turn re-paid the full system prompt and tool definitions.
+- **Email**: marketing mail no longer arrives as a "One-time code". A number now needs sign-in
+  context — an anchor such as "verification code", the subject, or a known sender template — before
+  it is presented, so a newsletter id, a coupon or a card's last four digits stays a number (seen on
+  KLM, AliExpress and Google Pay mail). A link counts as a sign-in link only when the mail talks
+  about signing in, so a deal alert's `manage?require_auth=1` link is not a "magic link". "New login
+  from …" notices are labelled *Security alert*, not *Account recovery*. A code with no open flow
+  no longer gets a second card that showed no code, had no buttons and still said "Use it" — the
+  priority notice already announces the mail. Checked against 29 real code mails: every decision
+  is unchanged.
+- **Email**: the one-time code is masked in the priority notice's subject and preview too. The
+  reveal kept the code out of its own line, but the notice also printed the mail's subject and
+  first lines, which carry the code ("482913 is your security code"); every occurrence is now
+  masked, so only **👁 Show code** shows it in full. Checked on 18 real code mails: none leaks.
+- **Telegram deletion watch no longer marks live messages deleted.** The own-account sweep read
+  "this peer cannot be resolved" as "the chat is gone" and recorded every live row of it deleted —
+  so each new message in a business chat was marked deleted at the next sweep (1,779 rows across 38
+  chats on one catalog) and alerted as "1 gone (cleared)". An unresolvable chat is now skipped and
+  counted as `unresolved`, and business rows are left to the business catcher, which hears those
+  deletions from Telegram directly. The alert header and footer are also reworded ("Deleted: 3 ·
+  chats: 2", "Full list: navig telegram deletions deleted").
+- **Owner-only secret files on Windows can be deleted again** — the owner-only permission NAVIG puts on credential files (the temporary MySQL `.cnf`, vault files) granted read and write but not delete. In a folder that does not grant delete-child itself, such as a service account's temp directory, NAVIG could not remove its own temporary password file. The owner now keeps the delete right.
+- **`navig paths --json` exists, and an incomplete firewall edit says so.** The handbook documented `navig paths --json` but the flag was never there; it now prints every path with whether it exists (`navig --json paths` works too). `navig host security edit --firewall` with no action, or `--add`/`--remove` without `--port`, did nothing and exited 0; it now names what is missing and exits 1.
+- **Calendar and new-email alerts read in the operator's language** — "Coming up at 10:30: …" and "New email from …" were English whatever `user.language` said; they now come in Russian and French too.
+- **"Reachability" says `local-only` when nothing reaches this brain from outside.** The final setup screen and `navig service status` said `tunnel` on a default install — right after you chose "Local-only" — although the default daemon never opens a tunnel. The label now asks what the gateway asks: whether the daemon's gateway child runs, and whether the relay is allowed.
+- **The buttons under an AI reply speak the reply's language, French included** — Explain, Copy code, Go deeper, Approve and the rest were picked by a Cyrillic test (Russian or English), so a French answer carried English buttons. They now follow the reply's detected language, and fall back to the operator's language when a reply (a code block, a short line) could be either.
+- **`navig repo remove` no longer refuses over a sibling worktree's processes** — a process counted as running from a worktree by bare string prefix, so `<slug>` was refused while a land ran in `<slug>c`; containment now ends at a path separator.
+- **`navig repo stale` now reports the checkout you are reading.** It deliberately skipped
+  the primary worktree — the tree every file in the repo is read from — so a `fix/…` branch
+  sitting 219 commits behind `origin/main` reported nothing while a session listed that
+  checkout's modules as current. It now shows the branch, how far behind `origin/main` it
+  sits and whether another session has it dirty, counts that as a finding, and the summary
+  names where to read current code from instead (a fresh worktree or `origin/main`). When
+  the lag cannot be measured (no shared history with `origin/main`), it says so rather than
+  calling the checkout current.
+- **`navig repo ui-health --repo <worktree>` measures that worktree.** It used to measure the main checkout the worktree belongs to, so the nightly compared a week-old branch against current baselines and reported 179 of 180 surfaces as drifted.
+- **`navig run` exits with the status of the command it ran.** `navig run "exit 3"` printed "Command exited with code: 3" and exited 0, so `navig run "…" && deploy` carried on after a failure and the gateway reported failed runs as successes — as `navig docker exec` already did, the command's own status is now navig's.
+- **`navig service restart|stop|start` go through the per-user systemd unit the installer creates.** On Linux they killed that unit's daemon and spawned an unsupervised one beside it, leaving the unit `inactive (dead)` — no restart on a crash, and a false "daemon died" incident in `navig doctor`. They now call `systemctl --user`, as they already did for the packaged system unit.
+- **`navig service status` no longer says the Windows task is "Not installed" when it only could not read it.** Over SSH, or on a locked-down machine, the scheduled-task query is denied ("Cannot connect to CIM server. Access denied"), and status reported a Ready task as absent. It now checks whether the task exists and, if so, says its run history could not be read here, with the reason.
+- **The Telegram bot answers in Russian or French everywhere `user.language` says so** — `/help`, `/about`, the command menu, the model, provider and voice menus, the status, whois, trace and business cards, photo and voice errors, auto-heal reports, mesh status and the thread views were English. About a dozen cards (plans, poll, providers, routing, help, language, kill, model list, network tools…) looked up locale keys that existed in no locale file, so they fell back to English in every language; those keys now exist. The paper-mail intake (`/courrier`), which was French-only, follows the language too. Two source guards keep it that way: no English literal may reach a send call or a button in any Telegram module, and every key a Telegram module looks up must exist in en, ru and fr.
+- **Telegram Business sends and failures can no longer happen without a trace.**
+  Five gaps found in the 2026-10-20 incident audit, each hiding real work:
+  deck `room post` now resolves and sends with the room's
+  `business_connection_id` (business rooms rejected or diverted the bare send)
+  and logs an audit line (chat, as_business, reply_to, length — never the
+  text); a crashing telegram worker logs its traceback before exit instead of
+  dying on uncaptured stderr ("exited with code 1" with no cause anywhere);
+  MTProto history backfill logs a per-chat and per-run summary (a silent bulk
+  insert was indistinguishable from live webhook processing); the console
+  formatter stamps the full date — under the supervisor the console IS
+  `gateway.log`, and dateless lines made same-time-of-day records from
+  different days collide during forensics; a failed catalog write logs at
+  WARNING with traceback instead of DEBUG ("(not cached)" now has an
+  explanation in the log).
+- **`navig telegram login` and `confirm` no longer put the phone and the login code in shell history.**
+  Both were required positional arguments, so the phone number and a one-time login code were captured
+  by history and by every transcript that echoed the command. The phone is now asked for when omitted,
+  the code is asked for with `hide_input=True`, and a non-interactive caller still gets the argument
+  form with an explicit message rather than an unanswerable prompt.
+- **CLI**: cron-launched commands no longer segfault at exit. Every navig command started a
+  daemon thread from an `atexit` handler to write "User ran: …" into the memory profile; it never
+  recorded anything (it asked the wrong object), and on roughly one run in a thousand the process
+  exited while that thread was still importing numpy — garbage collection then closed an sqlite
+  connection on a torn-down interpreter (`segfault at 60`, seen on outpost as "Cron job failed:
+  NAVIG tasks tick" about twice a day). The dormant hook is removed.
+- **A TikTok transcript reads the speech again, in the creator's language.** 📝 Transcript showed
+  only the on-screen text: every speech-to-text provider failed (the Whisper API key out of
+  credits, the local fallback broken by PyAV — fixed in navig-audio 0.6.1) and the failure was
+  silent. Speech is now auto-detected instead of pinned to the output-language setting, which
+  had garbled English clips for a Russian-reading operator.
+- **`navig brain telegram` and the Telegram capability check see a token kept in the vault or in
+  `.env`.** Both read only `telegram.bot_token` from the config and `TELEGRAM_BOT_TOKEN` from the
+  environment, so a bot running on a token stored with `navig vault set telegram/token` was
+  reported as "no bot token configured". They now fall back to the same resolver the channel uses.
+- **A changed heartbeat interval applies on config reload.** The reload path rebuilt the gateway's
+  own config but left the running heartbeat on the values it started with until the daemon was
+  restarted. The handler written for this was never registered and called a method the heartbeat
+  runner does not have; it is removed, and the live reload path now hands the new `heartbeat`
+  section to the runner, which uses it from the next cycle.
+- **A browser step no longer puts its screenshot into the conversation as text.** The picture a
+  tool attached to its result was serialised as ~30,000 characters of byte escapes and re-sent on
+  every later turn; the model now gets a one-line note of its size. Every browsing agent is cheaper.
+- **Voice-call escalation reaches Twilio.** The call request carried the API date segment twice, so every real escalation call was rejected as not found.
+- **The Linux/macOS uninstaller says what it deletes before you confirm.** It asked only "Really uninstall NAVIG?" and then removed all of `~/.navig`, the encrypted vault included. The prompt now names `~/.navig` and the vault, hosts and settings in it.
+- **`navig upgrade` works on installs made by the one-line installer.** It looked for `uv` only on PATH, fell back to `python -m pip`, and failed with "No module named pip" — the installer keeps uv beside its own venv, which has no pip. It now uses that uv, and when neither tool exists it tells you to re-run the installer.
+- **`navig upgrade` works on Windows.** Windows will not let a running `navig.exe` be replaced, and uv's launcher keeps its own file open, so the upgrade failed with "being used by another process (os error 32)". On Windows it now finishes the upgrade as soon as the command exits, tells you so, and logs the result to `upgrade.log`.
+- **The cost line counts cached tokens on the OpenRouter route.** Cached prompt tokens reported the
+  OpenAI-compatible way (`prompt_tokens_details.cached_tokens`) were billed at the full prompt price
+  in NAVIG's own numbers, so a cached turn looked as expensive as an uncached one.
+- **Telegram**: deletion alerts from your own account (`navig telegram deletions scan|watch`) are now delivered by the navig bot to your DM, and quote what the deleted messages said. They used to go to your own Saved Messages, which never notifies you. `navig telegram deletions target me` brings back the old destination. If the bot has no token or Telegram refuses the send, the alert falls back to Saved Messages.
+- **MCP `cdp_inject`** no longer describes its userscript as persistent: it runs on navigations made while the registering connection stays attached, and is not stored. The result now carries `persisted: false` and `scope: "connection"` and points to `navig lens add` for a script that runs on every attach (navig-browser 0.3.1).
+- **MCP `cdp_screenshot`** with no browser attached now fails and captures nothing, instead of silently taking a full-screen OS capture (every window on the desktop). Pass `desktop: true` to ask for that capture on purpose; `navig cdp screenshot --desktop` is the CLI equivalent (navig-browser 0.3.1).
+- **A Telegram bot token or user id stored in the vault is found again.** The vault lookup in
+  `navig/messaging/secrets.py` called `.strip()` on the `SecretStr` the vault returns; that
+  raised, the error was swallowed, and resolution always fell through to the environment, `.env`
+  and `config.yaml`. It now unwraps with `reveal_secret`, so the documented vault-first order
+  holds. If the vault holds an older token than `.env`, the vault token now wins.
+- **`navig init` no longer says "Telegram token saved" when nothing stored it.** The marker file
+  counted as a store on its own, and the result was never checked. The marker is now written only
+  after the vault, `.env` or config took the token, and a failed save prints a warning with the
+  command that stores it.
+- **Local voice input works on current PyAV.** `VoiceInputHandler` handed faster-whisper a file
+  path, which its PyAV decoder rejects on PyAV 14+ (`metadata_errors=`); it now hands over
+  ffmpeg-decoded samples from navig-audio, and falls back to the path when that is unavailable.
+- **The NAVIG daemon stays up on Windows installs made by the installer.** In a Windows venv, `pythonw.exe` is a launcher that starts the real interpreter as a child with the same command line; the daemon mistook that launcher for "another daemon still booting", yielded to it and exited — every start, so the gateway, deck API and Telegram bot never ran. A daemon's own launcher chain is no longer a sibling.
+- **A standard (non-admin) Windows user gets the NAVIG background service.** The scheduled task named no user, which means "when any user logs on" and needs administrator rights, so the installer failed, told the user to "Run as administrator", then suggested `--method task` — the method that had just failed. The task is now registered for the installing user (no admin needed), and a refusal reports what Windows said instead of circular advice.
+- **The Windows uninstaller leaves other tools alone and says what went wrong.** It removed every `~\.local\bin` PATH entry — where pipx and uv put other tools — and now keeps it while anything else lives there; it removes the `python3.X.exe` shim an older installer left there (only one pointing into NAVIG's runtime); a failed scheduled-task delete is now reported instead of hidden; the "N warning(s)" summary names each one; and the reinstall menu's Uninstall option says it deletes `~\.navig` (vault, hosts, settings).
+
+### Security
+- **No AI provider configured means nothing is sent to one.** With no key set, `navig ask` still posted the system prompt, the host context and your question to openrouter.ai (rejected with HTTP 401, but already sent) and echoed the request body to the terminal. A remote provider without a credential is no longer tried; keyless local endpoints (Ollama, AirLLM, a loopback LM Studio) still are.
 
 ## [3.33.0] — 2026-10-30
 

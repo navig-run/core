@@ -53,6 +53,15 @@ def _t(key: str, fallback: str) -> str:
     except Exception:  # noqa: BLE001 — a label is never worth an exception
         return fallback
 
+def _tf(key: str, fallback: str, **fields: object) -> str:
+    """Like ``_t`` for a line with placeholders; the English fallback is formatted too."""
+    text = _t(key, fallback)
+    try:
+        return text.format(**fields)
+    except (KeyError, IndexError, ValueError):
+        return fallback.format(**fields)
+
+
 #: The extension's callback prefix. Keep in sync with TelegramExtension("inbox").
 PREFIX = "ib:"
 
@@ -212,18 +221,35 @@ def card_text(
     """The proposal card — short enough to read on a phone in one glance."""
     icon = _KIND_ICON.get(ctx.media_class, "📎")
     dest = get_destination(destinations, proposal.kind)
-    where = dest.relpath if dest else "leave in Telegram"
+    where = dest.relpath if dest else _t("tg.triage.leave", "leave in Telegram")
     lines = [
         f"{icon} <b>{escape(_short(ctx.display_name, 60))}</b> · {_size(ctx.size)}",
-        f"→ <b>{escape(where)}</b>  ·  {proposal.confidence:.0%} sure",
+        _tf(
+            "tg.triage.sure",
+            "→ <b>{where}</b>  ·  {pct} sure",
+            where=escape(where),
+            pct=f"{proposal.confidence:.0%}",
+        ),
         f"<i>{escape(_short(proposal.reason, 90))}</i>",
     ]
     if space:
-        lines[1] = f"→ <b>{escape(where)}</b> in <b>{escape(space)}</b>  ·  {proposal.confidence:.0%} sure"
+        lines[1] = _tf(
+            "tg.triage.sure_in",
+            "→ <b>{where}</b> in <b>{space}</b>  ·  {pct} sure",
+            where=escape(where),
+            space=escape(space),
+            pct=f"{proposal.confidence:.0%}",
+        )
     if not verdict.auto:
         lines.append(f"<i>{escape(verdict.why)}</i>")
     if ctx.forward_from:
-        lines.append(f"<i>forwarded from {escape(_short(ctx.forward_from, 40))}</i>")
+        lines.append(
+            _tf(
+                "tg.triage.forwarded",
+                "<i>forwarded from {who}</i>",
+                who=escape(_short(ctx.forward_from, 40)),
+            )
+        )
     tags = read_tags(ctx.caption)
     if tags:
         lines.append("🏷 " + " ".join(f"#{escape(tag)}" for tag in tags[:6]))
@@ -289,13 +315,18 @@ def receipt_text(
     auto: bool = False,
 ) -> str:
     if kept:
-        return f"📥 <b>Kept</b> · {escape(_short(ctx.display_name, 60))}\n<i>nothing filed</i>"
+        return _tf(
+            "tg.triage.kept_receipt",
+            "📥 <b>Kept</b> · {name}\n<i>nothing filed</i>",
+            name=escape(_short(ctx.display_name, 60)),
+        )
     space = getattr(destination, "space", "") if destination is not None else ""
     where = f"{space}/{destination.relpath}" if space and destination else (
         destination.relpath if destination else "?"
     )
     lines = [
-        f"✅ <b>Filed</b> → <b>{escape(where)}</b>" + ("  ·  auto" if auto else ""),
+        _tf("tg.triage.filed", "✅ <b>Filed</b> → <b>{where}</b>", where=escape(where))
+        + (_t("tg.triage.auto", "  ·  auto") if auto else ""),
         f"{escape(_short(ctx.display_name, 50))} → <code>{escape(_short(_basename(path), 60))}</code>",
     ]
     if proposal is not None and proposal.confidence:
@@ -353,20 +384,22 @@ async def handle_callback(channel: Any, callback_query: dict[str, Any], cb_data:
     message_id = message.get("message_id")
     parts = cb_data.split(":")
     if len(parts) < 3 or not parts[1].isdigit():
-        await _answer(channel, cq_id, "Button expired")
+        await _answer(channel, cq_id, _t("tg.triage.btn_expired", "Button expired"))
         return
     item_id = int(parts[1])
     code = parts[2]
 
     settings = core.settings_from_config()
     if not settings.enabled:
-        await _answer(channel, cq_id, "Inbox triage is switched off.", alert=True)
+        await _answer(
+            channel, cq_id, _t("tg.triage.off", "Inbox triage is switched off."), alert=True
+        )
         return
 
     store = InboxStore()
     item = store.get_triage(item_id)
     if item is None:
-        await _answer(channel, cq_id, "This card has expired.")
+        await _answer(channel, cq_id, _t("tg.triage.card_expired", "This card has expired."))
         return
 
     try:
@@ -395,14 +428,21 @@ async def handle_callback(channel: Any, callback_query: dict[str, Any], cb_data:
             return
         kind = _kind_for_code(code, item, destinations)
         if kind is None:
-            await _answer(channel, cq_id, "That folder is no longer available.")
+            await _answer(
+                channel, cq_id, _t("tg.triage.folder_gone", "That folder is no longer available.")
+            )
             return
         await _do_file(channel, store, item, kind, destinations, cq_id, chat_id, message_id)
     except core.TriageError as exc:
         await _answer(channel, cq_id, str(exc)[:190], alert=True)
     except Exception:  # noqa: BLE001 — a bug answers the press instead of hanging it
         logger.warning("triage callback %s failed", cb_data, exc_info=True)
-        await _answer(channel, cq_id, "That did not work — see the NAVIG log.", alert=True)
+        await _answer(
+            channel,
+            cq_id,
+            _t("tg.triage.failed", "That did not work — see the NAVIG log."),
+            alert=True,
+        )
 
 
 async def _do_file(
@@ -416,7 +456,12 @@ async def _do_file(
     message_id: Any,
 ) -> None:
     if item.status not in ("pending", "kept"):
-        await _answer(channel, cq_id, f"Already {item.status}.", alert=False)
+        await _answer(
+            channel,
+            cq_id,
+            _tf("tg.triage.already", "Already {status}.", status=item.status),
+            alert=False,
+        )
         return
     ctx = _ctx_of(item)
     if kind == core.KEEP:
@@ -424,16 +469,25 @@ async def _do_file(
         return
     dest = get_destination(destinations, kind)
     if dest is None:
-        await _answer(channel, cq_id, "That folder is no longer available.")
+        await _answer(
+                channel, cq_id, _t("tg.triage.folder_gone", "That folder is no longer available.")
+            )
         return
     proposal = core.proposal_for_kind(kind, destinations, method="manual")
     result = await asyncio.to_thread(
         core.file_item, ctx, dest, store=store, item_id=item.id or 0, proposal=proposal
     )
     if not result.ok:
-        await _answer(channel, cq_id, f"Could not file: {result.error}"[:190], alert=True)
+        await _answer(
+            channel,
+            cq_id,
+            _tf("tg.triage.file_failed", "Could not file: {error}", error=result.error)[:190],
+            alert=True,
+        )
         return
-    await _answer(channel, cq_id, f"Filed to {dest.relpath}")
+    await _answer(
+        channel, cq_id, _tf("tg.triage.filed_to", "Filed to {path}", path=dest.relpath)
+    )
     if message_id is not None:
         await _edit(
             channel,
@@ -453,13 +507,15 @@ async def _do_keep(
     message_id: Any,
 ) -> None:
     if item.status == "kept":
-        await _answer(channel, cq_id, "Already kept.")
+        await _answer(channel, cq_id, _t("tg.triage.already_kept", "Already kept."))
         return
     if item.status != "pending":
-        await _answer(channel, cq_id, f"Already {item.status}.")
+        await _answer(
+            channel, cq_id, _tf("tg.triage.already", "Already {status}.", status=item.status)
+        )
         return
     core.keep_item(item.id or 0, store)
-    await _answer(channel, cq_id, "Kept in Telegram")
+    await _answer(channel, cq_id, _t("tg.triage.kept_toast", "Kept in Telegram"))
     if message_id is not None:
         await _edit(
             channel,
@@ -483,10 +539,10 @@ async def _do_undo(
     except core.TriageError as exc:
         await _answer(channel, cq_id, str(exc)[:190], alert=True)
         return
-    await _answer(channel, cq_id, "Undone — the copy is gone.")
+    await _answer(channel, cq_id, _t("tg.triage.undone_toast", "Undone — the copy is gone."))
     if message_id is not None:
         text = (
-            "↩ <b>Undone</b>\n"
+            f"{_t('tg.triage.undone_head', '↩ <b>Undone</b>')}\n"
             f"<i>{escape(_short(item.destination or item.kind, 50))} · "
             f"{_t('triage.undone_note', 'copy removed, the Telegram file is untouched')}</i>"
         )

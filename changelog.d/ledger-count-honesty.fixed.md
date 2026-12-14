@@ -1,1 +1,0 @@
-- **Telegram**: `navig telegram blocked ledger` counts the peers that actually carry suspicion, and reports the observed-but-cleared ones separately instead of calling all of them "with evidence".

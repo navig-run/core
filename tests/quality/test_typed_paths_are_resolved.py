@@ -98,7 +98,13 @@ def _scan() -> tuple[list[tuple[str, str, str, int]], int, int]:
     for root in _roots():
         for path in root.rglob("*.py"):
             parts = path.relative_to(REPO).parts
-            if any(p.startswith(".") or p in ("tests", "site-packages", "node_modules") for p in parts):
+            # `build/` is setuptools' copy of a plugin left by a local `pip install
+            # plugins/<x>`; scanning it reports the source twice, and a stale copy
+            # keeps failing after the source is fixed (2026-12-14, navig-browser).
+            if any(
+                p.startswith(".") or p in ("tests", "site-packages", "node_modules", "build")
+                for p in parts
+            ) or any(p.endswith(".egg-info") for p in parts):
                 continue
             rel = path.relative_to(REPO).as_posix()
             files += 1

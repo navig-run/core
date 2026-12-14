@@ -67,6 +67,28 @@ _ICONS = {
 }
 
 
+def _tr(key: str, default: str, **fields: object) -> str:
+    """The operator's-language string for *key*; *default* (English) when the catalog lacks it."""
+    try:
+        from navig.core.i18n import t
+
+        text = t(key, **fields)
+        if text and text != key:
+            return text
+    except Exception:  # noqa: BLE001 - a missing catalog must not cost the card
+        pass
+    try:
+        return default.format(**fields)
+    except (KeyError, IndexError, ValueError):
+        return default
+
+
+def _field_label(label: str) -> str:
+    """A sheet row's name in the operator's language (the parsed key stays English)."""
+    slug = label.lower().replace(" ", "_")
+    return _tr(f"tg.whois.f_{slug}", label)
+
+
 def parse_record(raw: str) -> tuple[dict[str, str], list[str]]:
     """Pull the fields that matter out of a registry answer.
 
@@ -123,15 +145,29 @@ def verdict(days: int | None) -> tuple[str, bool]:
     if days is None:
         return "", False
     if days <= 0:
-        return "❌ This domain has expired — the site may already be offline.", True
+        return (
+            _tr("tg.whois.v_expired", "❌ This domain has expired — the site may already be offline."),
+            True,
+        )
     if days <= 30:
-        return f"⚠️ Expires in {days} days — renew before it lapses.", True
+        return (
+            _tr("tg.whois.v_soon", "⚠️ Expires in {days} days — renew before it lapses.", days=days),
+            True,
+        )
     if days <= 90:
-        return f"📆 Expires in {days} days.", False
+        return _tr("tg.whois.v_expires", "📆 Expires in {days} days.", days=days), False
     years, rest = divmod(days, 365)
     if years:
-        return f"✅ Registered for another {years}y {rest}d.", False
-    return f"✅ Registered for another {days} days.", False
+        return (
+            _tr(
+                "tg.whois.v_years",
+                "✅ Registered for another {years}y {rest}d.",
+                years=years,
+                rest=rest,
+            ),
+            False,
+        )
+    return _tr("tg.whois.v_days", "✅ Registered for another {days} days.", days=days), False
 
 
 def whois_card(
@@ -149,19 +185,28 @@ def whois_card(
     rows: list[list[str | Raw]] = []
     for label in DATE_LABELS:
         if label in fields:
-            rows.append([f"{_ICONS.get(label, '')} {label}".strip(), Raw(f"<b>{esc(human_date(fields[label]))}</b>")])
+            rows.append(
+                [
+                    f"{_ICONS.get(label, '')} {_field_label(label)}".strip(),
+                    Raw(f"<b>{esc(human_date(fields[label]))}</b>"),
+                ]
+            )
     if days is not None:
         rows.append(
             [
-                "Days left",
-                Raw(f"<b>{days}</b>" if days > 0 else "<b>expired</b>"),
+                _tr("tg.whois.f_days_left", "Days left"),
+                Raw(
+                    f"<b>{days}</b>"
+                    if days > 0
+                    else _tr("tg.whois.expired_cell", "<b>expired</b>")
+                ),
             ]
         )
     for label, value in fields.items():
         if label in DATE_LABELS:
             continue
         short = value if len(value) <= 80 else value[:77] + "…"
-        rows.append([f"{_ICONS.get(label, '')} {label}".strip(), esc(short)])
+        rows.append([f"{_ICONS.get(label, '')} {_field_label(label)}".strip(), esc(short)])
     if rows:
         card.add(Table(rows=rows, bordered=False))
 
@@ -180,21 +225,33 @@ def whois_card(
     if not rows:
         kept = [line for line in str(raw).splitlines() if line.strip()][:12]
         if kept:
-            card.add(Para("The registry answered in a shape this card does not parse:", style="italic"))
+            card.add(Para(
+                    _tr(
+                        "tg.whois.unparsed",
+                        "The registry answered in a shape this card does not parse:",
+                    ),
+                    style="italic",
+                ))
 
     # Links live inside the text here: the record itself, and the site the domain
     # serves. `link` is the kit's inline anchor, not a button, and it hands back a
     # Raw — so the sentence is assembled from its html rather than formatted.
-    site = link(f"https://{domain}", "Open the site")
-    record = link(f"https://rdap.org/domain/{domain}", "RDAP record")
+    site = link(f"https://{domain}", _tr("tg.whois.open_site_link", "Open the site"))
+    record = link(f"https://rdap.org/domain/{domain}", _tr("tg.whois.rdap_link", "RDAP record"))
     card.add(Para(Raw(f"{site.html} · {record.html}"), style="italic"))
 
-    card.footer = f"Query answered by the registry for .{domain.rsplit('.', 1)[-1]}"
+    card.footer = _tr(
+        "tg.whois.footer",
+        "Query answered by the registry for .{tld}",
+        tld=domain.rsplit(".", 1)[-1],
+    )
     card.buttons(
-        Button("🌐 Open site", url=f"https://{domain}"),
+        Button(_tr("tg.whois.btn_site", "🌐 Open site"), url=f"https://{domain}"),
         Button("📋 RDAP", url=f"https://rdap.org/domain/{domain}"),
     )
-    card.buttons(Button("🔄 Re-read", data=refresh_payload(domain), style="primary"))
+    card.buttons(Button(
+            _tr("tg.whois.btn_reread", "🔄 Re-read"), data=refresh_payload(domain), style="primary"
+        ))
     return card
 
 
@@ -218,12 +275,20 @@ def parse_refresh(cb_data: str) -> str | None:
 def failure_card(domain: str, reason: str) -> Card:
     """A failed lookup is still a card — the reader gets a sentence, not a stack."""
     card = Card("WHOIS", glyph="🌍", meta=esc(domain), big=True)
-    card.add(PullQuote(f"The registry did not answer: {esc(reason)}"))
-    fallback = link(f"https://rdap.org/domain/{domain}", "Try the RDAP record")
+    card.add(PullQuote(
+            _tr("tg.whois.no_answer", "The registry did not answer: {reason}", reason=esc(reason))
+        ))
+    fallback = link(
+        f"https://rdap.org/domain/{domain}", _tr("tg.whois.try_rdap", "Try the RDAP record")
+    )
     card.add(
         Para(
             Raw(
-                f"{fallback.html} — port 43 may be blocked on this network."
+                _tr(
+                    "tg.whois.port43",
+                    "{link} — port 43 may be blocked on this network.",
+                    link=fallback.html,
+                )
             ),
             style="italic",
         )

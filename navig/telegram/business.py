@@ -21,6 +21,19 @@ from . import autoreply, biz_commands, deletions, permissions, reply_actions
 
 logger = logging.getLogger(__name__)
 
+
+def _loc(key: str, default: str, **fields: Any) -> str:
+    """Operator-language copy for ``key``; the English *default* while the key is absent."""
+    try:
+        from navig.core import i18n  # noqa: PLC0415
+
+        text = i18n.t(key, **fields)
+        if text != key:
+            return text
+    except Exception:  # noqa: BLE001 — a notice must never fail on a locale read
+        pass
+    return default.format(**fields) if fields else default
+
 CFG_CONNECTIONS = "telegram.business.connections"   # {connection_id: {owner_id, can_reply}}
 CFG_DELETION_ALERT = "telegram.business.deletion_alert"
 CFG_PING = "telegram.business.ping.who"             # owner | both | off (default owner)
@@ -126,7 +139,7 @@ def media_label(kind: str | None) -> str:
     deletion DM and `navig telegram business deleted` so the two surfaces cannot
     describe the same message differently."""
     k = kind or "media"
-    return f"{MEDIA_ICON.get(k, '📎')} {k.replace('_', ' ')}"
+    return f"{MEDIA_ICON.get(k, '📎')} " + _loc(f"tg.biz.media_{k}", k.replace("_", " "))
 
 
 def _person_name(user: dict) -> str:
@@ -200,7 +213,7 @@ def content_label(kind: str | None) -> str | None:
     `navig telegram business deleted` must describe one message identically."""
     for field, icon, label in _CONTENT_KINDS:
         if field == kind:
-            return f"{icon} {label}"
+            return f"{icon} " + _loc(f"tg.biz.content_{field}", label)
     return None
 
 
@@ -248,11 +261,11 @@ def _deleted_by(cached: dict | None, chat: dict, owner_id: int | None, chat_labe
     if not cached:
         return "?"
     if owner_id is not None and cached.get("sender_id") == owner_id:
-        return "you"
+        return _loc("tg.biz.who_you", "you")
     is_private = (chat.get("type") or "private") == "private" or chat.get("title") is None
     if is_private and chat_label:
         return chat_label
-    return str(cached.get("sender_name") or "them")
+    return str(cached.get("sender_name") or _loc("tg.biz.who_them", "them"))
 
 
 def _describe_deleted(
@@ -273,18 +286,25 @@ def _describe_deleted(
     Honest about why a line has no content: never seen at all · seen but
     non-file content · a row from before media was kept."""
     if cached is None:
-        head = f"• msg {message_id} · not seen" if message_id is not None else "• not seen"
+        head = (
+            _loc("tg.biz.del_not_seen_msg", "• msg {id} · not seen", id=message_id)
+            if message_id is not None else _loc("tg.biz.del_not_seen", "• not seen")
+        )
         since = _seen_since(first_seen)
         if since:
-            return f"{head} — NAVIG has watched this chat since {since}, so this one is older"
-        return f"{head} — NAVIG never cataloged this chat (it was offline, or the chat is new to it)"
+            return _loc("tg.biz.del_older",
+                        "{head} — NAVIG has watched this chat since {since}, so this one is older",
+                        head=head, since=since)
+        return _loc("tg.biz.del_never_cataloged",
+                    "{head} — NAVIG never cataloged this chat (it was offline, or the chat is new to it)",
+                    head=head)
     text = (cached.get("text") or "").strip()
     if len(text) > _SNIPPET_MAX:
         text = text[:_SNIPPET_MAX].rstrip() + "…"
     stamp = format_when(cached.get("date"))
     head = f"• {who}" + (f" · {stamp}" if stamp else "")
     if cached.get("edited_at"):
-        head += " · edited"
+        head += " · " + _loc("tg.biz.edited", "edited")
     if media:
         kind = media.get("kind") or "media"
         head += f" · {media_label(kind)}"
@@ -294,7 +314,11 @@ def _describe_deleted(
         return f"{head} — {text}" if text else head
     if text:
         return f"{head} — {text}"
-    return f"{head} — (no copy kept: sent before NAVIG stored media, or a message type it cannot re-send)"
+    return _loc(
+        "tg.biz.del_no_copy",
+        "{head} — (no copy kept: sent before NAVIG stored media, or a message type it cannot re-send)",
+        head=head,
+    )
 
 
 async def _resend_media(channel, chat_id, media: dict, caption: str,
@@ -853,23 +877,27 @@ async def render_deletion_detail(
         lines.append(_describe_deleted(cached, media, who=who,
                                        message_id=mid, first_seen=first_seen))
         if media and media.get("file_id"):
-            cap = f"🗑 Deleted in {chat_label} ({who})"
+            cap = _loc("tg.biz.del_caption", "🗑 Deleted in {chat} ({who})", chat=chat_label, who=who)
             if text := (cached.get("text") or "").strip():
                 cap += f"\n{text}"
             media_to_resend.append((media, cap))
 
     from navig.gateway.channels.base import utf16_len  # noqa: PLC0415
 
-    header = "🗑 Message deleted" if len(ids) == 1 else f"🗑 {len(ids)} messages deleted"
-    head = f"{header}\nIn {chat_label}:\n"
+    header = (
+        _loc("tg.biz.del_header_one", "🗑 Message deleted") if len(ids) == 1
+        else _loc("tg.biz.del_header_many", "🗑 {n} messages deleted", n=len(ids))
+    )
+    head = f"{header}\n" + _loc("tg.biz.del_in", "In {chat}:", chat=chat_label) + "\n"
     extra: list[str] = []
     if len(media_to_resend) > _MEDIA_MAX:   # a bulk clear must not flood the DM
-        extra.append(f"📎 {len(media_to_resend) - _MEDIA_MAX} more file(s) not re-sent")
+        extra.append(_loc("tg.biz.del_more_files", "📎 {n} more file(s) not re-sent",
+                          n=len(media_to_resend) - _MEDIA_MAX))
         media_to_resend = media_to_resend[:_MEDIA_MAX]
     total = len(lines)
 
     def _compose(n: int) -> str:
-        shown = lines[:n] + ([f"• … and {total - n} more"] if n < total else [])
+        shown = lines[:n] + ([_loc("tg.biz.del_more_lines", "• … and {n} more", n=total - n)] if n < total else [])
         return head + "\n".join(shown + extra)
 
     # A whole-chat clear: keep the list readable, and the body inside ONE message.

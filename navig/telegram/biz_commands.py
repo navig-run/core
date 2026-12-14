@@ -40,6 +40,21 @@ _PONGS = (
     "🏓 pong pong", "🏓 p0ng", "🏓 pongo", "🏓 pongggg", "🏓 ping? pong.", "🏓 pôńg",
 )
 
+def _say(word: str, key: str, default: str) -> str:
+    """A field-less line in the language of the command word ("выбери" → Russian), else
+    in the operator's language; the English *default* while the key is absent."""
+    try:
+        from navig.core import i18n  # noqa: PLC0415
+
+        lang = _lang_of(word)
+        text = i18n.t_in(lang, key) if lang != "en" else i18n.t(key)
+        if text != key:
+            return text
+    except Exception:  # noqa: BLE001 — a reply must never fail on a locale read
+        pass
+    return default
+
+
 # One live countdown per chat (asyncio.Task), so a new timer / cancel supersedes it.
 _TIMERS: dict[int, asyncio.Task] = {}
 _MAX_TIMER_S = 24 * 3600
@@ -168,11 +183,13 @@ async def _cmd_time(channel, chat_id, bcid, arg, *, word: str = "", **_):
 _OR_SPLIT = re.compile(r"\s+(?:or|ou|или|o|oder)\s+|\s*[,|/]\s*", re.IGNORECASE)
 
 
-async def _cmd_choice(channel, chat_id, bcid, arg, **_):
+async def _cmd_choice(channel, chat_id, bcid, arg, *, word: str = "", **_):
     """`choice a or b` / `choice x, y, z` → pick one at random (ported from the lab)."""
     opts = [o.strip() for o in _OR_SPLIT.split(arg or "") if o.strip()]
     if len(opts) < 2:
-        await _send(channel, chat_id, bcid, "🤔 Give me options: <code>choice pizza or sushi</code>")
+        await _send(channel, chat_id, bcid, _say(
+            word, "tg.bizcmd.choice_usage",
+            "🤔 Give me options: <code>choice pizza or sushi</code>"))
         return
     await _send(channel, chat_id, bcid, "🎯 " + random.choice(opts))
 
@@ -197,11 +214,16 @@ _8BALL = (
 )
 
 
-async def _cmd_8ball(channel, chat_id, bcid, arg, **_):
+async def _cmd_8ball(channel, chat_id, bcid, arg, *, word: str = "", **_):
     if not (arg or "").strip():
-        await _send(channel, chat_id, bcid, "🎱 Ask me a question: <code>8ball will it rain?</code>")
+        await _send(channel, chat_id, bcid, _say(
+            word, "tg.bizcmd.8ball_usage",
+            "🎱 Ask me a question: <code>8ball will it rain?</code>"))
         return
-    await _send(channel, chat_id, bcid, "🎱 " + random.choice(_8BALL))
+    # "No." and "Yes." etc. live as tg.bizcmd.8ball_<index>, in _8BALL's order.
+    idx = random.randrange(len(_8BALL))
+    await _send(channel, chat_id, bcid,
+                "🎱 " + _say(word, f"tg.bizcmd.8ball_{idx}", _8BALL[idx]))
 
 
 # ── external-data lookups (weather / crypto / currency / whois) ──────────────
@@ -285,10 +307,11 @@ async def _cmd_dns(channel, chat_id, bcid, arg, **_):
 
     host = (arg or "").strip().split()[0] if (arg or "").strip() else ""
     records = await biz_lookups.dns_records(host) if host else []
+    none_text = biz_card._t("dns_none")
     text = "🌐 <b>DNS</b> " + html.escape(host) + "\n\n" + (
         "\n".join(f"<code>{k}</code> — <code>{html.escape(v)}</code>" for k, v in records)
         if records
-        else "<i>No records answered for that name.</i>"
+        else f"<i>{none_text}</i>"
     )
     await _card_or_text(channel, chat_id, bcid, biz_card.dns_card(domain=host, records=records), text)
 
@@ -303,12 +326,13 @@ async def _cmd_ssl(channel, chat_id, bcid, arg, **_):
     card = biz_card.ssl_card(host=host, facts=facts)
     if facts.get("outcome") == "ok":
         text = (
-            f"🔒 <b>Certificate</b> {html.escape(host)}\n"
-            f"Issuer: {html.escape(str(facts.get('issuer') or '—'))}\n"
-            f"Expires: {html.escape(str(facts.get('not_after') or '—'))}"
+            f"🔒 <b>{biz_card._t('ssl_title')}</b> {html.escape(host)}\n"
+            f"{biz_card._t('ssl_issuer')}: {html.escape(str(facts.get('issuer') or '—'))}\n"
+            f"{biz_card._t('ssl_expires')}: {html.escape(str(facts.get('not_after') or '—'))}"
         )
     else:
-        text = f"🔒 <b>Certificate</b> {html.escape(host)}\n<i>{html.escape(str(facts.get('outcome')))}</i>"
+        text = (f"🔒 <b>{biz_card._t('ssl_title')}</b> {html.escape(host)}\n"
+                f"<i>{html.escape(str(facts.get('outcome')))}</i>")
     await _card_or_text(channel, chat_id, bcid, card, text)
 
 
@@ -322,7 +346,8 @@ async def _cmd_http(channel, chat_id, bcid, arg, **_):
     card = biz_card.http_card(url=url, facts=facts)
     text = (
         f"🔗 <b>URL</b> {html.escape(url)}\n"
-        f"Status: {html.escape(str(facts.get('status') or facts.get('outcome') or '—'))}"
+        f"{biz_card._t('http_status')}: "
+        f"{html.escape(str(facts.get('status') or facts.get('outcome') or '—'))}"
     )
     await _card_or_text(channel, chat_id, bcid, card, text)
 
@@ -343,7 +368,9 @@ async def _cmd_timer(channel, chat_id, bcid, arg, *, word: str = "", **_):
         return
     secs = parse_duration(arg)
     if secs <= 0:
-        await _send(channel, chat_id, bcid, "⏱ Usage: <code>timer 30 seconds</code> · <code>timer 5 min</code>")
+        await _send(channel, chat_id, bcid, _say(
+            word, "tg.bizcmd.timer_usage",
+            "⏱ Usage: <code>timer 30 seconds</code> · <code>timer 5 min</code>"))
         return
     secs = min(secs, _MAX_TIMER_S)
     # Supersede any existing timer in this chat.

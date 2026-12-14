@@ -779,6 +779,14 @@ def _truncate(html: str, limit: int) -> str:
     if utf16_len(html) <= limit:
         return html
     notice = "\n<i>… (cut — open the deck for the rest)</i>"
+    try:
+        from navig.core import i18n
+
+        _loc = i18n.t("tg.card_doc.cut_notice")
+        if _loc and _loc != "tg.card_doc.cut_notice":
+            notice = "\n" + _loc
+    except Exception:  # noqa: BLE001 — a notice must never fail a render
+        pass
     budget = limit - utf16_len(notice)
     out: list[str] = []
     used = 0

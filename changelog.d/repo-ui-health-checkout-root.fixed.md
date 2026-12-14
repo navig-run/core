@@ -1,1 +1,0 @@
-- **`navig repo ui-health --repo <worktree>` measures that worktree.** It used to measure the main checkout the worktree belongs to, so the nightly compared a week-old branch against current baselines and reported 179 of 180 surfaces as drifted.

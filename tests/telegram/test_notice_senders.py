@@ -70,7 +70,10 @@ def _isolated(tmp_path, monkeypatch):
         "engagement.title.greeting": "NAVIG — Приветствие",
         "engagement.title.capability_promo": "NAVIG — А ты знал",
     }
-    monkeypatch.setattr(i18n, "t", lambda key, **fields: titles.get(key, key))
+    real_t = i18n.t
+    monkeypatch.setattr(
+        i18n, "t", lambda key, **fields: titles[key] if key in titles else real_t(key, **fields)
+    )
     monkeypatch.setattr(chat_tidy, "routine", lambda kind="notice": nullcontext())
     # Quiet hours / DND depend on the operator's real state file; irrelevant here.
     monkeypatch.setattr(TelegramNotifier, "_should_suppress", lambda self, n: False)

@@ -1,1 +1,0 @@
-- **Telegram**: `navig telegram blocked scan` now walks the people the account actually talks to (and `--catalog-only` restores the old behaviour), so the evidence ledger is no longer limited to chats another surface happened to catalogue.

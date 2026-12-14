@@ -165,3 +165,28 @@ def test_ui_health_measures_the_checkout_it_was_given(repo_with_worktree, monkey
     assert result.exit_code == 0, result.output
     assert seen["root"] == wt.resolve()
     assert seen["out"] == wt.resolve() / ".dev" / "reports" / "nightly"
+
+
+def test_ui_health_accepts_the_whole_app_mode_and_refuses_an_unknown_one(repo_with_worktree, monkeypatch):
+    """The nightly "(app)" task runs `--mode app` — the whole-app matrix the per-surface
+    passes cannot see (22 of 35 app shots drifted unnoticed, 2026-12-13)."""
+    from typer.testing import CliRunner
+
+    from navig.commands.repo import repo_app
+
+    _main, wt = repo_with_worktree
+    seen = {}
+
+    def fake_report(root, mode, out, **_):
+        seen["mode"] = mode
+        return 0
+
+    monkeypatch.setattr(uih, "run_report", fake_report)
+    args = ["ui-health", "--repo", str(wt), "--no-wait", "--no-install", "--json", "--mode"]
+    ok = CliRunner().invoke(repo_app, [*args, "app"])
+    assert ok.exit_code == 0, ok.output
+    assert seen["mode"] == "app"
+    assert uih.report_command(wt, "app", wt / "out")[2:4] == ["--mode", "app"]
+
+    bad = CliRunner().invoke(repo_app, [*args, "sepia"])
+    assert bad.exit_code == 2, bad.output

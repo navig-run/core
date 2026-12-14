@@ -39,6 +39,13 @@ from navig.gateway.channels.telegram_utils import answer_callback_query, escape_
 
 logger = logging.getLogger(__name__)
 
+
+def _t(key: str, **fields: object) -> str:
+    """Operator-facing text in the install's language (lazy import keeps startup light)."""
+    from navig.core import i18n  # noqa: PLC0415
+
+    return i18n.t(key, **fields)
+
 _mdv2_escape = escape_mdv2
 
 
@@ -117,8 +124,8 @@ def build_confirmation_keyboard(session: ClarifySession) -> list[list[dict]]:
     key = session.session_key
     return [
         [
-            {"text": "✅ Refine it!", "callback_data": f"rfn:yes:{key}"},
-            {"text": "✏️ Re-answer", "callback_data": f"rfn:edit:{key}"},
+            {"text": _t("tg.refine.btn_go"), "callback_data": f"rfn:yes:{key}"},
+            {"text": _t("tg.refine.btn_reanswer"), "callback_data": f"rfn:edit:{key}"},
         ]
     ]
 
@@ -128,9 +135,9 @@ def build_accept_keyboard(session: ClarifySession) -> list[list[dict]]:
     key = session.session_key
     return [
         [
-            {"text": "✅ Accept", "callback_data": f"rfn:accept:{key}"},
-            {"text": "♻️ Refine more", "callback_data": f"rfn:rerefine:{key}"},
-            {"text": "⏪ Revert", "callback_data": f"rfn:revert:{key}"},
+            {"text": _t("tg.refine.btn_accept"), "callback_data": f"rfn:accept:{key}"},
+            {"text": _t("tg.refine.btn_more"), "callback_data": f"rfn:rerefine:{key}"},
+            {"text": _t("tg.refine.btn_revert"), "callback_data": f"rfn:revert:{key}"},
         ]
     ]
 
@@ -138,7 +145,7 @@ def build_accept_keyboard(session: ClarifySession) -> list[list[dict]]:
 def build_skip_keyboard(session: ClarifySession) -> list[list[dict]]:
     """Shown with each question so users can skip."""
     key = session.session_key
-    return [[{"text": "⏭ Skip this question", "callback_data": f"rfn:skip:{key}"}]]
+    return [[{"text": _t("tg.refine.btn_skip"), "callback_data": f"rfn:skip:{key}"}]]
 
 
 # ─────────────────────────────────────────────────────────────────
@@ -250,7 +257,7 @@ class RefinementEngine:
 
         # Send "thinking" message
         thinking_msg = await self.channel.send_message(
-            chat_id, "♻️ <i>Generating clarifying questions…</i>", parse_mode="HTML"
+            chat_id, _t("tg.refine.generating"), parse_mode="HTML"
         )
         thinking_id = getattr(thinking_msg, "message_id", None)
         if isinstance(thinking_msg, dict):
@@ -334,7 +341,7 @@ class RefinementEngine:
 
         await self.channel.send_message(
             session.chat_id,
-            "⚙️ <i>Refining with your context…</i>",
+            _t("tg.refine.refining"),
             parse_mode="HTML",
         )
 
@@ -345,7 +352,7 @@ class RefinementEngine:
             refined = await self._call_llm(prompt)
         except Exception as exc:
             logger.error("RefinementEngine.refine LLM error: %s", exc)
-            await self.channel.send_message(session.chat_id, "❌ LLM error during refinement.")
+            await self.channel.send_message(session.chat_id, _t("tg.refine.llm_error"))
             return
 
         session.refined_text = refined
@@ -358,7 +365,7 @@ class RefinementEngine:
         keyboard = build_accept_keyboard(session)
         await self.channel.send_message(
             session.chat_id,
-            f"✨ <b>Refined Result:</b>\n\n{_html.escape(refined)}",
+            _t("tg.refine.result", text=_html.escape(refined)),
             parse_mode="HTML",
             keyboard=keyboard,
         )
@@ -371,7 +378,7 @@ class RefinementEngine:
             summary = await self._call_llm(diff_prompt)
             await self.channel.send_message(
                 session.chat_id,
-                f"📋 <b>Changes made:</b>\n\n{_html.escape(summary)}",
+                _t("tg.refine.changes", text=_html.escape(summary)),
                 parse_mode="HTML",
             )
         except Exception as exc:
@@ -396,9 +403,9 @@ class RefinementEngine:
 
         # Fallback questions
         return [
-            "What is the primary goal or audience for this content?",
-            "Are there any key points you feel are missing or underdeveloped?",
-            "What tone or style should the final output have?",
+            _t("tg.refine.fallback_q1"),
+            _t("tg.refine.fallback_q2"),
+            _t("tg.refine.fallback_q3"),
         ]
 
     async def _call_llm(self, prompt: str) -> str:
@@ -423,11 +430,7 @@ class RefinementEngine:
         total = len(session.questions)
         q_num = session.current_q + 1
         keyboard = build_skip_keyboard(session)
-        text = (
-            f"🤔 <b>Question {q_num}/{total}</b>\n\n"
-            f"{_html.escape(q)}\n\n"
-            "<i>Reply with your answer, or tap Skip.</i>"
-        )
+        text = _t("tg.refine.question", n=q_num, total=total, question=_html.escape(q))
         msg = await self.channel.send_message(
             session.chat_id,
             text,
@@ -439,14 +442,14 @@ class RefinementEngine:
 
     async def _send_confirmation(self, session: ClarifySession) -> None:
         """Send the Q&A summary with confirm/re-answer keyboard."""
-        lines = ["✅ <b>Your answers:</b>\n"]
+        lines = [_t("tg.refine.your_answers")]
         for i, q in enumerate(session.questions):
-            ans = session.answers.get(str(i), "<i>(skipped)</i>")
+            ans = session.answers.get(str(i), _t("tg.refine.skipped_mark"))
             lines.append(
                 f"<b>Q{i + 1}:</b> {_html.escape(q)}\n"
                 f"<b>A:</b> {_html.escape(ans)}\n"
             )
-        lines.append("<i>Ready to refine?</i>")
+        lines.append(_t("tg.refine.ready"))
         text = "\n".join(lines)
         keyboard = build_confirmation_keyboard(session)
         await self.channel.send_message(
@@ -498,7 +501,7 @@ async def handle_rfn_callback(
     entry = cb_store.get(session_key)
     if not entry:
         try:
-            await _answer_callback(cb_id, "⚠️ Session expired")
+            await _answer_callback(cb_id, _t("tg.refine.cb_expired"))
         except Exception:  # noqa: BLE001
             pass  # best-effort; failure is non-critical
         return
@@ -507,13 +510,13 @@ async def handle_rfn_callback(
         session = ClarifySession.deserialise(entry.get("session", "{}"))
     except Exception as exc:
         logger.warning("handle_rfn_callback deserialise error: %s", exc)
-        await _answer_callback(cb_id, "⚠️ Session error")
+        await _answer_callback(cb_id, _t("tg.refine.cb_error"))
         return
 
     engine = RefinementEngine(channel, cb_store)
 
     if action == "yes":
-        await _answer_callback(cb_id, "♻️ Refining…")
+        await _answer_callback(cb_id, _t("tg.refine.cb_refining"))
         await engine.refine(session)
 
     elif action == "edit":
@@ -531,7 +534,7 @@ async def handle_rfn_callback(
                 ttl=engine._SESSION_TTL,
             )
             await engine._ask_question(session)
-        await _answer_callback(cb_id, "✏️ Re-asking…")
+        await _answer_callback(cb_id, _t("tg.refine.cb_reasking"))
 
     elif action == "skip":
         # Treat skip as empty answer then advance
@@ -544,25 +547,25 @@ async def handle_rfn_callback(
         else:
             cb_store.put(session_key, {"session": session.serialise()}, ttl=engine._SESSION_TTL)
             await engine._ask_question(session)
-        await _answer_callback(cb_id, "⏭ Skipped")
+        await _answer_callback(cb_id, _t("tg.refine.cb_skipped"))
 
     elif action == "accept":
         refined = session.refined_text or session.original_text
         try:
             await channel.send_message(
                 session.chat_id,
-                f"✅ <b>Accepted:</b>\n\n{_html.escape(refined)}",
+                _t("tg.refine.accepted", text=_html.escape(refined)),
                 parse_mode="HTML",
             )
         except Exception:  # noqa: BLE001
             pass  # best-effort; failure is non-critical
         cb_store.remove(session_key)
         cb_store.remove(f"rfn_pending:{session.user_id}:{session.chat_id}")
-        await _answer_callback(cb_id, "✅ Accepted")
+        await _answer_callback(cb_id, _t("tg.refine.cb_accepted"))
 
     elif action == "rerefine":
         base = session.refined_text or session.original_text
-        await _answer_callback(cb_id, "♻️ Starting new round…")
+        await _answer_callback(cb_id, _t("tg.refine.cb_round"))
         await engine.start(
             chat_id=session.chat_id,
             user_id=session.user_id,
@@ -574,12 +577,12 @@ async def handle_rfn_callback(
     elif action == "revert":
         await channel.send_message(
             session.chat_id,
-            f"⏪ <b>Original text:</b>\n\n{_html.escape(session.original_text)}",
+            _t("tg.refine.original", text=_html.escape(session.original_text)),
             parse_mode="HTML",
         )
         cb_store.remove(session_key)
         cb_store.remove(f"rfn_pending:{session.user_id}:{session.chat_id}")
-        await _answer_callback(cb_id, "⏪ Reverted")
+        await _answer_callback(cb_id, _t("tg.refine.cb_reverted"))
 
     else:
         await _answer_callback(cb_id, "")

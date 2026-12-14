@@ -140,7 +140,11 @@ async def test_speak_auto_returns_audio_with_a_language_voice(engine):
         assert resp.headers["X-Navig-Voice-Provider"] == "edge"
         assert await resp.read() == b"ID3fake-mp3"
     call = engine["calls"][0]
-    assert call["voice"] == "ru-RU-SvetlanaNeural"
+    from navig_audio.voice.catalog import default_voice
+    from navig_audio.voice.tts import TTSProvider
+
+    assert call["voice"] == default_voice(TTSProvider.EDGE, "ru")
+    assert call["voice"].startswith("ru-RU-")
     assert call["lang"] == "ru"
     # Auto must never carry a fallback chain: a paid engine is never a silent fallback.
     assert call["fallbacks"] == []
@@ -667,24 +671,27 @@ async def test_a_voice_that_gives_no_audio_is_retried_with_its_language_sibling(
     # Measured on the live service: Edge's Svetlana refused "Это мой голос. Я говорю."
     # ("No audio was received") while Dmitry read it. One refusing voice must not
     # turn the whole language silent.
-    from navig_audio.voice.tts import TTS, TTSResult
+    from navig_audio.voice.catalog import default_voice, sibling_voices
+    from navig_audio.voice.tts import TTS, TTSProvider, TTSResult
 
+    first = default_voice(TTSProvider.EDGE, "ru")
+    sibling = sibling_voices(TTSProvider.EDGE, "ru", exclude=first)[0]
     real = TTS.synthesize
     tried: list[str | None] = []
 
-    async def svetlana_refuses(self, text, provider=None, voice=None, **kw):
+    async def default_refuses(self, text, provider=None, voice=None, **kw):
         tried.append(voice)
-        if voice == "ru-RU-SvetlanaNeural":
+        if voice == first:
             return TTSResult(success=False, error="Edge TTS error: No audio was received.")
         return await real(self, text, provider=provider, voice=voice, **kw)
 
-    monkeypatch.setattr(TTS, "synthesize", svetlana_refuses)
+    monkeypatch.setattr(TTS, "synthesize", default_refuses)
     async with await _client() as c:
         resp = await c.post("/api/deck/voice/speak", json={"text": "Это мой голос. Я говорю.", "lang": "ru"})
         assert resp.status == 200, await resp.text()
-        assert resp.headers["X-Navig-Voice-Id"] == "ru-RU-DmitryNeural"
-        assert "Svetlana" in resp.headers["X-Navig-Voice-Fallback"]
-    assert tried == ["ru-RU-SvetlanaNeural", "ru-RU-DmitryNeural"]
+        assert resp.headers["X-Navig-Voice-Id"] == sibling
+        assert first in resp.headers["X-Navig-Voice-Fallback"]
+    assert tried == [first, sibling]
 
 
 async def test_sibling_retry_never_crosses_language(engine, monkeypatch):

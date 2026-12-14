@@ -104,6 +104,21 @@ def parse_units(text: str) -> dict[str, tuple[str, str]]:
     return out
 
 
+def _t(key: str, fallback: str, **fields: object) -> str:
+    """A localized monitor line; the English *fallback* when the catalogue lacks the key."""
+    try:
+        from navig.core import i18n
+
+        text = i18n.t(key, **fields)
+        if text and text != key:
+            return text
+    except Exception:  # noqa: BLE001 — a missing catalogue must not cost the card
+        pass
+    for name, value in fields.items():
+        fallback = fallback.replace("{" + name + "}", str(value))
+    return fallback
+
+
 def daemon_fact(states: dict[str, tuple[str, str]]) -> tuple[bool, str] | None:
     """The one active daemon unit, as ``(ok, text)`` — ``None`` when none says active.
 
@@ -114,8 +129,8 @@ def daemon_fact(states: dict[str, tuple[str, str]]) -> tuple[bool, str] | None:
     for unit in DAEMON_UNITS:
         state, since = normalized.get(unit, ("", ""))
         if state == "active":
-            suffix = f", since {since}" if since else ""
-            return True, f"active as {unit}{suffix}"
+            suffix = _t("tg.monitor.since", ", since {since}", since=since) if since else ""
+            return True, _t("tg.monitor.active_as", "active as {unit}{suffix}", unit=unit, suffix=suffix)
     return None
 
 
@@ -127,9 +142,17 @@ def bridge_fact(configured_port: int | None, listening: bool) -> str:
     red; only a bridge that was configured and does not answer is.
     """
     if configured_port is None:
-        return "not used — no local bridge configured"
-    state = "online" if listening else "offline"
-    return f"{check_icon(listening)} {state} · port {configured_port}"
+        return _t("tg.monitor.bridge_unused", "not used — no local bridge configured")
+    state = (
+        _t("tg.monitor.online", "online") if listening else _t("tg.monitor.offline", "offline")
+    )
+    return _t(
+        "tg.monitor.bridge_state",
+        "{icon} {state} · port {port}",
+        icon=check_icon(listening),
+        state=state,
+        port=configured_port,
+    )
 
 
 # Filesystems that are images, not disks: a squashfs snap is 100 % full by
@@ -254,12 +277,13 @@ def buttons_from_keyboard(
 def process_table(
     rows: Sequence[tuple[str, str, float]],
     *,
-    caption: str = "Top processes",
+    caption: str = "",
     limit: int = 8,
 ) -> Table:
     """``(pid, name, percent)`` triples as a right-aligned table."""
+    caption = caption or _t("tg.monitor.top_processes", "Top processes")
     return Table(
-        header=["PID", "Process", "CPU"],
+        header=["PID", _t("tg.monitor.col_process", "Process"), "CPU"],
         rows=[
             [pid, esc(name), f"{float(pct):.1f}%"]
             for pid, name, pct in list(rows)[:limit]

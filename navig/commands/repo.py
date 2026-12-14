@@ -3633,7 +3633,9 @@ def _render_lanes(data: dict) -> None:
 
 @repo_app.command("ui-health")
 def ui_health_cmd(
-    mode: str = typer.Option("dark", "--mode", help="dark: pixels + contrast · light: contrast only"),
+    mode: str = typer.Option(
+        "dark", "--mode", help="dark: pixels + contrast · light: contrast only · app: whole-app matrix"
+    ),
     repo: str = typer.Option(None, "--repo", help="Checkout to measure (default: current directory)"),
     out_dir: str = typer.Option(
         None, "--out-dir", help="Report directory (default: <checkout>/.dev/reports/nightly)"

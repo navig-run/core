@@ -79,6 +79,14 @@ _COPY = {
 
 
 def _t(key: str, **fields: Any) -> str:
+    try:
+        from navig.core import i18n  # noqa: PLC0415
+
+        localized = i18n.t(f"tg.bizcard.{key}", **fields)
+        if localized != f"tg.bizcard.{key}":
+            return localized
+    except Exception:  # noqa: BLE001 — a card must never fail on a locale read
+        pass
     text = _COPY["en"].get(key, "")
     for name, value in fields.items():
         text = text.replace("{" + name + "}", str(value))

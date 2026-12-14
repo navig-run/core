@@ -25,6 +25,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 from navig.core.coerce import coerce_bool
+from navig.core.i18n import t as _tr
 
 if TYPE_CHECKING:
     pass
@@ -176,10 +177,10 @@ class TelegramInlineMixin:
                     {
                         "type": "article",
                         "id": "locked",
-                        "title": "🔒 Access restricted",
-                        "description": "You are not authorised to use this bot inline.",
+                        "title": _tr("tg.inline.locked_title"),
+                        "description": _tr("tg.inline.locked_desc"),
                         "input_message_content": {
-                            "message_text": "🔒 This bot requires authorisation.",
+                            "message_text": _tr("tg.inline.locked_msg"),
                         },
                     }
                 ],
@@ -198,10 +199,10 @@ class TelegramInlineMixin:
                     {
                         "type": "article",
                         "id": "hint",
-                        "title": "Type your question…",
-                        "description": "e.g. @navigbot what is a blue-green deployment?",
+                        "title": _tr("tg.inline.hint_title"),
+                        "description": _tr("tg.inline.hint_desc"),
                         "input_message_content": {
-                            "message_text": "💡 Type <code>@navigbot &lt;your question&gt;</code> to get instant answers.",
+                            "message_text": _tr("tg.inline.hint_msg"),
                             "parse_mode": "HTML",
                         },
                     }
@@ -221,12 +222,11 @@ class TelegramInlineMixin:
                     {
                         "type": "article",
                         "id": "error",
-                        "title": "⚠️ Unable to answer right now",
-                        "description": "Try again in a moment.",
+                        "title": _tr("tg.inline.error_title"),
+                        "description": _tr("tg.inline.error_desc"),
                         "input_message_content": {
                             "message_text": (
-                                f"⚠️ Could not answer <i>{query[:80]}</i> right now. "
-                                "Please try again in a moment."
+                                _tr("tg.inline.error_msg", query=query[:80])
                             ),
                             "parse_mode": "HTML",
                         },

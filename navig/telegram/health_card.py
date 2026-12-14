@@ -33,6 +33,8 @@ _FALLBACK = {
     "health.card.weekly": "📊 Weekly",
     "health.card.habits_button": "💪 Habits",
     "health.card.hint": "/weigh — log now · /body — weekly card",
+    "health.card.days": "days",
+    "health.card.title": "Health",
 }
 
 
@@ -123,7 +125,8 @@ def health_card(
             [
                 _label("health.card.logged"),
                 Raw(
-                    f"<b>{int(summary.get('recorded') or 0)}/{int(summary.get('days') or 0)}</b> days"
+                    f"<b>{int(summary.get('recorded') or 0)}/{int(summary.get('days') or 0)}</b> "
+                    + _label("health.card.days")
                 ),
             ]
         )

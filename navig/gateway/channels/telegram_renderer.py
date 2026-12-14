@@ -20,6 +20,8 @@ import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from navig.core.i18n import t as _t
+
 if TYPE_CHECKING:
     from navig.gateway.channels.telegram import TelegramChannel
 
@@ -99,7 +101,7 @@ class StatusRenderer:
         self._current_progress = _BAR_WIDTH
 
         elapsed = time.monotonic() - self._start_ts
-        footer = f"⚡ {elapsed:.1f}s · {n_tools} tools"
+        footer = _t("tg.rend.footer", elapsed=f"{elapsed:.1f}", n_tools=n_tools)
         if model_name:
             footer += f" · {model_name}"
 
@@ -129,10 +131,10 @@ class StatusRenderer:
         lines: list[str] = []
 
         if final and conclusion_block:
-            lines.append(f"{_FILLED * _BAR_WIDTH} ✅ Complete\n")
+            lines.append(f"{_FILLED * _BAR_WIDTH} {_t('tg.rend.complete')}\n")
         else:
             bar = self._progress_bar()
-            current_step = self._steps[-1].text if self._steps else "Initializing..."
+            current_step = self._steps[-1].text if self._steps else _t("tg.rend.initializing")
             lines.append(f"{bar} {current_step}")
 
         # Accumulated step history (skip last in active mode — shown in bar)
@@ -151,7 +153,7 @@ class StatusRenderer:
         text = "\n".join(lines)
         # Ensure we stay under Telegram's message size limit
         if len(text) > _MAX_MESSAGE_LEN:
-            text = text[: _MAX_MESSAGE_LEN - 20] + "\n…(truncated)"
+            text = text[: _MAX_MESSAGE_LEN - 20] + "\n" + _t("tg.rend.truncated")
         return text
 
     async def _push(self) -> None:

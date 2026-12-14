@@ -507,6 +507,32 @@ def keyboard(snapshot: dict[str, Any]) -> list[list[dict[str, str]]]:
     return rows
 
 
+def _tr(key: str, default: str, **fields: object) -> str:
+    """The operator's-language string for *key*; *default* (English) when the catalog lacks it."""
+    try:
+        from navig.core import i18n
+
+        text = i18n.t(key, **fields)
+        if text and text != key:
+            return text
+    except Exception:  # noqa: BLE001 — a locale lookup may never break the card
+        pass
+    try:
+        return default.format(**fields)
+    except (KeyError, IndexError, ValueError):
+        return default
+
+
+def _lab(name: str, width: int) -> str:
+    """A sheet row's label in the operator's language, padded to the block's column.
+
+    *name* is the English label and doubles as the key suffix; the padding is computed
+    rather than stored so a longer translation still leaves a gap before its value.
+    """
+    text = _tr(f"tg.st.l_{name.lower().replace(' ', '_')}", name)
+    return text + " " * max(1, width - len(text))
+
+
 def render(snapshot: dict[str, Any]) -> str:
     from navig.gateway.channels.telegram_html import html_escape
 
@@ -516,72 +542,108 @@ def render(snapshot: dict[str, Any]) -> str:
     sysinfo = snapshot.get("system") or {}
     readiness_info = snapshot.get("readiness") or {}
 
-    lines: list[str] = [CARD_HEADER, f"<i>{now_utc}</i>", "", "<b>📍 Context</b>"]
-    lines.append(f"  Host     <code>{esc(snapshot['host'])}</code>")
-    lines.append(f"  Space    <code>{esc(snapshot['space'])}</code>")
+    lines: list[str] = [
+        CARD_HEADER,
+        f"<i>{now_utc}</i>",
+        "",
+        _tr("tg.st.h_context", "<b>📍 Context</b>"),
+    ]
+    lines.append(f"  {_lab('Host', 9)}<code>{esc(snapshot['host'])}</code>")
+    lines.append(f"  {_lab('Space', 9)}<code>{esc(snapshot['space'])}</code>")
     project = snapshot.get("project") or {}
     if project:
         branch = f" · {esc(project.get('branch', ''))}" if project.get("branch") else ""
-        lines.append(f"  Project  <code>{esc(project.get('name', '?'))}{branch}</code>")
+        lines.append(f"  {_lab('Project', 9)}<code>{esc(project.get('name', '?'))}{branch}</code>")
 
     brain = snapshot.get("brain") or {}
     if brain.get("known"):
         if not brain.get("cache_fresh"):
-            state = f"snapshot {_human_age(brain.get('cache_age_s'))} ago"
+            state = _tr(
+                "tg.st.snapshot_ago",
+                "snapshot {age} ago",
+                age=_human_age(brain.get("cache_age_s")),
+            )
         elif brain.get("stale"):
-            state = "⚠️ stale"
+            state = _tr("tg.st.stale", "⚠️ stale")
         else:
-            state = f"lease {_human_age(brain.get('lease_left_s'))} left"
+            state = _tr(
+                "tg.st.lease_left", "lease {age} left", age=_human_age(brain.get("lease_left_s"))
+            )
         lines += [
             "",
-            "<b>🧠 Brain</b>",
-            f"  Authority <code>{esc(brain.get('hostname') or '?')}</code>"
-            f" · {esc(brain.get('role') or '?')} · epoch {esc(brain.get('epoch', '?'))}",
-            f"  {state} · owner <code>{esc((brain.get('owner_id') or '')[:16])}</code>",
+            _tr("tg.st.h_brain", "<b>🧠 Brain</b>"),
+            f"  {_lab('Authority', 10)}<code>{esc(brain.get('hostname') or '?')}</code>"
+            f" · {esc(brain.get('role') or '?')}"
+            f" · {_tr('tg.st.epoch', 'epoch')} {esc(brain.get('epoch', '?'))}",
+            _tr(
+                "tg.st.state_owner",
+                "  {state} · owner <code>{owner}</code>",
+                state=state,
+                owner=esc((brain.get("owner_id") or "")[:16]),
+            ),
         ]
 
     genesis = snapshot.get("genesis") or {}
     if genesis:
         lines += [
             "",
-            "<b>🌱 Genesis</b>",
-            f"  Node     <code>{esc(genesis.get('node_id') or '?')}</code>"
+            _tr("tg.st.h_genesis", "<b>🌱 Genesis</b>"),
+            f"  {_lab('Node', 9)}<code>{esc(genesis.get('node_id') or '?')}</code>"
             f" · {esc(genesis.get('name') or '?')}"
-            f" · born {esc(genesis_born_label(genesis.get('born_at', '')))}",
+            f" · {_tr('tg.st.born', 'born')} {esc(genesis_born_label(genesis.get('born_at', '')))}",
         ]
 
     lines += [
         "",
-        "<b>🤖 AI</b>",
-        f"  Model    <code>{esc(snapshot['tier'])}</code>",
-        f"  Persona  <code>{esc(snapshot['persona'])}</code>",
+        _tr("tg.st.h_ai", "<b>🤖 AI</b>"),
+        f"  {_lab('Model', 9)}<code>{esc(snapshot['tier'])}</code>",
+        f"  {_lab('Persona', 9)}<code>{esc(snapshot['persona'])}</code>",
     ]
 
     operator = snapshot.get("operator") or {}
     if operator:
         last_seen = operator.get("last_seen_age_s")
-        seen = f" · last seen {_human_age(last_seen)} ago" if last_seen is not None else ""
+        seen = (
+            _tr(
+                "tg.st.last_seen_inline",
+                " · last seen {age} ago",
+                age=_human_age(last_seen),
+            )
+            if last_seen is not None
+            else ""
+        )
         lines += [
             "",
-            "<b>🧘 Self</b>",
-            f"  State    <code>{esc(operator.get('state') or 'unknown')}</code>"
+            _tr("tg.st.h_self", "<b>🧘 Self</b>"),
+            f"  {_lab('State', 9)}<code>{esc(operator.get('state') or _tr('tg.st.unknown', 'unknown'))}</code>"
             f" · {esc(operator.get('time_of_day') or '')}{seen}",
         ]
         prog = snapshot.get("self_prog") or {}
         if prog.get("count"):
             last = prog.get("last_cycle") or {}
-            cycle = f"cycle {last.get('number', '?')} · {esc(last.get('date', ''))}"
+            cycle = _tr(
+                "tg.st.cycle_n",
+                "cycle {number} · {date}",
+                number=last.get("number", "?"),
+                date=esc(last.get("date", "")),
+            )
             commit = prog.get("last_commit")
             lines.append(
-                f"  Cycles   <code>{prog['count']}</code> self-programming · {cycle}"
+                _tr(
+                    "tg.st.cycles_line",
+                    "  {label}<code>{count}</code> self-programming · {cycle}",
+                    label=_lab("Cycles", 9),
+                    count=prog["count"],
+                    cycle=cycle,
+                )
                 + (f" · <code>{esc(str(commit)[:8])}</code>" if commit else "")
             )
 
-    lines += ["", "<b>📋 Work</b>"]
+    lines += ["", _tr("tg.st.h_work", "<b>📋 Work</b>")]
     counts = [
-        ("Reminders", work.get("reminders")),
-        ("Tasks due", work.get("tasks_due")),
-        ("Unread", work.get("inbox_unread")),
+        (_tr("tg.st.reminders", "Reminders"), work.get("reminders")),
+        (_tr("tg.st.tasks_due", "Tasks due"), work.get("tasks_due")),
+        (_tr("tg.st.unread", "Unread"), work.get("inbox_unread")),
     ]
     lines.append(
         "  "
@@ -595,9 +657,13 @@ def render(snapshot: dict[str, Any]) -> str:
     cron = sysinfo.get("cron_jobs")
     lines += [
         "",
-        "<b>💻 System</b>",
-        f"  Uptime <code>{uptime}</code> · v{esc(sysinfo.get('version') or '?')}"
-        + (f" · cron <code>{cron}</code> jobs" if cron is not None else ""),
+        _tr("tg.st.h_system", "<b>💻 System</b>"),
+        f"  {_lab('Uptime', 7)}<code>{uptime}</code> · v{esc(sysinfo.get('version') or '?')}"
+        + (
+            _tr("tg.st.cron_jobs", " · cron <code>{n}</code> jobs", n=cron)
+            if cron is not None
+            else ""
+        ),
     ]
 
     score = max(0, min(100, int(readiness_info.get("score") or 0)))
@@ -607,21 +673,29 @@ def render(snapshot: dict[str, Any]) -> str:
     icon = "✅" if state == "ready" else ("⚠️" if score >= 50 else "🔴")
     lines += [
         "",
-        f"{icon} <b>Setup</b>   <code>{bar}</code>  {score}%  <code>{esc(state)}</code>",
+        f"{icon} <b>{_tr('tg.st.setup', 'Setup')}</b>   <code>{bar}</code>  {score}%  "
+        f"<code>{esc(state)}</code>",
     ]
     delivery = snapshot.get("delivery") or {}
     if delivery:
         last = delivery.get("last_send_age_s")
-        last_text = f"{_human_age(last)} ago" if last is not None else "—"
+        last_text = (
+            _tr("tg.st.age_ago", "{age} ago", age=_human_age(last)) if last is not None else "—"
+        )
         lines += [
             "",
-            f"📨 <b>Delivery</b> <code>{esc(delivery.get('mode') or 'unknown')}</code>"
-            f" · <code>{delivery.get('pending', 0)}</code> unconfirmed"
-            f" · last send {last_text}",
+            f"📨 <b>{_tr('tg.st.delivery', 'Delivery')}</b> "
+            f"<code>{esc(delivery.get('mode') or 'unknown')}</code>"
+            + _tr(
+                "tg.st.delivery_tail",
+                " · <code>{pending}</code> unconfirmed · last send {last}",
+                pending=delivery.get("pending", 0),
+                last=last_text,
+            ),
         ]
     issues = readiness_info.get("issues") or []
     if issues:
-        lines.append("  <b>Pending fixes:</b>")
+        lines.append(_tr("tg.st.pending_fixes", "  <b>Pending fixes:</b>"))
         for issue in issues[:2]:
             summary = esc(str(issue.get("summary") or "").strip())
             command = str(issue.get("command") or "").strip()
@@ -629,7 +703,7 @@ def render(snapshot: dict[str, Any]) -> str:
                 lines.append(f"  ⚡ {summary} — <code>{esc(command)}</code>")
         remaining = len(issues) - 2
         if remaining > 0:
-            lines.append(f"  + {remaining} more issue(s)")
+            lines.append(_tr("tg.st.more_issues", "  + {n} more issue(s)", n=remaining))
     return "\n".join(lines)
 
 
@@ -641,39 +715,57 @@ def render_brain(snapshot: dict[str, Any]) -> str:
 
     esc = html_escape
     brain = snapshot.get("brain") or {}
-    lines = ["🧠 <b>Brain</b> — <i>authoritative ownership</i>"]
+    lines = [_tr("tg.st.brain_title", "🧠 <b>Brain</b> — <i>authoritative ownership</i>")]
     if not brain.get("known"):
         lines += [
             "",
-            "No ownership lease cached yet. The brain claims it from the Lighthouse",
-            "edge (`/api/ownership`) — once claimed, this card shows who owns it.",
+            _tr(
+                "tg.st.brain_none",
+                "No ownership lease cached yet. The brain claims it from the Lighthouse\n"
+                "edge (`/api/ownership`) — once claimed, this card shows who owns it.",
+            ),
         ]
     else:
         block = [
             "",
-            f"  Authority <code>{esc(brain.get('hostname') or '?')}</code>"
-            f" · role {esc(brain.get('role') or '?')}",
-            f"  Epoch     <code>{esc(brain.get('epoch', '?'))}</code>",
-            f"  Owner     <code>{esc(brain.get('owner_id') or '?')}</code>",
-            f"  Heartbeat {_human_age(brain.get('age_s'))} ago (TTL {int(brain.get('ttl') or 0)}s)",
-            "  Lease     "
+            f"  {_lab('Authority', 10)}<code>{esc(brain.get('hostname') or '?')}</code>"
+            f" · {_tr('tg.st.role', 'role')} {esc(brain.get('role') or '?')}",
+            f"  {_lab('Epoch', 10)}<code>{esc(brain.get('epoch', '?'))}</code>",
+            f"  {_lab('Owner', 10)}<code>{esc(brain.get('owner_id') or '?')}</code>",
+            f"  {_lab('Heartbeat', 10)}"
+            + _tr(
+                "tg.st.heartbeat_val",
+                "{age} ago (TTL {ttl}s)",
+                age=_human_age(brain.get("age_s")),
+                ttl=int(brain.get("ttl") or 0),
+            ),
+            f"  {_lab('Lease', 10)}"
             + (
-                "⚠️ <b>stale</b>"
+                _tr("tg.st.lease_stale", "⚠️ <b>stale</b>")
                 if brain.get("stale")
-                else f"{_human_age(brain.get('lease_left_s'))} left"
+                else _tr("tg.st.left_val", "{age} left", age=_human_age(brain.get("lease_left_s")))
             ),
         ]
         if not brain.get("cache_fresh"):
-            block.append(f"  Snapshot  {_human_age(brain.get('cache_age_s'))} ago")
+            block.append(
+                f"  {_lab('Snapshot', 10)}"
+                + _tr("tg.st.age_ago", "{age} ago", age=_human_age(brain.get("cache_age_s")))
+            )
         block += [
-            f"  Source    {esc(brain.get('url') or '—')}",
+            f"  {_lab('Source', 10)}{esc(brain.get('url') or '—')}",
             "",
-            "<i>Exactly one brain may own this install. A stale lease means the owner",
-            "stopped heartbeating; the next guarded start takes over. An old snapshot",
-            "is this install's cache talking, not a claim about the live owner.</i>",
+            _tr(
+                "tg.st.brain_note",
+                "<i>Exactly one brain may own this install. A stale lease means the owner\n"
+                "stopped heartbeating; the next guarded start takes over. An old snapshot\n"
+                "is this install's cache talking, not a claim about the live owner.</i>",
+            ),
         ]
         lines += block
-    lines += ["", f"<i>This host: {esc(snapshot['host'])}</i>"]
+    lines += [
+        "",
+        _tr("tg.st.this_host", "<i>This host: {host}</i>", host=esc(snapshot["host"])),
+    ]
     return "\n".join(lines)
 
 
@@ -682,25 +774,31 @@ def render_genesis(snapshot: dict[str, Any]) -> str:
 
     esc = html_escape
     genesis = snapshot.get("genesis") or {}
-    lines = ["🌱 <b>Genesis</b> — <i>node identity</i>"]
+    lines = [_tr("tg.st.genesis_title", "🌱 <b>Genesis</b> — <i>node identity</i>")]
     if not genesis:
-        lines += ["", "No <code>genesis.json</code> on this install — run <code>navig space init</code>."]
+        lines += [
+            "",
+            _tr(
+                "tg.st.genesis_none",
+                "No <code>genesis.json</code> on this install — run <code>navig space init</code>.",
+            ),
+        ]
         return "\n".join(lines)
     lines += [
         "",
-        f"  Node     <code>{esc(genesis.get('node_id') or '?')}</code>",
-        f"  Name     <code>{esc(genesis.get('name') or '?')}</code>",
-        f"  Born     <code>{esc(genesis_born_label(genesis.get('born_at', '')))}</code>",
-        f"  Engine   {esc(genesis.get('engine') or '—')}",
+        f"  {_lab('Node', 9)}<code>{esc(genesis.get('node_id') or '?')}</code>",
+        f"  {_lab('Name', 9)}<code>{esc(genesis.get('name') or '?')}</code>",
+        f"  {_lab('Born', 9)}<code>{esc(genesis_born_label(genesis.get('born_at', '')))}</code>",
+        f"  {_lab('Engine', 9)}{esc(genesis.get('engine') or '—')}",
     ]
     if genesis.get("url"):
-        lines.append(f"  Node URL {esc(genesis['url'])}")
+        lines.append(f"  {_lab('Node URL', 9)}{esc(genesis['url'])}")
     readiness_info = snapshot.get("readiness") or {}
     score = max(0, min(100, int(readiness_info.get("score") or 0)))
     filled = max(0, min(10, round(score / 10)))
     lines += [
         "",
-        f"Setup <code>{'█' * filled}{'░' * (10 - filled)}</code> {score}% "
+        f"{_tr('tg.st.setup', 'Setup')} <code>{'█' * filled}{'░' * (10 - filled)}</code> {score}% "
         f"<code>{esc(readiness_info.get('state') or 'unknown')}</code>",
     ]
     for issue in (readiness_info.get("issues") or [])[:5]:
@@ -717,29 +815,45 @@ def render_self(snapshot: dict[str, Any]) -> str:
     esc = html_escape
     operator = snapshot.get("operator") or {}
     prog = snapshot.get("self_prog") or {}
-    lines = ["🧘 <b>Self</b> — <i>state &amp; self-programming</i>", ""]
+    lines = [_tr("tg.st.self_title", "🧘 <b>Self</b> — <i>state &amp; self-programming</i>"), ""]
     lines += [
-        f"  State    <code>{esc(operator.get('state') or 'unknown')}</code>",
-        f"  Time     {esc(operator.get('time_of_day') or '—')}",
-        f"  Last seen {_human_age(operator.get('last_seen_age_s'))} ago"
+        f"  {_lab('State', 9)}<code>{esc(operator.get('state') or _tr('tg.st.unknown', 'unknown'))}</code>",
+        f"  {_lab('Time', 9)}{esc(operator.get('time_of_day') or '—')}",
+        f"  {_lab('Last seen', 10)}"
+        + _tr("tg.st.age_ago", "{age} ago", age=_human_age(operator.get("last_seen_age_s")))
         if operator.get("last_seen_age_s") is not None
-        else "  Last seen —",
+        else f"  {_lab('Last seen', 10)}—",
     ]
     if prog.get("count"):
         last = prog.get("last_cycle") or {}
         lines += [
             "",
-            f"  Cycles   <code>{prog['count']}</code> recorded",
-            f"  Latest   cycle {last.get('number', '?')} · {esc(last.get('date', ''))}",
+            _tr(
+                "tg.st.cycles_recorded",
+                "  {label}<code>{count}</code> recorded",
+                label=_lab("Cycles", 9),
+                count=prog["count"],
+            ),
+            f"  {_lab('Latest', 9)}"
+            + _tr(
+                "tg.st.cycle_n",
+                "cycle {number} · {date}",
+                number=last.get("number", "?"),
+                date=esc(last.get("date", "")),
+            ),
         ]
         if prog.get("last_commit"):
-            lines.append(f"  Commit   <code>{esc(str(prog['last_commit'])[:12])}</code>")
-        lines.append(f"  Ledger   {esc(prog.get('path') or '—')}")
+            lines.append(f"  {_lab('Commit', 9)}<code>{esc(str(prog['last_commit'])[:12])}</code>")
+        lines.append(f"  {_lab('Ledger', 9)}{esc(prog.get('path') or '—')}")
     else:
         lines += [
             "",
-            "No self-programming cycle recorded yet. The self-aware session writes one",
-            f"entry per cycle to {esc(str(_config_dir() / 'workspace' / RECEIPTS_FILENAME))}.",
+            _tr(
+                "tg.st.self_none",
+                "No self-programming cycle recorded yet. The self-aware session writes one\n"
+                "entry per cycle to {path}.",
+                path=esc(str(_config_dir() / "workspace" / RECEIPTS_FILENAME)),
+            ),
         ]
     return "\n".join(lines)
 

@@ -463,7 +463,7 @@ def _build(
     """
     from navig.telegram.card_doc import Card, Para
 
-    title = str(goal.get("title") or "Standing goal")
+    title = str(goal.get("title") or _t("tg.goal_cards.default_title"))
     meta = _meta(goal, cycle=cycle, state=state, next_run=next_run)
     sections = _ordered(parse_report(report))
     budget = None if full else SUMMARY_CHARS

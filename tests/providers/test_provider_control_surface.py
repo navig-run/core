@@ -632,8 +632,22 @@ class TestBugRegressions:
                 and node.value.func.attr == "_answer"
             ):
                 args = node.value.args
+                # The toast is a locale lookup since the Telegram surface was
+                # localized (2026-12-14); resolve it in English to find it.
+                text = ""
                 if len(args) >= 2 and isinstance(args[1], ast.Constant):
-                    if "Unknown action" in str(args[1].value):
+                    text = str(args[1].value)
+                elif (
+                    len(args) >= 2
+                    and isinstance(args[1], ast.Call)
+                    and args[1].args
+                    and isinstance(args[1].args[0], ast.Constant)
+                ):
+                    from navig.core import i18n
+
+                    text = i18n.t_in("en", str(args[1].args[0].value))
+                if text:
+                    if "Unknown action" in text:
                         kw_names = {kw.arg for kw in node.value.keywords}
                         assert "show_alert" in kw_names, (
                             "⚠️ Unknown action _answer call missing show_alert=True"

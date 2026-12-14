@@ -17,6 +17,8 @@ import html
 import logging
 from typing import Any
 
+from navig.core.i18n import t as _tr
+
 logger = logging.getLogger(__name__)
 
 # ── Per-adapter display metadata ─────────────────────────────────────────────
@@ -25,25 +27,25 @@ _ADAPTER_DISPLAY: dict[str, dict[str, str]] = {
     "telegram": {
         "label": "Telegram",
         "icon": "💬",
-        "desc": "Built-in — active whenever the bot is running",
+        "desc": "tg.msgr.desc_telegram",
         "docs": "",
     },
     "sms": {
         "label": "SMS  (Twilio / Vonage)",
         "icon": "📱",
-        "desc": "Send SMS to any phone number worldwide",
+        "desc": "tg.msgr.desc_sms",
         "docs": "https://console.twilio.com",
     },
     "whatsapp": {
         "label": "WhatsApp",
         "icon": "💚",
-        "desc": "WhatsApp Cloud API — Meta Business account required",
+        "desc": "tg.msgr.desc_whatsapp",
         "docs": "https://developers.facebook.com/docs/whatsapp/cloud-api",
     },
     "discord": {
         "label": "Discord",
         "icon": "🎮",
-        "desc": "Discord bot adapter",
+        "desc": "tg.msgr.desc_discord",
         "docs": "https://discord.com/developers/applications",
     },
 }
@@ -156,7 +158,7 @@ class TelegramMessengersMixin:
         text: str = "",
     ) -> None:
         """Render the Messaging Adapters Hub inline keyboard."""
-        lines: list[str] = ["<b>📡 Messaging Adapters</b>"]
+        lines: list[str] = [_tr("tg.msgr.hub_title")]
         keyboard_rows: list[list[dict[str, Any]]] = []
 
         any_active = False
@@ -192,19 +194,19 @@ class TelegramMessengersMixin:
 
         # ── Action row ────────────────────────────────────────────────────
         action_row: list[dict[str, Any]] = [
-            {"text": "📋 Contacts", "callback_data": "msg:contacts"},
-            {"text": "🔁 Threads", "callback_data": "msg:threads"},
+            {"text": _tr("tg.msg.btn_contacts"), "callback_data": "msg:contacts"},
+            {"text": _tr("tg.msg.btn_threads"), "callback_data": "msg:threads"},
         ]
         if any_active:
-            action_row.append({"text": "🔄 Refresh", "callback_data": "msg:refresh"})
+            action_row.append({"text": _tr("tg.msg.btn_refresh"), "callback_data": "msg:refresh"})
         keyboard_rows.append(action_row)
 
         if message_id:
             keyboard_rows.append([
-                {"text": "🔙 Back", "callback_data": "nav:back"},
-                {"text": "🏠 Home", "callback_data": "nav:home"},
+                {"text": _tr("tg.msg.btn_back"), "callback_data": "nav:back"},
+                {"text": _tr("tg.msg.btn_home"), "callback_data": "nav:home"},
             ])
-        keyboard_rows.append([{"text": "✖ Close", "callback_data": "msg:close"}])
+        keyboard_rows.append([{"text": _tr("tg.msg.btn_close"), "callback_data": "msg:close"}])
 
         payload = "\n".join(lines)
         if message_id:
@@ -259,7 +261,7 @@ class TelegramMessengersMixin:
             except Exception as exc:
                 logger.debug("msg:contacts delegation failed: %s", exc)
                 await self.send_message(  # type: ignore[attr-defined]
-                    chat_id, "Use <code>/contacts</code> to list your contacts.", parse_mode="HTML",
+                    chat_id, _tr("tg.msg.use_contacts_cmd"), parse_mode="HTML",
                 )
             return
 
@@ -274,7 +276,7 @@ class TelegramMessengersMixin:
                 logger.debug("msg:threads delegation failed: %s", exc)
                 await self.send_message(  # type: ignore[attr-defined]
                     chat_id,
-                    "Use <code>/threads</code> to list active conversations.",
+                    _tr("tg.msg.use_threads_cmd"),
                     parse_mode="HTML",
                 )
             return
@@ -305,7 +307,7 @@ class TelegramMessengersMixin:
         info = _ADAPTER_DISPLAY.get(name, {})
         label = info.get("label", name.title())
         icon = info.get("icon", "•")
-        desc = info.get("desc", "")
+        desc = _tr(info["desc"]) if info.get("desc") else ""
         docs = info.get("docs", "")
 
         lines: list[str] = [
@@ -313,18 +315,18 @@ class TelegramMessengersMixin:
             f"<i>{html.escape(desc)}</i>",
         ]
         if docs:
-            lines.append(f"<a href=\"{html.escape(docs)}\">📖 Documentation</a>")
+            lines.append(_tr("tg.msgr.docs_link", url=html.escape(docs)))
         lines.append("")
 
         keyboard_rows: list[list[dict[str, Any]]] = []
 
         if name == "telegram":
             lines += [
-                "✅ <b>Built-in adapter — always active</b>",
+                _tr("tg.msgr.builtin_title"),
                 "",
-                "Telegram is your primary interface. No extra configuration needed.",
+                _tr("tg.msgr.builtin_body"),
                 "",
-                "To send via other adapters:",
+                _tr("tg.msgr.builtin_other"),
                 "<code>/send @contact sms Hello!</code>",
                 "<code>/sms @contact Your message</code>",
                 "<code>/wa @contact Your message</code>",
@@ -336,52 +338,52 @@ class TelegramMessengersMixin:
 
             if is_active:
                 lines += [
-                    "✅ <b>Active and ready to send</b>",
+                    _tr("tg.msgr.active_title"),
                     "",
-                    f"Quick send: <code>/send @contact {name} Your message</code>",
+                    _tr("tg.msgr.quick_send", name=name),
                 ]
             elif vault_ok and not enabled:
                 lines += [
-                    "⚡ <b>Credentials present — adapter not enabled yet</b>",
+                    _tr("tg.msgr.creds_title"),
                     "",
-                    "Enable it now:",
+                    _tr("tg.msgr.enable_now"),
                     f"<code>navig config set adapters.{html.escape(name)}.enabled true</code>",
-                    "Then restart: <code>navig service restart</code>",
+                    _tr("tg.msgr.then_restart"),
                 ]
                 keyboard_rows.append([{
-                    "text": f"⚡ Enable {label.split('(')[0].strip()}",
+                    "text": _tr("tg.msg.btn_enable", label=label.split("(")[0].strip()),
                     "callback_data": f"msg:enable:{name}",
                 }])
             else:
                 setup_steps = _ADAPTER_VAULT_SETUP.get(name, [])
-                lines.append("🔒 <b>Setup required</b>")
+                lines.append(_tr("tg.msgr.setup_title"))
                 lines.append("")
                 if setup_steps:
-                    lines.append("<b>Step 1 — Store credentials in vault:</b>")
+                    lines.append(_tr("tg.msgr.step1"))
                     for _, cmd in setup_steps:
                         lines.append(f"<code>{html.escape(cmd)}</code>")
                     lines.append("")
                 lines += [
-                    "<b>Step 2 — Enable adapter:</b>",
+                    _tr("tg.msgr.step2"),
                     f"<code>navig config set adapters.{html.escape(name)}.enabled true</code>",
                     "",
-                    "<b>Step 3 — Restart service:</b>",
+                    _tr("tg.msgr.step3"),
                     "<code>navig service restart</code>",
                     "",
-                    "Or run the interactive wizard:",
+                    _tr("tg.msgr.wizard"),
                     "<code>navig init --messaging</code>",
                 ]
                 if missing:
                     lines.append("")
-                    lines.append("<b>Missing vault keys:</b>")
+                    lines.append(_tr("tg.msgr.missing_keys"))
                     for k in missing:
                         lines.append(f"  • <code>{html.escape(k)}</code>")
 
         lines.append("")
 
         keyboard_rows.append([
-            {"text": "🔙 Back to Adapters", "callback_data": "msg:back"},
-            {"text": "✖ Close", "callback_data": "msg:close"},
+            {"text": _tr("tg.msg.btn_back_adapters"), "callback_data": "msg:back"},
+            {"text": _tr("tg.msg.btn_close"), "callback_data": "msg:close"},
         ])
 
         payload = "\n".join(lines)
@@ -422,14 +424,12 @@ class TelegramMessengersMixin:
             label = html.escape(info.get("label", name.title()))
             await self.send_message(  # type: ignore[attr-defined]
                 chat_id,
-                f"✅ <b>{label}</b> enabled in config.\n\n"
-                "Restart the service for changes to take effect:\n"
-                "<code>navig service restart</code>",
+                _tr("tg.msg.adapter_enabled", label=label),
                 parse_mode="HTML",
             )
         except Exception as exc:
             await self.send_message(  # type: ignore[attr-defined]
                 chat_id,
-                f"❌ Could not enable adapter: {html.escape(str(exc))}",
+                _tr("tg.msg.adapter_enable_failed", error=html.escape(str(exc))),
                 parse_mode="HTML",
             )

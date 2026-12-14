@@ -12,6 +12,7 @@ import asyncio
 import logging
 import re
 import socket
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,19 @@ def _money(v) -> str:
     if v >= 1:
         return f"{v:,.2f}"
     return f"{v:.6f}".rstrip("0").rstrip(".")  # sub-dollar coins keep precision
+
+
+def _loc(key: str, default: str, **fields: Any) -> str:
+    """Operator-language copy for ``key``; the English *default* when the key is absent."""
+    try:
+        from navig.core import i18n  # noqa: PLC0415
+
+        text = i18n.t(key, **fields)
+        if text != key:
+            return text
+    except Exception:  # noqa: BLE001 — a reply must never fail on a locale read
+        pass
+    return default.format(**fields) if fields else default
 
 
 # ── weather (wttr.in) ────────────────────────────────────────────────────────
@@ -105,7 +119,7 @@ async def crypto(sym: str, vs: str = "usd") -> str:
         coins = (sr or {}).get("coins") or []
         cid = coins[0]["id"] if coins else None
     if not cid:
-        return f"₿ Unknown coin <b>{s.upper()}</b>."
+        return _loc("tg.lookup.unknown_coin", "₿ Unknown coin <b>{coin}</b>.", coin=s.upper())
     d = await _get_json(
         f"https://api.coingecko.com/api/v3/simple/price?ids={cid}"
         f"&vs_currencies={vs}&include_24hr_change=true",
@@ -114,7 +128,8 @@ async def crypto(sym: str, vs: str = "usd") -> str:
     row = (d or {}).get(cid) or {}
     price = row.get(vs)
     if price is None:
-        return f"₿ No {vs.upper()} price for <b>{s.upper()}</b>."
+        return _loc("tg.lookup.no_price", "₿ No {vs} price for <b>{coin}</b>.",
+                    vs=vs.upper(), coin=s.upper())
     chg = row.get(f"{vs}_24h_change")
     chg_s = ""
     if chg is not None:
@@ -170,7 +185,9 @@ async def smart_convert(amount: float, frm: str, to: str) -> str:
     uf = await _usd_value(frm)
     ut = await _usd_value(to)
     if not uf or not ut:
-        return f"💱 Couldn't convert <b>{frm}→{to}</b> right now (check the codes)."
+        return _loc("tg.lookup.convert_failed_now",
+                    "💱 Couldn't convert <b>{pair}</b> right now (check the codes).",
+                    pair=f"{frm}→{to}")
     rate = uf / ut
     glyph = "₿" if (frm.lower() in _COIN_IDS or to.lower() in _COIN_IDS) else "💱"
     return (
@@ -192,13 +209,14 @@ async def currency(text: str) -> str:
         elif tok.lower() not in ("to", "and", "the"):
             codes.append(tok.upper())
     if len(codes) < 2:
-        return "💱 Usage: <code>currency 100 usd eur</code>"
+        return _loc("tg.lookup.currency_usage", "💱 Usage: <code>currency 100 usd eur</code>")
     frm, to = codes[0], codes[1]
     d = await _get_json(f"https://open.er-api.com/v6/latest/{frm}", timeout=8)
     rates = (d or {}).get("rates") or {}
     rate = rates.get(to)
     if not rate:
-        return f"💱 Couldn't convert <b>{frm}→{to}</b> (check the codes)."
+        return _loc("tg.lookup.convert_failed",
+                    "💱 Couldn't convert <b>{pair}</b> (check the codes).", pair=f"{frm}→{to}")
     return (
         f"💱 <b>{amount:g} {frm}</b> = <b>{_money(amount * rate)} {to}</b>\n"
         f"<i>1 {frm} = {rate:.4f} {to}</i>"
@@ -467,22 +485,23 @@ async def whois(domain: str) -> str:
     f = await lookup_domain(domain)
     d, outcome = f["domain"], f["outcome"]
     if outcome == "invalid":
-        return "🌐 Usage: <code>whois example.com</code>"
+        return _loc("tg.lookup.whois_usage", "🌐 Usage: <code>whois example.com</code>")
     if outcome == "failed":
-        return f"🌐 whois lookup failed for <b>{d}</b>."
+        return _loc("tg.lookup.whois_failed", "🌐 whois lookup failed for <b>{domain}</b>.", domain=d)
     if outcome == "no_data":
-        return f"🌐 No whois data for <b>{d}</b>."
+        return _loc("tg.lookup.whois_no_data", "🌐 No whois data for <b>{domain}</b>.", domain=d)
     if outcome == "not_registered":
-        return f"🌐 <b>{d}</b> is not registered."
+        return _loc("tg.lookup.whois_unregistered", "🌐 <b>{domain}</b> is not registered.", domain=d)
     lines = [f"🌐 <b>{d}</b>"]
     if f.get("registrar"):
         lines.append(f"🏢 {f['registrar']}")
     if f.get("created"):
-        lines.append(f"📅 Created: {f['created'][:10]}")
+        lines.append(_loc("tg.lookup.whois_created", "📅 Created: {date}", date=f["created"][:10]))
     if f.get("expires"):
-        lines.append(f"⏳ Expires: {f['expires'][:10]}")
+        lines.append(_loc("tg.lookup.whois_expires", "⏳ Expires: {date}", date=f["expires"][:10]))
     if f.get("status"):
         # whois: "clientDeleteProhibited https://icann.org/epp#…"; RDAP: "client
         # delete prohibited" — the first word alone read "client".
         lines.append(f"🔖 {_STATUS_URL_RE.sub('', f['status']).strip()}")
-    return "\n".join(lines) if len(lines) > 1 else f"🌐 <b>{d}</b> — registered (no public details)."
+    return "\n".join(lines) if len(lines) > 1 else _loc(
+        "tg.lookup.whois_no_details", "🌐 <b>{domain}</b> — registered (no public details).", domain=d)

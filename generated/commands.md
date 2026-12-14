@@ -1,6 +1,6 @@
 # NAVIG Command Reference
 
-_Generated 2026-12-13T12:56:41.781384+00:00_
+_Generated 2026-12-13T21:30:54.085798+00:00_
 
 ## `navig action add`
 **Status:** `stable` · **Since:** 
@@ -20241,6 +20241,14 @@ Check the master against the rules its own header declares.
 **Examples:**
 ```sh
 navig text channel lint
+```
+
+## `navig text channel pull`
+**Status:** `stable` · **Since:** 
+Rebuild the master's episodes from what the code renders, into the next revision.
+**Examples:**
+```sh
+navig text channel pull
 ```
 
 ## `navig text channel sweep`

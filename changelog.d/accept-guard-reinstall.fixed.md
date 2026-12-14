@@ -1,1 +1,0 @@
-- **Installing the Windows accept guard twice no longer stops the server from accepting** — a second install wrapped its own wrapper, so every accept recursed forever. The guard now marks its wrappers and never wraps one again.

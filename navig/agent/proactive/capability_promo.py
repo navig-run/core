@@ -33,6 +33,21 @@ class FeatureInfo:
     priority: int = 5  # Base priority (1-10)
 
 
+def _localized(key: str, fallback: str) -> str:
+    """*key* in the operator's language, or the registry's English *fallback*.
+
+    The registry below is English data; its locale entries are keyed by the
+    feature's ``key``, so a feature added without them still reads — in English.
+    """
+    try:
+        from navig.core import i18n  # noqa: PLC0415
+
+        text = i18n.t(key)
+    except Exception:  # noqa: BLE001 — a missing catalog must not cost the tip
+        return fallback
+    return fallback if not text or text == key else text
+
+
 # ─── Feature Registry ───────────────────────────────────────────────
 # Each entry maps to a NAVIG capability. The promoter uses usage stats
 # to find features the operator hasn't tried and picks contextually
@@ -273,7 +288,10 @@ class CapabilityPromoter:
         any HTML already in it. Pre-rendered ``<b>``/``<code>`` therefore reached
         the chat as literal tags.
         """
-        return f"💡 **{feature.name}**: {feature.description}\nTry: `{feature.example_command}`"
+        name = _localized(f"promo.{feature.key}.name", feature.name)
+        description = _localized(f"promo.{feature.key}.description", feature.description)
+        try_label = _localized("promo.try", "Try:")
+        return f"💡 **{name}**: {description}\n{try_label} `{feature.example_command}`"
 
     def get_all_feature_keys(self) -> list[str]:
         """Get all registered feature keys (for underused feature detection)."""

@@ -21,6 +21,8 @@ import html
 import logging
 from typing import Any
 
+from navig.core.i18n import t as _tr
+
 logger = logging.getLogger(__name__)
 
 # Known network aliases accepted by /send
@@ -76,9 +78,7 @@ class TelegramMessagingMixin:
         if len(args) < 2:
             await self.send_message(
                 chat_id,
-                "Usage: <code>/send @alias [network] message</code>\n"
-                "Example: <code>/send @alice Hello!</code>\n"
-                "Example: <code>/send @alice whatsapp Hello!</code>",
+                _tr("tg.msg.send_usage"),
                 parse_mode="HTML",
             )
             return
@@ -93,21 +93,21 @@ class TelegramMessagingMixin:
             body = " ".join(args[1:])
 
         if not body.strip():
-            await self.send_message(chat_id, "Message body cannot be empty.")
+            await self.send_message(chat_id, _tr("tg.msg.body_empty"))
             return
 
         try:
             receipt = await self._messaging_dispatch(target, body, network=network)
             if receipt.ok:
-                status = f"✅ Sent via <b>{html.escape(receipt.adapter or 'adapter')}</b>"
+                status = _tr("tg.msg.sent_via", adapter=html.escape(receipt.adapter or "adapter"))
                 if receipt.message_id:
                     status += f" (<code>{html.escape(str(receipt.message_id))}</code>)"
                 await self.send_message(chat_id, status, parse_mode="HTML")
             else:
-                await self.send_message(chat_id, f"❌ Send failed: {receipt.error}")
+                await self.send_message(chat_id, _tr("tg.msg.send_failed", error=receipt.error))
         except Exception as exc:
             logger.error("messaging_send_error | target=%s | %s", target, exc)
-            await self.send_message(chat_id, f"❌ Error: {exc}")
+            await self.send_message(chat_id, _tr("tg.msg.error", error=exc))
 
     # ── /sms @alias message ───────────────────────────────────
 
@@ -120,7 +120,7 @@ class TelegramMessagingMixin:
             args = args[1:]
 
         if len(args) < 2:
-            await self.send_message(chat_id, "Usage: <code>/sms @alias message</code>", parse_mode="HTML")
+            await self.send_message(chat_id, _tr("tg.msg.sms_usage"), parse_mode="HTML")
             return
 
         target = args[0]
@@ -130,13 +130,13 @@ class TelegramMessagingMixin:
             if receipt.ok:
                 await self.send_message(
                     chat_id,
-                    f"✅ SMS sent (<code>{receipt.message_id or 'ok'}</code>)",
+                    _tr("tg.msg.sms_sent", id=receipt.message_id or "ok"),
                     parse_mode="HTML",
                 )
             else:
-                await self.send_message(chat_id, f"❌ SMS failed: {receipt.error}")
+                await self.send_message(chat_id, _tr("tg.msg.sms_failed", error=receipt.error))
         except Exception as exc:
-            await self.send_message(chat_id, f"❌ Error: {exc}")
+            await self.send_message(chat_id, _tr("tg.msg.error", error=exc))
 
     # ── Natural-language messaging (voice or text) ────────────
     async def _try_nl_messaging_intent(
@@ -223,7 +223,7 @@ class TelegramMessagingMixin:
             args = args[1:]
 
         if len(args) < 2:
-            await self.send_message(chat_id, "Usage: <code>/wa @alias message</code>", parse_mode="HTML")
+            await self.send_message(chat_id, _tr("tg.msg.wa_usage"), parse_mode="HTML")
             return
 
         target = args[0]
@@ -233,13 +233,13 @@ class TelegramMessagingMixin:
             if receipt.ok:
                 await self.send_message(
                     chat_id,
-                    f"✅ WhatsApp sent (<code>{receipt.message_id or 'ok'}</code>)",
+                    _tr("tg.msg.wa_sent", id=receipt.message_id or "ok"),
                     parse_mode="HTML",
                 )
             else:
-                await self.send_message(chat_id, f"❌ WhatsApp failed: {receipt.error}")
+                await self.send_message(chat_id, _tr("tg.msg.wa_failed", error=receipt.error))
         except Exception as exc:
-            await self.send_message(chat_id, f"❌ Error: {exc}")
+            await self.send_message(chat_id, _tr("tg.msg.error", error=exc))
 
     # ── /thread [id] ──────────────────────────────────────────
 
@@ -257,21 +257,24 @@ class TelegramMessagingMixin:
             try:
                 thread_id = int(args[0])
             except ValueError:
-                await self.send_message(chat_id, "Usage: <code>/thread [id]</code>", parse_mode="HTML")
+                await self.send_message(chat_id, _tr("tg.msg.thread_usage"), parse_mode="HTML")
                 return
 
             thread = store.get_by_id(thread_id)
             if thread is None:
-                await self.send_message(chat_id, f"Thread #{thread_id} not found.")
+                await self.send_message(chat_id, _tr("tg.msg.thread_not_found", id=thread_id))
                 return
 
             lines = [
-                f"🧵 <b>Thread #{thread.id}</b>",
-                f"  Adapter: <code>{html.escape(str(thread.adapter))}</code>",
-                f"  Remote: <code>{html.escape(str(thread.remote_conversation_id))}</code>",
-                f"  Contact: {html.escape(str(thread.contact_alias or '(none)'))}",
-                f"  Status: {html.escape(str(thread.status))}",
-                f"  Last active: {html.escape(str(thread.last_active))}",
+                _tr("tg.msg.thread_title", id=thread.id),
+                _tr("tg.msg.field_adapter", value=html.escape(str(thread.adapter))),
+                _tr("tg.msg.field_remote", value=html.escape(str(thread.remote_conversation_id))),
+                _tr(
+                    "tg.msg.field_contact",
+                    value=html.escape(str(thread.contact_alias or _tr("tg.msg.none"))),
+                ),
+                _tr("tg.msg.field_status", value=html.escape(str(thread.status))),
+                _tr("tg.msg.field_last_active", value=html.escape(str(thread.last_active))),
             ]
             await self.send_message(chat_id, "\n".join(lines), parse_mode="HTML")
         else:
@@ -292,12 +295,14 @@ class TelegramMessagingMixin:
         threads = store.list_threads(adapter=adapter_filter, limit=20)
 
         if not threads:
-            await self.send_message(chat_id, "No active threads.")
+            await self.send_message(chat_id, _tr("tg.msg.no_threads"))
             return
 
-        lines = ["🧵 <b>Active Threads</b>\n"]
+        lines = [_tr("tg.msg.threads_title") + "\n"]
         for t in threads:
-            alias_str = f"@{html.escape(t.contact_alias)}" if t.contact_alias else "(unknown)"
+            alias_str = (
+                f"@{html.escape(t.contact_alias)}" if t.contact_alias else _tr("tg.msg.unknown")
+            )
             lines.append(
                 f"  <code>#{t.id}</code> [{html.escape(str(t.adapter))}] {alias_str} — {html.escape(str(t.status))}"
             )
@@ -312,7 +317,7 @@ class TelegramMessagingMixin:
             args = args[1:]
 
         if not args:
-            await self.send_message(chat_id, "Usage: <code>/contact @alias</code>", parse_mode="HTML")
+            await self.send_message(chat_id, _tr("tg.msg.contact_usage"), parse_mode="HTML")
             return
 
         alias = args[0].lstrip("@")
@@ -322,22 +327,30 @@ class TelegramMessagingMixin:
         contact = store.resolve_alias(alias)
 
         if contact is None:
-            await self.send_message(chat_id, f"Contact @{alias} not found.")
+            await self.send_message(chat_id, _tr("tg.msg.contact_not_found", alias=alias))
             return
 
         lines = [
             f"👤 <b>@{html.escape(contact.alias)}</b>",
-            f"  Name: {html.escape(str(contact.display_name or '(none)'))}",
-            f"  Default: {html.escape(str(contact.default_network or '(auto)'))}",
+            _tr(
+                "tg.msg.field_name",
+                value=html.escape(str(contact.display_name or _tr("tg.msg.none"))),
+            ),
+            _tr(
+                "tg.msg.field_default",
+                value=html.escape(str(contact.default_network or _tr("tg.msg.auto"))),
+            ),
         ]
         if contact.routes:
-            lines.append("  Routes:")
+            lines.append(_tr("tg.msg.routes"))
             for r in contact.routes:
                 lines.append(
                     f"    • {html.escape(str(r.network))}: <code>{html.escape(str(r.address))}</code> (pri={html.escape(str(r.priority))})"
                 )
         if contact.fallbacks:
-            lines.append(f"  Fallbacks: {html.escape(', '.join(contact.fallbacks))}")
+            lines.append(
+                _tr("tg.msg.fallbacks", value=html.escape(", ".join(contact.fallbacks)))
+            )
         await self.send_message(chat_id, "\n".join(lines), parse_mode="HTML")
 
     # ── /contacts ─────────────────────────────────────────────
@@ -352,29 +365,16 @@ class TelegramMessagingMixin:
         if not contacts:
             await self.send_message(
                 chat_id,
-                "👥 <b>No contacts yet.</b>\n\n"
-                "Contacts let you send messages across any configured adapter "
-                "(WhatsApp, SMS, Discord, Telegram) without typing the full address each time.\n\n"
-                "<b>Add your first contact:</b>\n"
-                "<code>navig contacts add --alias alice --name 'Alice Smith' --route 'whatsapp:+33612345678'</code>\n\n"
-                "<b>More examples:</b>\n"
-                "<code>navig contacts add --alias bob   --name 'Bob'   --route 'sms:+447911123456'</code>\n"
-                "<code>navig contacts add --alias carol --name 'Carol' --route 'telegram:987654321'</code>\n"
-                "<code>navig contacts add --alias team  --name 'Team'  --route 'discord:channel:123456'</code>\n\n"
-                "<b>Then message them with:</b>\n"
-                "<code>/msg alice Hey, how are you?</code>\n"
-                "<code>/msg bob   Meeting at 3pm today</code>\n\n"
-                "Run <code>navig contacts --help</code> to see all options.",
+                _tr("tg.msg.no_contacts"),
                 parse_mode="HTML",
             )
             return
 
-        lines = ["👥 <b>Contacts</b>\n"]
+        lines = [_tr("tg.msg.contacts_title") + "\n"]
         for c in contacts:
-            nets = ", ".join(r.network for r in c.routes) or "no routes"
-            lines.append(
-                f"  @{html.escape(c.alias)} — {html.escape(str(c.display_name or '(unnamed)'))} [{html.escape(nets)}]"
-            )
+            nets = ", ".join(r.network for r in c.routes) or _tr("tg.msg.no_routes")
+            display = html.escape(str(c.display_name or _tr("tg.msg.unnamed")))
+            lines.append(f"  @{html.escape(c.alias)} — {display} [{html.escape(nets)}]")
         await self.send_message(chat_id, "\n".join(lines), parse_mode="HTML")
 
     # ── /reply [thread_id] message ────────────────────────────
@@ -390,7 +390,7 @@ class TelegramMessagingMixin:
         if not args:
             await self.send_message(
                 chat_id,
-                "Usage: <code>/reply [thread_id] message</code>\nExample: <code>/reply 42 Thanks for the update!</code>",
+                _tr("tg.msg.reply_usage"),
                 parse_mode="HTML",
             )
             return
@@ -404,18 +404,18 @@ class TelegramMessagingMixin:
             thread_id = int(args[0])
             body = " ".join(args[1:])
             if not body.strip():
-                await self.send_message(chat_id, "Message body cannot be empty.")
+                await self.send_message(chat_id, _tr("tg.msg.body_empty"))
                 return
         except ValueError:
             # No explicit thread_id — only auto-select when exactly one open thread exists
             recent = store.list_threads(status="open", limit=2)
             if not recent:
-                await self.send_message(chat_id, "No open threads to reply to.")
+                await self.send_message(chat_id, _tr("tg.msg.no_open_threads"))
                 return
             if len(recent) > 1:
                 await self.send_message(
                     chat_id,
-                    "Multiple open threads found. Use <code>/threads</code> then reply with an explicit ID, e.g. <code>/reply 42 your message</code>.",
+                    _tr("tg.msg.many_open_threads"),
                     parse_mode="HTML",
                 )
                 return
@@ -424,7 +424,7 @@ class TelegramMessagingMixin:
 
         thread = store.get_by_id(thread_id)
         if thread is None:
-            await self.send_message(chat_id, f"Thread <code>#{thread_id}</code> not found.")
+            await self.send_message(chat_id, _tr("tg.msg.reply_thread_not_found", id=thread_id))
             return
 
         try:
@@ -432,13 +432,13 @@ class TelegramMessagingMixin:
             if receipt.ok:
                 await self.send_message(
                     chat_id,
-                    f"✅ Reply sent to <code>#{thread_id}</code> via <b>{html.escape(str(thread.adapter))}</b>",
+                    _tr("tg.msg.reply_sent", id=thread_id, adapter=html.escape(str(thread.adapter))),
                     parse_mode="HTML",
                 )
             else:
-                await self.send_message(chat_id, f"❌ Reply failed: {receipt.error}")
+                await self.send_message(chat_id, _tr("tg.msg.reply_failed", error=receipt.error))
         except Exception as exc:
-            await self.send_message(chat_id, f"❌ Error: {exc}")
+            await self.send_message(chat_id, _tr("tg.msg.error", error=exc))
 
     # ── Internal dispatch helpers ─────────────────────────────
 
@@ -461,7 +461,7 @@ class TelegramMessagingMixin:
         decision = engine.resolve(target, network=network)
         adapter = get_adapter_registry().get(decision.adapter_name)
         if adapter is None:
-            return DeliveryReceipt.failure(f"Adapter '{decision.adapter_name}' not available")
+            return DeliveryReceipt.failure(_tr("tg.msgr.adapter_unavailable", name=decision.adapter_name))
 
         tracker = get_delivery_tracker()
         delivery_id = tracker.record_send(
@@ -486,7 +486,7 @@ class TelegramMessagingMixin:
 
         adapter = get_adapter_registry().get(thread.adapter)
         if adapter is None:
-            return DeliveryReceipt.failure(f"Adapter '{thread.adapter}' not available")
+            return DeliveryReceipt.failure(_tr("tg.msgr.adapter_unavailable", name=thread.adapter))
 
         tracker = get_delivery_tracker()
         delivery_id = tracker.record_send(

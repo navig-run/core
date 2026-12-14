@@ -35,6 +35,19 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+
+def _loc(key: str, default: str, **fields: Any) -> str:
+    """Operator-language copy for ``key``; the English *default* while the key is absent."""
+    try:
+        from navig.core import i18n  # noqa: PLC0415
+
+        text = i18n.t(key, **fields)
+        if text != key:
+            return text
+    except Exception:  # noqa: BLE001 — a notice must never fail on a locale read
+        pass
+    return default.format(**fields) if fields else default
+
 MAX_DELAY = timedelta(days=365)  # "remind me in 90 days" was asked twice
 MAX_PER_CHAT = 20
 #: Delivered late (the daemon was down) up to this much; older ones are dropped
@@ -887,7 +900,8 @@ async def _deliver(
         text = _COPY[lang]["due"].format(about=_about(item.get("about") or ""))
         if late > LATE_GRACE and not item.get("repeat"):
             told = await _dm(
-                channel, owner_id, f"{text}\n<i>(missed — NAVIG was offline when it was due)</i>"
+                channel, owner_id, f"{text}\n" + _loc(
+                    "tg.bizrem.missed_note", "<i>(missed — NAVIG was offline when it was due)</i>")
             )
             if not told and attempt < RETRY_MAX:
                 _retry(channel, item, owner_id, attempt, claim)
@@ -929,8 +943,11 @@ async def _deliver(
         told = await _dm(
             channel,
             owner_id,
-            f"{text}\n<i>(Telegram would not post it in "
-            f"{_escape(item.get('chat_title') or 'the chat')} — here it is)</i>",
+            f"{text}\n" + _loc(
+                "tg.bizrem.refused_note",
+                "<i>(Telegram would not post it in {chat} — here it is)</i>",
+                chat=_escape(item.get("chat_title") or _loc("tg.bizrem.the_chat", "the chat")),
+            ),
         )
         if not told and attempt < RETRY_MAX:
             # Settled only once someone has it: settling first lost the reminder for

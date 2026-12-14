@@ -32,6 +32,8 @@ import time
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
+from navig.core.i18n import t as _t
+
 if TYPE_CHECKING:
     from navig.agent.conv.status_event import StatusEvent
     from navig.gateway.channels.telegram import TelegramChannel
@@ -61,22 +63,23 @@ def _url_from_summary(args_summary: str) -> str:
 
 #: tool name → (glyph, present-tense verb) for the minimal one-liner.
 _TOOL_FACE: dict[str, tuple[str, str]] = {
-    "search": ("🔎", "Searching the web"),
-    "web_fetch": ("📖", "Reading"),
-    "domain_lookup": ("🌐", "Looking up the domain record"),
-    "browser_tool": ("🌐", "Browsing"),
-    "wiki_search": ("📚", "Checking references"),
-    "wiki_read": ("📚", "Reading references"),
-    "kb_lookup": ("🗂", "Checking knowledge base"),
-    "memory_read": ("🧠", "Recalling"),
-    "read_file": ("📄", "Reading a file"),
-    "bash_exec": ("⚙️", "Running a command"),
+    "search": ("🔎", "tg.prog.tool_search"),
+    "web_fetch": ("📖", "tg.prog.tool_web_fetch"),
+    "domain_lookup": ("🌐", "tg.prog.tool_domain_lookup"),
+    "browser_tool": ("🌐", "tg.prog.tool_browser_tool"),
+    "wiki_search": ("📚", "tg.prog.tool_wiki_search"),
+    "wiki_read": ("📚", "tg.prog.tool_wiki_read"),
+    "kb_lookup": ("🗂", "tg.prog.tool_kb_lookup"),
+    "memory_read": ("🧠", "tg.prog.tool_memory_read"),
+    "read_file": ("📄", "tg.prog.tool_read_file"),
+    "bash_exec": ("⚙️", "tg.prog.tool_bash_exec"),
 }
 
 
 def _minimal_line(tool: str, args_summary: str) -> str:
     """The single quiet italic line shown in normal mode for the current step."""
-    glyph, verb = _TOOL_FACE.get(tool, ("⚙️", "Working"))
+    glyph, verb_key = _TOOL_FACE.get(tool, ("⚙️", "tg.prog.tool_default"))
+    verb = _t(verb_key)
     if tool in ("web_fetch", "browser_tool"):
         host = _host(_url_from_summary(args_summary))
         if host:
@@ -146,7 +149,7 @@ class TelegramProgressRenderer:
             return
 
         if etype == "thinking":
-            self._current_line = "💭 Thinking…"
+            self._current_line = _t("tg.prog.thinking")
             if self.debug:
                 self._steps.append({"kind": "thinking", "turn": meta.get("step_index")})
             # Create the bubble on the first thinking beat for the deep path. This

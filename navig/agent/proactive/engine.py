@@ -20,6 +20,18 @@ from navig.agent.proactive.providers import (
 from navig.core.hooks import HookEvent, register_hook, trigger_hook, unregister_hook
 
 
+def _t(key: str, fallback: str, **fields: object) -> str:
+    """An alert line in the operator's language; *fallback* (English) when the
+    locale has no entry or cannot be read — an alert must never be lost to it."""
+    try:
+        from navig.core import i18n  # noqa: PLC0415
+
+        text = i18n.t(key, **fields)
+    except Exception:  # noqa: BLE001
+        return fallback
+    return fallback if not text or text == key else text
+
+
 class ProactiveEngine:
     """
     Engine for proactive assistance.
@@ -167,7 +179,12 @@ class ProactiveEngine:
                             await self._alert_once(
                                 f"cal:{evt.id or evt.title}:{evt.start.isoformat()}",
                                 "reminder",
-                                f"Coming up at {evt.start.strftime('%H:%M')}: {evt.title}",
+                                _t(
+                                    "proactive.calendar_soon",
+                                    f"Coming up at {evt.start.strftime('%H:%M')}: {evt.title}",
+                                    time=evt.start.strftime("%H:%M"),
+                                    title=evt.title,
+                                ),
                                 f"{evt.start.strftime('%H:%M')}–{evt.end.strftime('%H:%M')}{where}",
                                 {"kind": "calendar", "event_id": evt.id},
                             )
@@ -229,7 +246,11 @@ class ProactiveEngine:
                             await self._alert_once(
                                 f"mail:{label}:{msg.id}",
                                 "email_new",
-                                f"New email from {msg.sender}",
+                                _t(
+                                    "proactive.email_new",
+                                    f"New email from {msg.sender}",
+                                    sender=msg.sender,
+                                ),
                                 f"{msg.subject}\n{(msg.snippet or '')[:280]}".strip(),
                                 {"kind": "email", "account": label, "message_id": msg.id},
                             )

@@ -40,6 +40,36 @@ def _t(key: str, **fields: object) -> str:
 
     return i18n.t(key, **fields)
 
+
+def _tr(key: str, default: str, **fields: object) -> str:
+    """A shared-locale string, or *default* (English, formatted) when the catalog lacks it."""
+    try:
+        text = _t(key, **fields)
+        if text and text != key:
+            return text
+    except Exception:  # noqa: BLE001 - a note must never fail on a locale read
+        pass
+    try:
+        return default.format(**fields)
+    except (KeyError, IndexError, ValueError):
+        return default
+
+
+#: Subject/label words the readers pass around in English; shown in the operator's language.
+_SUBJECTS = {
+    "Slide text": ("tg.tt.subj_slide_text", "Slide text"),
+    "Speech": ("tg.tt.subj_speech", "Speech"),
+    "On-screen text": ("tg.tt.subj_onscreen", "On-screen text"),
+    "speech": ("tg.tt.src_speech", "speech"),
+    "slide text": ("tg.tt.src_slide_text", "slide text"),
+    "the audio track": ("tg.tt.src_audio", "the audio track"),
+}
+
+
+def _word(subject: str) -> str:
+    key, default = _SUBJECTS.get(subject, ("", subject))
+    return _tr(key, default) if key else default
+
 # Reaction emojis that trigger a TikTok analysis (owner-remappable via config
 # telegram.business.emoji.<emoji> = tiktok). Kept separate from the canned/AI
 # reaction tables so each concern stays independent.
@@ -1088,7 +1118,7 @@ async def _do_download_images(channel, chat_id: int, url: str) -> None:
             # double) must still deliver the slides rather than nothing.
             if len(blobs) > 1 and (group := getattr(channel, "send_media_group", None)):
                 landed = await group(
-                    chat_id, blobs, caption=f"🖼 {len(blobs)} slides via NAVIG")
+                    chat_id, blobs, caption=_tr("tg.tt.album_caption", "🖼 {n} slides via NAVIG", n=len(blobs)))
                 # A rejected group returns None WITHOUT raising — count what came
                 # back rather than assuming, exactly as the single-photo path does.
                 sent = len(landed or ())
@@ -1257,7 +1287,8 @@ def _audio_labels(meta: dict | None, fallback_name: str) -> dict:
     performer = (artists[0] if artists else "") or meta.get("artist") or uploader or ""
     performer = str(performer).strip()
 
-    title = track or (f"{uploader} — TikTok audio" if uploader else "TikTok audio")
+    audio_word = _tr("tg.tt.audio_title", "TikTok audio")
+    title = track or (f"{uploader} — {audio_word}" if uploader else audio_word)
     duration = meta.get("duration")
     try:
         duration = int(duration) if duration is not None else None
@@ -1285,7 +1316,7 @@ def _audio_caption(meta: dict | None) -> str:
     uploader = (meta.get("uploader") or "").strip()
 
     head = "🎧 " + (_html.escape(f"{track} — {performer}") if track and performer
-                    else _html.escape(track) if track else "Audio")
+                    else _html.escape(track) if track else _tr("tg.tt.audio_head", "Audio"))
     bits: list[str] = []
     if uploader:
         bits.append(f"🎵 {_html.escape(uploader)}")
@@ -1293,7 +1324,10 @@ def _audio_caption(meta: dict | None) -> str:
         bits.append(f"⏱ {dur}")
     line = head + ("\n" + "  ·  ".join(bits) if bits else "")
     if link := meta.get("url"):
-        line += f'\n<a href="{_html.escape(link)}">open on TikTok</a>'
+        line += (
+            f'\n<a href="{_html.escape(link)}">'
+            f'{_tr("tg.tt.open_on_tiktok", "open on TikTok")}</a>'
+        )
     return line
 
 
@@ -1395,9 +1429,9 @@ async def _do_transcript(channel, chat_id: int, url: str) -> None:
 
     sections: list[str] = []
     if (spoken or "").strip():
-        sections.append(f"**Spoken**\n\n{spoken.strip()}")
+        sections.append(f"**{_tr('tg.tt.h_spoken', 'Spoken')}**\n\n{spoken.strip()}")
     if (on_screen or "").strip():
-        sections.append(f"**On-screen text**\n\n{on_screen.strip()}")
+        sections.append(f"**{_tr('tg.tt.h_onscreen', 'On-screen text')}**\n\n{on_screen.strip()}")
 
     # OCR missing is NOT the same as a clip with no captions, and unlike ffmpeg
     # it only costs half the answer: speech still works. So this is additive —
@@ -1458,10 +1492,20 @@ def _ocr_caveat(subject: str) -> str:
 
     why = ocr_unavailable_reason()
     if why:
-        return f"⚠️ {subject} not read — {why}. To enable it, {OCR_INSTALL_HINT}."
+        return _tr(
+            "tg.tt.not_read_enable",
+            "⚠️ {subject} not read — {why}. To enable it, {hint}.",
+            subject=_word(subject),
+            why=why,
+            hint=OCR_INSTALL_HINT,
+        )
     with language_override(_language()):  # judge the pack the read actually used
         gap = ocr_language_gap()
-    return f"⚠️ {subject} may be misread — {gap}." if gap else ""
+    return (
+        _tr("tg.tt.misread", "⚠️ {subject} may be misread — {gap}.", subject=_word(subject), gap=gap)
+        if gap
+        else ""
+    )
 
 
 class _Slides(NamedTuple):
@@ -1479,7 +1523,12 @@ class _Slides(NamedTuple):
     def capped(self) -> str:
         """A note when only part of the post was read, else ""."""
         if self.read and self.total > self.read:
-            return f"🖼 Read the first {self.read} of {self.total} slides."
+            return _tr(
+                "tg.tt.read_first",
+                "🖼 Read the first {read} of {total} slides.",
+                read=self.read,
+                total=self.total,
+            )
         return ""
 
 
@@ -1495,7 +1544,17 @@ def _speech_caveat(subject: str) -> str:
     from navig.agent.voice_input import STT_INSTALL_HINT, stt_unavailable_reason
 
     why = stt_unavailable_reason()
-    return f"⚠️ {subject} not read — {why}. To enable it, {STT_INSTALL_HINT}." if why else ""
+    return (
+        _tr(
+            "tg.tt.not_read_enable",
+            "⚠️ {subject} not read — {why}. To enable it, {hint}.",
+            subject=_word(subject),
+            why=why,
+            hint=STT_INSTALL_HINT,
+        )
+        if why
+        else ""
+    )
 
 
 def _video_speech_caveat(subject: str) -> str:
@@ -1510,8 +1569,12 @@ def _video_speech_caveat(subject: str) -> str:
     try:
         import navig.voice.stt  # noqa: F401 — availability of the analyzer's own STT
     except Exception:  # noqa: BLE001 — ImportError, or a plugin that fails to load
-        return (f"⚠️ {subject} not read — the navig-audio plugin, which transcribes "
-                f"video, is not installed. To enable it, pip install navig-audio.")
+        return _tr(
+            "tg.tt.no_audio_plugin",
+            "⚠️ {subject} not read — the navig-audio plugin, which transcribes "
+            "video, is not installed. To enable it, pip install navig-audio.",
+            subject=_word(subject),
+        )
     return _speech_caveat(subject)
 
 
@@ -1566,9 +1629,9 @@ async def _do_transcript_photo(channel, chat_id: int, url: str) -> None:
 
     sections: list[str] = []
     if (spoken or "").strip():
-        sections.append(f"**Spoken**\n\n{spoken.strip()}")
+        sections.append(f"**{_tr('tg.tt.h_spoken', 'Spoken')}**\n\n{spoken.strip()}")
     if on_screen and on_screen.text:
-        sections.append(f"**Slide text**\n\n{on_screen.text}")
+        sections.append(f"**{_tr('tg.tt.h_slide_text', 'Slide text')}**\n\n{on_screen.text}")
 
     # Nothing read is a real answer for a silent post with no printed text — but
     # only if we could actually look. A missing OCR install, or one without the
@@ -1668,7 +1731,7 @@ def _brief_markdown(meta: dict, brief: str, *, source: str | None = None) -> str
         # words is a different claim from one inferred off a hashtag and the
         # comments — and *which* words (speech, or text printed on the slides)
         # is the difference between reading the post and reading its soundtrack.
-        facts.append(f"📝 from {source}")
+        facts.append(_tr("tg.tt.from_source", "📝 from {source}", source=_word(source)))
     if facts:
         head += " · " + " · ".join(facts)
 
@@ -1682,5 +1745,5 @@ def _brief_markdown(meta: dict, brief: str, *, source: str | None = None) -> str
         head += "\n" + " · ".join(stats)
 
     if url := meta.get("url"):
-        head += f"\n[open on TikTok]({url})"
+        head += f"\n[{_tr('tg.tt.open_on_tiktok', 'open on TikTok')}]({url})"
     return f"{head}\n\n{brief}"

@@ -44,6 +44,13 @@ from navig.telegram.cards import (
 
 logger = logging.getLogger(__name__)
 
+
+def _t(key: str, **fields: object) -> str:
+    from navig.core import i18n
+
+    return i18n.t(key, **fields)
+
+
 #: Card prefixes registered with the framework. Keep them unique across the tree.
 PREFIX_GREETING = "ngr"
 PREFIX_TIP = "ntp"
@@ -161,7 +168,7 @@ def greeting_card(
         title=f"{routine_emoji(moment.hour)} {title}",
         body=_plain(greeting),
         detail=brief or _plain(greeting),
-        open_label="Open brief",
+        open_label=_t("tg.notice.open_brief"),
     )
     remember(PREFIX_GREETING, day, notice, now=moment)
     return (
@@ -169,7 +176,7 @@ def greeting_card(
             title=notice.title,
             body=notice.body,
             kind=SUMMARY,
-            open_label="Open brief",
+            open_label=_t("tg.notice.open_brief"),
             rich_body=_rich(notice.body),
         ),
         Context(PREFIX_GREETING, day),
@@ -190,7 +197,8 @@ def tip_card(
     example = command or _example_for(feature)
     detail = body
     if example:
-        detail = f"{body}\n\nTry:\n`{example}`" if body else f"Try:\n`{example}`"
+        try_line = _t("tg.notice.try", example=example)
+        detail = f"{body}\n\n{try_line}" if body else try_line
     notice = Notice(title=f"{TIP_GLYPH} {title}", body=body, detail=detail)
     remember(PREFIX_TIP, day, notice, now=moment)
     return (
@@ -212,34 +220,42 @@ def outpost_card(
     checked = checked_at or moment
     host = str(host or "").strip() or "host"
     failures = [str(item).strip() for item in checks if str(item).strip()]
-    headline = f"{OUTPOST_GLYPH} {title}" if title else f"{OUTPOST_GLYPH} {host} unhealthy"
-    summary = f"{host} · checked {checked.strftime('%Y-%m-%d %H:%M')}"
+    stamp = checked.strftime("%Y-%m-%d %H:%M")
+    headline = (
+        f"{OUTPOST_GLYPH} {title}"
+        if title
+        else f"{OUTPOST_GLYPH} {_t('tg.notice.unhealthy', host=host)}"
+    )
+    summary = _t("tg.notice.checked_line", host=host, time=stamp)
     if failures:
-        summary += f"\n{len(failures)} check(s) failing"
-    detail_lines = [f"Host: {host}", f"Checked: {checked.strftime('%Y-%m-%d %H:%M')}"]
+        summary += f"\n{_t('tg.notice.failing_count', n=len(failures))}"
+    detail_lines = [
+        _t("tg.notice.host_line", host=host),
+        _t("tg.notice.checked_time", time=stamp),
+    ]
     if failures:
         detail_lines.append("")
-        detail_lines.append("Failing checks:")
+        detail_lines.append(_t("tg.notice.failing_checks"))
         detail_lines.extend(f"✗ {line}" for line in failures)
     else:
-        detail_lines.append("No per-check detail was reported.")
+        detail_lines.append(_t("tg.notice.no_detail"))
     key = f"{_slug(host)}-{moment.strftime('%Y%m%dT%H%M')}"
     notice = Notice(
         title=headline,
         body=summary,
         detail="\n".join(detail_lines),
-        open_label="View",
+        open_label=_t("tg.notice.view"),
     )
     remember(PREFIX_OUTPOST, key, notice, now=moment)
-    summary_rich = f"<p><b>{_inline(host)}</b> · checked {checked.strftime('%Y-%m-%d %H:%M')}</p>"
+    summary_rich = "<p>" + _t("tg.notice.checked_line", host=f"<b>{_inline(host)}</b>", time=stamp) + "</p>"
     if failures:
-        summary_rich += f"<p><b>{len(failures)} check(s) failing</b></p>"
+        summary_rich += f"<p><b>{_t('tg.notice.failing_count', n=len(failures))}</b></p>"
     return (
         Screen(
             title=notice.title,
             body=notice.body,
             kind=SUMMARY,
-            open_label="View",
+            open_label=_t("tg.notice.view"),
             rich_body=summary_rich,
         ),
         Context(PREFIX_OUTPOST, key),
@@ -301,7 +317,7 @@ def _screen_for(action: Any, prefix: str, *, missing: str) -> Screen | None:
     """Expand / return / fall back for one press. None = leave the card alone."""
     payload = recall(prefix, action.key)
     if payload is None:
-        return result_screen(missing, "The notice is no longer stored on this machine.")
+        return result_screen(missing, _t("tg.notice.not_stored"))
     title = str(payload.get("title") or "")
     body = str(payload.get("body") or "")
     detail = str(payload.get("detail") or "") or body
@@ -320,15 +336,15 @@ def _screen_for(action: Any, prefix: str, *, missing: str) -> Screen | None:
 
 
 async def handle_greeting(action: Any) -> Screen | None:
-    return _screen_for(action, PREFIX_GREETING, missing="This greeting has been tidied away")
+    return _screen_for(action, PREFIX_GREETING, missing=_t("tg.notice.greeting_gone"))
 
 
 async def handle_tip(action: Any) -> Screen | None:
-    return _screen_for(action, PREFIX_TIP, missing="This tip has been tidied away")
+    return _screen_for(action, PREFIX_TIP, missing=_t("tg.notice.tip_gone"))
 
 
 async def handle_outpost(action: Any) -> Screen | None:
-    return _screen_for(action, PREFIX_OUTPOST, missing="This alert is no longer available")
+    return _screen_for(action, PREFIX_OUTPOST, missing=_t("tg.notice.alert_gone"))
 
 
 async def handle_ack(action: Any) -> Screen | None:
@@ -343,10 +359,10 @@ async def handle_ack(action: Any) -> Screen | None:
 
     key = (action.key or "").strip()
     if not key:
-        return result_screen("That press is not understood", "")
+        return result_screen(_t("tg.notice.not_understood"), "")
     if not acks.acknowledge(key):
-        return result_screen("Could not save that", "This alert may be sent again.")
-    return result_screen("✓ Resolved", "This alert will not be sent again unless it changes.")
+        return result_screen(_t("tg.notice.save_failed"), _t("tg.notice.may_resend"))
+    return result_screen(_t("tg.notice.resolved"), _t("tg.notice.resolved_body"))
 
 
 def register() -> None:
@@ -373,15 +389,34 @@ def _plain(text: str) -> str:
 def _split_try(text: str) -> tuple[str, str]:
     """``message`` → (body, example command) with the ``Try:`` line pulled out."""
     lines = str(text or "").splitlines()
+    prefixes = _try_prefixes()
     command = ""
     kept: list[str] = []
     for line in lines:
         stripped = line.strip()
-        if stripped.lower().startswith("try:"):
-            command = stripped[4:].strip().strip("`").strip()
+        lowered = stripped.lower()
+        prefix = next((p for p in prefixes if lowered.startswith(p)), "")
+        if prefix:
+            command = stripped[len(prefix):].strip().strip("`").strip()
             continue
         kept.append(line)
     return "\n".join(kept).strip(), command
+
+
+def _try_prefixes() -> tuple[str, ...]:
+    """The ``Try:`` label in every shipped language, longest first — the promo
+    writes the operator's, so a Russian tip carries ``Попробуй:``."""
+    labels = {"try:"}
+    try:
+        from navig.core import i18n  # noqa: PLC0415
+
+        for lang in ("en", "ru", "fr"):
+            label = i18n.t_in(lang, "promo.try").strip().lower()
+            if label and label != "promo.try":
+                labels.add(label)
+    except Exception:  # noqa: BLE001 — the English label still splits
+        pass
+    return tuple(sorted(labels, key=len, reverse=True))
 
 
 def _example_for(feature: str) -> str:

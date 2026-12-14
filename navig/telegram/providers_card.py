@@ -113,20 +113,27 @@ def _action_rows(*, session: bool, message_id: bool, noai: bool = False) -> list
     noai_prefix = "✅ " if noai else ""
     rows: list[list[Button]] = [
         [
-            Button("🔀 Hybrid", data="pu_hybrid"),
-            Button(f"{noai_prefix}🚫 No AI — raw mode", data="prov_noai"),
+            Button(_label("tg.prov.btn_hybrid", "🔀 Hybrid"), data="pu_hybrid"),
+            Button(
+                f"{noai_prefix}{_label('tg.prov.btn_noai', '🚫 No AI — raw mode')}", data="prov_noai"
+            ),
         ],
         [
-            Button("👁 Vision", data="pu_vision"),
-            Button("🎙 Voice", data="pu_voice"),
-            Button("📲 Messengers", data="open_messengers"),
+            Button(_label("tg.prov.btn_vision", "👁 Vision"), data="pu_vision"),
+            Button(_label("tg.prov.btn_voice", "🎙 Voice"), data="pu_voice"),
+            Button(_label("tg.prov.btn_messengers", "📲 Messengers"), data="open_messengers"),
         ],
     ]
     if session:
-        rows.append([Button("🔄 Reset session", data="pu_reset_session")])
+        rows.append([Button(_label("tg.prov.btn_reset", "🔄 Reset session"), data="pu_reset_session")])
     if message_id:
-        rows.append([Button("🔙 Back", data="nav:back"), Button("🏠 Home", data="nav:home")])
-    rows.append([Button("✖ Close", data="prov_close")])
+        rows.append(
+            [
+                Button(_label("tg.kb.back", "🔙 Back"), data="nav:back"),
+                Button(_label("tg.kb.home", "🏠 Home"), data="nav:home"),
+            ]
+        )
+    rows.append([Button(_label("tg.kb.close_alt", "✖ Close"), data="prov_close")])
     return rows
 
 
@@ -147,17 +154,20 @@ def provider_hub_card(
     card = Card(
         _label("providers.card.title", "AI Providers"),
         glyph="🎛️",
-        meta=(f"Current: {active_name}" if active_name else ""),
+        meta=(_label("tg.prov.current", "Current: {name}").replace("{name}", active_name) if active_name else ""),
     )
     if session_parts:
-        card.add(Para(f"🔶 Session: {', '.join(session_parts)}", style="italic"))
+        card.add(Para(
+                _label("tg.prov.session", "🔶 Session: {parts}").replace("{parts}", ", ".join(session_parts)),
+                style="italic",
+            ))
 
     sheet = route_rows(routes, bridge)
     if vision and vision.get("model"):
         reason = str(vision.get("reason") or "")
         sheet.append(
             [
-                "Vision",
+                _label("tg.prov.vision", "Vision"),
                 Raw(
                     f"<code>{esc(_short(vision['model']))}</code>"
                     + (f" <i>{esc(reason)}</i>" if reason else "")
@@ -170,7 +180,7 @@ def provider_hub_card(
     if providers:
         card.add(
             Table(
-                header=["Provider", "State"],
+                header=[_label("tg.prov.col_provider", "Provider"), _label("tg.prov.col_state", "State")],
                 rows=provider_rows(providers),
                 caption=_label("providers.card.providers", "Providers"),
                 bordered=False,

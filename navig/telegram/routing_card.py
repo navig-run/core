@@ -122,10 +122,16 @@ def _add_buttons(card: Card, rows: Sequence[Sequence[tuple[str, str, str | None]
         card.buttons(*buttons)
 
 
+def _reason(reason: str) -> str:
+    """A vision-source code as words, in the operator's language."""
+    fallback = _SOURCE_FALLBACK.get(reason, reason)
+    return _label(f"tg.routing.source.{reason}", fallback) if reason in _SOURCE_FALLBACK else fallback
+
+
 def _tier_cell(tier: str) -> str:
     for key, emoji, label in TIERS:
         if key == tier:
-            return f"{emoji} {label}"
+            return f"{emoji} {_label(f'tg.routing.tier.{key}', label)}"
     return tier
 
 
@@ -155,7 +161,7 @@ def routing_card(
     ]
     if vision:
         v_prov, v_model, v_reason = vision
-        reason = _SOURCE_FALLBACK.get(v_reason, v_reason)
+        reason = _reason(v_reason)
         facts.append(
             [
                 Raw(f"👁 {_label('routing.card.vision', 'Vision')}"),
@@ -256,7 +262,7 @@ def hybrid_card(
                 ]
             )
         else:
-            rows.append([Raw(_tier_cell(key)), Raw("<i>not assigned</i>")])
+            rows.append([Raw(_tier_cell(key)), Raw(f"<i>{_label('tg.routing.not_assigned', 'not assigned')}</i>")])
     card.add(
         Table(
             header=[_label("hybrid.card.tier", "Tier"), _label("hybrid.card.assigned", "Assigned")],
@@ -300,7 +306,7 @@ def vision_card(
                     ],
                     [
                         Raw(_label("vision.card.source", "Source")),
-                        Raw(f"<i>{_SOURCE_FALLBACK.get(reason, reason)}</i>"),
+                        Raw(f"<i>{_reason(reason)}</i>"),
                     ],
                     [
                         Raw(_label("vision.card.available", "Available")),

@@ -1,1 +1,0 @@
-- **`navig doctor` no longer calls a fresh install an "older core".** The default daemon runs no event processor (it starts with the daemon's gateway child), and doctor reported that as "older core — restart the gateway after upgrading" on every new machine. It now says the processor is off and how to turn it on.

@@ -156,12 +156,16 @@ def spaces_card(
 def goal_usage_card(
     *,
     buttons: Sequence[Sequence[tuple[str, str, str | None]]] = (),
-    examples: Sequence[str] = EXAMPLES,
+    examples: Sequence[str] | None = None,
 ) -> Card:
     """No argument: the syntax in a copyable block, the examples as an ordered list."""
     card = Card(_label("plan.card.usage_title"), glyph="📝")
     card.add(Para(Raw(f"<b>{_label('plan.card.usage', 'Usage')}</b>")))
-    card.add(Code(USAGE, language="text"))
+    if examples is None:
+        examples = tuple(
+            _label(f"tg.plans.example{i}", fallback) for i, fallback in enumerate(EXAMPLES, 1)
+        )
+    card.add(Code(_label("tg.plans.usage", USAGE), language="text"))
     card.add(Para(Raw(f"<b>{_label('plan.card.examples', 'Examples')}</b>")))
     card.add(Numbered([Raw(f"<code>{example}</code>") for example in examples]))
     card.add(Para(_label("plan.card.usage_hint", ""), style="italic"))

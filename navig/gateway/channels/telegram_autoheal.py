@@ -39,6 +39,13 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+
+def _t(key: str, **fields: object) -> str:
+    """Operator-facing text in the install's language (lazy import keeps startup light)."""
+    from navig.core import i18n  # noqa: PLC0415
+
+    return i18n.t(key, **fields)
+
 if TYPE_CHECKING:
     pass
 
@@ -70,36 +77,15 @@ _CLASS_BADGE: dict[FailureClass, str] = {
     FailureClass.UNKNOWN: "❓ UNKNOWN",
 }
 
-# One-liner cause explanation shown to user in any mode
+# One-liner cause explanation shown to user in any mode (i18n keys, resolved at render time)
 _CLASS_EXPLANATION: dict[FailureClass, str] = {
-    FailureClass.SSH_AUTH_FAIL: (
-        "The server rejected your SSH credentials. "
-        "Either the public key is not in <code>authorized_keys</code>, or password auth is disabled."
-    ),
-    FailureClass.SSH_HOSTKEY_UNKNOWN: (
-        "SSH refused to connect because the server's host key is not in your <code>known_hosts</code> file. "
-        "This is a safety check — you need to trust the host first."
-    ),
-    FailureClass.SSH_TRANSPORT_FAIL: (
-        "The SSH connection itself failed to establish. "
-        "The server may be unreachable, the port may be blocked, or the SSH daemon may be down."
-    ),
-    FailureClass.DB_PERMISSION_DENY: (
-        "The database server denied access. "
-        "Your credentials may be wrong or your user lacks permission for this database."
-    ),
-    FailureClass.CMD_NOT_FOUND: (
-        "The command was not found on the remote server. "
-        "The required binary may not be installed or is not in the PATH."
-    ),
-    FailureClass.TIMEOUT: (
-        "The command did not respond within the allowed time limit. "
-        "It may still be running on the server, or the connection dropped mid-execution."
-    ),
-    FailureClass.UNKNOWN: (
-        "An unexpected failure occurred that doesn't match a known error pattern. "
-        "More investigation is needed."
-    ),
+    FailureClass.SSH_AUTH_FAIL: "tg.heal.expl.ssh_auth",
+    FailureClass.SSH_HOSTKEY_UNKNOWN: "tg.heal.expl.ssh_hostkey",
+    FailureClass.SSH_TRANSPORT_FAIL: "tg.heal.expl.ssh_transport",
+    FailureClass.DB_PERMISSION_DENY: "tg.heal.expl.db_perm",
+    FailureClass.CMD_NOT_FOUND: "tg.heal.expl.cmd_missing",
+    FailureClass.TIMEOUT: "tg.heal.expl.timeout",
+    FailureClass.UNKNOWN: "tg.heal.expl.unknown",
 }
 
 
@@ -334,7 +320,7 @@ class AutoHealMixin:
                 sm.update_settings(chat_id, user_id, autoheal_enabled=True)
             await self.send_message(
                 chat_id,
-                "🔧 <b>Auto-Heal ON</b> — I'll silently attempt repairs when commands fail.",
+                _t("tg.heal.on"),
                 parse_mode="HTML",
             )
             return
@@ -344,7 +330,7 @@ class AutoHealMixin:
                 sm.update_settings(chat_id, user_id, autoheal_enabled=False)
             await self.send_message(
                 chat_id,
-                "🔕 <b>Auto-Heal OFF</b> — I'll show you diagnostic options when commands fail.",
+                _t("tg.heal.off"),
                 parse_mode="HTML",
             )
             return
@@ -354,7 +340,7 @@ class AutoHealMixin:
                 sm.update_settings(chat_id, user_id, autoheal_hive_enabled=True)
             await self.send_message(
                 chat_id,
-                "🐝 <b>Hive Mind ON</b> — unknown failures will open GitHub PRs automatically.",
+                _t("tg.heal.hive_on"),
                 parse_mode="HTML",
             )
             return
@@ -364,7 +350,7 @@ class AutoHealMixin:
                 sm.update_settings(chat_id, user_id, autoheal_hive_enabled=False)
             await self.send_message(
                 chat_id,
-                "🐝 <b>Hive Mind OFF</b> — local fixes only, no PR submissions.",
+                _t("tg.heal.hive_off"),
                 parse_mode="HTML",
             )
             return
@@ -375,7 +361,7 @@ class AutoHealMixin:
 
         await self.send_message(
             chat_id,
-            "Usage: <code>/autoheal [on|off|status|hive on|hive off]</code>",
+            _t("tg.heal.usage"),
             parse_mode="HTML",
         )
 
@@ -395,14 +381,14 @@ class AutoHealMixin:
         hm_icon = "🟢" if hive_on else "🔴"
 
         lines = [
-            "⚙️ <b>Auto-Heal Status</b>",
+            _t("tg.heal.status_title"),
             "",
-            f"{ah_icon} Auto-Heal: <code>{'ON' if autoheal_on else 'OFF'}</code>",
-            f"{hm_icon} Hive Mind:  <code>{'ON' if hive_on else 'OFF'}</code>",
+            f"{ah_icon} {_t('tg.heal.status_autoheal')} <code>{_t('tg.heal.state_on') if autoheal_on else _t('tg.heal.state_off')}</code>",
+            f"{hm_icon} {_t('tg.heal.status_hive')} <code>{_t('tg.heal.state_on') if hive_on else _t('tg.heal.state_off')}</code>",
         ]
 
         if history:
-            lines += ["", "─── <b>Last heal events</b> ───"]
+            lines += ["", _t("tg.heal.status_last_events")]
             for evt in history[-5:]:
                 icon = {"resolved": "✅", "partial": "⚠️", "failed": "❌"}.get(
                     evt.get("status", ""), "•"
@@ -414,7 +400,7 @@ class AutoHealMixin:
                     f"{icon} <code>{html.escape(ts)}</code> {html.escape(str(fc))} — <code>{html.escape(cmd_preview)}</code>"
                 )
         else:
-            lines += ["", "<i>No heal events recorded yet.</i>"]
+            lines += ["", _t("tg.heal.status_no_events")]
 
         await self.send_message(chat_id, "\n".join(lines), parse_mode="HTML")
 
@@ -438,7 +424,10 @@ class AutoHealMixin:
         if existing and not existing.done():
             await self.send_message(
                 ctx.chat_id,
-                f"⏳ Already healing <code>{html.escape(ctx.host or 'this target')}</code> — please wait.",
+                _t(
+                    "tg.heal.already_healing",
+                    target=html.escape(ctx.host or _t("tg.heal.this_target")),
+                ),
                 parse_mode="HTML",
             )
             return
@@ -453,7 +442,7 @@ class AutoHealMixin:
             # Silent auto-fix: send progress message, run fix in background task
             progress_msg = await self._send_progress_message(
                 ctx.chat_id,
-                f"🔧 Auto-Heal running for <b>{_CLASS_BADGE[ctx.failure_class]}</b>…",
+                _t("tg.heal.running_for", badge=_CLASS_BADGE[ctx.failure_class]),
             )
             task = asyncio.create_task(self._autofix_with_report(ctx, progress_msg))
             self._active_heals[dedup_key] = task
@@ -485,7 +474,7 @@ class AutoHealMixin:
             await self._edit_or_send(
                 ctx.chat_id,
                 progress_msg_id,
-                "❌ Auto-Heal encountered an internal error. Use <code>/autoheal status</code> for details.",
+                _t("tg.heal.internal_error"),
             )
 
     # ------------------------------------------------------------------ #
@@ -500,10 +489,10 @@ class AutoHealMixin:
         if ctx.attempt_count >= _MAX_FIX_ATTEMPTS:
             return HealResult(
                 status="failed",
-                message=(
-                    f"❌ Reached maximum fix attempts ({_MAX_FIX_ATTEMPTS}) for "
-                    f"*{_CLASS_BADGE[ctx.failure_class]}*.\n"
-                    "Diagnostic dump follows — please review manually."
+                message=_t(
+                    "tg.heal.max_attempts",
+                    max=_MAX_FIX_ATTEMPTS,
+                    badge=_CLASS_BADGE[ctx.failure_class],
                 ),
                 should_retry=False,
                 detail="max_attempts_exceeded",
@@ -532,12 +521,7 @@ class AutoHealMixin:
             cfg_hint = self._get_navig_config_path()
             return HealResult(
                 status="partial",
-                message=(
-                    "🛢 <b>DB_PERMISSION_DENY</b> — Credentials must be reviewed manually.\n\n"
-                    f"Check your database connection settings:\n<code>{html.escape(cfg_hint)}</code>\n\n"
-                    "Verify the username / password and that the user has the "
-                    "required grants on this database."
-                ),
+                message=_t("tg.heal.db_perm_manual", path=html.escape(cfg_hint)),
                 should_retry=False,
             )
 
@@ -545,9 +529,10 @@ class AutoHealMixin:
             cmd_word = self._extract_missing_cmd(ctx.stderr)
             return HealResult(
                 status="failed",
-                message=(
-                    f"🔍 <code>{html.escape(cmd_word)}</code> is not installed on <code>{html.escape(host)}</code>.\n\n"
-                    "Install it on the remote server first, then retry your command."
+                message=_t(
+                    "tg.heal.cmd_not_installed",
+                    cmd=html.escape(cmd_word),
+                    host=html.escape(host),
                 ),
                 should_retry=False,
             )
@@ -555,12 +540,7 @@ class AutoHealMixin:
         if fc == FailureClass.TIMEOUT:
             return HealResult(
                 status="partial",
-                message=(
-                    "⌛ The command timed out. Options:\n"
-                    "• Increase timeout: <code>NAVIG_SSH_TIMEOUT=60 navig run …</code>\n"
-                    "• Check if the command is still running on the server\n"
-                    "• Verify the server is not under heavy load"
-                ),
+                message=_t("tg.heal.timeout_options"),
                 should_retry=False,
             )
 
@@ -578,12 +558,7 @@ class AutoHealMixin:
         if not hive_on:
             return HealResult(
                 status="failed",
-                message=(
-                    "❓ <b>UNKNOWN failure</b> — could not classify this error.\n\n"
-                    "Enable Hive Mind to open a GitHub fix PR:\n"
-                    "<code>/autoheal hive on</code>\n\n"
-                    f"Raw error:\n<pre>{html.escape(ctx.stderr[:600])}</pre>"
-                ),
+                message=_t("tg.heal.unknown_failure", stderr=html.escape(ctx.stderr[:600])),
                 should_retry=False,
             )
 
@@ -606,9 +581,7 @@ class AutoHealMixin:
             )
             return HealResult(
                 status="partial",
-                message=(
-                    f"🐝 <b>Hive Mind</b> submitted a GitHub PR for this failure.\n\n<a href=\"{pr_url}\">View PR</a>"
-                ),
+                message=_t("tg.heal.hive_submitted", url=pr_url),
                 pr_url=pr_url,
                 should_retry=False,
             )
@@ -620,7 +593,7 @@ class AutoHealMixin:
             # because this branch returns before the fallback below.
             return HealResult(
                 status="failed",
-                message=f"🐝 <b>Hive Mind</b> is enabled but <code>NAVIG_GITHUB_TOKEN</code> is not set.\n<i>{html.escape(str(exc))}</i>",
+                message=_t("tg.heal.hive_no_token", error=html.escape(str(exc))),
                 should_retry=False,
             )
         except Exception as exc:  # noqa: BLE001
@@ -640,13 +613,13 @@ class AutoHealMixin:
                 )
                 return HealResult(
                     status="partial",
-                    message=(
-                        "🐝 <b>Hive Mind</b> could not open a GitHub PR.\n"
-                        f"Patch saved locally: <code>{html.escape(patch_path.name)}</code>\n"
-                        # No automatic retry exists — store_pending_patch() writes a record and
-                        # nothing resubmits it. Promising a retry the code never performs is the
-                        # phantom-delivery class; say what actually happened instead.
-                        f"<i>{html.escape(str(exc)[:160])}</i>"
+                    # No automatic retry exists — store_pending_patch() writes a record and
+                    # nothing resubmits it. Promising a retry the code never performs is the
+                    # phantom-delivery class; say what actually happened instead.
+                    message=_t(
+                        "tg.heal.hive_pr_failed",
+                        patch=html.escape(patch_path.name),
+                        error=html.escape(str(exc)[:160]),
                     ),
                     should_retry=False,
                     detail=str(exc),
@@ -655,7 +628,7 @@ class AutoHealMixin:
                 logger.exception("autoheal: local patch storage also failed")
                 return HealResult(
                     status="failed",
-                    message="🐝 <b>Hive Mind</b> failed and local storage also failed. See logs.",
+                    message=_t("tg.heal.hive_storage_failed"),
                     should_retry=False,
                 )
 
@@ -666,14 +639,14 @@ class AutoHealMixin:
     async def _run_investigate(self, ctx: FailureContext) -> str:
         """Run diagnostics and return a structured report string."""
         lines = [
-            "🔍 <b>Diagnostic Report</b>",
+            _t("tg.heal.diag_title"),
             "",
-            f"<b>Class:</b> {_CLASS_BADGE[ctx.failure_class]}",
-            f"<b>Host:</b> <code>{html.escape(ctx.host or 'unknown')}</code>",
-            f"<b>Exit code:</b> <code>{ctx.exit_code}</code>",
-            f"<b>Command:</b> <code>{html.escape(ctx.original_cmd[:120])}</code>",
+            _t("tg.heal.diag_class", badge=_CLASS_BADGE[ctx.failure_class]),
+            _t("tg.heal.diag_host", host=html.escape(ctx.host or _t("tg.heal.unknown_host"))),
+            _t("tg.heal.diag_exit", code=ctx.exit_code),
+            _t("tg.heal.diag_cmd", cmd=html.escape(ctx.original_cmd[:120])),
             "",
-            "─── <b>Error output</b> ───",
+            _t("tg.heal.diag_error_output"),
             f"<pre>{html.escape(ctx.stderr[:600])}</pre>",
         ]
 
@@ -692,20 +665,25 @@ class AutoHealMixin:
 
                 healer = SSHHealer()
                 reachable = await healer._tcp_probe(ctx.host, 22)
-                ssh_status = "✅ reachable" if reachable else "❌ unreachable"
-                lines += ["", f"<b>SSH port 22 on <code>{html.escape(ctx.host)}</code>:</b> {ssh_status}"]
+                lines += [
+                    "",
+                    _t(
+                        "tg.heal.diag_ssh_reachable" if reachable else "tg.heal.diag_ssh_unreachable",
+                        host=html.escape(ctx.host),
+                    ),
+                ]
             except Exception:  # noqa: BLE001
                 pass  # best-effort; failure is non-critical
 
         return "\n".join(lines)
 
     async def _run_explain(self, ctx: FailureContext) -> str:
-        """Return a plain-English explanation of the failure."""
+        """Return the operator-language explanation of the failure."""
         badge = _CLASS_BADGE[ctx.failure_class]
-        explanation = _CLASS_EXPLANATION[ctx.failure_class]
+        explanation = _t(_CLASS_EXPLANATION[ctx.failure_class])
 
         lines = [
-            f"📖 <b>What happened — {badge}</b>",
+            _t("tg.heal.explain_title", badge=badge),
             "",
             explanation,
             "",
@@ -713,29 +691,29 @@ class AutoHealMixin:
 
         # Failure-class-specific advice
         if ctx.failure_class == FailureClass.SSH_HOSTKEY_UNKNOWN:
-            host = ctx.host or "the server"
+            host = ctx.host or _t("tg.heal.the_server")
             safe_host = html.escape(host)
             lines += [
-                "<b>How to fix:</b>",
-                f"Tap 🔧 Auto-Fix to run <code>ssh-keyscan</code> and trust <code>{safe_host}</code> automatically.",
-                f"Or run manually:\n<code>ssh-keyscan -H {safe_host} &gt;&gt; ~/.ssh/known_hosts</code>",
+                _t("tg.heal.how_to_fix"),
+                _t("tg.heal.fix_hostkey_auto", host=safe_host),
+                _t("tg.heal.fix_hostkey_manual", host=safe_host),
             ]
         elif ctx.failure_class == FailureClass.SSH_AUTH_FAIL:
             lines += [
-                "<b>How to fix:</b>",
-                "Tap 🔧 Auto-Fix — NAVIG will check your SSH key and guide you if one needs generating.",
+                _t("tg.heal.how_to_fix"),
+                _t("tg.heal.fix_auth"),
             ]
         elif ctx.failure_class == FailureClass.SSH_TRANSPORT_FAIL:
             lines += [
-                "<b>How to fix:</b>",
-                "Tap 🔧 Auto-Fix to probe the SSH port and retry the connection.",
-                "Or check that the SSH daemon is running on the server.",
+                _t("tg.heal.how_to_fix"),
+                _t("tg.heal.fix_transport_auto"),
+                _t("tg.heal.fix_transport_manual"),
             ]
         elif ctx.failure_class == FailureClass.DB_PERMISSION_DENY:
             cfg_hint = self._get_navig_config_path()
             lines += [
-                "<b>How to fix:</b>",
-                f"Check your database credentials at:\n<code>{html.escape(cfg_hint)}</code>",
+                _t("tg.heal.how_to_fix"),
+                _t("tg.heal.fix_db", path=html.escape(cfg_hint)),
             ]
 
         return "\n".join(lines)
@@ -747,8 +725,8 @@ class AutoHealMixin:
     async def _send_failure_with_keyboard(self, ctx: FailureContext) -> None:
         """Send the failure badge + 3-button heal keyboard as one message."""
         badge = _CLASS_BADGE[ctx.failure_class]
-        explanation = _CLASS_EXPLANATION[ctx.failure_class]
-        text = f"❌ <b>Command failed — {badge}</b>\n\n{explanation}\n\nChoose an action:"
+        explanation = _t(_CLASS_EXPLANATION[ctx.failure_class])
+        text = _t("tg.heal.failed_card", badge=badge, explanation=explanation)
 
         keyboard = self._build_heal_keyboard(ctx)
         await self.send_message(ctx.chat_id, text, keyboard=keyboard, parse_mode="HTML")
@@ -786,11 +764,11 @@ class AutoHealMixin:
 
         return [
             [
-                {"text": "🔧 Auto-Fix", "callback_data": f"heal_fix:{key}"},
-                {"text": "🔍 Investigate", "callback_data": f"heal_diag:{key}"},
+                {"text": _t("tg.heal.btn_fix"), "callback_data": f"heal_fix:{key}"},
+                {"text": _t("tg.heal.btn_investigate"), "callback_data": f"heal_diag:{key}"},
             ],
             [
-                {"text": "📖 Explain", "callback_data": f"heal_explain:{key}"},
+                {"text": _t("tg.heal.btn_explain"), "callback_data": f"heal_explain:{key}"},
             ],
         ]
 
@@ -809,7 +787,7 @@ class AutoHealMixin:
         entry = store.get(cb_key)
 
         if not entry:
-            await self._answer_callback(cb_id, "⏳ Button expired — rerun the command.")
+            await self._answer_callback(cb_id, _t("tg.heal.button_expired"))
             return
 
         # Reconstitute FailureContext from stored data
@@ -830,21 +808,21 @@ class AutoHealMixin:
         )
 
         if action == "heal_fix":
-            await self._answer_callback(cb_id, "🔧 Running fix…")
+            await self._answer_callback(cb_id, _t("tg.heal.cb_fix"))
             progress_msg = await self._send_progress_message(
-                chat_id, f"🔧 Fixing <b>{_CLASS_BADGE[fc]}</b>…"
+                chat_id, _t("tg.heal.fixing", badge=_CLASS_BADGE[fc])
             )
             result = await self._run_autofix(ctx)
             self._record_heal_event(ctx, result.status)
             await self._report_heal_result(ctx, result, progress_msg)
 
         elif action == "heal_diag":
-            await self._answer_callback(cb_id, "🔍 Running diagnostics…")
+            await self._answer_callback(cb_id, _t("tg.heal.cb_diag"))
             report = await self._run_investigate(ctx)
             await self.send_message(chat_id, report, parse_mode="HTML")
 
         elif action == "heal_explain":
-            await self._answer_callback(cb_id, "📖 Loading explanation…")
+            await self._answer_callback(cb_id, _t("tg.heal.cb_explain"))
             explanation = await self._run_explain(ctx)
             await self.send_message(chat_id, explanation, parse_mode="HTML")
 
@@ -860,12 +838,12 @@ class AutoHealMixin:
     ) -> None:
         """Edit the in-progress message with the final result, then retry if resolved."""
         if result.status == "resolved":
-            text = f"✅ <b>Fixed!</b> {result.message}"
+            text = _t("tg.heal.fixed", message=result.message)
             await self._edit_or_send(ctx.chat_id, progress_msg_id, text)
             if result.should_retry:
                 # Retry the original command automatically
                 await asyncio.sleep(0.5)  # brief pause so user sees the success message
-                await self.send_message(ctx.chat_id, "🔁 Retrying your command…", parse_mode=None)
+                await self.send_message(ctx.chat_id, _t("tg.heal.retrying"), parse_mode=None)
                 if hasattr(self, "on_message") and self.on_message:
                     try:
                         response = await self.on_message(
@@ -894,19 +872,19 @@ class AutoHealMixin:
                         logger.exception("autoheal: retry failed")
                         await self.send_message(
                             ctx.chat_id,
-                            "⚠️ Retry also failed — please try again manually.",
+                            _t("tg.heal.retry_failed"),
                             parse_mode=None,
                         )
 
         elif result.status == "partial":
             icon = "⚠️"
-            text = f"{icon} <b>Partial fix.</b> {result.message}"
+            text = _t("tg.heal.partial", icon=icon, message=result.message)
             if result.pr_url:
-                text += f"\n\n🐝 [Hive Mind PR]({result.pr_url})"
+                text += _t("tg.heal.hive_pr", url=result.pr_url)
             await self._edit_or_send(ctx.chat_id, progress_msg_id, text)
 
         else:  # "failed"
-            text = f"❌ <b>Fix failed.</b> {result.message}"
+            text = _t("tg.heal.fix_failed", message=result.message)
             # Attach full diagnostic if hive is not enabled
             sm = self._get_session_manager_safe()
             hive_on = False
@@ -914,7 +892,7 @@ class AutoHealMixin:
                 session = sm.get_or_create_session(ctx.chat_id, ctx.user_id, False)
                 hive_on = getattr(session, "autoheal_hive_enabled", False)
             if not hive_on and ctx.failure_class == FailureClass.UNKNOWN:
-                text += "\n\nEnable Hive Mind to escalate: <code>/autoheal hive on</code>"
+                text += _t("tg.heal.enable_hive")
             await self._edit_or_send(ctx.chat_id, progress_msg_id, text)
 
     # ------------------------------------------------------------------ #

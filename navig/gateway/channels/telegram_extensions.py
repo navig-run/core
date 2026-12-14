@@ -809,20 +809,53 @@ def filter_keyboard(markup: Any) -> Any:
 
 # -- User-facing copy ---------------------------------------------------------
 
+def _tr(key: str, fallback: str, **fields: Any) -> str:
+    """Operator-language copy with ``{name}`` fields; English fallback if unreadable."""
+    try:
+        from navig.core import i18n  # noqa: PLC0415
+
+        text = i18n.t(key, **fields)
+    except Exception:  # noqa: BLE001 — a notice must never fail on a locale read
+        text = key
+    if text == key:
+        try:
+            return fallback.format(**fields)
+        except (KeyError, IndexError, ValueError):
+            return fallback
+    return text
+
+
 def disabled_notice(command: str, category: str | None = None) -> str:
     """Message for a typed slash command whose extension is switched off."""
     ext = get(extension_for_command(command, category) or "")
     name = command.lstrip("/").split("@", 1)[0]
     if ext is None:
-        return f"/{name} is switched off.\nTurn it back on: /extensions"
-    return f"/{name} belongs to {ext.label}, which is off.\nTurn it back on: /extensions"
+        return _tr(
+            "tg.extn.switched_off",
+            "/{name} is switched off.\nTurn it back on: /extensions",
+            name=name,
+        )
+    return _tr(
+        "tg.extn.belongs_off",
+        "/{name} belongs to {label}, which is off.\nTurn it back on: /extensions",
+        name=name,
+        label=ext_label(ext),
+    )
 
 
 def stale_button_answer(cb_data: str) -> str:
     """Toast for a tapped button whose extension is switched off (<=200 chars)."""
     ext = get(extension_for_callback(cb_data) or "")
-    label = ext.label if ext else "That feature"
-    return f"{label} is off - this card no longer answers"
+    if ext is None:
+        return _tr(
+            "tg.extn.stale_unknown",
+            "That feature is off - this card no longer answers",
+        )
+    return _tr(
+        "tg.extn.stale",
+        "{label} is off - this card no longer answers",
+        label=ext_label(ext),
+    )
 
 
 # -- Registry + surface payloads ----------------------------------------------

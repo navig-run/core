@@ -23,6 +23,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from navig.core.i18n import t as _t
+
 logger = logging.getLogger(__name__)
 
 Handler = Callable[[Any, dict[str, Any], str], Awaitable[None]]
@@ -97,11 +99,11 @@ async def dispatch(channel: Any, callback_query: dict[str, Any], cb_data: str) -
     if entry is None:
         return False
     if not _module_enabled(entry.module):
-        await answer(channel, callback_query, f"{entry.module} is switched off in NAVIG.", alert=True)
+        await answer(channel, callback_query, _t("tg.plugcb.off", module=entry.module), alert=True)
         return True
     try:
         await entry.handler(channel, callback_query, cb_data)
     except Exception:  # noqa: BLE001 — a plugin bug answers the press instead of hanging it
         logger.warning("plugin callback %s failed", entry.prefix, exc_info=True)
-        await answer(channel, callback_query, "That did not work — see the NAVIG log.", alert=True)
+        await answer(channel, callback_query, _t("tg.plugcb.failed"), alert=True)
     return True
