@@ -1,24 +1,34 @@
-"""Deck notification feed — the in-app channel's backing store.
+"""The Feed — NAVIG's own record of everything it told the operator.
 
-Every notification routed to the `deck` channel is appended here; the deck
-renders it in the bell dropdown, the Inbox tab, and as a toast (live via the
-`notification` SSE event). Append-only except for read flags.
+Every :func:`navig.notify.router.dispatch` writes one row here FIRST, whatever
+channels are switched on, so a message exists even with no Telegram bot, no mail
+connector, nothing. The matrix's ``deck`` cell no longer decides whether a
+message exists; it decides whether it ALERTS in NAVIG OS (bell unread + toast):
+a type whose deck cell is off is recorded already read.
+
+NAVIG OS (the Feed app) and the old deck read it; live updates go out as the
+``notification`` SSE event. Append-only except for the read / archived flags and
+the delivery outcome merged into ``data``.
 """
 
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from navig.notify import store
 
-# The deck feed is append-only (the daemon auto-emits notifications — config-incidents,
-# heartbeat, resource, connectivity, briefings, /api/ingest signals — with NO user action),
-# so cap its on-disk growth. A rowid-based cap is deterministic and side-steps the ISO-T/Z
-# vs SQL datetime() string-compare trap; list_items only ever shows the newest 200 anyway.
-_MAX_FEED_ROWS = 2000
+# A row ceiling as a backstop under the day-based retention: the Feed records every
+# message NAVIG produces (~50/day on a busy install), so the old 2000-row bell cap
+# would have thrown away a month of the operator's record.
+_MAX_FEED_ROWS = 50000
+_DEFAULT_RETENTION_DAYS = 180
 _PRUNE_EVERY = 100
 _appends_since_prune = 0
+
+#: The most rows one page may ask for.
+MAX_PAGE = 200
 
 
 def _row(r) -> dict[str, Any]:
@@ -29,6 +39,18 @@ def _row(r) -> dict[str, Any]:
     except (ValueError, TypeError):
         d["data"] = {}
     d["read"] = bool(d.get("read"))
+    d["archived"] = bool(d.get("archived"))
+    if not d.get("grp"):
+        from navig.notify.types import category_for_type
+
+        d["grp"] = category_for_type(str(d.get("type") or ""))
+    if not d.get("source"):
+        d["source"] = "navig"
+    # The glyph Telegram shows for this type, so NAVIG OS renders the same one
+    # without keeping a third copy of the map.
+    from navig.notify.types import emoji_for_type
+
+    d["emoji"] = emoji_for_type(str(d.get("type") or ""))
     return d
 
 
@@ -39,38 +61,107 @@ def append(
     *,
     priority: str = "normal",
     data: dict[str, Any] | None = None,
+    grp: str | None = None,
+    source: str = "navig",
+    dedupe: str | None = None,
+    read: bool = False,
 ) -> dict[str, Any]:
+    """Record one message. With *dedupe*, a second append of the same key returns
+    the existing row instead of a copy (an ingest retried after a crash)."""
+    from navig.notify.types import category_for_type
+
     store.init_db()
     fid = store.new_id()
     c = store.conn()
     with c:
         c.execute(
-            "INSERT INTO notify_feed (id, type, title, body, priority, data, created_at, read) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
-            (fid, type_key, title, body or "", priority, json.dumps(data or {}), store.now_iso()),
+            "INSERT OR IGNORE INTO notify_feed "
+            "(id, type, title, body, priority, data, created_at, read, grp, source, dedupe) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                fid,
+                type_key,
+                title,
+                body or "",
+                priority,
+                json.dumps(data or {}),
+                store.now_iso(),
+                1 if read else 0,
+                grp or category_for_type(type_key),
+                source or "navig",
+                dedupe,
+            ),
         )
-    result = _row(c.execute("SELECT * FROM notify_feed WHERE id = ?", (fid,)).fetchone())
+    if dedupe:
+        r = c.execute(
+            "SELECT rowid AS seq, * FROM notify_feed WHERE dedupe = ?", (dedupe,)
+        ).fetchone()
+    else:
+        r = c.execute("SELECT rowid AS seq, * FROM notify_feed WHERE id = ?", (fid,)).fetchone()
+    result = _row(r)
     _maybe_prune()
     return result
 
 
-def prune(max_rows: int = _MAX_FEED_ROWS) -> int:
-    """Trim the feed to its newest *max_rows* rows so it can't grow on disk forever.
-    Returns the number of rows deleted. rowid ordering matches insertion order."""
+def get(feed_id: str) -> dict[str, Any] | None:
+    store.init_db()
+    r = store.conn().execute(
+        "SELECT rowid AS seq, * FROM notify_feed WHERE id = ?", (feed_id,)
+    ).fetchone()
+    return _row(r) if r else None
+
+
+def update_data(feed_id: str, patch: dict[str, Any]) -> bool:
+    """Merge *patch* into a row's ``data`` (the delivery outcome, an action's
+    result). Shallow merge; returns False for an unknown id."""
     store.init_db()
     c = store.conn()
     with c:
+        r = c.execute("SELECT data FROM notify_feed WHERE id = ?", (feed_id,)).fetchone()
+        if r is None:
+            return False
+        try:
+            cur = json.loads(r["data"]) if r["data"] else {}
+        except (ValueError, TypeError):
+            cur = {}
+        cur.update(patch)
+        c.execute("UPDATE notify_feed SET data = ? WHERE id = ?", (json.dumps(cur), feed_id))
+    return True
+
+
+def retention_days() -> int:
+    store.init_db()
+    try:
+        row = store.conn().execute(
+            "SELECT value FROM notify_settings WHERE key = 'feed_retention_days'"
+        ).fetchone()
+        return max(1, int(row["value"])) if row else _DEFAULT_RETENTION_DAYS
+    except (TypeError, ValueError):
+        return _DEFAULT_RETENTION_DAYS
+
+
+def prune(max_rows: int = _MAX_FEED_ROWS, *, days: int | None = None) -> int:
+    """Drop rows older than the retention window, then trim to the newest
+    *max_rows*. Returns the number of rows deleted. rowid order = insertion order."""
+    store.init_db()
+    keep_days = retention_days() if days is None else max(1, int(days))
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat(
+        timespec="seconds"
+    )
+    c = store.conn()
+    with c:
+        aged = c.execute("DELETE FROM notify_feed WHERE created_at < ?", (cutoff,)).rowcount or 0
         cur = c.execute(
             "DELETE FROM notify_feed WHERE rowid NOT IN "
             "(SELECT rowid FROM notify_feed ORDER BY rowid DESC LIMIT ?)",
             (int(max_rows),),
         )
-    return cur.rowcount or 0
+    return aged + (cur.rowcount or 0)
 
 
 def _maybe_prune() -> None:
-    """Amortised retention: prune once every _PRUNE_EVERY appends. Best-effort — retention
-    must never break a notification append."""
+    """Amortised retention: prune once every _PRUNE_EVERY appends. Best-effort —
+    retention must never break a notification append."""
     global _appends_since_prune
     _appends_since_prune += 1
     if _appends_since_prune >= _PRUNE_EVERY:
@@ -81,32 +172,113 @@ def _maybe_prune() -> None:
             pass
 
 
-def list_items(limit: int = 50, unread_only: bool = False) -> list[dict[str, Any]]:
-    store.init_db()
-    sql = "SELECT * FROM notify_feed"
+def _group_types(grp: str) -> list[str]:
+    from navig.notify.types import NOTIFICATION_TYPES
+
+    return [t["key"] for t in NOTIFICATION_TYPES if (t.get("category") or "Other") == grp]
+
+
+def _where(
+    *,
+    unread_only: bool = False,
+    type_key: str | None = None,
+    grp: str | None = None,
+    q: str | None = None,
+    before: int | None = None,
+    include_archived: bool = False,
+) -> tuple[str, list[Any]]:
+    clauses: list[str] = []
+    args: list[Any] = []
     if unread_only:
-        sql += " WHERE read = 0"
+        clauses.append("read = 0")
+    if not include_archived:
+        clauses.append("archived = 0")
+    if type_key:
+        clauses.append("type = ?")
+        args.append(type_key)
+    if grp:
+        # Rows written before `grp` existed carry NULL: file them by their type.
+        types = _group_types(grp)
+        marks = ",".join("?" for _ in types)
+        legacy = f" OR (grp IS NULL AND type IN ({marks}))" if types else ""
+        clauses.append(f"(grp = ?{legacy})")
+        args.append(grp)
+        args.extend(types)
+    if q:
+        clauses.append("(title LIKE ? OR body LIKE ?)")
+        like = f"%{q}%"
+        args.extend([like, like])
+    if before is not None:
+        clauses.append("rowid < ?")
+        args.append(int(before))
+    return (" WHERE " + " AND ".join(clauses)) if clauses else "", args
+
+
+def list_items(
+    limit: int = 50,
+    unread_only: bool = False,
+    *,
+    type_key: str | None = None,
+    grp: str | None = None,
+    q: str | None = None,
+    before: int | None = None,
+    include_archived: bool = False,
+) -> list[dict[str, Any]]:
+    """Newest first. ``before`` is the ``seq`` of the last row of the previous page
+    (keyset pagination: stable while new rows keep arriving)."""
+    store.init_db()
+    where, args = _where(
+        unread_only=unread_only,
+        type_key=type_key,
+        grp=grp,
+        q=q,
+        before=before,
+        include_archived=include_archived,
+    )
     # rowid is monotonic with insertion, so it orders correctly even when several
     # items share the same whole-second created_at.
-    sql += " ORDER BY rowid DESC LIMIT ?"
-    return [_row(r) for r in store.conn().execute(sql, (min(int(limit), 200),)).fetchall()]
+    sql = f"SELECT rowid AS seq, * FROM notify_feed{where} ORDER BY rowid DESC LIMIT ?"
+    lim = max(1, min(int(limit), MAX_PAGE))
+    return [_row(r) for r in store.conn().execute(sql, (*args, lim)).fetchall()]
+
+
+def groups() -> list[dict[str, Any]]:
+    """Per-group totals for the Feed's rail: ``[{grp, total, unread, last}]``, most
+    recently active first. Archived rows are not counted."""
+    from navig.notify.types import category_for_type
+
+    store.init_db()
+    rows = store.conn().execute(
+        "SELECT grp, type, COUNT(*) AS n, SUM(CASE WHEN read = 0 THEN 1 ELSE 0 END) AS u, "
+        "MAX(created_at) AS last FROM notify_feed WHERE archived = 0 GROUP BY grp, type"
+    ).fetchall()
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        g = r["grp"] or category_for_type(str(r["type"]))
+        cur = out.setdefault(g, {"grp": g, "total": 0, "unread": 0, "last": ""})
+        cur["total"] += int(r["n"] or 0)
+        cur["unread"] += int(r["u"] or 0)
+        if (r["last"] or "") > cur["last"]:
+            cur["last"] = r["last"] or ""
+    return sorted(out.values(), key=lambda g: g["last"], reverse=True)
 
 
 def stats(days: int = 7, limit: int = 8) -> dict[str, Any]:
     """How much NAVIG has been sending: ``{days, total, by_type: [{type, count, first, last}]}``.
 
-    Powers the noise report ("do I get too many?"). The feed is what the in-app
-    channel records, and nearly every type routes through it, so it is the
-    honest count of what the daemon produced — not of what was read.
-    """
-    from datetime import datetime, timedelta, timezone
+    Ties are broken by which type spoke first, so the order is stable (an index on
+    ``type`` would otherwise reorder ties alphabetically).
 
+    Powers the noise report ("do I get too many?"). Every dispatch is recorded
+    here, so it is the honest count of what the daemon produced — not of what was
+    read.
+    """
     store.init_db()
     days = max(1, int(days))
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
     rows = store.conn().execute(
         "SELECT type, COUNT(*) AS n, MIN(created_at) AS first, MAX(created_at) AS last "
-        "FROM notify_feed WHERE created_at >= ? GROUP BY type ORDER BY n DESC",
+        "FROM notify_feed WHERE created_at >= ? GROUP BY type ORDER BY n DESC, MIN(rowid) ASC",
         (cutoff,),
     ).fetchall()
     by_type = [
@@ -120,9 +292,10 @@ def stats(days: int = 7, limit: int = 8) -> dict[str, Any]:
     }
 
 
-def unread_count() -> int:
+def unread_count(grp: str | None = None) -> int:
     store.init_db()
-    r = store.conn().execute("SELECT COUNT(*) AS n FROM notify_feed WHERE read = 0").fetchone()
+    where, args = _where(unread_only=True, grp=grp)
+    r = store.conn().execute(f"SELECT COUNT(*) AS n FROM notify_feed{where}", args).fetchone()
     return int(r["n"])
 
 
@@ -134,9 +307,23 @@ def mark_read(feed_id: str) -> bool:
     return (cur.rowcount or 0) > 0
 
 
-def mark_all_read() -> int:
+def mark_all_read(grp: str | None = None) -> int:
+    store.init_db()
+    where, args = _where(unread_only=True, grp=grp, include_archived=True)
+    c = store.conn()
+    with c:
+        cur = c.execute(f"UPDATE notify_feed SET read = 1{where}", args)
+    return cur.rowcount or 0
+
+
+def set_archived(feed_id: str, archived: bool = True) -> bool:
+    """Hide a row from the Feed (or bring it back). Archived rows are kept until
+    retention ages them out — archiving is tidying, not deleting."""
     store.init_db()
     c = store.conn()
     with c:
-        cur = c.execute("UPDATE notify_feed SET read = 1 WHERE read = 0")
-    return cur.rowcount or 0
+        cur = c.execute(
+            "UPDATE notify_feed SET archived = ?, read = 1 WHERE id = ?",
+            (1 if archived else 0, feed_id),
+        )
+    return (cur.rowcount or 0) > 0

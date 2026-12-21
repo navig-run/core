@@ -17,16 +17,19 @@ Workflow automation — the canonical command for defining and running reusable 
 
 ## Flags
 
+Flags of `navig flow run`:
+
 - `--dry-run` — preview steps without executing
-- `--json` — machine-readable output
-- `--plain` / `--raw` — no rich formatting (scripting)
+- `--yes` — skip the confirmation prompt
+- `--verbose` — show each step's output
+- `--var NAME=VALUE` — override a variable; repeat for more
 
 ## Examples
 
 ```bash
 navig flow list
 navig flow run deploy-staging --dry-run
-navig flow run backup --json
+navig flow run backup --yes --var TARGET=staging
 ```
 
 Workflow YAML files are stored in `~/.navig/flows/` or `.navig/flows/`.

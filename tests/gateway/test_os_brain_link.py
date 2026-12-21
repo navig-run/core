@@ -437,6 +437,207 @@ class TestThroughTheUplink:
             await client.close()
 
 
+# ── A scoped link reaches its own routes and nothing else ────────────────────
+
+
+async def _ok(request: web.Request) -> web.Response:
+    return web.json_response({"ok": True, "brain": request.get("deck_brain_device")})
+
+
+async def scoped_client(uplink=None) -> TestClient:
+    """The deck auth middleware in front of the real os-remote routes plus stand-ins for
+    a few routes the ``presence`` scope names and a few it does not."""
+    app = web.Application(middlewares=[deck_auth_middleware])
+    app["gateway"] = FakeGateway(uplink or FakeUplink())
+    os_remote.register(app)
+    app.router.add_get("/api/deck/status", _ok)
+    app.router.add_post("/api/deck/ask", _ok)
+    app.router.add_get("/api/deck/ask", _ok)
+    app.router.add_post("/api/deck/planner/tasks/{task_id}/done", _ok)
+    app.router.add_get("/api/deck/whoami", _whoami)
+    app.router.add_post("/api/deck/shell/run", _ok)
+    client = TestClient(TestServer(app))
+    await client.start_server()
+    return client
+
+
+class TestScopes:
+    async def test_a_scoped_link_calls_its_routes(self, store, deck_config) -> None:
+        device_id, token = store.add_device(name="headset", kind="brain", scope="presence")
+        client = await scoped_client()
+        try:
+            headers = {"Authorization": f"Bearer {token}", **REMOTE}
+            res = await client.get("/api/deck/status", headers=headers)
+            assert (res.status, (await res.json())["brain"]) == (200, device_id)
+            assert (await client.post("/api/deck/ask", headers=headers)).status == 200
+            assert (await client.post("/api/deck/planner/tasks/t_1/done", headers=headers)).status == 200
+        finally:
+            await client.close()
+
+    async def test_everything_else_answers_scope_denied(self, store, deck_config) -> None:
+        other_id, _ = store.add_device(name="laptop", kind="brain")
+        _, token = store.add_device(name="headset", kind="brain", scope="presence")
+        client = await scoped_client()
+        try:
+            headers = {"Authorization": f"Bearer {token}", **REMOTE}
+            for method, path in (
+                ("GET", "/api/deck/whoami"),
+                ("POST", "/api/deck/shell/run"),
+                ("GET", "/api/deck/ask"),  # right path, wrong method
+                ("GET", "/api/deck/os/devices"),
+                ("DELETE", f"/api/deck/os/devices/{other_id}"),
+                ("GET", "/api/deck/status/"),
+                ("GET", "/api/deck/no-such-route"),
+            ):
+                res = await client.request(method, path, headers=headers)
+                assert (res.status, (await res.json())["error"]) == (403, "scope_denied"), (method, path)
+            # The owner's other link is still there: the scoped device could not remove it.
+            assert store.get(other_id)["revoked_at"] is None
+        finally:
+            await client.close()
+
+    async def test_a_scope_is_not_a_revocation(self, store, deck_config) -> None:
+        """A denied route must leave the link working: the next allowed call still answers."""
+        _, token = store.add_device(name="headset", kind="brain", scope="presence")
+        client = await scoped_client()
+        try:
+            headers = {"Authorization": f"Bearer {token}", **REMOTE}
+            assert (await client.get("/api/deck/whoami", headers=headers)).status == 403
+            assert (await client.get("/api/deck/status", headers=headers)).status == 200
+        finally:
+            await client.close()
+
+    async def test_an_unscoped_link_and_the_deck_key_are_unchanged(self, store, deck_config) -> None:
+        _, token = store.add_device(name="lab", kind="brain")
+        client = await scoped_client()
+        try:
+            for bearer in (token, deck_config["api_key"]):
+                headers = {"Authorization": f"Bearer {bearer}", **REMOTE}
+                assert (await client.get("/api/deck/whoami", headers=headers)).status == 200
+                assert (await client.get("/api/deck/os/devices", headers=headers)).status == 200
+                assert (await client.post("/api/deck/shell/run", headers=headers)).status == 200
+        finally:
+            await client.close()
+
+    async def test_a_scope_this_build_does_not_know_opens_nothing(self, store, deck_config) -> None:
+        device_id, token = store.add_device(name="headset", kind="brain", scope="presence")
+        store._write("UPDATE devices SET scope = 'from-a-newer-build' WHERE id = ?", (device_id,))
+        client = await scoped_client()
+        try:
+            headers = {"Authorization": f"Bearer {token}", **REMOTE}
+            for path in ("/api/deck/status", "/api/deck/whoami"):
+                res = await client.get(path, headers=headers)
+                assert (res.status, (await res.json())["error"]) == (403, "scope_denied"), path
+        finally:
+            await client.close()
+
+    async def test_a_device_record_without_a_scope_field_is_refused(self, store, deck_config, monkeypatch) -> None:
+        _, token = store.add_device(name="lab", kind="brain")
+        real = store.device_for_token
+
+        def without_scope(bearer, *, kind="remote"):
+            device = real(bearer, kind=kind)
+            if device is not None:
+                device.pop("scope")
+            return device
+
+        monkeypatch.setattr(store, "device_for_token", without_scope)
+        client = await scoped_client()
+        try:
+            res = await client.get("/api/deck/whoami", headers={"Authorization": f"Bearer {token}", **REMOTE})
+            assert res.status == 401, "a record that cannot say 'unscoped' must not be read as unscoped"
+        finally:
+            await client.close()
+
+    async def test_the_owner_chooses_the_scope_when_making_the_link(self, store, edge_version) -> None:
+        client, gw = await client_for(FakeUplink())
+        try:
+            made = await (await client.post("/api/deck/os/link", json={"scope": "presence"})).json()
+            assert made["scope"] == "presence"
+            res = await client.post(
+                "/api/os/pair/redeem", json={"op": "link", "code": made["code"], "name": "headset"}, headers=REMOTE
+            )
+            body = await res.json()
+            assert store.device_for_token(body["deviceToken"], kind="brain")["scope"] == "presence"
+            assert gw.system_events.emitted == [
+                ("os.device.paired", {"id": body["deviceId"], "name": "headset", "kind": "brain", "scope": "presence"})
+            ]
+            listed = await (await client.get("/api/deck/os/devices")).json()
+            assert [d["scope"] for d in listed["devices"]] == ["presence"]
+        finally:
+            await client.close()
+
+    async def test_the_redeeming_machine_cannot_choose_its_scope(self, store, edge_version) -> None:
+        client, _ = await client_for(FakeUplink())
+        try:
+            scoped, _ = store.mint_pair_code(kind="brain", scope="presence")
+            plain, _ = store.mint_pair_code(kind="brain")
+            # Asking for "no scope" while redeeming a scoped code, and for a scope while
+            # redeeming a plain one: the body is ignored both ways.
+            widened = await (
+                await client.post(
+                    "/api/os/pair/redeem", json={"op": "link", "code": scoped, "scope": ""}, headers=REMOTE
+                )
+            ).json()
+            narrowed = await (
+                await client.post(
+                    "/api/os/pair/redeem", json={"op": "link", "code": plain, "scope": "presence"}, headers=REMOTE
+                )
+            ).json()
+            assert store.device_for_token(widened["deviceToken"], kind="brain")["scope"] == "presence"
+            assert store.device_for_token(narrowed["deviceToken"], kind="brain")["scope"] == ""
+        finally:
+            await client.close()
+
+    async def test_an_unknown_scope_makes_no_link(self, store, edge_version) -> None:
+        client, _ = await client_for(FakeUplink())
+        try:
+            res = await client.post("/api/deck/os/link", json={"scope": "everything-please"})
+            body = await res.json()
+            assert (res.status, body["error"]) == (400, "unknown_scope")
+            assert "presence" in body["message"]
+            assert sqlite3.connect(store.db_path).execute("SELECT COUNT(*) FROM pair_codes").fetchone()[0] == 0
+        finally:
+            await client.close()
+
+    async def test_a_link_made_with_no_body_is_unscoped_as_before(self, store, edge_version) -> None:
+        client, _ = await client_for(FakeUplink())
+        try:
+            made = await (await client.post("/api/deck/os/link")).json()
+            assert made["scope"] == ""
+            assert store.redeem_pair_code(made["code"], kind="brain") == ""
+        finally:
+            await client.close()
+
+
+class TestScopeThroughTheUplink(TestThroughTheUplink):
+    """The same wall, reached the way a headset reaches it: an edge frame, rewritten by
+    the real uplink, into the real middleware."""
+
+    async def test_link_redeem_then_deck_calls_then_the_walls(self, store, deck_config) -> None:
+        client = await scoped_client()
+        uplink, call = await self._relay(client.port)
+        try:
+            code, _ = store.mint_pair_code(kind="brain", scope="presence")
+            status, body = await call(
+                "POST", f"/os/{TENANT}/pair", {"content-type": "application/json"},
+                f'{{"op": "link", "code": "{code}", "name": "headset"}}',
+            )
+            assert status == 200, body
+            bearer = {"authorization": f"Bearer {body['deviceToken']}"}
+
+            assert (await call("GET", f"/os/{TENANT}/api/deck/status", bearer))[0] == 200
+            status, body = await call("GET", f"/os/{TENANT}/api/deck/os/devices", bearer)
+            assert (status, body.get("error")) == (403, "scope_denied")
+            status, body = await call("GET", f"/os/{TENANT}/api/deck/whoami", bearer)
+            assert (status, body.get("error")) == (403, "scope_denied")
+            # A dot segment never reaches the scope check at all: the uplink drops it first.
+            assert (await call("GET", f"/os/{TENANT}/api/deck/status/../whoami", bearer))[0] == 404
+        finally:
+            await uplink.stop()
+            await client.close()
+
+
 # ── Live events for a linked machine (polled, numbered) ──────────────────────
 
 

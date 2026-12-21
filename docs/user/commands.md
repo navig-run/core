@@ -84,9 +84,8 @@ Real-time server monitoring and health checks, nested under `navig host`.
 | `host monitor show --disk [--threshold N]` | Disk space with alerts |
 | `host monitor show --services` | Check critical service status |
 | `host monitor show --network` | Network statistics |
-| `host monitor show --process` | Top processes by CPU/memory |
 
-> **Note:** The `navig monitor` flat alias has been removed. Use `navig host monitor show` directly.
+> **Note:** The flat `monitor` alias has been removed. Use `navig host monitor show` directly.
 
 ---
 
@@ -160,9 +159,9 @@ Direct file management on remote servers. All operations are under `navig file`.
 | `file remove <remote>` | Delete file/directory |
 | `file remove <remote> --recursive` | Recursive delete |
 
-> **Note:** The legacy flat commands `navig upload`, `navig download`, `navig ls`,
-> `navig cat` still work for backward compatibility but are deprecated.
-> Use `navig file add / get / show / list` instead.
+> **Note:** The flat `upload`, `ls` and `cat` names are retired, and `navig download` is
+> now a different command (media download).
+> Use `navig file add / get / show / list`.
 
 ---
 
@@ -248,8 +247,7 @@ HestiaCP control panel integration, nested under `navig web`.
 | `web hestia add <domain>` | Add domain to HestiaCP |
 | `web hestia remove <domain>` | Remove domain from HestiaCP |
 
-> **Note:** The deprecated `navig hestia` top-level alias still works but will be removed in v3.0.
-> Use `navig web hestia` going forward.
+> **Note:** The top-level `hestia` alias is retired. Use `navig web hestia`.
 
 ---
 

@@ -539,3 +539,15 @@ def test_the_cycle_prompt_asks_for_the_report_in_the_operators_language(board, m
     text = sg.build_prompt(_goal(board), 1)
     assert "Write the report in Russian." in text
     assert "exactly as written, in English" in text and "STATUS: DONE" in text
+
+
+def test_a_stored_lead_in_never_tops_the_card(board):
+    from navig.telegram import goal_cards
+
+    goal = board.create_pursuit("permis", objective="pass the licence", every="every 1 hours")
+    card, _ = goal_cards.digest(
+        goal, cycle=1, state="paused", why="waiting on you",
+        report="Now updating the cycle status:\n\n**Needs you**\n- choose the route", receipt_id=None,
+    )
+
+    assert "Now updating the cycle status" not in repr(card) and "choose the route" in repr(card)

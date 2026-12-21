@@ -1,7 +1,7 @@
 {
-  "navigVersion": "3.34.0",
-  "sourceCommit": "ff08f3a015",
-  "generatedAt": "2026-12-14",
+  "navigVersion": "3.35.0",
+  "sourceCommit": "33a26f84d",
+  "generatedAt": "2026-12-20",
   "source": "local",
   "items": [
     {
@@ -2286,7 +2286,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-generate",
       "status": "active",
       "install": "navig store install pip:navig-generate",
-      "version": "0.5.0",
+      "version": "0.5.3",
       "readme": "Generate images, video and audio with your own provider keys, keep the variants you like, and edit them: cut, fx, beats, tonality, sprites. Runs on its own as `navig-generate`; the shared media engine lives in `navig-media-core`\n\n## Install\n\n```\npip install navig-generate\n```"
     },
     {
@@ -2684,7 +2684,7 @@
         "social-media"
       ],
       "install": "pip install navig-telegram",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "readme": "Telegram surface for navig — bot management, sessions, status and the MTProto user-account verbs, as its own plugin\n\n## Install\n\n```\npip install navig-telegram\n```"
     },
     {
@@ -5264,7 +5264,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-generate",
           "status": "active",
           "install": "navig store install pip:navig-generate",
-          "version": "0.5.0",
+          "version": "0.5.3",
           "readme": "Generate images, video and audio with your own provider keys, keep the variants you like, and edit them: cut, fx, beats, tonality, sprites. Runs on its own as `navig-generate`; the shared media engine lives in `navig-media-core`\n\n## Install\n\n```\npip install navig-generate\n```"
         },
         {
@@ -5662,7 +5662,7 @@
             "social-media"
           ],
           "install": "pip install navig-telegram",
-          "version": "0.1.4",
+          "version": "0.1.5",
           "readme": "Telegram surface for navig — bot management, sessions, status and the MTProto user-account verbs, as its own plugin\n\n## Install\n\n```\npip install navig-telegram\n```"
         },
         {

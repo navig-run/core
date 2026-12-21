@@ -1,5 +1,9 @@
 # NAVIG Configuration Migration Guide
 
+> **Historical.** This guide covers the v1 → v2 configuration move. Its command examples
+> use the names of that time (the hyphenated `webserver-…` commands are now
+> `navig web …`); for today's commands see [HANDBOOK.md](../user/HANDBOOK.md).
+
 This guide explains how to migrate from the legacy NAVIG configuration format to the new two-tier hierarchy format.
 
 ---

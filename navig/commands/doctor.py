@@ -290,14 +290,20 @@ def check_runtime() -> list[tuple[str, bool, str]]:
                 warn=True,
             )
         )
-        results.append(
-            _check(
-                "isolated venv",
-                venv_py.exists(),
-                str(rt / "venv") if venv_py.exists() else "missing",
-                warn=True,
+        # The interpreter existing is not health: an editable install of a deleted
+        # checkout keeps every file and fails every launch (measured 2026-12-19).
+        if venv_py.exists():
+            from navig.platform.navig_cli import venv_imports_navig  # noqa: PLC0415
+
+            venv_ok, venv_why = venv_imports_navig(venv_py)
+            venv_detail = (
+                str(rt / "venv")
+                if venv_ok
+                else f"{rt / 'venv'} cannot import navig ({venv_why}) — re-run the installer"
             )
-        )
+        else:
+            venv_ok, venv_detail = False, "missing"
+        results.append(_check("isolated venv", venv_ok, venv_detail, warn=True))
         results.append(_check("running from runtime", in_runtime, sys.executable, warn=True))
         # The installer's convention, answered by the platform seam (`navig.cmd` exists
         # because CreateProcess appends only `.exe` while searching).
@@ -986,12 +992,20 @@ def _short_path(path: str, keep: int = 3) -> str:
     return str(Path(*parts[-keep:])) if len(parts) > keep else path
 
 
+#: The staging folder the brain's ship route builds wheels in: ``navig-main-<sha>``
+#: (docs/dev/outpost-brain-update.md). Its name is the commit the wheel came from.
+_MAIN_BUILD_DIR = re.compile(r"navig-main-([0-9a-f]{7,40})")
+
+
 def _package_source_findings() -> list[tuple[str, str, str]]:
     """(package, kind, where) for every installed package of this project whose code cannot be traced.
 
     *kind* is ``"temporary"`` (installed from a folder under the temp dir or a session
-    scratchpad), ``"gone"`` (installed from a folder or wheel that no longer exists) or
-    ``"unreadable"`` (``direct_url.json`` does not parse).
+    scratchpad), ``"gone"`` (installed from a folder or wheel that no longer exists),
+    ``"unreadable"`` (``direct_url.json`` does not parse) or ``"main-build"`` — a wheel
+    staged in a ``navig-main-<sha>`` folder, the brain's documented ship route
+    (docs/dev/outpost-brain-update.md). That one IS traceable: *where* is the commit.
+    It is returned so the green row can name it, and is never a warning.
 
     A non-editable ``pip install <dir>`` copies the code and records the directory in
     ``direct_url.json``. Two shapes of that went unseen on a shared workstation
@@ -1031,7 +1045,13 @@ def _package_source_findings() -> list[tuple[str, str, str]]:
         # on Windows, /x elsewhere) — no platform branch needed here.
         path = url2pathname(urlparse(url).path)
         norm = os.path.normcase(os.path.abspath(path))
-        if norm.startswith(temp_root + os.sep) or "scratchpad" in Path(path).parts:
+        main_sha = next(
+            (m.group(1) for part in Path(path).parts if (m := _MAIN_BUILD_DIR.fullmatch(part))),
+            None,
+        )
+        if main_sha is not None:
+            findings.append((name, "main-build", main_sha))
+        elif norm.startswith(temp_root + os.sep) or "scratchpad" in Path(path).parts:
             findings.append((name, "temporary", _short_path(path)))
         elif not os.path.exists(path):
             findings.append((name, "gone", _short_path(path)))
@@ -1079,7 +1099,13 @@ def check_package_sources() -> list[tuple[str, bool, str]]:
         return [_check("package sources", False, f"could not inspect ({type(exc).__name__})", warn=True)]
     # ONE row per kind, not one per package: a machine that bulk-installed every plugin
     # from a temp folder (measured: 37 of 46 packages) would otherwise bury the rest of doctor.
-    fix = "reinstall from a checkout: pip install --no-deps <checkout>/plugins/<dir>"
+    # Two honest routes: a dev machine reinstalls from its checkout; the brain runs no
+    # checkout and ships wheels staged as navig-main-<sha> (docs/dev/outpost-brain-update.md).
+    fix = (
+        "reinstall from a checkout (pip install --no-deps <checkout>/plugins/<dir>), or on a "
+        "host without one rebuild the wheel from main into /tmp/navig-main-<sha> "
+        "(docs/dev/outpost-brain-update.md)"
+    )
     labels = {
         "temporary": "installed from a temporary folder, not a checkout or an index",
         "gone": "installed from a folder or wheel that no longer exists",
@@ -1106,6 +1132,18 @@ def check_package_sources() -> list[tuple[str, bool, str]]:
         )
     if rows:
         return rows
+    builds = sorted(n for n, k, _ in findings if k == "main-build")
+    if builds:
+        shas = sorted({w for _, k, w in findings if k == "main-build"})
+        shown = ", ".join(shas[:3]) + (f" +{len(shas) - 3} more" if len(shas) > 3 else "")
+        return [
+            _check(
+                "package sources",
+                True,
+                f"every installed package traces to a checkout, an index or main "
+                f"({len(builds)} built from main at {shown})",
+            )
+        ]
     return [_check("package sources", True, "every installed package traces to a checkout or an index")]
 
 

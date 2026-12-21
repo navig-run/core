@@ -156,7 +156,7 @@ if [[ -f "${COMPOSE_SRC}" ]]; then
   info "Using docker-compose.yml from repo."
 else
   # Download from GitHub
-  curl -fsSL "https://raw.githubusercontent.com/navig/navig-core/main/deploy/synapse/docker-compose.yml" \
+  curl -fsSL "https://raw.githubusercontent.com/navig-run/core/main/deploy/synapse/docker-compose.yml" \
     -o "${DEPLOY_DIR}/docker-compose.yml"
   info "Downloaded docker-compose.yml from GitHub."
 fi
@@ -238,7 +238,7 @@ for bridge in telegram whatsapp meta; do
     # Download template
     SRC_TMPL="/tmp/navig-bridge-${bridge}-config.yaml"
     curl -fsSL \
-      "https://raw.githubusercontent.com/navig/navig-core/main/deploy/synapse/bridges/${bridge}/config.yaml" \
+      "https://raw.githubusercontent.com/navig-run/core/main/deploy/synapse/bridges/${bridge}/config.yaml" \
       -o "${SRC_TMPL}"
   fi
   fill_template "${SRC_TMPL}" "${BRIDGES_DIR}/${bridge}/config.yaml"

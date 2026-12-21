@@ -35,5 +35,5 @@ Common commands:
 - `navig heartbeat configure` — configure heartbeat settings
 
 Examples:
-- `navig heartbeat status --json`
+- `navig heartbeat status`
 - `navig heartbeat trigger`

@@ -27,6 +27,7 @@ Design intent:
 from __future__ import annotations
 
 import json
+import re
 import socket
 from typing import TYPE_CHECKING
 
@@ -136,15 +137,60 @@ def _get_my_url(gw: NavigGateway) -> str:
         return f"http://localhost:{_GATEWAY_PORT}"
 
 
+# An IPv4/hostname or a bracketed IPv6 literal, then an optional port — nothing
+# else (no userinfo, no path, no quotes) can come back out of a Host header.
+_HOST_HEADER = re.compile(
+    r"^(?P<name>\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?)"
+    r"(?::(?P<port>\d{1,5}))?$"
+)
+
+
+def _is_loopback_name(name: str) -> bool:
+    name = name.lower().strip("[]")
+    return (
+        name in ("localhost", "0.0.0.0", "::", "::1")
+        or name.endswith(".localhost")
+        or name.startswith("127.")
+    )
+
+
+def _advertised_url(request: web.Request, gw: NavigGateway) -> str:
+    """The URL to hand a joining device: the one it just used to reach us.
+
+    The requester demonstrably reached this gateway at its `Host` header, so that
+    address beats any guess — `_lan_ip()` follows the default route, which on a LAN
+    with no internet route fails (and fell back to 127.0.0.1) and on a multi-homed
+    brain (VPN, docker bridge as default route) names an interface the joiner may
+    not share. A loopback Host (the page opened on the brain itself) carries no
+    such proof, so it falls back to `_get_my_url`. Only a strictly shaped
+    host[:port] is accepted — the value is embedded in the scripts and the page.
+    """
+    raw = str(getattr(request, "host", "") or "").strip()
+    match = _HOST_HEADER.match(raw)
+    if match and not _is_loopback_name(match.group("name")):
+        port = match.group("port")
+        if port is None or 0 < int(port) < 65536:
+            scheme = "https" if getattr(request, "scheme", "http") == "https" else "http"
+            return f"{scheme}://{raw}"
+    return _get_my_url(gw)
+
+
 def _lan_ip() -> str:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 80))
         return s.getsockname()[0]
-    except Exception:
-        return "127.0.0.1"
+    except OSError:
+        pass  # no default route (an offline LAN) — ask the resolver instead
     finally:
         s.close()
+    try:
+        for addr in socket.gethostbyname_ex(socket.gethostname())[2]:
+            if not addr.startswith("127."):
+                return addr
+    except OSError:
+        pass
+    return "127.0.0.1"
 
 
 def _mesh_token(gw: NavigGateway) -> str:
@@ -196,7 +242,7 @@ def _html(gw: NavigGateway):
         blocked = _lan_only(r)
         if blocked is not None:
             return blocked
-        url = _get_my_url(gw)
+        url = _advertised_url(r, gw)
         body = assets.page_html(
             hub_name=_hub_name(),
             gateway_url=url,
@@ -221,7 +267,7 @@ def _windows(gw: NavigGateway):
         if blocked is not None:
             return blocked
         script = assets.windows_script(
-            hub_name=_hub_name(), gateway_url=_get_my_url(gw), mesh_token=_mesh_token(gw)
+            hub_name=_hub_name(), gateway_url=_advertised_url(r, gw), mesh_token=_mesh_token(gw)
         )
         # PowerShell 5.1 decodes `irm` bodies by this charset — without it the
         # script's non-ASCII bytes arrive as mojibake.
@@ -238,7 +284,7 @@ def _unix(gw: NavigGateway):
         if blocked is not None:
             return blocked
         script = assets.unix_script(
-            hub_name=_hub_name(), gateway_url=_get_my_url(gw), mesh_token=_mesh_token(gw)
+            hub_name=_hub_name(), gateway_url=_advertised_url(r, gw), mesh_token=_mesh_token(gw)
         )
         return web.Response(
             text=script, content_type=_TEXT, charset="utf-8", headers={"Cache-Control": "no-store"}
@@ -254,7 +300,7 @@ def _config(gw: NavigGateway):
         blocked = _lan_only(r)
         if blocked is not None:
             return blocked
-        url = _get_my_url(gw)
+        url = _advertised_url(r, gw)
         data = {
             "gateway_url": url,
             "mesh_token": _mesh_token(gw),

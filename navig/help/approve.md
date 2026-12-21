@@ -9,5 +9,5 @@ Common commands:
 - `navig approve policy` — show/edit approval policy
 
 Examples:
-- `navig approve list --json`
+- `navig approve status --json`
 - `navig approve yes abc123`

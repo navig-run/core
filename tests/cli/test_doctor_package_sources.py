@@ -103,3 +103,46 @@ def test_could_not_inspect_is_never_green(monkeypatch):
     monkeypatch.setattr(doc, "_package_source_findings", boom)
     (row,) = doc.check_package_sources()
     assert row[1] is False and row[0] == doc._WARN and "could not inspect" in row[2]
+
+
+def test_a_wheel_staged_as_navig_main_sha_traces_to_main_even_after_its_folder_is_gone(monkeypatch):
+    # The brain's documented ship route (docs/dev/outpost-brain-update.md) stages wheels in
+    # /tmp/navig-main-<sha> and deletes the folder afterwards. Measured 2026-12-19: doctor
+    # called 12 such wheels "not traceable to main" and advised a checkout reinstall —
+    # exactly what the procedure forbids on a host that runs no checkout.
+    stage = Path(tempfile.gettempdir()) / "navig-main-6e3e8ec8bf"
+    _with(
+        monkeypatch,
+        _Dist("navig", {"url": _file_url(stage / "navig-3.34.0-py3-none-any.whl"), "archive_info": {}}),
+        _Dist("navig-router", {"url": _file_url(stage / "navig_router-0.1.0-py3-none-any.whl"), "archive_info": {}}),
+    )
+    assert sorted(doc._package_source_findings()) == [
+        ("navig", "main-build", "6e3e8ec8bf"),
+        ("navig-router", "main-build", "6e3e8ec8bf"),
+    ]
+    (row,) = doc.check_package_sources()
+    assert row[1] is True
+    assert "2 built from main at 6e3e8ec8bf" in row[2]
+
+
+def test_main_builds_do_not_hide_a_real_temp_install_and_the_advice_names_both_routes(monkeypatch):
+    tmp = Path(tempfile.gettempdir())
+    _with(
+        monkeypatch,
+        _Dist("navig", {"url": _file_url(tmp / "navig-main-6e3e8ec8bf" / "navig.whl"), "archive_info": {}}),
+        _Dist("navig-vault", {"url": _file_url(tmp / "navig_vault-0.14.2-py3-none-any.whl"), "archive_info": {}}),
+    )
+    (row,) = doc.check_package_sources()
+    assert row[1] is False and row[0] == doc._WARN
+    assert "1 installed from a temporary folder" in row[2] and "(navig-vault)" in row[2]
+    assert "navig, " not in row[2]  # the main build is not listed as untraceable
+    assert "/tmp/navig-main-<sha>" in row[2] and "pip install --no-deps" in row[2]
+
+
+def test_a_folder_that_only_looks_like_a_main_build_is_still_temporary(monkeypatch):
+    _with(
+        monkeypatch,
+        _Dist("navig-ahk", {"url": _file_url(Path(tempfile.gettempdir()) / "navig-main-src" / "navig-ahk"), "dir_info": {}}),
+    )
+    ((name, kind, _),) = doc._package_source_findings()
+    assert (name, kind) == ("navig-ahk", "temporary")

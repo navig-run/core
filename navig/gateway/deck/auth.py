@@ -247,6 +247,10 @@ _DEV_BYPASS_SENTINEL = -1  # Negative = dev/localhost bypass; skips allowlist
 
 _LOOPBACK_REMOTES = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 
+# The web activation page (web/www/app/activate) and the only route it may call.
+_WEB_ACTIVATION_ORIGINS = frozenset({"https://navig.run", "https://www.navig.run"})
+_WEB_ACTIVATION_PATH = "/api/deck/license/paste"
+
 
 def _forwarded_client_ip(request: "web.Request") -> str | None:
     """Real client IP when the request was relayed by a proxy/tunnel, else None.
@@ -343,6 +347,15 @@ def _local_desktop_bypass(request: "web.Request") -> bool:
         from navig.dock.pairing import extension_origin_trusted
 
         return extension_origin_trusted(origin, request.path)
+    if origin in _WEB_ACTIVATION_ORIGINS:
+        # navig.run/activate pastes a license into this machine's daemon. The one
+        # website trusted, for the one route, by method and exact path: the token is
+        # still signature-verified, so the most a script on that page can do is store
+        # another genuine NAVIG token. Every other route refuses this Origin.
+        return (
+            getattr(request, "method", "") == "POST"
+            and getattr(request, "path", "") == _WEB_ACTIVATION_PATH
+        )
     return (
         not origin
         or origin.startswith("http://localhost:")
@@ -450,6 +463,13 @@ def _brain_link_device(request: "web.Request", bearer: str) -> str | None:
         device = store.device_for_token(bearer, kind="brain")
         if device is None:
             return None
+        if "scope" not in device:
+            # A record with no scope column cannot say "unscoped" — deny, never widen.
+            logger.warning("Deck API: brain-link device %s has no scope field", device["id"])
+            return None
+        # Which routes this device may call (navig.gateway.deck.scopes); '' = the whole
+        # deck. The middleware enforces it once the request is authenticated.
+        request["deck_brain_scope"] = str(device["scope"] or "")
         now = time.monotonic()
         if now - _brain_touched.get(device["id"], -_BRAIN_TOUCH_EVERY_S) >= _BRAIN_TOUCH_EVERY_S:
             _brain_touched[device["id"]] = now
@@ -574,6 +594,26 @@ if web:
                 status=403,
                 headers=_CORS_HEADERS,
             )
+
+        # A scoped brain-link device reaches its own route list and nothing else. Checked
+        # here, before any handler, because handlers see such a device as the operator
+        # (`deck_auth_local` below) and a per-handler check would miss routes.
+        scope = request.get("deck_brain_scope", "")
+        if scope and request.get("deck_brain_device"):
+            from navig.gateway.deck.scopes import scope_allows
+
+            if not scope_allows(scope, request.method, path):
+                logger.warning(
+                    "Deck API scope denied: device %s (scope %s) asked for %s %s",
+                    request["deck_brain_device"], scope, request.method, path,
+                )
+                # 403 with its own code: the device is still paired, this route is just
+                # not its business. A client must not treat it as a revoked link.
+                return web.json_response(
+                    {"error": "scope_denied", "detail": "This device is not allowed to call that route."},
+                    status=403,
+                    headers=_CORS_HEADERS,
+                )
 
         request["deck_user_id"] = abs(user_id)  # store positive ID for handlers
         # `abs(-1)` is 1, so a handler cannot tell "the local desktop / a Bearer key"

@@ -26,6 +26,12 @@ relay (``navig.gateway.deck.auth``). A code minted for one kind can never be red
 the other, and a token of one kind never authenticates as the other, so pairing a phone
 can never hand out deck access by accident.
 
+A ``brain`` device may carry a SCOPE: the name of a fixed list of deck routes it may call
+(``navig.gateway.deck.scopes``). It is set by the owner when the link is made, travels on
+the pairing code, and is copied to the device when the code is redeemed — the redeeming
+machine never chooses it. No scope means the whole deck, which is what every device had
+before scopes existed.
+
 Usage is counted per device per day, because Cloudflare bills the messages this channel
 pushes into the user's Durable Object, and the budget has to be measured to be kept.
 """
@@ -56,6 +62,7 @@ MAX_PENDING_REQUESTS = 5
 # opens it twice. Minting past this drops the oldest rather than refusing.
 MAX_OPEN_CODES = 5
 MAX_DEVICE_NAME = 80
+MAX_SCOPE_NAME = 32
 
 
 def _sha256(value: str) -> str:
@@ -69,7 +76,7 @@ def _today() -> str:
 
 
 class OsDeviceStore(BaseStore):
-    SCHEMA_VERSION = 3
+    SCHEMA_VERSION = 4
     PRAGMAS = {"cache_size": -1000}
 
     def __init__(self, db_path: Path | None = None):
@@ -87,13 +94,15 @@ class OsDeviceStore(BaseStore):
                 created_at  TEXT NOT NULL,
                 last_seen   TEXT,
                 revoked_at  TEXT,
-                kind        TEXT NOT NULL DEFAULT 'remote'
+                kind        TEXT NOT NULL DEFAULT 'remote',
+                scope       TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS pair_codes (
                 code_hash   TEXT PRIMARY KEY,
                 expires     REAL NOT NULL,
                 created_at  TEXT NOT NULL,
-                kind        TEXT NOT NULL DEFAULT 'remote'
+                kind        TEXT NOT NULL DEFAULT 'remote',
+                scope       TEXT NOT NULL DEFAULT ''
             );
             CREATE TABLE IF NOT EXISTS device_usage (
                 device_id   TEXT NOT NULL,
@@ -130,19 +139,28 @@ class OsDeviceStore(BaseStore):
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
             if "kind" not in columns:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN kind TEXT NOT NULL DEFAULT 'remote'")
+            # v4 adds `scope`. Every device and code that exists before v4 was made when a
+            # link meant the whole deck, so the default ('' = unscoped) is the truth for it.
+            if "scope" not in columns:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN scope TEXT NOT NULL DEFAULT ''")
 
     # ── Pairing codes ─────────────────────────────────────────
 
-    def mint_pair_code(self, *, ttl_s: float = PAIR_CODE_TTL_S, kind: str = "remote") -> tuple[str, float]:
-        """A fresh single-use code and its expiry (epoch seconds). Only the hash is kept."""
+    def mint_pair_code(
+        self, *, ttl_s: float = PAIR_CODE_TTL_S, kind: str = "remote", scope: str = ""
+    ) -> tuple[str, float]:
+        """A fresh single-use code and its expiry (epoch seconds). Only the hash is kept.
+
+        *scope* rides on the code to the device it becomes (brain links only)."""
         _check_kind(kind)
+        _check_scope(scope, kind)
         now = time.time()
         code = secrets.token_urlsafe(16)  # 128 bits
         expires = now + ttl_s
         self._write("DELETE FROM pair_codes WHERE expires <= ?", (now,))
         self._write(
-            "INSERT INTO pair_codes (code_hash, expires, created_at, kind) VALUES (?, ?, ?, ?)",
-            (_sha256(code), expires, _utcnow(), kind),
+            "INSERT INTO pair_codes (code_hash, expires, created_at, kind, scope) VALUES (?, ?, ?, ?, ?)",
+            (_sha256(code), expires, _utcnow(), kind, scope),
         )
         # Per kind: a QR dialog opened five times must not push out a link code the owner
         # is still typing on the other machine.
@@ -158,14 +176,31 @@ class OsDeviceStore(BaseStore):
     def take_pair_code(self, code: str, *, kind: str = "remote") -> bool:
         """Consume *code* if it is live AND was minted for *kind*. True exactly once per
         code, never after expiry. A code presented as the wrong kind is left untouched."""
+        return self.redeem_pair_code(code, kind=kind) is not None
+
+    def redeem_pair_code(self, code: str, *, kind: str = "remote") -> str | None:
+        """Consume *code* like :meth:`take_pair_code` and return the scope it was minted
+        with ('' = unscoped). None when the code is unknown, expired, already used or of
+        the other kind.
+
+        The scope is read before the delete and the delete repeats it, so of two racing
+        redeemers one deletes the row and gets the scope and the other gets None."""
         _check_kind(kind)
         if not code or len(code) > 64:
-            return False
-        cur = self._write(
-            "DELETE FROM pair_codes WHERE code_hash = ? AND expires > ? AND kind = ?",
-            (_sha256(code), time.time(), kind),
+            return None
+        code_hash, now = _sha256(code), time.time()
+        row = self._read_one(
+            "SELECT scope FROM pair_codes WHERE code_hash = ? AND expires > ? AND kind = ?",
+            (code_hash, now, kind),
         )
-        return cur.rowcount == 1
+        if row is None:
+            return None
+        scope = str(row["scope"] or "")
+        cur = self._write(
+            "DELETE FROM pair_codes WHERE code_hash = ? AND expires > ? AND kind = ? AND scope = ?",
+            (code_hash, now, kind, scope),
+        )
+        return scope if cur.rowcount == 1 else None
 
     def cancel_pair_code(self, code: str) -> None:
         """The desktop closed the QR dialog: the code it showed must stop working now."""
@@ -280,14 +315,15 @@ class OsDeviceStore(BaseStore):
 
     # ── Devices ───────────────────────────────────────────────
 
-    def add_device(self, *, name: str, ua: str = "", kind: str = "remote") -> tuple[str, str]:
+    def add_device(self, *, name: str, ua: str = "", kind: str = "remote", scope: str = "") -> tuple[str, str]:
         """Register a device; returns ``(device_id, token)``. The token is never stored."""
         _check_kind(kind)
+        _check_scope(scope, kind)
         device_id = uuid.uuid4().hex[:12]
         token = secrets.token_urlsafe(32)  # 256 bits
         self._write(
-            "INSERT INTO devices (id, name, token_hash, ua, created_at, last_seen, kind)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO devices (id, name, token_hash, ua, created_at, last_seen, kind, scope)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 device_id,
                 (name or "Unnamed device").strip()[:MAX_DEVICE_NAME],
@@ -296,6 +332,7 @@ class OsDeviceStore(BaseStore):
                 _utcnow(),
                 _utcnow(),
                 kind,
+                scope,
             ),
         )
         return device_id, token
@@ -319,7 +356,7 @@ class OsDeviceStore(BaseStore):
     def list_devices(self, *, include_revoked: bool = False) -> list[dict[str, Any]]:
         where = "" if include_revoked else "WHERE d.revoked_at IS NULL"
         rows = self._read_all(
-            f"""SELECT d.id, d.name, d.ua, d.created_at, d.last_seen, d.revoked_at, d.kind,
+            f"""SELECT d.id, d.name, d.ua, d.created_at, d.last_seen, d.revoked_at, d.kind, d.scope,
                        COALESCE(u.msgs_in, 0) + COALESCE(u.msgs_out, 0) AS msgs_today,
                        COALESCE(u.bytes_in, 0) + COALESCE(u.bytes_out, 0) AS bytes_today
                 FROM devices d
@@ -374,6 +411,18 @@ class OsDeviceStore(BaseStore):
 def _check_kind(kind: str) -> None:
     if kind not in DEVICE_KINDS:
         raise ValueError(f"unknown device kind: {kind!r}")
+
+
+def _check_scope(scope: str, kind: str) -> None:
+    """The shape of a scope name only. Which names exist is the deck's business
+    (``navig.gateway.deck.scopes``); the store keeps whatever the owner's link carried."""
+    if not scope:
+        return
+    if kind != "brain":
+        raise ValueError("only a brain link carries a scope")
+    plain = scope.replace("-", "").replace("_", "")
+    if len(scope) > MAX_SCOPE_NAME or not scope.isascii() or not plain.isalnum():
+        raise ValueError(f"not a scope name: {scope!r}")
 
 
 # ── Singleton ─────────────────────────────────────────────────

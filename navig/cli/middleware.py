@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import atexit
 import logging
+import os
+import signal
 import sys
 import threading
 import time
@@ -90,10 +92,15 @@ def _exit_was_success() -> bool:
     return _exit_code_to_int(_terminal_exit_code) == 0
 
 
+#: The shell's exit code for a process ended by SIGTERM (128 + 15).
+_SIGTERM_EXIT_CODE = 143
+
+
 def _status_for_exit_code(code: object | None):
     """Map a terminal exit code to an OperationStatus.
 
-    ``0`` / ``None`` → SUCCESS; ``130`` (SIGINT / Ctrl-C) → CANCELLED — a cancel
+    ``0`` / ``None`` → SUCCESS; ``130`` (SIGINT / Ctrl-C) and ``143`` (SIGTERM — a
+    supervisor or service manager stopping the process) → CANCELLED — a cancel
     is neither a working step nor a "don't do this" pitfall, so distill treats it
     as neither; every other non-zero code → FAILED.
     """
@@ -102,7 +109,7 @@ def _status_for_exit_code(code: object | None):
     n = _exit_code_to_int(code)
     if n == 0:
         return OperationStatus.SUCCESS
-    if n == 130:
+    if n in (130, _SIGTERM_EXIT_CODE):
         return OperationStatus.CANCELLED
     return OperationStatus.FAILED
 
@@ -303,6 +310,7 @@ def init_operation_recorder(
 
     if "_operation_record" in ctx.obj:
         _register_operation_complete_atexit(ctx)
+        _install_sigterm_completer(ctx)
 
 
 def _should_skip_record(raw_argv: list[str], tokens: list[str]) -> bool:
@@ -402,51 +410,96 @@ def _classify_operation_type(tokens: list[str], raw_argv: list[str] | None = Non
     return OperationType.LOCAL_COMMAND
 
 
+def _complete_recorded_operation(ctx: typer.Context, exit_code: object | None) -> None:
+    """Persist the current operation record once, with the status ``exit_code`` maps to.
+
+    The write runs on a thread joined with a 1 s cap so a stuck ledger lock can never
+    hang the operator's shell (or a service's stop). That cap is a DEADLINE, not a
+    guarantee: threading's own shutdown join has already run by the time atexit
+    handlers execute, so a thread started here is waited on by nobody — when this join
+    expires the write is abandoned outright, not finished later (daemon=False cannot
+    change that; verified, not assumed). Hence OperationRecorder.complete_operation
+    performs its authoritative ~3 ms append BEFORE any best-effort side-channel, and
+    the in-flight marker written by mark_inflight() is the backstop when even that
+    misses.
+    """
+    if ctx.obj.get("_operation_completed"):
+        return
+    ctx.obj["_operation_completed"] = True
+
+    def _write() -> None:
+        try:
+            record = ctx.obj.get("_operation_record")
+            recorder = ctx.obj.get("_operation_recorder")
+            start_time = ctx.obj.get("_operation_start", time.time())
+
+            if record and recorder:
+                from navig.operation_recorder import OperationStatus
+
+                duration_ms = (time.time() - start_time) * 1000
+                status = _status_for_exit_code(exit_code)
+
+                recorder.complete_operation(
+                    record=record,
+                    success=status == OperationStatus.SUCCESS,
+                    output="",
+                    exit_code=_exit_code_to_int(exit_code),
+                    duration_ms=duration_ms,
+                    status=status,
+                )
+        except Exception as exc:
+            _log.debug("operation recorder write failed: %s", exc)
+
+    t = threading.Thread(target=_write, daemon=False)
+    t.start()
+    t.join(timeout=1.0)
+
+
 def _register_operation_complete_atexit(ctx: typer.Context) -> None:
     """Register an atexit handler that persists the current operation record."""
 
     def _on_exit() -> None:
-        def _write() -> None:
-            try:
-                record = ctx.obj.get("_operation_record")
-                recorder = ctx.obj.get("_operation_recorder")
-                start_time = ctx.obj.get("_operation_start", time.time())
-
-                if record and recorder:
-                    from navig.operation_recorder import OperationStatus
-
-                    duration_ms = (time.time() - start_time) * 1000
-                    # The terminal exit code is captured by note_exit_code()
-                    # from navig.main BEFORE the process exits — a module global
-                    # readable from this worker thread, unlike sys.exc_info().
-                    status = _status_for_exit_code(_terminal_exit_code)
-                    exit_code = _exit_code_to_int(_terminal_exit_code)
-
-                    recorder.complete_operation(
-                        record=record,
-                        success=status == OperationStatus.SUCCESS,
-                        output="",
-                        exit_code=exit_code,
-                        duration_ms=duration_ms,
-                        status=status,
-                    )
-            except Exception as exc:
-                _log.debug("operation recorder write failed: %s", exc)
-
-        # The write runs on a thread joined with a 1 s cap so a stuck ledger lock
-        # can never hang the operator's shell. That cap is a DEADLINE, not a
-        # guarantee: threading's own shutdown join has already run by the time
-        # atexit handlers execute, so a thread started here is waited on by nobody
-        # — when this join expires the write is abandoned outright, not finished
-        # later (daemon=False cannot change that; verified, not assumed). Hence
-        # OperationRecorder.complete_operation performs its authoritative ~3 ms
-        # append BEFORE any best-effort side-channel, and the in-flight marker
-        # written by mark_inflight() is the backstop when even that misses.
-        t = threading.Thread(target=_write, daemon=False)
-        t.start()
-        t.join(timeout=1.0)
+        # The terminal exit code is captured by note_exit_code() from navig.main
+        # BEFORE the process exits — a module global readable from the worker
+        # thread, unlike sys.exc_info().
+        _complete_recorded_operation(ctx, _terminal_exit_code)
 
     atexit.register(_on_exit)
+
+
+def _install_sigterm_completer(ctx: typer.Context) -> None:
+    """Record the operation as CANCELLED when SIGTERM ends the process.
+
+    Python's default SIGTERM action ends the process without running atexit, so
+    every long-running command a supervisor stops — ``navig gateway start`` under
+    systemd, ``mcp serve``, ``os serve``, ``email watch`` — left an in-flight marker
+    and no ledger line. Measured on the brain 2026-12-19: 106 such "interrupted"
+    operations (63 of them ``gateway start``), one per restart, and ``navig doctor``
+    red because of them.
+
+    Only the DEFAULT disposition is replaced — a command that installs its own handler
+    (an asyncio ``add_signal_handler``, a worker's stop event) keeps it. The handler
+    records the line (bounded at 1 s), restores the default action and re-delivers
+    the signal, so the process still dies of SIGTERM with exit status 143 exactly as
+    before: supervisors, ``Restart=on-failure`` and shells see no difference.
+    POSIX only — Windows stops processes with TerminateProcess, not a signal.
+    """
+    if sys.platform == "win32":
+        return
+    try:
+        if signal.getsignal(signal.SIGTERM) is not signal.SIG_DFL:
+            return
+
+        def _on_sigterm(signum: int, _frame: object) -> None:
+            try:
+                _complete_recorded_operation(ctx, _SIGTERM_EXIT_CODE)
+            finally:
+                signal.signal(signum, signal.SIG_DFL)
+                os.kill(os.getpid(), signum)
+
+        signal.signal(signal.SIGTERM, _on_sigterm)
+    except (ValueError, OSError) as exc:  # not the main thread, or no signal support
+        _log.debug("SIGTERM completer not installed: %s", exc)
 
 
 # =============================================================================

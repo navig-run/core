@@ -173,3 +173,56 @@ async def test_a_normal_answer_never_triggers_the_wrap_up(monkeypatch):
     assert reply == "All checked. STATUS: CONTINUE"
     assert agent.last_run_incomplete is None
     assert len(client.requests) == 2
+
+
+# ── an EMPTY reply mid-run (2026-12-13: 14 turns of reading, nothing on the 15th) ──
+
+
+@pytest.mark.asyncio
+async def test_an_empty_reply_after_tool_work_gets_the_wrap_up_when_unattended(monkeypatch):
+    from navig.agent.conv import ConversationalAgent
+
+    report = "**Found** revenue snapshot 2026-12-06.\nSTATUS: CONTINUE"
+    client = _ScriptedClient([_tool_turn(), _text(""), _text(report)])
+    _install(monkeypatch, client)
+
+    agent = ConversationalAgent()
+    reply = await agent.run_agentic(message=MESSAGE, finalize_on_exhaustion=True)
+
+    assert reply == report
+    assert agent.last_run_incomplete is None
+    wrap_up = client.requests[-1]
+    assert wrap_up.tools is None
+    roles = [getattr(m, "role", None) for m in wrap_up.messages]
+    assert roles[-1] == "user" and roles[-2] == "tool", (
+        "the empty assistant turn must not be sent back: a provider refuses a "
+        f"conversation with an empty text block. Roles: {roles}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_empty_reply_with_an_empty_wrap_up_is_still_an_honest_failure(monkeypatch):
+    from navig.agent.conv import ConversationalAgent
+
+    client = _ScriptedClient([_tool_turn(), _text(""), _text("")])
+    _install(monkeypatch, client)
+
+    agent = ConversationalAgent()
+    reply = await agent.run_agentic(message=MESSAGE, finalize_on_exhaustion=True)
+
+    assert agent.last_run_incomplete == "empty_response"
+    assert "empty response" in reply
+
+
+@pytest.mark.asyncio
+async def test_an_empty_reply_in_chat_costs_no_extra_call(monkeypatch):
+    from navig.agent.conv import ConversationalAgent
+
+    client = _ScriptedClient([_tool_turn(), _text("")])
+    _install(monkeypatch, client)
+
+    agent = ConversationalAgent()
+    await agent.run_agentic(message=MESSAGE)
+
+    assert agent.last_run_incomplete == "empty_response"
+    assert len(client.requests) == 2

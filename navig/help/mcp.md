@@ -8,8 +8,8 @@ catalogue is one flag away.
 Common commands:
 - `navig mcp serve`
 - `navig mcp serve --profile full`
-- `navig mcp config vscode`
-- `navig mcp config claude`
+- `navig mcp install-config --client vscode`
+- `navig mcp install-config --client claude-code`
 
 Profiles:
 - `--profile default` — 15 domain tools; each takes an `action` argument (read/mixed/act
@@ -34,4 +34,4 @@ Examples:
 - `navig mcp serve`
 - `navig mcp serve --profile full`
 - `navig mcp serve --transport stdio --exposure remote`
-- `navig mcp config vscode -o` (write config to file)
+- `navig mcp install-config --client vscode --dry-run` (show what would be written)

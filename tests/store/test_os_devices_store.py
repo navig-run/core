@@ -100,3 +100,92 @@ class TestUsage:
         a, _ = store.add_device(name="a")
         store.add_usage(a)
         assert sqlite3.connect(store.db_path).execute("SELECT COUNT(*) FROM device_usage").fetchone()[0] == 0
+
+
+class TestScopes:
+    """A scope names the deck routes a linked machine may call. The store only carries
+    the name from the owner's link to the device; these are the ways it could go astray."""
+
+    def test_the_scope_rides_the_code_to_the_device(self, store) -> None:
+        code, _ = store.mint_pair_code(kind="brain", scope="presence")
+        scope = store.redeem_pair_code(code, kind="brain")
+        assert scope == "presence"
+        device_id, token = store.add_device(name="headset", kind="brain", scope=scope)
+        assert store.device_for_token(token, kind="brain")["scope"] == "presence"
+        assert {d["id"]: d["scope"] for d in store.list_devices()} == {device_id: "presence"}
+
+    def test_a_link_without_a_scope_is_unscoped(self, store) -> None:
+        code, _ = store.mint_pair_code(kind="brain")
+        assert store.redeem_pair_code(code, kind="brain") == ""
+        _, token = store.add_device(name="lab", kind="brain")
+        assert store.device_for_token(token, kind="brain")["scope"] == ""
+
+    def test_a_scoped_code_is_redeemed_exactly_once(self, store) -> None:
+        code, _ = store.mint_pair_code(kind="brain", scope="presence")
+        assert store.redeem_pair_code(code, kind="brain") == "presence"
+        assert store.redeem_pair_code(code, kind="brain") is None
+        assert store.take_pair_code(code, kind="brain") is False
+
+    def test_the_wrong_kind_learns_nothing_and_burns_nothing(self, store) -> None:
+        code, _ = store.mint_pair_code(kind="brain", scope="presence")
+        assert store.redeem_pair_code(code) is None
+        assert store.redeem_pair_code(code, kind="brain") == "presence"
+
+    def test_an_expired_scoped_code_is_dead(self, store) -> None:
+        code, _ = store.mint_pair_code(kind="brain", scope="presence", ttl_s=-1)
+        assert store.redeem_pair_code(code, kind="brain") is None
+
+    def test_a_phone_never_carries_a_scope(self, store) -> None:
+        with pytest.raises(ValueError):
+            store.mint_pair_code(scope="presence")
+        with pytest.raises(ValueError):
+            store.add_device(name="phone", scope="presence")
+
+    @pytest.mark.parametrize("name", ["a b", "../x", "x" * 33, "présence", "a;b", "a/b"])
+    def test_only_a_plain_name_is_a_scope(self, store, name) -> None:
+        with pytest.raises(ValueError):
+            store.mint_pair_code(kind="brain", scope=name)
+
+    def test_a_v3_database_migrates_and_its_links_stay_unscoped(self, tmp_path) -> None:
+        path = tmp_path / "old.db"
+        conn = sqlite3.connect(path)
+        conn.executescript(
+            """
+            CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
+            INSERT INTO schema_version VALUES (3);
+            CREATE TABLE devices (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+                ua TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, last_seen TEXT, revoked_at TEXT,
+                kind TEXT NOT NULL DEFAULT 'remote'
+            );
+            CREATE TABLE pair_codes (
+                code_hash TEXT PRIMARY KEY, expires REAL NOT NULL, created_at TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'remote'
+            );
+            """
+        )
+        token, code = "existing-link-token", "existing-link-code"
+        conn.execute(
+            "INSERT INTO devices (id, name, token_hash, created_at, kind) VALUES ('d1', 'lab', ?, 'x', 'brain')",
+            (hashlib.sha256(token.encode()).hexdigest(),),
+        )
+        conn.execute(
+            "INSERT INTO pair_codes (code_hash, expires, created_at, kind) VALUES (?, ?, 'x', 'brain')",
+            (hashlib.sha256(code.encode()).hexdigest(), time.time() + 600),
+        )
+        conn.commit()
+        conn.close()
+
+        s = OsDeviceStore(path)
+        try:
+            # A link made before scopes existed keeps the whole deck: '' is "unscoped".
+            assert s.device_for_token(token, kind="brain")["scope"] == ""
+            assert s.redeem_pair_code(code, kind="brain") == ""
+            _, new_token = s.add_device(name="headset", kind="brain", scope="presence")
+            assert s.device_for_token(new_token, kind="brain")["scope"] == "presence"
+        finally:
+            s.close()
+        version = sqlite3.connect(path).execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+        assert version == OsDeviceStore.SCHEMA_VERSION
+        # Opening it again must not try to add the column twice.
+        OsDeviceStore(path).close()

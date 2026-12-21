@@ -358,7 +358,7 @@ sudo chown -R navig:navig ~/.navig /opt/navig
 **Daemon fails to start**
 ```bash
 journalctl -u navig -n 50
-navig daemon start --foreground   # run in foreground to see errors
+navig service start --foreground  # run in foreground to see errors
 ```
 
 **PyPI upload: "403 Forbidden"**

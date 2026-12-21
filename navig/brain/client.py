@@ -345,6 +345,28 @@ class BrainClient:
         op = tool.removeprefix("navig_agent_goal_")
         return self._post(f"/goals/{op}", dict(args or {}), tool=tool)
 
+    def standing_goals(self, *, include_finished: bool = False) -> list[dict[str, Any]]:
+        """The operator's standing goals as the Brain holds them."""
+        data = self._post("/standing-goal/list", {"all": include_finished}, tool="goal_list")
+        return list((data or {}).get("goals") or [])
+
+    def standing_goal_act(
+        self, goal_ref: str, action: str, *, text: str = "", later: bool = False
+    ) -> dict[str, Any]:
+        """Answer, resume, pause, finish or run a goal named by id or by its name.
+
+        ``later`` keeps an answer for the next scheduled cycle instead of running one now.
+        """
+        return self._post(
+            "/standing-goal/act",
+            {"goal": goal_ref, "action": action, "text": text, "later": later},
+            tool="goal_act",
+        )
+
+    def standing_goal_history(self, goal_ref: str, *, limit: int = 20) -> dict[str, Any]:
+        """A Brain goal's past cycles, newest first."""
+        return self._post("/standing-goal/history", {"goal": goal_ref, "limit": limit}, tool="goal_history")
+
     def standing_goal_files(self, goal_ref: str) -> dict[str, Any]:
         """What a build goal on the Brain has made: its files, main page and last cycle."""
         return self._post("/standing-goal/files", {"goal_id": goal_ref}, tool="goal_files")

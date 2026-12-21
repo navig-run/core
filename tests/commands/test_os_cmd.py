@@ -675,3 +675,55 @@ class TestOpenCommand:
         argv, kw = spawned[0]
         assert argv[0] == "/usr/bin/chromium" and "--kiosk" in argv
         assert kw["start_new_session"] is True
+
+
+class TestScopedLink:
+    """`navig os link --scope`: the flag reaches the daemon, and a daemon too old to honour
+    it is never reported as having made the limited link that was asked for."""
+
+    def _daemon(self, monkeypatch: pytest.MonkeyPatch, answer: dict, status: int = 200) -> list:
+        calls: list = []
+
+        def fake(path: str, method: str = "GET", body: dict | None = None) -> tuple[int, dict]:
+            calls.append((path, method, body))
+            return status, answer
+
+        monkeypatch.setattr(os_cmd, "_daemon", fake)
+        return calls
+
+    def test_the_scope_is_sent_and_reported(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = self._daemon(
+            monkeypatch, {"link": "https://edge.example/os/t#link=c&v=1", "scope": "presence", "ttl_s": 600}
+        )
+        result = runner.invoke(os_cmd.app, ["link", "--scope", "presence", "--json"])
+        assert result.exit_code == 0, result.output
+        assert calls == [("/api/deck/os/link", "POST", {"scope": "presence"})]
+        payload = json.loads(result.output)
+        assert (payload["ok"], payload["scope"]) == (True, "presence")
+
+    def test_a_plain_link_sends_no_body(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = self._daemon(monkeypatch, {"link": "https://edge.example/os/t#link=c&v=1", "scope": ""})
+        result = runner.invoke(os_cmd.app, ["link", "--json"])
+        assert result.exit_code == 0, result.output
+        assert calls == [("/api/deck/os/link", "POST", None)]
+        assert "scope" not in json.loads(result.output), "a plain link's output is unchanged"
+
+    def test_a_daemon_that_ignores_the_scope_is_an_error_not_a_full_link(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # What a daemon older than scopes answers: a working link, with no scope field.
+        self._daemon(monkeypatch, {"link": "https://edge.example/os/t#link=SECRETCODE&v=1", "ttl_s": 600})
+        result = runner.invoke(os_cmd.app, ["link", "--scope", "presence", "--json"])
+        assert result.exit_code == 1
+        assert "SECRETCODE" not in result.output, "the unlimited link must not be printed"
+        assert json.loads(result.output)["error"] == "scope_unsupported"
+
+    def test_an_unknown_scope_is_named(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self._daemon(
+            monkeypatch,
+            {"error": "unknown_scope", "message": "There is no scope called 'x'. Known scopes: presence."},
+            status=400,
+        )
+        result = runner.invoke(os_cmd.app, ["link", "--scope", "x", "--json"])
+        assert result.exit_code == 1
+        assert json.loads(result.output)["error"] == "unknown_scope"

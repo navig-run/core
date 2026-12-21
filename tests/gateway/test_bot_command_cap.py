@@ -21,6 +21,14 @@ from navig.gateway.channels.telegram import TelegramChannel
 from navig.gateway.channels.telegram_commands import MAX_BOT_COMMANDS, TelegramCommandsMixin
 
 
+@pytest.fixture(autouse=True)
+def _no_plugin_commands(monkeypatch):
+    """These tests measure the core registry; a plugin another test loaded must not join it."""
+    from navig.telegram import plugin_commands
+
+    monkeypatch.setattr(plugin_commands, "_COMMANDS", {})
+
+
 def _channel() -> TelegramChannel:
     return TelegramChannel.__new__(TelegramChannel)  # no network, no config reads
 

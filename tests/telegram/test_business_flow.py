@@ -534,7 +534,12 @@ def test_chat_label_prefers_the_name_over_the_handle():
 async def test_every_line_says_when_the_message_was_sent(biz, monkeypatch):
     calls = _capture_dispatch(monkeypatch)
     store = _store()
-    old = datetime.now().replace(month=1, day=21, hour=17, minute=18, second=0, microsecond=0)
+    # Twelve hours away from the current time of day. A fixed 17:18 made the suite
+    # red every day around 17:15-17:28: a message deleted a whole number of days
+    # after it was sent reads as a disappearing-message timer (`looks_expired`), and
+    # expiries are left out of the alert — so the January line vanished.
+    hour = (datetime.now().hour + 12) % 24
+    old = datetime.now().replace(month=1, day=21, hour=hour, minute=18, second=0, microsecond=0)
     _seed(store, 555, 1, sender_id=777, sender_name="operator", text="from january",
           date=str(int(old.timestamp())))
     _seed(store, 555, 2, sender_id=777, sender_name="operator", text="from today")
@@ -544,7 +549,7 @@ async def test_every_line_says_when_the_message_was_sent(biz, monkeypatch):
              "chat": {"id": 555, "first_name": "Sam"}})
 
     body = calls[0]["body"]
-    assert "21 Jan 17:18 — from january" in body   # older → day + time, never bare
+    assert f"21 Jan {hour:02d}:18 — from january" in body   # older → day + time, never bare
     assert "• you · 09:05 — from today" in body    # today → time only
 
 

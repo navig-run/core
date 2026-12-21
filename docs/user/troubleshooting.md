@@ -212,7 +212,7 @@ echo $HOME  # $HOME won't be expanded by PowerShell
 ### "HestiaCP not found on server"
 
 **Symptoms:**
-- Error when running `navig hestia users` or `navig hestia domains`
+- Error when running `navig web hestia list --users` or `navig web hestia list --domains`
 
 **Solutions:**
 
@@ -252,7 +252,7 @@ echo $HOME  # $HOME won't be expanded by PowerShell
 
 2. **Kill existing process on port:**
    ```bash
-   navig tunnel stop
+   navig tunnel remove
    ```
 
 3. **Use different local port in app config**
@@ -289,7 +289,7 @@ echo $HOME  # $HOME won't be expanded by PowerShell
 
 2. **Verify disk space:**
    ```bash
-   navig monitor disk
+   navig host monitor show --disk
    ```
 
 3. **Try with verbose mode:**
@@ -317,7 +317,7 @@ echo $HOME  # $HOME won't be expanded by PowerShell
 
 3. **Check server load:**
    ```bash
-   navig monitor resources
+   navig host monitor show --resources
    ```
 
 ---

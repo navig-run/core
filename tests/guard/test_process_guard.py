@@ -438,6 +438,43 @@ def test_cdp_dirs_keeps_live_profiles_and_deletes_dead_ones(tmp_path):
     assert r3["skipped"] and live.exists()
 
 
+def test_stale_cdp_sessions_closes_only_old_throwaway_browsers(tmp_path):
+    tmp_root = tmp_path / "Temp"; sessions = tmp_path / "sessions"
+    old_sess = sessions / "s1-1-aa"; young_sess = sessions / "s2-2-bb"
+    old_tmp = tmp_root / "cdp-old"; named = tmp_path / "cdp-profiles" / "work"
+    port = "--remote-debugging-port=0 --user-data-dir="
+    cmds = {
+        1: f"chrome.exe {port}{old_sess}",                    # old throwaway session -> closed
+        2: f"chrome.exe {port}{young_sess}",                  # a run in progress -> kept
+        3: f"chrome.exe {port}{old_tmp}",                     # old temp cdp-* -> closed
+        4: f"chrome.exe {port}{named}",                       # named profile (workspace) -> never
+        5: f"chrome.exe --type=renderer {port}{old_sess}",    # a child, not a browser
+        6: f"chrome.exe --user-data-dir={sessions / 's3-3-cc'}",  # no debug port -> not navig's
+    }
+    start = {1: NOW - 4 * 3600, 2: NOW - 70 * 60, 3: NOW - 5 * 3600, 4: NOW - 9 * 3600,
+             5: NOW - 4 * 3600, 6: NOW - 9 * 3600}
+    killed: list[int] = []
+    r = G.sweep_stale_cdp_sessions(cmds, start, now=NOW, tmp_root=tmp_root, sessions_root=sessions,
+                                   kill_fn=lambda pid: killed.append(pid) or True)
+    assert killed == [1, 3], "only old browsers on throwaway profiles are closed"
+    assert r["killed"] == [1, 3] and len(r["profiles"]) == 2
+    assert any(p == 2 and "min old" in why for p, why in r["skipped"]), "a live run keeps its browser"
+    # dry run judges the same and kills nothing
+    killed.clear()
+    d = G.sweep_stale_cdp_sessions(cmds, start, now=NOW, dry_run=True, tmp_root=tmp_root,
+                                   sessions_root=sessions, kill_fn=lambda pid: killed.append(pid) or True)
+    assert d["killed"] == [1, 3] and killed == []
+    # 0 disables the pass
+    assert G.sweep_stale_cdp_sessions(cmds, start, min_age_min=0, now=NOW, kill_fn=lambda p: True)["killed"] == []
+
+
+def test_sweep_never_runs_cdp_stop_all():
+    """The hourly sweep once ran `navig cdp stop --all`, closing runs in progress."""
+    import inspect
+    src = inspect.getsource(G)
+    assert '"stop", "--all"' not in src and "_navig_cdp_stop_all" not in src
+
+
 # ─── review regressions (PR #1909 / #1947) ─────────────────────────────────
 
 
@@ -519,3 +556,18 @@ def test_spinner_pass_spares_leased_processes(monkeypatch):
     monkeypatch.setattr(G, "sample_spinners", fake_spinners)
     G.sweep_once(dry_run=True, echo=False, lease_files=[], cdp_dirs=False)
     assert 77 in seen["protected"], "a leased pid is protected from the spinner sweep too"
+
+
+def test_guard_task_has_no_time_limit_and_restarts():
+    """Without -Settings Task Scheduler kills the logon-started watcher after 72 h."""
+    script = G._register_task_script("Navig-Guard", "$x", hourly=False, user="u")
+    assert "-Settings $set" in script
+    assert "-ExecutionTimeLimit ([TimeSpan]::Zero)" in script
+    assert "-RestartCount" in script and "-DontStopIfGoingOnBatteries" in script
+
+
+def test_sweep_task_is_bounded_and_runs_on_battery():
+    script = G._register_task_script("Navig-ProcSweep", "$x", hourly=True, user="u")
+    assert "-Settings $set" in script
+    assert "-ExecutionTimeLimit (New-TimeSpan -Minutes 30)" in script
+    assert "-AllowStartIfOnBatteries" in script and "-RepetitionInterval" in script

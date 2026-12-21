@@ -394,6 +394,66 @@ def _habit_word(key: str) -> str:
         return key
 
 
+def _habit_sentence(key: str, stored: str) -> str:
+    """*stored*, in English when it is a built-in habit template's localized text.
+
+    A habit created from a template embeds the template's sentence in the brain's
+    language at creation time ("Недельная ревизия, 10 минут…"). That is right for
+    the Telegram ping, wrong for the deck, whose clients ship no Russian. Text the
+    operator wrote is returned untouched — only an exact template match is swapped.
+    """
+    tkey = f"habit.{key}"
+    try:
+        from pathlib import Path as _Path  # noqa: PLC0415
+
+        import navig  # noqa: PLC0415
+        from navig.core.i18n import t_in  # noqa: PLC0415
+
+        english = t_in("en", tkey)
+        if not english or english == tkey:
+            return stored
+        text = stored.strip()
+        for locale in sorted((_Path(navig.__file__).parent / "locales").glob("*.json")):
+            if t_in(locale.stem, tkey) == text:
+                return english
+    except Exception:  # noqa: BLE001 - a label is never worth failing the list
+        logger.debug("habit sentence lookup failed for %s", key, exc_info=True)
+    return stored
+
+
+def habit_reminder_text(key: str, command: str) -> str | None:
+    """The readable sentence inside a ``NAVIG_HABIT_REMINDER:<chat>:<base64>`` command.
+
+    None when *command* has no third ``:`` field, or it is not base64 UTF-8 text.
+    """
+    parts = command.split(":", 2)
+    if len(parts) != 3:
+        return None
+    import base64  # noqa: PLC0415
+
+    try:
+        decoded = base64.b64decode(parts[2], validate=True).decode("utf-8")
+    except Exception:  # noqa: BLE001 - a malformed payload just has no sentence
+        return None
+    return _habit_sentence(key, decoded) if decoded.strip() else None
+
+
+def reminder_title(message: str) -> str | None:
+    """The bare title of a todo ping stored as ``title — <lead> (<when>)``.
+
+    The brain stores that sentence in its own language ("— сейчас (Ср 16 дек ·
+    10:00)"); a client with its own language shows this title and formats
+    ``fire_at`` itself. None when the message is not in that shape.
+    """
+    try:
+        from navig.telegram.reminder_card import _parts  # noqa: PLC0415
+
+        title, when, _details = _parts(message)
+    except Exception:  # noqa: BLE001
+        return None
+    return title if when and title else None
+
+
 def _habit_name(key: str) -> str | None:
     """The short English name for *key*, or None when no word is known for it."""
     name = _habit_word(key)
@@ -425,7 +485,6 @@ async def handle_deck_apps_tasks_get(request: "web.Request") -> "web.Response":
     Return TaskHub: { tasks: TaskItem[], habits: HabitItem[] }
     """
     try:
-        import base64
 
         tasks = await _async_load_tasks()
         jobs, _ = await _async_load_cron_jobs()
@@ -444,15 +503,7 @@ async def handle_deck_apps_tasks_get(request: "web.Request") -> "web.Response":
             # Decode the base64 message embedded in the command for a human label;
             # without one, the tracker key's own word ("Morning spark", not the
             # raw `spark_am`) — the same word the Telegram cards use.
-            label = _habit_word(name_raw)
-            cmd = j.get("command", "")
-            if ":" in cmd:
-                parts = cmd.split(":", 2)
-                if len(parts) == 3:
-                    try:
-                        label = base64.b64decode(parts[2]).decode("utf-8", errors="replace")
-                    except Exception:
-                        label = _habit_word(name_raw)
+            label = habit_reminder_text(name_raw, j.get("command", "")) or _habit_word(name_raw)
 
             completed_today = name_raw in done_labels
             habits.append({
@@ -633,6 +684,8 @@ async def handle_deck_apps_reminders_get(request: "web.Request") -> "web.Respons
             {
                 "id": r["id"],
                 "message": r["message"],
+                # The plain title of a todo ping; null when the message is free text.
+                "title": reminder_title(r["message"] or ""),
                 "fire_at": r["remind_at"],
                 "chat_id": r["chat_id"],
                 "user_id": r["user_id"],
@@ -1102,6 +1155,7 @@ async def _life_reminders_summary() -> dict:
                 next_reminder = {
                     "id": rows[0]["id"],
                     "message": rows[0]["message"],
+                    "title": reminder_title(rows[0]["message"] or ""),
                     "fire_at": rows[0]["remind_at"],
                 }
         except Exception:

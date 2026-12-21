@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
@@ -247,6 +248,10 @@ async def test_discover_still_works_with_an_engine_older_than_browser_found(monk
 
     monkeypatch.delattr("navig.browser.signed_in_sites.browser_found")
     monkeypatch.setattr(
+        "navig.browser.signed_in_sites._user_data_root", lambda app: Path("/fake/User Data")
+    )
+    monkeypatch.setattr("navig.browser.signed_in_sites.profile_dirs", lambda root: ["Default"])
+    monkeypatch.setattr(
         "navig.browser.signed_in_sites.discover_signed_in_sites",
         lambda app, **_: [SignedInSite(domain="figma.com", profile="Default",
                                        auth_cookie_names=["session"])],
@@ -254,6 +259,29 @@ async def test_discover_still_works_with_an_engine_older_than_browser_found(monk
     status, body = await _get(ROUTE_DISCOVER)
     assert status == 200 and body["browser_found"] is True
     assert [s["domain"] for s in body["sites"]] == ["figma.com"]
+
+
+async def test_discover_on_an_old_engine_still_says_a_headless_host_has_no_browser(monkeypatch):
+    # Measured 2026-12-15: the outpost brain (no Chrome, navig-browser 0.3.0) answered
+    # the probe with browser_found:true, so the card offered a scan that came back empty
+    # and read as "everything is already saved".
+    def _scan(app, **_):
+        raise AssertionError("no browser on this host: nothing to scan")
+
+    monkeypatch.delattr("navig.browser.signed_in_sites.browser_found")
+    monkeypatch.setattr("navig.browser.signed_in_sites._user_data_root", lambda app: None)
+    monkeypatch.setattr("navig.browser.signed_in_sites.discover_signed_in_sites", _scan)
+    for query in ("?probe=1", ""):
+        status, body = await _get(ROUTE_DISCOVER + query)
+        assert status == 200
+        assert body == {"browser": "chrome", "browser_found": False, "sites": []}
+
+
+async def test_discover_assumes_found_only_when_the_engine_has_no_helpers(monkeypatch):
+    for name in ("browser_found", "_user_data_root", "profile_dirs"):
+        monkeypatch.delattr(f"navig.browser.signed_in_sites.{name}")
+    status, body = await _get(ROUTE_DISCOVER + "?probe=1")
+    assert status == 200 and body["browser_found"] is True
 
 
 async def test_discover_probe_answers_browser_found_without_scanning(monkeypatch):

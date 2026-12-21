@@ -141,6 +141,10 @@ async def handle_catalog(request: "web.Request") -> "web.Response":
         data["profiles"] = _profiles()
         data["settings"] = voice_settings()
         data["usage"] = {"paid_chars_today": spent_today()}
+        # Speech can travel as text (`speak` with "as": "base64", `transcribe` with a
+        # JSON body). A client that reaches this NAVIG through the relay, which
+        # carries text only, checks this before promising a voice.
+        data["text_transport"] = True
         return data
 
     return _ok(await asyncio.to_thread(_build))
@@ -398,6 +402,18 @@ async def handle_speak(request: "web.Request") -> "web.Response":
     # The header must name the bytes: the on-device engine returns WAV, every cloud
     # engine mp3 — a hardcoded audio/mpeg over WAV would make every client guess.
     content_type = "audio/wav" if result.format == "wav" else "audio/mpeg"
+    if body.get("as") == "base64":
+        # The same clip as text, for a caller behind a transport that carries text
+        # only (a linked computer through the relay). The header facts ride along.
+        import base64
+
+        return _ok({
+            "audio_b64": base64.b64encode(audio).decode("ascii"),
+            "content_type": content_type,
+            "provider": provider.value,
+            "voice": result.voice or voice or "",
+            "fallback": fallback_note,
+        })
     return web.Response(body=audio, content_type=content_type, headers=headers)
 
 
@@ -429,14 +445,40 @@ async def handle_transcribe(request: "web.Request") -> "web.Response":
     except ImportError:
         return _plugin_required()
 
-    try:
-        reader = await request.multipart()
-    except Exception:  # noqa: BLE001 — not multipart
-        return _err("Send multipart/form-data with an 'audio' part", 400, "bad_request")
     audio = b""
     content_type = ""
     fields: dict[str, str] = {}
-    while True:
+    if request.content_type == "application/json":
+        # The recording as text, for a caller behind a transport that carries text
+        # only (a linked computer through the relay).
+        import base64
+        import binascii
+
+        try:
+            doc = await request.json()
+        except Exception:  # noqa: BLE001 — malformed JSON is a 400, not a 500
+            doc = None
+        if not isinstance(doc, dict):
+            return _err("Body must be a JSON object", 400, "bad_request")
+        encoded = doc.get("audio_b64")
+        if isinstance(encoded, str) and encoded:
+            if len(encoded) > MAX_AUDIO_BYTES * 4 // 3 + 4:
+                return _err("Recording too large (25 MB max)", 413, "too_large")
+            try:
+                audio = base64.b64decode(encoded, validate=True)
+            except (binascii.Error, ValueError):
+                return _err("'audio_b64' is not base64", 400, "bad_request")
+        content_type = str(doc.get("content_type") or "").split(";")[0].strip().lower()
+        for key in ("lang", "mode", "provider"):
+            if isinstance(doc.get(key), str):
+                fields[key] = doc[key].strip()[:40]
+        reader = None
+    else:
+        try:
+            reader = await request.multipart()
+        except Exception:  # noqa: BLE001 — not multipart
+            return _err("Send multipart/form-data with an 'audio' part", 400, "bad_request")
+    while reader is not None:
         part = await reader.next()
         if part is None:
             break

@@ -1184,8 +1184,19 @@ class ConversationalAgent:
         """One no-tools completion asking for the final answer. ``""`` on any failure."""
         from navig.providers import CompletionRequest, Message
 
+        # An empty reply is appended as an empty assistant turn; a provider refuses a
+        # conversation that ends on one (Anthropic: "text content blocks must be
+        # non-empty"), so the wrap-up for an empty reply would fail for that alone.
+        kept = list(working_messages)
+        while (
+            kept
+            and getattr(kept[-1], "role", None) == "assistant"
+            and not (getattr(kept[-1], "content", None) or "").strip()
+            and not getattr(kept[-1], "tool_calls", None)
+        ):
+            kept.pop()
         request = CompletionRequest(
-            messages=[*working_messages, Message(role="user", content=self._WRAP_UP_PROMPT)],
+            messages=[*kept, Message(role="user", content=self._WRAP_UP_PROMPT)],
             model=model,
             temperature=temperature,
             max_tokens=max_tokens,
@@ -2877,12 +2888,14 @@ class ConversationalAgent:
         # and then ends with nothing to show for it. Give the model one call
         # with NO tools to turn what it already has into the answer. Only a
         # non-empty reply clears the incomplete flag; anything else leaves the
-        # run failed, honestly.
+        # run failed, honestly. An EMPTY reply mid-run is the same loss with
+        # budget to spare: the 2026-12-13 Master mission read for 14 turns, got
+        # nothing back on the 15th, and its whole weekly cycle was thrown away.
         if finalize_on_exhaustion and any(
             getattr(m, "role", None) == "tool" for m in working_messages
         ) and (
             self.last_run_incomplete == "duplicate_loop"
-            or (not final_response and budget.is_exhausted())
+            or not final_response
         ):
             _wrapped = await self._wrap_up_answer(
                 client,

@@ -465,7 +465,10 @@ def _build(
 
     title = str(goal.get("title") or _t("tg.goal_cards.default_title"))
     meta = _meta(goal, cycle=cycle, state=state, next_run=next_run)
-    sections = _ordered(parse_report(report))
+    from navig.missions.standing_goals import strip_lead_in
+
+    # A report stored before lead-ins were cut still opens with one.
+    sections = _ordered(parse_report(strip_lead_in(report)))
     budget = None if full else SUMMARY_CHARS
 
     card = Card(title=title, glyph=GLYPH, meta=meta, footer=_footer(goal, receipt_id))

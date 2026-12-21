@@ -154,6 +154,56 @@ def _grant_paragraph(grant: str) -> str:
         "needs a change you cannot make, say exactly what the operator should do.\n\n"
     )
 
+#: A line only the untouched onboarding template for USER.md contains.
+_PROFILE_TEMPLATE_MARK = "(Your name here)"
+#: File names an operator's own description of themselves goes by, inside a space.
+_IDENTITY_NOTE_NAMES = ("who-i-am", "about-me", "profile")
+_IDENTITY_SCAN_DEPTH = 4
+_IDENTITY_SCAN_DIRS = 1500
+_IDENTITY_NOTES_MAX = 4
+
+
+def _profile_is_filled(profile: Any) -> bool:
+    """False for the stock USER.md nobody edited.
+
+    Onboarding writes the file with placeholders. Sent there "first", a cycle read
+    "(Your name here)", concluded nothing was known about the operator and asked them
+    for what their own notes already said.
+    """
+    try:
+        return _PROFILE_TEMPLATE_MARK not in profile.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+
+
+def _identity_notes(spaces: Any) -> list[Any]:
+    """The operator's own "who I am" notes inside their spaces (a bounded walk)."""
+    found: list[Any] = []
+    if not spaces.is_dir():
+        return found
+    queue = [(spaces, 0)]
+    visited = 0
+    while queue and visited < _IDENTITY_SCAN_DIRS and len(found) < _IDENTITY_NOTES_MAX:
+        folder, depth = queue.pop(0)
+        visited += 1
+        try:
+            entries = sorted(folder.iterdir(), key=lambda e: e.name)
+        except OSError:
+            continue
+        for entry in entries:
+            name = entry.name.lower()
+            if name.startswith(".") or name in ("node_modules", "__pycache__"):
+                continue
+            if entry.is_dir():
+                if depth < _IDENTITY_SCAN_DEPTH:
+                    queue.append((entry, depth + 1))
+            elif name.endswith(".md") and name.split(".", 1)[0] in _IDENTITY_NOTE_NAMES:
+                found.append(entry)
+                if len(found) >= _IDENTITY_NOTES_MAX:
+                    break
+    return found
+
+
 def _sources_paragraph(grant: str) -> str:
     """Where a cycle finds what it needs to know about the operator, before it asks.
 
@@ -165,9 +215,16 @@ def _sources_paragraph(grant: str) -> str:
         from navig.platform import paths
 
         profile = paths.workspace_dir() / "USER.md"
-        if profile.is_file():
-            lines.append(f"- Who they are and how they work: read {profile} first.")
         spaces = paths.spaces_dir()
+        notes = _identity_notes(spaces)
+        if profile.is_file() and _profile_is_filled(profile):
+            lines.append(f"- Who they are and how they work: read {profile} first.")
+        if notes:
+            lines.append(
+                "- Who they are, in their own words: read "
+                + ", ".join(str(n) for n in notes)
+                + (" first." if len(lines) == 0 else ".")
+            )
         names = sorted(p.name for p in spaces.iterdir() if p.is_dir())[:12] if spaces.is_dir() else []
         if names:
             lines.append(
@@ -284,8 +341,96 @@ def _language_paragraph() -> str:
     )
 
 
+# A report heading on its own line, or leading one ("**Found** nothing new").
+_HEADING_RE = re.compile(
+    r"^[ \t#>*_-]*(Needs you|Built|Found|Changed|Checked)\b[ \t]*(?:\*\*|__|:|$)",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def is_report(text: str) -> bool:
+    """True when *text* is a cycle report rather than a sentence the model stopped on.
+
+    A model sometimes ends its run on the line it meant to send WITH a tool call
+    ("Good, the space exists. Let me check the revenue there:"). That has neither a
+    STATUS line nor a single report heading, and it is not what the cycle found.
+    """
+    text = text or ""
+    return bool(_STATUS_RE.search(text) or _HEADING_RE.search(text))
+
+
+def is_stray_preamble(text: str) -> bool:
+    """True for a STORED report that is only an unfinished lead-in.
+
+    Narrower than :func:`is_report` on purpose: the stored text has already lost its
+    STATUS line, so only the unmistakable shape is dropped: no heading, and it ends
+    by announcing something that never followed.
+    """
+    text = (text or "").strip()
+    return bool(text) and not _HEADING_RE.search(text) and text.endswith(_LEAD_IN_ENDINGS)
+
+
+#: How a sentence ends when it announces work instead of reporting it.
+_LEAD_IN_ENDINGS = (":", "…", "...")
+#: A lead-in is a line or two. Anything longer before the first heading is content.
+_LEAD_IN_MAX_CHARS = 400
+
+
+def strip_lead_in(report: str) -> str:
+    """*report* without the sentence a model wrote on its way to the report.
+
+    A model often opens its final message with what it was about to do ("Now I will
+    check the time and update the cycle status:") and then writes the report under
+    it. That line topped the operator's card, became the cycle's summary and was
+    handed to the next cycle as memory. Only the unmistakable shape is cut: short
+    text before the first report heading that ends by announcing something. A real
+    introduction — one that ends as a sentence, or runs long — is kept.
+    """
+    text = (report or "").strip()
+    first = _HEADING_RE.search(text)
+    if not first or first.start() == 0:
+        return text
+    # A horizontal rule ("---") before the first heading is layout, not content: on its
+    # own it topped the card as a bare line, and after an announcement it hid the ":".
+    lead = "\n".join(
+        ln for ln in text[: first.start()].splitlines() if not _RULE_LINE_RE.fullmatch(ln)
+    ).strip()
+    if not lead or (len(lead) <= _LEAD_IN_MAX_CHARS and lead.endswith(_LEAD_IN_ENDINGS)):
+        return text[first.start():].strip()
+    return text
+
+
+#: A Markdown horizontal rule on its own line: three or more of one of - * _.
+_RULE_LINE_RE = re.compile(r"[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*")
+
+
+def summary_line(report: str) -> str:
+    """One line that says what a cycle reported: ``Needs you: choose the route``.
+
+    The first line of a report is its first heading, so a list of cycles that showed
+    first lines read "Needs you", "Found", "Checked" — the layout, not the content.
+    """
+    heading = ""
+    for raw in strip_lead_in(report).splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        match = _HEADING_RE.match(line)
+        rest = line[match.end():] if match else line
+        text = rest.strip(" \t*_#>-•—–:")
+        if match:
+            heading = match.group(1).capitalize()
+        if text:
+            return f"{heading}: {text}" if heading else text
+    return heading
+
+
 def build_prompt(goal: dict[str, Any], cycle: int) -> str:
     previous, answers = split_answers((goal.get("last_report") or "").strip())
+    if is_stray_preamble(previous):
+        # Filed as a report before unfinished runs were refused; it is not memory.
+        previous = ""
+    previous = strip_lead_in(previous)
     history = (
         f"Your latest report (from the last cycle that finished):\n{previous}"
         if previous
@@ -347,10 +492,10 @@ def parse_verdict(text: str) -> tuple[str, str]:
     text = text or ""
     matches = list(_STATUS_RE.finditer(text))
     if not matches:
-        return "continue", text.strip()
+        return "continue", strip_lead_in(text)
     last = matches[-1]
     report = (text[: last.start()] + text[last.end():]).strip()
-    return last.group(1).lower(), report
+    return last.group(1).lower(), strip_lead_in(report)
 
 
 def parse_status(text: str) -> tuple[bool, str]:
@@ -623,9 +768,12 @@ def history(goal_id: str, *, limit: int = 20, store: Any = None) -> list[dict[st
         if meta.get("goal_id") != goal_id:
             continue
         status = getattr(mission.status, "value", str(mission.status))
-        verdict, report = "", ""
+        verdict, report, reported = "", "", False
         if status == "succeeded":
-            verdict, report = parse_verdict(str(mission.result or ""))
+            raw = str(mission.result or "")
+            verdict, report = parse_verdict(raw)
+            # A run that "succeeded" on a half-sentence predates the check that refuses one.
+            reported = bool(report) and is_report(raw) and not is_stray_preamble(report)
         receipts = store.list_receipts(mission_id=mission.mission_id, limit=1)
         rows.append({
             "cycle": meta.get("cycle"),
@@ -637,10 +785,193 @@ def history(goal_id: str, *, limit: int = 20, store: Any = None) -> list[dict[st
             "receipt_id": receipts[0].receipt_id if receipts else None,
             "error": mission.error or "",
             "report": report,
+            "reported": reported,
         })
         if len(rows) >= limit:
             break
     return rows
+
+
+def has_memory(goal: dict[str, Any]) -> bool:
+    """True when the goal's stored report is something a cycle can build on."""
+    previous, _ = split_answers((goal.get("last_report") or "").strip())
+    return bool(previous) and not is_stray_preamble(previous)
+
+
+def recover_report(goal: dict[str, Any], *, store: Any = None) -> dict[str, Any] | None:
+    """The newest cycle on record that really reported, when the goal's own row has none.
+
+    The goal row keeps one report. A half-sentence filed there (before unfinished runs
+    were refused) erased it, and the failed cycles after it never wrote a new one, so
+    the goal went on with no memory while its last real report sat in the cycle
+    history. Returns that history row, or None. Never raises: this only informs a
+    prompt or a display, and a cycle must run without it.
+    """
+    if has_memory(goal) or not int(goal.get("cycles_run") or 0):
+        return None
+    try:
+        rows = history(str(goal.get("id")), limit=500, store=store)
+    except Exception:  # noqa: BLE001 — the mission store is another component's
+        logger.debug("standing goal %s: cycle history unreadable", goal.get("id"), exc_info=True)
+        return None
+    return next((row for row in rows if row.get("reported")), None)
+
+
+def with_recovered_memory(goal: dict[str, Any], *, store: Any = None) -> dict[str, Any]:
+    """*goal* as the next cycle should see it: its own report, else the last real one.
+
+    The operator's answers stored next to the unusable report are kept.
+    """
+    row = recover_report(goal, store=store)
+    if row is None:
+        return goal
+    _, answers = split_answers((goal.get("last_report") or "").strip())
+    kept = "".join(f"\n\n{ANSWER_HEADING}\n{answer}" for answer in answers)
+    logger.info(
+        "standing goal %s: no usable stored report; the next cycle starts from cycle %s's",
+        goal.get("id"), row.get("cycle"),
+    )
+    return {**goal, "last_report": f"{row['report']}{kept}"}
+
+
+#: How ``find_goal`` starts its reason when NOTHING matched — as opposed to several
+#: goals matching. A caller with a second place to look reads the difference from this.
+NO_GOAL_MATCHES = "no standing goal matches"
+
+
+def find_goal(ref: str, goals: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, str]:
+    """The goal *ref* names among *goals*: ``(goal, "")`` or ``(None, why)``.
+
+    An id, the start of an id, or words from the goal's name ("licence", "master
+    mission"). Twelve hex characters are not something a person remembers; the name
+    they gave the goal is. The id still wins, so a script that passes one is never
+    surprised by a goal whose name happens to contain it.
+    """
+    ref = str(ref or "").strip()
+    if not ref:
+        return None, "name a goal: its id or a word from its name"
+    by_id = [g for g in goals if str(g.get("id")) == ref] or [
+        g for g in goals if str(g.get("id") or "").startswith(ref)
+    ]
+    if len(by_id) == 1:
+        return by_id[0], ""
+    wanted = ref.casefold()
+    exact = [g for g in goals if str(g.get("title") or "").casefold() == wanted]
+    words = wanted.split()
+    named = exact or [
+        g for g in goals if all(word in str(g.get("title") or "").casefold() for word in words)
+    ]
+    matches = named or by_id
+    if len(matches) == 1:
+        return matches[0], ""
+    if not matches:
+        return None, f"{NO_GOAL_MATCHES} '{ref}'"
+    names = ", ".join(f"{g.get('title')} ({g.get('id')})" for g in matches[:6])
+    return None, f"'{ref}' matches {len(matches)} goals: {names}"
+
+
+def _plain(text: str) -> str:
+    """*text* without Markdown emphasis marks — for a surface that draws its own type."""
+    return re.sub(r"\*\*|__|`", "", str(text or "")).strip()
+
+
+def overview(goal: dict[str, Any]) -> dict[str, Any]:
+    """One goal as a screen or a linked machine needs it: where it stands and what it asks.
+
+    The same reading the Telegram card does, as plain data, so NAVIG OS, the CLI on a
+    linked machine and the card can never disagree about what a goal is waiting for.
+    """
+    from navig.telegram import goal_cards
+
+    stored, answers = split_answers(str(goal.get("last_report") or "").strip())
+    report = "" if is_stray_preamble(stored) else strip_lead_in(stored)
+    parsed = goal_cards.parse_report(report)
+    needs_you = [
+        _plain(text)
+        for section in parsed
+        if section.title and goal_cards._NEEDS_YOU.search(section.title)
+        for _, text in section.lines
+    ]
+    # The rest of the report, already split the way the card lays it out, so a screen
+    # renders headings and bullets without a Markdown parser of its own.
+    sections = [
+        {
+            "title": section.title,
+            "items": [{"kind": kind, "text": _plain(text)} for kind, text in section.lines],
+        }
+        for section in parsed
+        if not (section.title and goal_cards._NEEDS_YOU.search(section.title))
+    ]
+    state = str(goal.get("run_state") or "")
+    waiting = state == "paused" and goal_cards.needs_operator(report)
+    return {
+        "id": goal.get("id"),
+        "title": goal.get("title"),
+        "objective": goal.get("objective"),
+        "state": state,
+        "waiting_on_you": waiting,
+        "needs_you": needs_you,
+        "summary": summary_line(report),
+        "sections": sections,
+        "report": report,
+        "pending_answers": answers,
+        "last_error": str(goal.get("last_error") or ""),
+        "grant": grant_of(goal),
+        "every": goal.get("every"),
+        "cycles_run": int(goal.get("cycles_run") or 0),
+        "max_cycles": goal.get("max_cycles"),
+        "last_run_at": goal.get("last_run_at"),
+        # An active goal's next cycle; a goal waiting on the operator's next reminder.
+        "next_run": next_run_of(str(goal.get("id"))) if state == "active" or waiting else None,
+        "can_resume": can_resume(goal),
+        "running": cycle_running(goal),
+    }
+
+
+#: What the operator can do to a goal from a screen or a linked machine.
+ACTIONS = ("answer", "resume", "pause", "done", "run")
+
+
+def act(
+    goal_id: str, action: str, *, text: str = "", store: Any = None, start_cycle: Any = None
+) -> tuple[dict[str, Any] | None, str]:
+    """Apply one operator action; ``(goal, note)`` or ``(None, why)``.
+
+    One implementation for every surface that is not the Telegram card. ``run`` needs
+    *start_cycle* — a callable that starts a cycle in the daemon and returns at once —
+    because a cycle takes minutes and no caller should hold a request open for it.
+    """
+    from navig.store.board import get_board_store
+
+    store = store or get_board_store()
+    if action == "answer":
+        changed, why = answer_goal(goal_id, text, store=store)
+        if changed is None:
+            return None, why
+        # The operator just said what they did: read it now, not at the next schedule.
+        if changed.get("run_state") == "active" and not cycle_running(changed) and start_cycle:
+            start_cycle(changed)
+            return changed, "started"
+        return changed, "saved"
+    if action == "resume":
+        return resume_goal(goal_id, store=store)
+    if action == "pause":
+        return pause_goal(goal_id, store=store)
+    if action == "done":
+        return finish_goal(goal_id, store=store)
+    if action == "run":
+        goal = _pursuit(store, goal_id)
+        if goal is None:
+            return None, "this goal no longer exists"
+        if goal.get("run_state") != "active":
+            return None, f"goal is {goal.get('run_state')}: resume it first"
+        if cycle_running(goal):
+            return None, "a cycle is already running"
+        if start_cycle is None:
+            return None, "no running daemon to start a cycle in"
+        start_cycle(goal)
+        return goal, "started"
+    return None, f"unknown action '{action}' (one of: {', '.join(ACTIONS)})"
 
 
 def finish_goal(goal_id: str, *, store: Any = None) -> tuple[dict[str, Any] | None, str]:
@@ -768,7 +1099,7 @@ async def run_goal_cycle(
         mission = Mission(
             title=f"Goal: {goal['title']} (cycle {cycle})",
             capability=CAPABILITY,
-            payload={"message": build_prompt(goal, cycle)},
+            payload={"message": build_prompt(with_recovered_memory(goal, store=ex.store), cycle)},
             metadata={
                 "autonomy": "auto", "goal_id": goal_id, "cycle": cycle,
                 "grant": grant_of(goal),
@@ -790,7 +1121,12 @@ async def run_goal_cycle(
         succeeded = mission.status == MissionStatus.SUCCEEDED
         if succeeded:
             verdict, report = parse_verdict(str(mission.result or ""))
-            if not report:
+            if report and not is_report(str(mission.result or "")):
+                # The model stopped on a lead-in. Recording it would replace the
+                # goal's memory with a half-sentence and report the cycle as good.
+                succeeded, verdict = False, "continue"
+                report = f"the cycle stopped mid-work without a report (its last words: {report[:160]})"
+            elif not report:
                 # "STATUS: CONTINUE" and nothing else is not a report: recording it
                 # would replace the goal's memory with an empty string.
                 succeeded, verdict = False, "continue"
@@ -1015,6 +1351,8 @@ async def _digest(
             data=data,
             keyboard=keyboard,
             card=card,
+            # In NAVIG OS the report opens the goal itself, where it can be answered.
+            links=[{"label": "Open Goals", "app": "goals", "target": "section/Standing"}],
         )
     except Exception:  # noqa: BLE001 — a report must never fail the cycle
         # WARNING, not debug: a goal whose reports stopped arriving looks exactly like

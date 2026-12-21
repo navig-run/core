@@ -89,6 +89,70 @@ def notify_operator(
     keyboard: list[list[dict]] | None = None,
     silent: bool = False,
     card: Any = None,
+    kind: str | None = None,
+    links: list[dict] | None = None,
+    actions: list[dict] | None = None,
+    media: list[dict] | None = None,
+) -> bool:
+    """Tell the operator. With ``kind`` (a notification type) it is a NAVIG
+    message: recorded in the Feed (NAVIG OS) first, sent to Telegram only while
+    that type's Telegram switch is on, and copied to the other channels switched
+    on for it (:mod:`navig.notify.publish`); ``links`` / ``actions`` / ``media``
+    ride on the Feed row. Without ``kind`` it is the bare Telegram transport the
+    router itself uses (unchanged).
+
+    Returns True when the operator HAS the message: the Bot API accepted it, or
+    Telegram was not asked for (switched off, or no bot set up) and the Feed
+    recorded it. False when Telegram was asked for and refused — the caller's
+    retry then lands on the same Feed row (a same-day dedupe key).
+    """
+    if kind:
+        return _publish_as(
+            kind, text, parse_mode=parse_mode, chat_id=chat_id, keyboard=keyboard,
+            silent=silent, card=card, links=links, actions=actions, media=media,
+        )
+    return _deliver(text, parse_mode=parse_mode, chat_id=chat_id, keyboard=keyboard,
+                    silent=silent, card=card)
+
+
+def _publish_as(kind: str, text: str, *, card: Any = None, links=None, actions=None,
+                media=None, **send: Any) -> bool:
+    import hashlib
+    from datetime import date
+
+    from navig.notify.publish import publish_sync, split_title
+
+    shown = text or ""
+    if card is not None and not shown.strip():
+        try:
+            shown = card.classic_html()
+        except Exception:  # noqa: BLE001 — fall back to whatever text there is
+            shown = ""
+    title, body = split_title(shown)
+    if not title:
+        return False
+    target = (send.get("chat_id") or resolve_operator_chat_id() or "").strip()
+    digest = hashlib.sha1(f"{kind}|{shown}".encode("utf-8", "replace")).hexdigest()[:16]
+    res = publish_sync(
+        kind, title, body,
+        telegram=(lambda: _deliver(text, card=card, **send)) if target else None,
+        links=links, actions=actions, media=media,
+        dedupe=f"op:{kind}:{date.today().isoformat()}:{digest}",
+    )
+    tg = next((c for c in res.get("channels", []) if c["channel"] == "telegram"), None)
+    if tg is not None and target:
+        return bool(tg["ok"])
+    return bool(res.get("feed_id"))
+
+
+def _deliver(
+    text: str,
+    *,
+    parse_mode: str = "HTML",
+    chat_id: str | None = None,
+    keyboard: list[list[dict]] | None = None,
+    silent: bool = False,
+    card: Any = None,
 ) -> bool:
     """Send *text* to the operator. Returns True only when the Bot API accepted it.
 

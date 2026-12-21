@@ -10,5 +10,5 @@ Common actions:
 - Edit/write: `navig file edit <remote> --content "..."` or `--stdin` / `--from-file <local>`
 - Remove: `navig file remove <remote> --recursive --force`
 
-Legacy compatibility:
-- `navig upload` / `navig download` / `navig ls` still exist for compatibility, but prefer `navig file ...`.
+The older top-level `upload` and `ls` names are retired, and `navig download` is now a
+different command (media download). Use `navig file ...` for remote files.

@@ -145,3 +145,82 @@ async def test_a_core_command_is_not_diverted_by_a_plugin_registration() -> None
     # /status is a real registry command; whatever it does, the plugin did not answer it.
     assert handled is True
     assert not any("plugin" in s.lower() for s in sent)
+
+
+# ── the "/" menu ────────────────────────────────────────────────────────────
+
+
+def test_menu_entries_list_valid_names_with_a_description() -> None:
+    plugin_commands.register("vacation", _handler, description="Vacation  mode\n on|off",
+                             plugin="distribution")
+    plugin_commands.register("mail", _handler, plugin="email")
+    plugin_commands.register("Bad-Name", _handler, plugin="x")  # Telegram rejects '-'
+    assert plugin_commands.menu_entries() == [
+        {"command": "mail", "description": "/mail"},
+        {"command": "vacation", "description": "Vacation mode on|off"},
+    ]
+
+
+class _MenuChannel:
+    """Enough of the Telegram channel for ``_register_commands``: records every API call."""
+
+    allowed_users = {900000001}
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict]] = []
+
+    async def _api_call(self, method: str, payload: dict) -> dict:
+        self.calls.append((method, payload))
+        return {"ok": True}
+
+    def _get_deck_url(self):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_a_plugin_command_reaches_the_menu_and_leads_the_owner_dm(monkeypatch) -> None:
+    from navig.gateway.channels import telegram_commands as tc
+
+    plugin_commands.register("vacation", _handler, description="Vacation mode", plugin="d")
+    full = [{"command": f"c{i}", "description": "x"} for i in range(tc.MAX_BOT_COMMANDS + 5)]
+    monkeypatch.setattr(tc.TelegramCommandsMixin, "_build_command_list_for_registration",
+                        staticmethod(lambda: list(full)))
+    channel = _MenuChannel()
+    channel._plugin_menu_entries = (
+        lambda taken: tc.TelegramCommandsMixin._plugin_menu_entries(channel, taken)
+    )
+    channel._register_owner_commands = (
+        lambda cmds, head=(): tc.TelegramCommandsMixin._register_owner_commands(channel, cmds, head)
+    )
+
+    await tc.TelegramCommandsMixin._register_commands(channel)  # type: ignore[arg-type]
+
+    scopes = [p for m, p in channel.calls if m == "setMyCommands"]
+    default, owner = scopes[0], scopes[1]
+    assert len(default["commands"]) == tc.MAX_BOT_COMMANDS  # the cap still holds
+    assert owner["scope"] == {"type": "chat", "chat_id": 900000001}
+    owner_names = [c["command"] for c in owner["commands"]]
+    assert "vacation" in owner_names[:10], "a plugin command must not fall off the owner's list"
+    assert len(owner["commands"]) == tc.MAX_BOT_COMMANDS
+
+
+@pytest.mark.asyncio
+async def test_a_short_registry_carries_plugin_commands_in_the_default_scope(monkeypatch) -> None:
+    from navig.gateway.channels import telegram_commands as tc
+
+    plugin_commands.register("vacation", _handler, description="Vacation mode", plugin="d")
+    monkeypatch.setattr(tc.TelegramCommandsMixin, "_build_command_list_for_registration",
+                        staticmethod(lambda: [{"command": "status", "description": "x"}]))
+    channel = _MenuChannel()
+    channel._plugin_menu_entries = (
+        lambda taken: tc.TelegramCommandsMixin._plugin_menu_entries(channel, taken)
+    )
+    channel._register_owner_commands = (
+        lambda cmds, head=(): tc.TelegramCommandsMixin._register_owner_commands(channel, cmds, head)
+    )
+
+    await tc.TelegramCommandsMixin._register_commands(channel)  # type: ignore[arg-type]
+
+    scopes = [p for m, p in channel.calls if m == "setMyCommands"]
+    assert len(scopes) == 1, "a list under the cap needs no owner scope"
+    assert [c["command"] for c in scopes[0]["commands"]] == ["status", "vacation"]

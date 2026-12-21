@@ -113,7 +113,13 @@ async def handle_deck_reminders_list(request: "web.Request") -> "web.Response":
     if store is None:
         return _err("runtime store unavailable", status=503)
     try:
-        rows = store.get_user_reminders(user_id) if user_id else []
+        rows = [dict(r) for r in store.get_user_reminders(user_id)] if user_id else []
+        from navig.gateway.deck.routes.apps import reminder_title  # noqa: PLC0415
+
+        for row in rows:
+            # The ping is stored in the brain's language; clients show the title
+            # and format remind_at themselves.
+            row["title"] = reminder_title(str(row.get("message") or ""))
         return _ok({
             "user_id": user_id,
             "count": len(rows),
@@ -256,10 +262,31 @@ def _schedule_error(schedule: str, *, yearly: Any = False) -> str | None:
     return CronParser.yearly_pin_error(schedule)
 
 
+def _job_summary(job: dict[str, Any]) -> str | None:
+    """A readable line for a job whose command is an opaque token.
+
+    A habit reminder's command is ``NAVIG_HABIT_REMINDER:<chat>:<base64>`` — a
+    wall of base64 in the list. Its sentence is what the operator recognises.
+    None for any other command, which already reads as itself.
+    """
+    name = str(job.get("name") or "")
+    if not name.startswith("habit:"):
+        return None
+    key = name[len("habit:"):]
+    try:
+        from navig.gateway.deck.routes.apps import habit_reminder_text  # noqa: PLC0415
+
+        return habit_reminder_text(key, str(job.get("command") or ""))
+    except Exception:  # noqa: BLE001 - a summary is never worth failing the list
+        return None
+
+
 async def handle_deck_crons_list(request: "web.Request") -> "web.Response":
     try:
         cs = _cron_service(request)
         jobs = [j.to_dict() for j in cs.list_jobs()]
+        for job in jobs:
+            job["summary"] = _job_summary(job)
         return _ok({"count": len(jobs), "jobs": jobs})
     except Exception as exc:
         logger.exception("crons list failed")

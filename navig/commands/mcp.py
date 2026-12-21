@@ -53,30 +53,29 @@ def install_mcp_cmd(name: str, options: dict[str, Any]):
 
     mcp_manager = _get_mcp_manager()
 
-    # Search directory for server details
-    results = mcp_manager.search_directory(name)
+    from navig import mcp_catalog  # noqa: PLC0415
 
-    if not results:
-        ch.error(f"MCP server '{name}' not found in directory")
-        ch.info("Search available servers with: navig mcp search <query>")
+    # An exact name only: installing "the first search hit" put a different
+    # package on the machine than the one the operator named.
+    server_info = mcp_catalog.get(name)
+    if server_info is None:
+        ch.error(f"MCP server '{name}' is not in the catalog")
+        near = [e["name"] for e in mcp_catalog.search(name)]
+        if near:
+            ch.info(f"Did you mean: {', '.join(near)}")
+        ch.info("List every server with: navig mcp search ''")
         raise typer.Exit(2)
 
-    # Use first exact match or first result
-    server_info = None
-    for result in results:
-        if result["name"] == name:
-            server_info = result
-            break
-
-    if not server_info:
-        server_info = results[0]
-
-    # Install
-    mcp_manager.install_server(
+    ok = mcp_manager.install_server(
         name=server_info["name"],
         package=server_info["package"],
         server_type=server_info["type"],
+        module=server_info.get("module"),
+        extra_args=server_info.get("args"),
+        env=server_info.get("env"),
     )
+    if not ok:
+        raise typer.Exit(1)
 
 
 def uninstall_mcp_cmd(name: str, options: dict[str, Any]):
@@ -219,44 +218,6 @@ def disable_mcp_cmd(name: str, options: dict[str, Any]):
     mcp_manager = _get_mcp_manager()
     if not mcp_manager.disable_server(name):   # same shape as enable, same exit-0 bug
         raise typer.Exit(_exit_code_for(mcp_manager, name))
-
-
-def start_mcp_cmd(name: str, options: dict[str, Any]):
-    """Start an MCP server."""
-    if options.get("dry_run"):
-        ch.dim(f"Would start MCP server: {name}")
-        return
-
-    mcp_manager = _get_mcp_manager()
-
-    if name == "all":
-        mcp_manager.start_all_enabled()
-    else:
-        mcp_manager.start_server(name)
-
-
-def stop_mcp_cmd(name: str, options: dict[str, Any]):
-    """Stop an MCP server."""
-    if options.get("dry_run"):
-        ch.dim(f"Would stop MCP server: {name}")
-        return
-
-    mcp_manager = _get_mcp_manager()
-
-    if name == "all":
-        mcp_manager.stop_all()
-    else:
-        mcp_manager.stop_server(name)
-
-
-def restart_mcp_cmd(name: str, options: dict[str, Any]):
-    """Restart an MCP server."""
-    if options.get("dry_run"):
-        ch.dim(f"Would restart MCP server: {name}")
-        return
-
-    mcp_manager = _get_mcp_manager()
-    mcp_manager.restart_server(name)
 
 
 def status_mcp_cmd(name: str, options: dict[str, Any]):

@@ -292,6 +292,16 @@ BUILTIN_MODULES: list[ModuleDef] = [
         requires=["gateway"], default_enabled=True, app_category="Comms",
     ),
     ModuleDef(
+        id="feed", label="Feed",
+        description="Every message NAVIG sends you — reports, mail, goals, health, media — with or without Telegram.",
+        kind=ModuleKind.APP, category="operate", icon="bell",
+        capability=None,
+        # NAVIG's own record of every notification (navig.notify.feed, /api/deck/notify/feed*).
+        # Telegram is one channel among several; this is where every message lives.
+        surfaces=["os-tile:feed"],
+        requires=["gateway"], default_enabled=True, app_category="Comms",
+    ),
+    ModuleDef(
         id="telegram", label="Telegram", description="Your bot, its chats and your Telegram account.",
         kind=ModuleKind.APP, category="operate", icon="send",
         capability=None,

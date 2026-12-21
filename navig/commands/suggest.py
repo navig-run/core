@@ -554,11 +554,38 @@ def show_quick_actions(plain: bool = False, json_out: bool = False) -> None:
 # ============================================================================
 
 import typer  # noqa: E402
+from typer.core import TyperGroup  # noqa: E402
 
 from navig import console_helper as ch  # noqa: E402
 from navig.console_helper import get_console
 
+
+class _QuickGroup(TyperGroup):
+    """`navig quick <name>` runs the action called *name*.
+
+    The help page, the built-in help table and this group's own docstrings all promised
+    the bare form (`navig q deploy`); the group only had `run`, so the bare form answered
+    "No such command". A first word that is not one of the group's verbs is now read as
+    an action name. An action named like a verb (`list`, `add`, …) still runs through
+    `navig quick run <name>`.
+    """
+
+    #: Read by the documentation guards: an unknown word under this group is an
+    #: argument of this command, not a dead reference.
+    free_name_command = "run"
+
+    def parse_args(self, ctx, args):  # noqa: ANN001, ANN201
+        for index, token in enumerate(args):
+            if token.startswith("-"):
+                continue
+            if token not in self.commands:
+                args = [*args[:index], self.free_name_command, *args[index:]]
+            break
+        return super().parse_args(ctx, args)
+
+
 quick_app = typer.Typer(
+    cls=_QuickGroup,
     help="Quick action shortcuts for frequent operations",
     invoke_without_command=True,
     no_args_is_help=False,
@@ -593,11 +620,14 @@ def quick_run(
     Run a quick action by name.
 
     Examples:
-        navig quick run deploy
+        navig quick deploy
         navig quick run backup --dry-run
-        navig q run status
+        navig q status
     """
-    run_quick_action(name, dry_run=dry_run)
+    # The runner returns False for an unknown name and for a command that failed; both
+    # used to be dropped here, so a missing action exited 0.
+    if not run_quick_action(name, dry_run=dry_run):
+        raise typer.Exit(1)
 
 
 @quick_app.command("add")

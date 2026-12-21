@@ -23,6 +23,7 @@ Nothing here renders a card. A plugin command builds its own body with
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -32,6 +33,7 @@ __all__ = [
     "PluginCommand",
     "clear",
     "get",
+    "menu_entries",
     "names",
     "register",
     "unregister",
@@ -112,6 +114,27 @@ def get(name: str) -> PluginCommand | None:
 def names() -> list[str]:
     """Every registered plugin command, sorted — the surface a help screen could list."""
     return sorted(_COMMANDS)
+
+
+#: What Telegram's ``setMyCommands`` accepts as a command name.
+_MENU_NAME = re.compile(r"^[a-z0-9_]{1,32}$")
+
+
+def menu_entries() -> list[dict[str, str]]:
+    """The registered commands as ``setMyCommands`` entries, sorted by name.
+
+    Without this a plugin command answered when typed but never appeared in the "/" menu:
+    the menu is built from the core registry, which cannot name a plugin. A name Telegram
+    would reject is left out (one bad entry fails the whole payload).
+    """
+    entries: list[dict[str, str]] = []
+    for key in sorted(_COMMANDS):
+        if not _MENU_NAME.match(key):
+            logger.debug("plugin command /%s left out of the menu: not a Telegram name", key)
+            continue
+        description = " ".join((_COMMANDS[key].description or "").split())[:256] or f"/{key}"
+        entries.append({"command": key, "description": description})
+    return entries
 
 
 def unregister(name: str) -> bool:

@@ -1131,3 +1131,34 @@ def test_show_and_files_say_where_the_work_is_and_print_the_link(data_dir, board
     assert "1 file(s)" in shown and "View it" in shown and f"/goals/{goal['id']}/view/" in shown
     listed = run(cli.goal_app, ["files", goal["id"]]).output.replace("\n", "")
     assert "view it from any device" in listed and f"/goals/{goal['id']}/view/" in listed
+
+
+def test_an_unfilled_profile_template_is_skipped_and_the_operators_own_note_is_named(
+    tmp_path, monkeypatch
+):
+    """The brain's USER.md was the stock template; the real note sat four folders deep."""
+    config = tmp_path / "cfg"
+    (config / "workspace").mkdir(parents=True)
+    (config / "workspace" / "USER.md").write_text(
+        "# User Profile\n- **Name**: (Your name here)\n", encoding="utf-8"
+    )
+    identity = config / "spaces" / "human-space" / "ops" / "06-identity"
+    identity.mkdir(parents=True)
+    (identity / "who-i-am.md").write_text("# Who I am", encoding="utf-8")
+    (identity / "who-i-am.ru.md").write_text("# Кто я", encoding="utf-8")
+    (identity / "notes.md").write_text("x", encoding="utf-8")
+    hidden = config / "spaces" / "human-space" / ".git"
+    hidden.mkdir()
+    (hidden / "profile.md").write_text("x", encoding="utf-8")
+    monkeypatch.setenv("NAVIG_CONFIG_DIR", str(config))
+
+    text = sg._sources_paragraph("readonly")
+
+    assert "USER.md" not in text
+    assert str(identity / "who-i-am.md") in text and str(identity / "who-i-am.ru.md") in text
+    assert "notes.md" not in text and ".git" not in text
+    assert "in their own words" in text and "first." in text
+
+    (config / "workspace" / "USER.md").write_text("# User Profile\n- **Name**: Sam\n", encoding="utf-8")
+    text = sg._sources_paragraph("readonly")
+    assert str(config / "workspace" / "USER.md") in text and str(identity / "who-i-am.md") in text

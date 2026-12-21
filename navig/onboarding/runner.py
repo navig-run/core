@@ -111,7 +111,10 @@ def should_auto_run_onboarding(argv: Sequence[str] | None = None) -> bool:
     # the 13-step onboarding ran before `initialize`, printing a welcome banner and a
     # telemetry ping into the stream, and a directory's introspection only survived
     # because mcp-proxy buffered it. Every `mcp` subcommand is programmatic by definition.
-    skip_cmds = {"config", "help", "mcp", "onboard", "quickstart", "service", "update", "version"}
+    #
+    # `setup` IS guided setup (navig.onboarding.journey): running the terminal wizard
+    # in front of it would put two setups on screen, one inside the other.
+    skip_cmds = {"config", "help", "mcp", "onboard", "quickstart", "service", "setup", "update", "version"}
     if command_tokens[0] in skip_cmds:
         return False
 

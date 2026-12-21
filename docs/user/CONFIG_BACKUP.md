@@ -18,20 +18,20 @@ Export your NAVIG configuration to a backup file.
 | Option | Description |
 |--------|-------------|
 | `--output`, `-o` | Output file path (default: auto-generated with timestamp) |
-| `--format`, `-f` | Export format: `json` (default) or `archive` (.tar.gz) |
+| `--format`, `-f` | Export format: `archive` (.tar.gz, default) or `json` |
 | `--encrypt`, `-e` | Encrypt the backup with a password |
+| `--password`, `-p` | Encryption password (prompted if not given) |
 | `--include-secrets` | Include actual secrets (default: redacted for safety) |
-| `--hosts-only` | Export only host configurations |
-| `--apps-only` | Export only application configurations |
+| `--brain` | Also carry this install's state (databases, memory, sessions, license); requires `--encrypt` |
 
 **Examples:**
 
 ```bash
-# Basic export to JSON (secrets redacted)
+# Basic export (archive, secrets redacted)
 navig backup export
 
-# Export to specific location
-navig backup export --output ~/backups/navig-prod.json
+# Export as JSON to a specific location
+navig backup export --format json --output ~/backups/navig-prod.json
 
 # Export as compressed archive
 navig backup export --format archive
@@ -43,8 +43,8 @@ navig backup export --encrypt --format archive
 # Export with secrets (use with caution!)
 navig backup export --include-secrets --encrypt
 
-# Export only hosts
-navig backup export --hosts-only
+# Move the whole install to another machine
+navig backup export --brain --encrypt
 ```
 
 ### `navig backup import`
@@ -55,11 +55,9 @@ Import configuration from a backup file.
 | Option | Description |
 |--------|-------------|
 | `file` | Path to the backup file (required) |
-| `--overwrite` | Overwrite existing configurations (default: merge) |
+| `--merge` / `--replace` | Merge (default) keeps existing entries and adds new ones; `--replace` overwrites entries present in the backup. Neither deletes anything |
 | `--password`, `-p` | Password for encrypted backups |
-| `--dry-run` | Preview import without making changes |
-| `--hosts-only` | Import only host configurations |
-| `--apps-only` | Import only application configurations |
+| `--brain` | Also restore the install's state from a `--brain` export; refuses while the daemon is running |
 
 **Examples:**
 
@@ -67,17 +65,11 @@ Import configuration from a backup file.
 # Import with merge (keeps existing, adds new)
 navig backup import navig-export-2025-01-06.json
 
-# Import with overwrite (replaces existing)
-navig backup import navig-export.json --overwrite
+# Import and overwrite entries the backup contains
+navig backup import navig-export.json --replace
 
 # Import encrypted backup
 navig backup import navig-export.tar.gz.enc --password mypassword
-
-# Preview what would be imported
-navig backup import backup.json --dry-run
-
-# Import only hosts from backup
-navig backup import backup.json --hosts-only
 ```
 
 ### `navig backup show`
@@ -201,7 +193,7 @@ navig backup export
 navig host edit production
 
 # If something goes wrong, restore
-navig backup import ~/.navig/exports/navig-export-*.json --overwrite
+navig backup import ~/.navig/exports/navig-export-*.json --replace
 ```
 
 ### Share Configuration with Team
@@ -256,5 +248,5 @@ cd ~/dotfiles && git add . && git commit -m "Update NAVIG config"
 ### Import doesn't show new hosts
 
 - Check if hosts with same names already exist (merge mode skips)
-- Use `--overwrite` to replace existing
-- Verify the backup contains expected data with `navig backup import --dry-run`
+- Use `--replace` to overwrite existing entries
+- Verify the backup contains the hosts you expect: a `--format json` export is readable as text

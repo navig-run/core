@@ -109,6 +109,7 @@ def env(monkeypatch):
 
     monkeypatch.setattr("navig.notify.dispatch", fake_dispatch)
     monkeypatch.setattr("navig.core.background.spawn", lambda coro, name=None: state["spawned"].append(coro))
+    monkeypatch.setattr(sms_webhook, "_seen_sids", type(sms_webhook._seen_sids)())
     return state
 
 
@@ -123,7 +124,8 @@ async def _post(env, form, *, sign_url=None, headers=None, bad_sig=False):
         resp = await client.post("/sms/webhook", data=form, headers=h)
         assert resp.status == 200
         assert "<Response></Response>" in await resp.text()
-    for coro in env["spawned"]:
+    spawned, env["spawned"] = env["spawned"], []
+    for coro in spawned:
         await coro
     return env
 
@@ -206,3 +208,36 @@ async def test_a_failed_turn_still_answers(env):
     await _post(env, {"From": OWNER, "Body": "hi"})
 
     assert len(env["adapter"].sent) == 1 and "couldn't" in env["adapter"].sent[0][1]
+
+
+async def test_a_retried_message_is_answered_once(env):
+    form = {"From": OWNER, "Body": "how full is my disk?", "MessageSid": "SM0001"}
+    await _post(env, form)
+    await _post(env, form)  # Twilio's retry, or a captured request replayed
+
+    assert len(env["router"].calls) == 1
+    assert env["adapter"].sent == [(OWNER, "Disk C: is 41% full.")]
+
+
+async def test_a_replayed_unknown_sender_text_notifies_once(env):
+    form = {"From": "+15550199999", "Body": "hello", "MessageSid": "SM0002"}
+    await _post(env, form)
+    await _post(env, form)
+    assert len(env["notified"]) == 1
+
+
+async def test_two_texts_with_different_ids_are_both_answered(env):
+    await _post(env, {"From": OWNER, "Body": "one", "MessageSid": "SM0003"})
+    await _post(env, {"From": OWNER, "Body": "two", "MessageSid": "SM0004"})
+    assert [c["message"] for c in env["router"].calls] == ["one", "two"]
+
+
+def test_old_ids_expire_and_the_memory_stays_bounded(monkeypatch):
+    monkeypatch.setattr(sms_webhook, "_seen_sids", type(sms_webhook._seen_sids)())
+    assert sms_webhook._already_seen({"MessageSid": "SMa"}, now=0.0) is False
+    assert sms_webhook._already_seen({"MessageSid": "SMa"}, now=10.0) is True
+    assert sms_webhook._already_seen({"MessageSid": "SMa"}, now=sms_webhook._SEEN_TTL_S + 20) is False
+    for i in range(sms_webhook._SEEN_MAX + 50):
+        sms_webhook._already_seen({"MessageSid": f"SM{i}"}, now=100.0)
+    assert len(sms_webhook._seen_sids) <= sms_webhook._SEEN_MAX
+    assert sms_webhook._already_seen({}, now=0.0) is False  # no id → never deduped

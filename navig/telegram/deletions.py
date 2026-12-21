@@ -741,7 +741,24 @@ async def flush_digest(channel: Any, *, force: bool = False) -> dict[str, Any]:
                 [{"text": f"🔕 {quiet}", "callback_data": f"{CB_PREFIX}off"}],
             ]
         }
-        ok = await _send(channel, body, keyboard=keyboard)
+        # A NAVIG message: filed in NAVIG OS first, sent to Telegram while the
+        # `deletions_digest` switch is on. Names and counts only — the same
+        # lock-screen-safe text — never the deleted messages themselves.
+        try:
+            from navig.notify.publish import publish  # noqa: PLC0415
+
+            outcome = await publish(
+                "deletions_digest",
+                f"🗑 {head}",
+                body.split("\n", 1)[1] if "\n" in body else "",
+                telegram_async=lambda: _send(channel, body, keyboard=keyboard),
+                links=[{"label": "Open Telegram", "app": "telegram", "target": "section/chats"}],
+            )
+            tg = next((c for c in outcome.get("channels", []) if c["channel"] == "telegram"), None)
+            ok = bool(tg["ok"]) if tg is not None else bool(outcome.get("feed_id"))
+        except Exception:  # noqa: BLE001 — the Feed must never cost the card
+            logger.debug("deletion digest: feed publish failed", exc_info=True)
+            ok = await _send(channel, body, keyboard=keyboard)
         if ok:
             # Advance ONLY on a delivered card. A failed send that moved the
             # watermark would silently drop the window it was reporting.

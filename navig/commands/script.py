@@ -52,7 +52,12 @@ def list_scripts():
     ch.console.print(table)
 
 
-@script_app.command("run")
+@script_app.command(
+    "run",
+    # Everything after the name belongs to the script. Without this, the documented
+    # `navig script run process_data --input file.csv` answered "No such option: --input".
+    context_settings={"ignore_unknown_options": True, "allow_interspersed_args": False},
+)
 def run_script(
     name: str = typer.Argument(..., help="Script name (without extension)"),
     args: list[str] | None = typer.Argument(None, help="Arguments to pass to script"),

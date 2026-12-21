@@ -6,7 +6,7 @@ NAVIG now supports cross-platform desktop automation across Windows, macOS, and 
 
 ### Windows
 - **Backend**: AutoHotkey v2
-- **Installation**: `navig ahk install`
+- **Installation**: install AutoHotkey v2 from https://www.autohotkey.com/v2/; `navig ahk install` checks that it is found
 - **CLI**: `navig ahk <command>`
 
 ### Linux
@@ -162,13 +162,13 @@ The WorkflowEvolver understands cross-platform constraints and will generate por
 
 ```bash
 # List available workflows
-navig workflow list
+navig flow list
 
 # Run workflow
-navig workflow run <name>
+navig flow run <name>
 
 # Run with variables
-navig workflow run <name> --var app_name=Calculator
+navig flow run <name> --var app_name=Calculator
 ```
 
 ## Agent Integration
@@ -206,7 +206,7 @@ brew install cliclick
 
 ### Windows
 ```bash
-# Install AutoHotkey v2
+# Install AutoHotkey v2 from https://www.autohotkey.com/v2/, then confirm NAVIG finds it
 navig ahk install
 ```
 

@@ -363,7 +363,7 @@ git pull origin main
 bash navig_quick_setup.sh --fast
 
 # Or for incremental updates
-navig service upgrade
+navig update run
 ```
 
 ---

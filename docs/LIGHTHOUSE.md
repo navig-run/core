@@ -61,8 +61,8 @@ navig gateway start
 
 With no token configured, `navig lighthouse deploy` opens the Cloudflare token
 page, prints the exact permissions, and reads a hidden paste — then vaults it.
-`navig init` also offers all of this as an **optional first-run step** ("Make
-navig reachable anywhere with no tunnel?").
+`navig init` also offers all of this as an **optional first-run step**
+("Make navig reachable anywhere with no tunnel?").
 
 ### Create your Cloudflare API token (~30s, free plan is fine)
 

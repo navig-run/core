@@ -249,9 +249,15 @@ async def handle_os_pair_start(request: "web.Request") -> "web.Response":
         return _error(409, "disabled", "Remote access is turned off. Turn it on first.")
 
     code, expires = await asyncio.to_thread(_store().mint_pair_code)
+    link = pair_link(uplink.lighthouse_url, uplink.tenant, code)
+    from navig.core.qr import qr_matrix  # noqa: PLC0415 — pure Python, no dependency
+
     return _json(
         {
-            "link": pair_link(uplink.lighthouse_url, uplink.tenant, code),
+            "link": link,
+            # The link as QR modules ("1" = dark), so a browser draws the code to scan
+            # with no QR library of its own. Additive: older clients ignore it.
+            "qr": ["".join("1" if m else "0" for m in row) for row in qr_matrix(link)],
             "code": code,
             "expires_at": expires,
             "ttl_s": PAIR_CODE_TTL_S_HINT,
@@ -286,11 +292,29 @@ async def handle_os_link_start(request: "web.Request") -> "web.Response":
     if relay is not None and not relay.enabled:
         return _error(409, "disabled", "Remote access is turned off. Turn it on first.")
 
-    code, expires = await asyncio.to_thread(_store().mint_pair_code, ttl_s=LINK_CODE_TTL_S, kind="brain")
+    # What the linked machine may call (navig.gateway.deck.scopes). Chosen HERE, by the
+    # owner on this computer; the machine that redeems the link never names one.
+    from navig.gateway.deck.scopes import SCOPES
+
+    try:
+        body = await request.json() if request.can_read_body else {}
+    except Exception:  # noqa: BLE001
+        body = {}
+    scope = str((body or {}).get("scope") or "") if isinstance(body, dict) else ""
+    if scope and scope not in SCOPES:
+        return _error(
+            400, "unknown_scope",
+            f"There is no scope called {scope!r}. Known scopes: {', '.join(sorted(SCOPES))}.",
+        )
+
+    code, expires = await asyncio.to_thread(
+        _store().mint_pair_code, ttl_s=LINK_CODE_TTL_S, kind="brain", scope=scope
+    )
     return _json(
         {
             "link": brain_link(uplink.lighthouse_url, uplink.tenant, code),
             "code": code,
+            "scope": scope,
             "expires_at": expires,
             "ttl_s": LINK_CODE_TTL_S_HINT,
             "hostname": socket.gethostname(),
@@ -413,15 +437,20 @@ async def _link_redeem(request: "web.Request", body: dict[str, Any]) -> "web.Res
     """Another NAVIG OS trades a brain-link code for its own ``brain`` device token."""
     code = str(body.get("code") or "")
     store = _store()
-    if not code or not await asyncio.to_thread(store.take_pair_code, code, kind="brain"):
+    # The scope comes from the code the owner minted, never from this request's body.
+    scope = await asyncio.to_thread(store.redeem_pair_code, code, kind="brain") if code else None
+    if scope is None:
         return _error(
             400, "invalid_code",
             "That link has expired or was already used. Make a new one on your computer: navig os link",
         )
     ua = request.headers.get("User-Agent", "")
     name = str(body.get("name") or "").strip() or "NAVIG OS"
-    device_id, token = await asyncio.to_thread(store.add_device, name=name, ua=ua, kind="brain")
-    await _emit(request, "os.device.paired", {"id": device_id, "name": name, "kind": "brain"})
+    device_id, token = await asyncio.to_thread(store.add_device, name=name, ua=ua, kind="brain", scope=scope)
+    paired: dict[str, Any] = {"id": device_id, "name": name, "kind": "brain"}
+    if scope:
+        paired["scope"] = scope
+    await _emit(request, "os.device.paired", paired)
     return _json({"deviceId": device_id, "deviceToken": token, "name": name, "hostname": socket.gethostname()})
 
 

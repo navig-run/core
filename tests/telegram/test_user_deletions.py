@@ -46,6 +46,11 @@ class _FakeCfg:
 def cfg(tmp_path, monkeypatch):
     fake = _FakeCfg()
     monkeypatch.setenv("NAVIG_DATA_DIR", str(tmp_path / "data"))
+    # Alerts are filed in the Feed: prove its store is the temp one, never the real Feed.
+    from navig.notify import store as feed_store
+
+    monkeypatch.setattr(feed_store, "_initialised", None)
+    assert str(feed_store._db_path()).startswith(str(tmp_path)), feed_store._db_path()
     monkeypatch.setattr(ud, "_cfg", lambda: fake)
     # Offline by default: no bot, so delivery falls back to Saved Messages. The real
     # resolver would read the vault and could reach the live bot.
@@ -526,3 +531,64 @@ async def test_a_refused_rich_list_is_resent_plain(cfg):
     rows = [{"chat_id": 5, "room_title": "Ada", "text": "hi", "deleted_at": SENT}]
     assert await ud.send_list(bot, 4242, rows)
     assert [c[1].get("parse_mode") for c in bot.calls] == ["HTML", None]
+
+
+async def test_an_alert_is_filed_in_the_feed_without_the_deleted_words(cfg, store, monkeypatch):
+    from navig.notify import feed
+
+    bot = _Bot()
+    monkeypatch.setattr(ud, "_bot_channel", lambda: bot)
+    _seed(store, (90, 91))
+    await ud.sweep(_Client(present=(90,), entity=object()), store)
+    report = {"chats": [{"chat_id": 5, "title": "Ada", "type": "user", "loud": 1,
+                         "loud_ids": [91]}]}
+    monkeypatch.setattr(ud, "announceable", lambda r: r["chats"])
+    out = await ud.notify(_Client(present=()), report, store)
+    assert out["sent"] and out["via"] == "bot" and out.get("feed_id")
+    item = feed.get(out["feed_id"])
+    assert item["type"] == ud.FEED_TYPE and "Ada" in (item["title"] + item["body"])
+    assert "m91" not in item["title"] + item["body"]     # the Feed copy never quotes
+    assert "m91" in bot.calls[0][1]["text"]               # the Telegram alert does
+
+
+async def test_switched_off_in_navig_os_is_filed_not_sent(cfg, monkeypatch):
+    from navig.notify import feed, prefs
+
+    prefs.set_cell(ud.FEED_TYPE, "telegram", False)
+    bot = _Bot()
+    monkeypatch.setattr(ud, "_bot_channel", lambda: bot)
+    out = await ud.filed(_Client(present=()), "🗑 Deleted: 1", summary="🗑 Deleted: 1")
+    assert out["sent"] is False and bot.calls == []
+    assert out["switched_off"] is True                    # on purpose, not a failure
+    assert feed.get(out["feed_id"])["title"] == "🗑 Deleted: 1"
+    level, text = ud.notify_outcome(out)
+    assert level == "info" and "NAVIG OS" in text
+
+
+@pytest.mark.parametrize("note, expected", [
+    (None, None),
+    ({}, None),
+    ({"sent": False, "reason": "only quiet reasons"}, None),
+    ({"sent": False, "reason": "mode is record"}, None),
+    ({"sent": True, "via": "bot"}, ("success", "alert sent to the navig bot (your DM)")),
+    ({"sent": True, "via": "saved"}, ("success", "alert sent to Saved Messages")),
+    ({"sent": False, "reason": "Forbidden: bot was blocked", "feed_id": "f1"},
+     ("warning", "alert not sent: Forbidden: bot was blocked · kept in the NAVIG OS Feed")),
+    ({"sent": False, "reason": ""}, ("warning", "alert not sent: unknown reason")),
+])
+def test_a_scan_says_when_its_alert_failed(note, expected):
+    """A cron scan printed nothing on a failed alert: a broken bot looked like a quiet day."""
+    assert ud.notify_outcome(note) == expected
+
+
+async def test_a_broken_feed_never_costs_the_alert(cfg, monkeypatch):
+    import navig.notify.publish as publish
+
+    async def boom(*a, **k):
+        raise RuntimeError("feed down")
+
+    monkeypatch.setattr(publish, "publish", boom)
+    bot = _Bot()
+    monkeypatch.setattr(ud, "_bot_channel", lambda: bot)
+    out = await ud.filed(_Client(present=()), "🗑 Deleted: 1")
+    assert out["sent"] and len(bot.calls) == 1

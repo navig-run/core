@@ -705,6 +705,93 @@ async def test_the_cycle_mission_ends_before_crons_timeout(tmp_path, board, call
     assert ex.missions[1].timeout_secs == 300.0
 
 
+def _file_a_half_sentence(board, goal_id, text="Good, the space exists. Let me check the revenue there:"):
+    """The state a goal was left in before unfinished runs were refused."""
+    board._write("UPDATE board_goal SET last_report = ? WHERE id = ?", (text, goal_id))
+
+
+async def test_a_goal_whose_stored_report_is_unusable_starts_from_its_last_real_one(tmp_path, board, calls):
+    goal = _goal(board)
+    ex = FakeExecutor(tmp_path, [
+        ("ok", "**Found**\n- Store listing is live, no sales yet\nSTATUS: CONTINUE"),
+        ("fail", "turn_limit: ran out of turns"),
+        ("ok", "**Found**\n- nothing new\nSTATUS: CONTINUE"),
+    ])
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    _file_a_half_sentence(board, goal["id"])
+
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+
+    prompt = ex.missions[-1].payload["message"]
+    assert "Store listing is live, no sales yet" in prompt
+    assert "Let me check the revenue there" not in prompt
+
+
+async def test_the_operators_answer_survives_a_recovered_report(tmp_path, board, calls):
+    goal = _goal(board)
+    ex = FakeExecutor(tmp_path, [("ok", "**Needs you**\n- choose the route\nSTATUS: CONTINUE")])
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    _file_a_half_sentence(board, goal["id"], f"Let me look:\n\n{sg.ANSWER_HEADING}\ncandidat libre")
+
+    seen = sg.with_recovered_memory(board.get_goal(goal["id"]), store=ex.store)
+
+    report, answers = sg.split_answers(seen["last_report"])
+    assert "choose the route" in report and answers == ["candidat libre"]
+
+
+def test_a_goal_with_a_usable_report_never_reads_its_history(board, monkeypatch):
+    goal = {**_goal(board), "cycles_run": 3, "last_report": "**Found**\n- disk at 71%"}
+    monkeypatch.setattr(sg, "history", lambda *a, **kw: pytest.fail("history was read"))
+
+    assert sg.with_recovered_memory(goal) is goal
+
+
+def test_an_unreadable_history_never_stops_a_cycle_from_being_prepared(board, monkeypatch):
+    goal = {**_goal(board), "cycles_run": 3, "last_report": "Let me check:"}
+
+    def broken(*a, **kw):
+        raise OSError("runtime store is locked")
+
+    monkeypatch.setattr(sg, "history", broken)
+
+    assert sg.with_recovered_memory(goal) is goal
+    assert "Let me check" not in sg.build_prompt(goal, 4)
+
+
+async def test_history_marks_a_run_that_ended_on_a_half_sentence_as_not_reported(tmp_path, board, calls):
+    goal = _goal(board)
+    ex = FakeExecutor(tmp_path, [
+        ("ok", "**Found**\n- one\nSTATUS: CONTINUE"),
+        ("ok", "Good, it exists. Let me check there:"),
+    ])
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+
+    by_cycle = {row["cycle"]: row["reported"] for row in sg.history(goal["id"], store=ex.store)}
+
+    assert by_cycle == {1: True, 2: False}
+
+
+def test_cli_show_prints_the_last_real_report_when_the_stored_one_is_unusable(board, calls, monkeypatch):
+    from typer.testing import CliRunner
+
+    from navig.commands import goal as cli
+
+    goal = _goal(board)
+    _file_a_half_sentence(board, goal["id"])
+    monkeypatch.setattr(cli, "_store", lambda: board)
+    monkeypatch.setattr(sg, "find_job", lambda gid: None)
+    monkeypatch.setattr(
+        sg, "recover_report", lambda g, **kw: {"cycle": 3, "report": "**Found**\n- Store listing is live"}
+    )
+
+    out = CliRunner().invoke(cli.goal_app, ["show", goal["id"]]).output
+
+    assert "Last good report (cycle 3)" in out and "Store listing is live" in out
+    assert "No cycle has produced a report yet" not in out
+
+
 async def test_history_lists_each_cycle_with_its_own_report(tmp_path, board, calls):
     goal, other = _goal(board), _goal(board, title="other")
     ex = FakeExecutor(tmp_path, [
@@ -1042,14 +1129,174 @@ def test_goal_list_keeps_the_id_and_name_in_a_narrow_terminal(board, calls, monk
     title = "Keep the backups fresh and verified every week"
     gid = json.loads(run(cli.goal_app, ["add", title, "--every", "6h", "--json"]).output)["id"]
 
-    # The shared console reads COLUMNS once (tests/conftest.py), so set its width.
-    monkeypatch.setattr(cli.ch.console, "width", 80)
-    narrow = run(cli.goal_app, ["list"]).output
-    assert gid in narrow, narrow
-    assert "Keep the backups" in narrow and "active" in narrow
-    assert "Every" not in narrow and "Last run" not in narrow
-    assert "…" not in narrow, narrow
+    # The shared console reads COLUMNS once (tests/conftest.py), so set its width —
+    # and put it back by assignment. `monkeypatch.setattr` on this lazy proxy decides
+    # at setup whether to restore or DELETE, and which one depends on test order: the
+    # delete path raised "property 'width' … has no deleter" in a mixed gate run.
+    console = cli.ch.console
+    before = console.width
+    try:
+        console.width = 80
+        narrow = run(cli.goal_app, ["list"]).output
+        assert gid in narrow, narrow
+        assert "Keep the backups" in narrow and "active" in narrow
+        assert "Every" not in narrow and "Last run" not in narrow
+        assert "…" not in narrow, narrow
 
-    monkeypatch.setattr(cli.ch.console, "width", 140)
-    wide = run(cli.goal_app, ["list"]).output
-    assert gid in wide and "Every" in wide and "Last run" in wide
+        console.width = 140
+        wide = run(cli.goal_app, ["list"]).output
+        assert gid in wide and "Every" in wide and "Last run" in wide
+    finally:
+        console.width = before
+
+
+PREAMBLE = "Good, company space exists. Let me check for revenue/product information there:"
+
+
+@pytest.mark.asyncio
+async def test_a_cycle_that_stops_on_a_lead_in_is_a_failed_cycle(board, calls, tmp_path):
+    """No STATUS line and no heading: the model stopped mid-work, it did not report."""
+    goal = _goal(board)
+    ex = FakeExecutor(
+        tmp_path,
+        [("ok", "**Found**\n- Disk at 41%.\nSTATUS: CONTINUE"), ("ok", PREAMBLE)],
+    )
+
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+
+    after = board.get_goal(goal["id"])
+    assert "Disk at 41%." in after["last_report"], "the last real report is still the memory"
+    assert "stopped mid-work" in after["last_error"] and "Let me check" in after["last_error"]
+    assert after["fail_streak"] == 1 and after["run_state"] == "active"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("**Found**\n- nothing new", True),
+        ("## Needs you\n- pick a route", True),
+        ("Checked:\n- the wiki", True),
+        ("All good.\nSTATUS: DONE", True),
+        ("**Found** revenue snapshot 2026-12-06.", True),
+        (PREAMBLE, False),
+        ("I found nothing, checked everything and changed my mind.", False),
+        ("", False),
+    ],
+)
+def test_is_report(text, expected):
+    assert sg.is_report(text) is expected
+
+
+def test_a_stored_lead_in_is_not_fed_back_as_memory_or_shown_as_a_report(board, calls, monkeypatch):
+    """The brain holds one from 2026-12-06; nothing should read it as what was found."""
+    from typer.testing import CliRunner
+
+    from navig.commands import goal as cli
+
+    goal = _goal(board)
+    board._write("UPDATE board_goal SET last_report = ? WHERE id = ?", (PREAMBLE, goal["id"]))
+    stored = board.get_goal(goal["id"])
+    assert stored["last_report"] == PREAMBLE
+
+    prompt = sg.build_prompt(stored, 2)
+    assert "Let me check" not in prompt and "No cycle has produced a report yet." in prompt
+
+    monkeypatch.setattr(cli, "_store", lambda: board)
+    shown = CliRunner().invoke(cli.goal_app, ["show", goal["id"]]).output
+    assert "Let me check" not in shown and "No cycle has produced a report yet." in shown
+
+    kept = {**stored, "last_report": "Disk at 41%, the trend is flat."}
+    assert "Disk at 41%" in sg.build_prompt(kept, 2), "a report without headings is still memory"
+
+
+# ── the sentence a model writes on its way to the report ─────────────────────
+
+_LED = (
+    "Теперь проверю текущее время и обновлю статус цикла:\n\n"
+    "**Needs you**\n- Выбрать маршрут\n\n**Found**\n- Задача просрочена\n\nSTATUS: BLOCKED"
+)
+
+
+def test_a_lead_in_before_the_first_heading_is_not_part_of_the_report():
+    verdict, report = sg.parse_verdict(_LED)
+
+    assert verdict == "blocked"
+    assert report.startswith("**Needs you**") and "Теперь проверю" not in report
+    assert "Задача просрочена" in report
+
+
+@pytest.mark.parametrize(
+    "report",
+    [
+        "This week the dossier moved forward.\n\n**Found**\n- NEPH issued",  # a sentence, not an announcement
+        "**Found**\n- Checked the following:\n- one",  # nothing before the first heading
+        "Let me check the revenue there:",  # no heading: refused elsewhere, never emptied here
+        ("Background. " * 60) + "see below:\n\n**Found**\n- x",  # long: content, not a lead-in
+    ],
+)
+def test_only_a_short_announcing_lead_in_is_cut(report):
+    assert sg.strip_lead_in(report) == report.strip()
+
+
+@pytest.mark.parametrize(
+    "lead",
+    [
+        "---\n\n",  # live 2026-12-13: a goal card opened on a bare rule
+        "***\n",
+        "Now updating the cycle status:\n\n---\n\n",  # the rule hid the announcing ":"
+    ],
+)
+def test_a_rule_before_the_first_heading_is_layout_not_content(lead):
+    assert sg.strip_lead_in(lead + "**Needs you**\n- pick one") == "**Needs you**\n- pick one"
+
+
+def test_a_rule_does_not_make_a_real_introduction_disposable():
+    report = "This week the dossier moved forward.\n\n---\n\n**Found**\n- NEPH issued"
+    assert sg.strip_lead_in(report) == report
+
+
+def test_a_stored_report_with_a_lead_in_is_not_handed_to_the_next_cycle(board):
+    goal = _goal(board)
+    goal["last_report"] = "Now updating the cycle status:\n\n**Found**\n- disk at 71%"
+
+    prompt = sg.build_prompt(goal, 2)
+
+    assert "disk at 71%" in prompt and "Now updating the cycle status" not in prompt
+
+
+@pytest.mark.parametrize(
+    ("report", "expected"),
+    [
+        (_LED.replace("\n\nSTATUS: BLOCKED", ""), "Needs you: Выбрать маршрут"),
+        ("**Found** nothing new", "Found: nothing new"),
+        ("## Checked\n\n* the task list", "Checked: the task list"),
+        ("Nothing new this week.", "Nothing new this week."),
+        ("**Found**", "Found"),
+        ("", ""),
+    ],
+)
+def test_a_cycle_summary_says_what_was_reported_not_which_heading_came_first(report, expected):
+    assert sg.summary_line(report) == expected
+
+
+def test_cli_history_summarises_a_cycle_by_its_content(tmp_path, board, calls, monkeypatch):
+    import asyncio
+
+    from typer.testing import CliRunner
+
+    from navig.commands import goal as cli
+
+    goal = _goal(board)
+    ex = FakeExecutor(tmp_path, [("ok", _LED)])
+    asyncio.run(sg.run_goal_cycle(None, goal["id"], store=board, executor=ex))
+    monkeypatch.setattr(cli, "_store", lambda: board)
+    monkeypatch.setattr(sg, "history", lambda gid, **kw: [
+        {"cycle": 1, "status": "succeeded", "verdict": "blocked", "started_at": "2026-12-19T09:00:00",
+         "receipt_id": "0ea6c035", "report": board.get_goal(goal["id"])["last_report"], "error": None},
+    ])
+    monkeypatch.setenv("COLUMNS", "200")
+
+    out = CliRunner().invoke(cli.goal_app, ["history", goal["id"]]).output
+
+    assert "Needs you: Выбрать маршрут" in out and "Теперь проверю" not in out

@@ -269,11 +269,23 @@
     "pipeline": {
       "alias_of": "content"
     },
+    "r2": {
+      "plugin": "navig-r2",
+      "module": null,
+      "pip": "navig-r2",
+      "description": "NAVIG R2 — read and write single objects in a Cloudflare R2 bucket over its S3 endpoint, with vault credentials (read-only by default)."
+    },
     "router": {
       "plugin": "navig-router",
       "module": null,
       "pip": "navig-router",
       "description": "NAVIG Router: one native OpenAI- and Anthropic-compatible LLM endpoint over every provider you already have keys for — aliases, fallbacks, retries, cost and latency accounting."
+    },
+    "schema": {
+      "plugin": "navig-schema",
+      "module": null,
+      "pip": "navig-schema",
+      "description": "NAVIG SCHEMA plugin — operate SCHEMA from the terminal and from AI agents: health, queues, citizens, zones, missions, config and the audit ledger, through SCHEMA's typed operations contract. Wired into `navig schema` and NAVIG's MCP server."
     },
     "sessions": {
       "plugin": "navig-sessions",
@@ -325,6 +337,12 @@
       "module": null,
       "pip": "navig-tv",
       "description": "Full control of a Fire TV or Android TV over ADB — power, d-pad, media keys, app launch, text entry, volume and screenshots, no vendor cloud."
+    },
+    "unity": {
+      "plugin": "navig-unity",
+      "module": null,
+      "pip": "navig-unity",
+      "description": "Build, deploy and verify a Unity Android or Meta Quest project from the command line — toolchain check, batch tests, a build that proves which APK it made, in-place install, a launch smoke test, and a rebuild-on-save loop."
     },
     "unpack": {
       "plugin": "navig-mobile",

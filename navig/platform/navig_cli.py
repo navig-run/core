@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -76,6 +77,35 @@ def _entrypoint() -> list[str] | None:
         return [str(sibling)]
 
     return _on_path()
+
+
+def venv_imports_navig(python: Path, *, timeout: float = 30) -> tuple[bool, str]:
+    """Can the interpreter at ``python`` import ``navig``? ``(ok, reason)``.
+
+    A venv's files existing proves nothing: measured 2026-12-19, ``~/.navig/runtime/venv``
+    was an editable install of a worktree that had since been deleted, so its ``navig.exe``
+    died with ``ModuleNotFoundError`` while doctor's "isolated venv" row and the context-menu
+    launcher both judged it by ``is_file()``. ``-I`` (isolated mode) ignores the caller's
+    ``PYTHONPATH`` and working directory, which would otherwise import a source tree the
+    venv does not have — the probe measures what a fresh launch of that venv would see.
+    """
+    if not python.is_file():
+        return False, f"{python} is missing"
+    try:
+        proc = subprocess.run(
+            [str(python), "-I", "-c", "import navig"],
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return False, f"importing navig took longer than {timeout:g}s"
+    except OSError as exc:
+        return False, f"could not start {python} ({exc})"
+    if proc.returncode == 0:
+        return True, ""
+    tail = [line for line in (proc.stderr or b"").decode("utf-8", "replace").splitlines() if line.strip()]
+    return False, tail[-1].strip() if tail else f"exit {proc.returncode}"
 
 
 def navig_launcher(*, prefer_entrypoint: bool = False) -> list[str]:

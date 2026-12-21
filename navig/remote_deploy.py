@@ -8,6 +8,7 @@ first-host step, and the deck Remote "Deploy NAVIG" button.
 """
 from __future__ import annotations
 
+import shlex
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -55,10 +56,17 @@ def deploy_to_host(
     *,
     public_url: str = "",
     dry_run: bool = False,
+    profile: str = "",
+    start: bool = True,
     on_progress: Callable[[str], None] | None = None,
 ) -> DeployResult:
     """SSH into *host_name*, install + start NAVIG, verify, and (optionally) set
-    ``cloud direct <public_url>``. Returns a :class:`DeployResult`."""
+    ``cloud direct <public_url>``. Returns a :class:`DeployResult`.
+
+    *profile* is passed to the installer as ``NAVIG_PROFILE`` (the profile then
+    owns service registration). ``start=False`` sets ``NAVIG_NO_DAEMON`` and
+    skips the service step, so the host gets the CLI and no daemon — the shape
+    a brain migration needs before its data is restored."""
     from navig.config import get_config_manager  # noqa: PLC0415
     from navig.remote import RemoteOperations  # noqa: PLC0415
 
@@ -77,12 +85,31 @@ def deploy_to_host(
         result.steps.append(DeployStep("resolve-host", False, f"unknown host '{host_name}' — add it with `navig host add`"))
         return result
 
+    if profile:
+        from navig.installer.profiles import VALID_PROFILES  # noqa: PLC0415
+
+        if profile not in VALID_PROFILES:
+            result.ok = False
+            result.steps.append(
+                DeployStep("profile", False, f"unknown profile '{profile}' — valid: {', '.join(VALID_PROFILES)}")
+            )
+            return result
+
     ops = RemoteOperations(cm)
 
+    # Validated names only reach the shell; the env applies to the piped bash.
+    installer_env = ""
+    if profile:
+        installer_env += f"NAVIG_PROFILE={profile} "
+    if not start:
+        installer_env += "NAVIG_NO_DAEMON=1 "
     install_cmd = (
-        f"nohup bash -c 'curl -fsSL {_INSTALL_URL} | bash' "
+        f"nohup bash -c 'curl -fsSL {_INSTALL_URL} | {installer_env}bash' "
         "> /tmp/navig-install.log 2>&1 </dev/null & echo started"
     )
+    # A profile owns service registration (cli/minimal register none), so the
+    # explicit service step only runs on the default path.
+    run_service = start and not profile
     service_cmd = f"{_NAVIG} service install --method systemd 2>&1 | tail -3; {_NAVIG} service start 2>&1 | tail -3"
     verify_cmd = f"{_NAVIG} --version 2>&1 | tail -1"
 
@@ -91,11 +118,12 @@ def deploy_to_host(
             ("ssh", "echo navig-ssh-ok"),
             ("detect-os", "uname -s"),
             ("install", install_cmd),
-            ("service", service_cmd),
-            ("verify", verify_cmd),
         ]
+        if run_service:
+            planned.append(("service", service_cmd))
+        planned.append(("verify", verify_cmd))
         if public_url:
-            planned.append(("reachability", f"{_NAVIG} cloud direct {public_url}"))
+            planned.append(("reachability", f"{_NAVIG} cloud direct {shlex.quote(public_url)}"))
         for name, cmd in planned:
             result.steps.append(DeployStep(name, True, f"[dry-run] {cmd}"))
         return result
@@ -140,14 +168,17 @@ def deploy_to_host(
         return result
 
     # 4. Service install + start (install.sh usually does this; explicit = idempotent).
-    emit("Registering + starting the service…")
-    ok, out = _run(ops, cfg, service_cmd)
-    result.steps.append(DeployStep("service", ok, out))
+    if run_service:
+        emit("Registering + starting the service…")
+        ok, out = _run(ops, cfg, service_cmd)
+        result.steps.append(DeployStep("service", ok, out))
+    elif not start:
+        result.steps.append(DeployStep("service", True, "skipped (--no-start)"))
 
     # 5. Optional reachability: this host is a VPS with a public URL.
     if public_url:
         emit("Setting reachability (cloud direct)…")
-        ok, out = _run(ops, cfg, f"{_NAVIG} cloud direct {public_url} 2>&1 | tail -3")
+        ok, out = _run(ops, cfg, f"{_NAVIG} cloud direct {shlex.quote(public_url)} 2>&1 | tail -3")
         result.steps.append(DeployStep("reachability", ok, out))
 
     # 6. Verify.

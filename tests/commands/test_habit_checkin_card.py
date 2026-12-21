@@ -660,6 +660,48 @@ class TestMiddayAndExpiry:
         assert bot.calls[2][1]["message_id"] == 501
         assert habit_tracker.morning_card(-999) == (502, DAY)
 
+    def test_midday_replaces_the_morning_row_in_the_feed_too(self, tracker, bot, tmp_path, monkeypatch):
+        """Regression (live 2026-12-15..19): the 11:30 repost stacked a second,
+        identical "Morning" row in NAVIG OS every day while Telegram replaced it."""
+        monkeypatch.setenv("NAVIG_DATA_DIR", str(tmp_path / "data"))
+        from navig.notify import feed, store
+
+        monkeypatch.setattr(store, "_initialised", None)
+        assert str(store._db_path()).startswith(str(tmp_path)), store._db_path()
+
+        _checkin(tracker, send=True, morning=True)
+        _checkin(tracker, send=True, midday=True)
+
+        live = feed.list_items(type_key="habits_checkin")
+        assert len(live) == 1 and live[0]["data"] == {**live[0]["data"], "card": "morning", "day": DAY}
+        everything = feed.list_items(type_key="habits_checkin", include_archived=True)
+        assert len(everything) == 2 and sum(r["archived"] for r in everything) == 1
+        # The evening card is not a morning card: a midday repost never touches it.
+        _checkin(tracker, send=True)
+        _checkin(tracker, send=True, midday=True)
+        kinds = [r["data"]["card"] for r in feed.list_items(type_key="habits_checkin")]
+        assert kinds.count("checkin") == 1 and kinds.count("morning") == 1
+
+    def test_midday_leaves_another_spaces_morning_row_alone(self, tracker, bot, tmp_path, monkeypatch):
+        """Two spaces can each have a morning card the same day; refreshing one
+        must not archive the other's row."""
+        monkeypatch.setenv("NAVIG_DATA_DIR", str(tmp_path / "data"))
+        from navig.notify import feed, store
+
+        monkeypatch.setattr(store, "_initialised", None)
+        assert str(store._db_path()).startswith(str(tmp_path)), store._db_path()
+
+        other = feed.append(
+            "habits_checkin",
+            "Morning",
+            data={"card": "morning", "day": DAY, "tracker": str(tmp_path / "other" / "tracker.csv")},
+        )
+        _checkin(tracker, send=True, morning=True)
+        _checkin(tracker, send=True, midday=True)
+
+        live = {r["id"] for r in feed.list_items(type_key="habits_checkin")}
+        assert other["id"] in live and len(live) == 2
+
     def test_midday_on_a_closed_day_sends_nothing(self, tracker, bot):
         habit_tracker.mark_day_closed(-999, DAY)
         _checkin(tracker, send=True, midday=True)

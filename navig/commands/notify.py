@@ -100,10 +100,17 @@ def send(
         # Nothing reached a channel (muted everywhere / quiet hours): give the claim
         # back, or a legitimate later send would be suppressed for the whole window.
         dedupe.release(dedupe_key)
-        ch.warning(
-            f"{type_key}: delivered to no channel.",
-            "Every channel for this type is off, or quiet hours are active.",
-        )
+        if (outcome or {}).get("feed_id"):
+            # The Feed records every message: nothing went out, but it is not lost.
+            ch.warning(
+                f"{type_key}: recorded in the Feed (NAVIG OS) only.",
+                "Every channel for this type is off, or quiet hours are active.",
+            )
+        else:
+            ch.warning(
+                f"{type_key}: delivered to no channel.",
+                "Every channel for this type is off, or quiet hours are active.",
+            )
         return
 
     # The router's per-channel result is {"channel", "ok", "detail"} — there is no

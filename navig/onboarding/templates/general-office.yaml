@@ -1,0 +1,83 @@
+# A business template is a configuration RECIPE, not an application: every item names
+# a capability NAVIG already has, how its availability is proven (`requires`), and the
+# one typed operation that sets it up (`op`). Nothing here runs a command.
+# Schema: navig/onboarding/templates.py (validated on load; an invalid file is reported,
+# never half-applied).
+id: general-office
+version: 1
+title: General Office
+summary: Shared calendar, team tasks and a weekly overview for an office team.
+industries: [office, agency, consulting, accounting, law, insurance, administration, services,
+             bureau,
+             cabinet,
+             comptabilité,
+             comptable,
+             avocat,
+             assurance,
+             conseil,
+             офис,
+             бухгалтерия,
+             юрист,
+             страхование,
+             консалтинг]
+items:
+  - id: planner-categories
+    title: Work categories
+    purpose: Sort tasks into clients, admin and internal work.
+    benefit: Everyone sees at a glance what a task belongs to.
+    data_access: Your planner only.
+    permissions: []
+    cost: none
+    optional: false
+    requires: [{core: planner}]
+    op:
+      type: planner.categories
+      args:
+        categories:
+          - {name: clients, emoji: "🤝", label: Clients}
+          - {name: admin, emoji: "🗂️", label: Admin}
+          - {name: internal, emoji: "🏢", label: Internal}
+  - id: calendar
+    title: Calendar
+    purpose: Organize meetings and appointments.
+    benefit: Appointments and reminders in one place.
+    data_access: The calendars you connect.
+    permissions: [calendar.read, calendar.write]
+    cost: none
+    optional: true
+    requires: [{plugin: navig-calendar}]
+    op: {type: plugin.enable, args: {plugin: navig-calendar}}
+  - id: contacts
+    title: Customer contacts
+    purpose: Keep customer information in one place.
+    benefit: Find a customer's details without searching mailboxes.
+    data_access: The contacts you add or import.
+    permissions: [contacts.read]
+    cost: none
+    optional: true
+    requires: [{plugin: navig-contacts}]
+    op: {type: plugin.enable, args: {plugin: navig-contacts}}
+  - id: quiet-hours
+    title: Quiet hours
+    purpose: No notifications outside office hours.
+    benefit: Evenings and nights stay quiet.
+    data_access: None.
+    permissions: []
+    cost: none
+    optional: true
+    requires: [{core: notify}]
+    op: {type: notify.quiet_hours, args: {start: 19, end: 8}}
+  - id: telegram
+    title: Telegram notifications
+    purpose: Receive important notifications on your phone.
+    benefit: Know about a problem without opening a computer.
+    data_access: Messages NAVIG sends you.
+    permissions: []
+    cost: none
+    optional: true
+    requires: [{connection: telegram}]
+    op: {type: check.connection, args: {connection: telegram}}
+first_success:
+  kind: shared_task
+  title: Plan this week's team meeting
+  category: internal

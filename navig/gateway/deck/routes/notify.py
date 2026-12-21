@@ -1,6 +1,8 @@
 """Notification system REST handlers for the Deck.
 
-    GET  /api/deck/notify/feed[?unread_only=]   → feed items + unread_count
+    GET  /api/deck/notify/feed[?type=&group=&q=&before=]  → feed items + unread_count
+    GET  /api/deck/notify/feed/groups         → per-group totals for the Feed rail
+    POST /api/deck/notify/feed/{id}/archive   → hide / restore one row
     POST /api/deck/notify/feed/{id}/read        → mark one read
     POST /api/deck/notify/feed/read-all         → mark all read
     GET  /api/deck/notify/prefs                 → matrix + types + channels(+status) + settings
@@ -25,7 +27,7 @@ except ImportError:
 
 from navig.core.coerce import coerce_bool
 from navig.notify import feed, health, prefs, telegram_routes
-from navig.notify.types import CHANNELS, NOTIFICATION_TYPES
+from navig.notify.types import CHANNELS, NOTIFICATION_TYPES, emoji_for_type
 
 logger = logging.getLogger(__name__)
 
@@ -47,14 +49,53 @@ async def _body(request: "web.Request") -> dict[str, Any]:
 
 # ── Feed ─────────────────────────────────────────────────────────────────────
 
-async def handle_notify_feed_list(request: "web.Request") -> "web.Response":
+def _int_or_none(raw: str | None) -> int | None:
+    if raw in (None, ""):
+        return None
     try:
-        unread_only = request.query.get("unread_only") in ("1", "true", "yes")
-        limit = int(request.query.get("limit", 50))
-        return _ok({"items": feed.list_items(limit=limit, unread_only=unread_only),
-                    "unread_count": feed.unread_count()})
+        return int(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"not a number: {raw!r}") from None
+
+
+async def handle_notify_feed_list(request: "web.Request") -> "web.Response":
+    """``?unread_only=&limit=&type=&group=&q=&before=&archived=`` — newest first;
+    ``before`` is the last row's ``seq`` (keyset paging). ``next_before`` is the
+    cursor for the next page, ``null`` on the last one."""
+    try:
+        qs = request.query
+        limit = _int_or_none(qs.get("limit")) or 50
+        items = feed.list_items(
+            limit=limit,
+            unread_only=coerce_bool(qs.get("unread_only"), default=False),
+            type_key=qs.get("type") or None,
+            grp=qs.get("group") or None,
+            q=(qs.get("q") or "").strip() or None,
+            before=_int_or_none(qs.get("before")),
+            include_archived=coerce_bool(qs.get("archived"), default=False),
+        )
+        page = max(1, min(limit, feed.MAX_PAGE))
+        next_before = items[-1]["seq"] if len(items) >= page else None
+        return _ok({"items": items, "unread_count": feed.unread_count(), "next_before": next_before})
+    except ValueError as exc:
+        return _err(str(exc), 400)
     except Exception as exc:
         logger.exception("notify feed list failed")
+        return _err(str(exc), 500)
+
+
+async def handle_notify_feed_groups(request: "web.Request") -> "web.Response":
+    """The Feed's rail: per-group totals + unread, and the overall unread count."""
+    try:
+        week = feed.stats(days=7, limit=1000)
+        return _ok({
+            "groups": feed.groups(),
+            "unread_count": feed.unread_count(),
+            # Per-type counts for the last 7 days: the Sources view's noise column.
+            "week": {r["type"]: r["count"] for r in week["by_type"]},
+        })
+    except Exception as exc:
+        logger.exception("notify feed groups failed")
         return _err(str(exc), 500)
 
 
@@ -68,11 +109,120 @@ async def handle_notify_feed_read(request: "web.Request") -> "web.Response":
 
 
 async def handle_notify_feed_read_all(request: "web.Request") -> "web.Response":
+    """Body ``{group?}`` — mark one group read, or everything."""
     try:
-        n = feed.mark_all_read()
+        body = await _body(request)
+        grp = body.get("group") if isinstance(body.get("group"), str) else None
+        n = feed.mark_all_read(grp=grp or None)
         return _ok({"marked": n, "unread_count": feed.unread_count()})
     except Exception as exc:
         logger.exception("notify feed read-all failed")
+        return _err(str(exc), 500)
+
+
+#: What a Feed row's file may be, by extension → MIME. Anything else is refused.
+_FEED_MEDIA_TYPES = {
+    ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
+    ".gif": "image/gif", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
+    ".wav": "audio/wav",
+}
+#: The largest file the Feed previews through the JSON bridge (base64 grows it ~4/3).
+FEED_MEDIA_MAX_BYTES = 20 * 1024 * 1024
+
+
+def _feed_media_roots() -> list:
+    """The ONLY directories a Feed row's file may live in: NAVIG's own media
+    folders. A row is data any producer wrote — this is what stops it from turning
+    the route into a reader for any file on the brain."""
+    from pathlib import Path
+
+    from navig.platform.paths import media_dir
+
+    roots: list[Path] = []
+    for kind in ("videos", "audio", "images"):
+        try:
+            roots.append(Path(media_dir(kind)).resolve())
+        except Exception:  # noqa: BLE001
+            continue
+    return roots
+
+
+def feed_media_file(item: dict[str, Any], index: int):
+    """``(path, mime)`` of a row's ``index``-th file, or raise ``LookupError`` /
+    ``PermissionError`` with the reason. Pure path logic — unit-tested."""
+    from pathlib import Path
+
+    media = (item.get("data") or {}).get("media") or []
+    if not isinstance(media, list) or not 0 <= index < len(media):
+        raise LookupError("no such media on this message")
+    raw = media[index].get("path") if isinstance(media[index], dict) else None
+    if not raw or not isinstance(raw, str):
+        raise LookupError("this media has no file on the brain")
+    path = Path(raw).resolve()
+    if not any(path == root or root in path.parents for root in _feed_media_roots()):
+        raise PermissionError("outside NAVIG's media folders")
+    mime = _FEED_MEDIA_TYPES.get(path.suffix.lower())
+    if mime is None:
+        raise PermissionError("not a media file")
+    if not path.is_file():
+        raise LookupError("the file is gone")
+    return path, mime
+
+
+async def handle_notify_feed_media(request: "web.Request") -> "web.Response":
+    """``GET /api/deck/notify/feed/{id}/media/{n}`` → ``{mime, size, name, base64}``.
+
+    How NAVIG OS plays a download that lives on the brain (a kept TikTok video):
+    the renderer reaches the brain only through its JSON bridge, so the file comes
+    back base64-encoded and becomes a Blob URL there. Capped at
+    ``FEED_MEDIA_MAX_BYTES``; bigger files answer 413 with their size."""
+    import asyncio
+    import base64
+
+    try:
+        item = feed.get(request.match_info["id"])
+        if item is None:
+            return _err("no such feed item", 404)
+        try:
+            index = int(request.match_info["n"])
+        except ValueError:
+            return _err("media index must be a number", 400)
+        try:
+            path, mime = feed_media_file(item, index)
+        except LookupError as exc:
+            return _err(str(exc), 404)
+        except PermissionError as exc:
+            return _err(str(exc), 403)
+        size = path.stat().st_size
+        if size > FEED_MEDIA_MAX_BYTES:
+            return web.json_response(
+                {"ok": False, "error": "too large to preview", "size": size, "path": str(path)},
+                status=413,
+            )
+        data = await asyncio.to_thread(path.read_bytes)
+        return _ok({
+            "mime": mime,
+            "size": size,
+            "name": path.name,
+            "base64": base64.b64encode(data).decode("ascii"),
+        })
+    except Exception as exc:
+        logger.exception("notify feed media failed")
+        return _err(str(exc), 500)
+
+
+async def handle_notify_feed_archive(request: "web.Request") -> "web.Response":
+    """Body ``{archived?: bool}`` (default true) — hide a row or bring it back."""
+    try:
+        body = await _body(request)
+        archived = coerce_bool(body.get("archived"), default=True)
+        ok = feed.set_archived(request.match_info["id"], archived)
+        if not ok:
+            return _err("no such feed item", 404)
+        return _ok({"archived": archived, "unread_count": feed.unread_count()})
+    except Exception as exc:
+        logger.exception("notify feed archive failed")
         return _err(str(exc), 500)
 
 
@@ -142,7 +292,12 @@ async def handle_notify_prefs_get(request: "web.Request") -> "web.Response":
         return _ok({
             "matrix": prefs.get_matrix(),
             # Static taxonomy + one dynamic row per signal source (mutable per source).
-            "types": [*NOTIFICATION_TYPES, *signals.dynamic_types()],
+            # Every row carries its glyph (a Signals row keeps its preset's), so the
+            # OS draws the same icon Telegram's message starts with.
+            "types": [
+                {"emoji": emoji_for_type(t["key"]), **t}
+                for t in [*NOTIFICATION_TYPES, *signals.dynamic_types()]
+            ],
             "channels": channels,
             "settings": prefs.get_settings(),
             "telegram_routes": telegram_routes.all_routes(),

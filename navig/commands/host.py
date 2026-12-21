@@ -1363,6 +1363,12 @@ def host_deploy(
         "", "--public-url", help="If this host is a VPS with a public URL, also set `cloud direct` to it."
     ),
     dry_run: bool = typer.Option(False, "--dry-run", help="Print the plan; change nothing."),
+    profile: str = typer.Option(
+        "", "--profile", help="Installation profile for the host (cli, minimal, server, full); it owns the service."
+    ),
+    no_start: bool = typer.Option(
+        False, "--no-start", help="Install the CLI only: register and start no daemon (e.g. before a brain import)."
+    ),
 ):
     """Install + start NAVIG on a host over SSH — idempotent (upgrades on re-run).
 
@@ -1381,14 +1387,24 @@ def host_deploy(
     if not dry_run:
         ch.info(f"Deploying NAVIG to '{name}' — the install can take a few minutes…")
     result = deploy_to_host(
-        name, public_url=public_url.strip(), dry_run=dry_run, on_progress=lambda m: ch.dim(m)
+        name,
+        public_url=public_url.strip(),
+        dry_run=dry_run,
+        profile=profile.strip(),
+        start=not no_start,
+        on_progress=lambda m: ch.dim(m),
     )
 
     for step in result.steps:
         mark = "✓" if step.ok else "✗"
         ch.info(f"  {mark} {step.name}" + (f" — {step.detail}" if step.detail else ""))
-    if result.ok:
-        ch.success(f"NAVIG deployed on '{name}'.", details=result.version or "service started")
+    if result.ok and dry_run:
+        ch.info(f"Dry run for '{name}' — nothing was changed.")
+    elif result.ok:
+        ch.success(
+            f"NAVIG deployed on '{name}'.",
+            details=result.version or ("no daemon started" if no_start else "service started"),
+        )
     else:
         ch.error(
             f"Deploy to '{name}' did not complete.",
@@ -1511,6 +1527,17 @@ def host_show(
         info_host(ctx.obj)
 
 
+@host_app.command("edit")
+def host_edit(
+    ctx: typer.Context,
+    name: str | None = typer.Argument(None, help="Host name (uses active if omitted)"),
+):
+    """Open a host's configuration file in your editor ($EDITOR, then $VISUAL)."""
+    options = dict(ctx.obj or {})
+    options["host_name"] = name or config_manager.get_active_host()
+    edit_host(options)
+
+
 @host_app.command("all")
 def host_all(
     ctx: typer.Context,
@@ -1541,13 +1568,24 @@ def host_all(
 
     preview_cmd = command[:60] + ("..." if len(command) > 60 else "")
 
+    # With --json, stdout carries exactly one JSON document: the preview, the
+    # prompt and the progress line go to stderr so `| jq` / json.loads work.
     if not yes:
-        ch.console.print(f"[dim]About to run on [cyan]{len(hosts)}[/cyan] host(s): [yellow]{preview_cmd}[/yellow][/dim]")
-        if not typer.confirm("Proceed?", default=True):
-            ch.dim("Cancelled.")
+        if json_out:
+            typer.echo(f"About to run on {len(hosts)} host(s): {preview_cmd}", err=True)
+        else:
+            ch.console.print(f"[dim]About to run on [cyan]{len(hosts)}[/cyan] host(s): [yellow]{preview_cmd}[/yellow][/dim]")
+        if not typer.confirm("Proceed?", default=True, err=json_out):
+            if json_out:
+                typer.echo("Cancelled.", err=True)
+            else:
+                ch.dim("Cancelled.")
             raise typer.Exit()
 
-    ch.console.print(f"[dim]Running on {len(hosts)} host(s)…[/dim]")
+    if json_out:
+        typer.echo(f"Running on {len(hosts)} host(s)…", err=True)
+    else:
+        ch.console.print(f"[dim]Running on {len(hosts)} host(s)…[/dim]")
 
     remote_ops = RemoteOperations(config_manager)
     results = remote_ops.execute_command_parallel(command, hosts, timeout=timeout)
@@ -2061,6 +2099,19 @@ def host_maintenance_install(
     from navig.commands.remote import install_remote_package
 
     install_remote_package(package, ctx.obj)
+
+
+@host_maintenance_app.command("restart")
+def host_maintenance_restart(
+    ctx: typer.Context,
+    service: str = typer.Argument(
+        ..., help="Service to restart (systemd unit, launchd label or Windows service)"
+    ),
+):
+    """Restart a service on the host with its own service manager."""
+    from navig.commands.monitoring import restart_remote_service
+
+    restart_remote_service(service, ctx.obj)
 
 
 # ============================================================================

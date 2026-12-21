@@ -31,6 +31,16 @@ import yaml
 for _forced_colour in ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS"):
     os.environ.pop(_forced_colour, None)
 
+# ── Git repository overrides ───────────────────────────────────────────────
+# A git hook (or any caller inside one) exports GIT_DIR / GIT_INDEX_FILE /
+# GIT_WORK_TREE. Inherited by a fixture's `git init` + `git config user.name` in a
+# tmp dir, they re-target the OUTER repository: its .git/config came back with
+# user.name=navig-test / test@navig.local, and 534 local commits were authored
+# that way before anyone read the log (2026-12-15). scripts/ci-local.mjs drops the
+# same list before it runs anything; a direct pytest run needs it here too.
+for _git_override in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"):
+    os.environ.pop(_git_override, None)
+
 # ── Console width ──────────────────────────────────────────────────────────
 # Rich hard-wraps to the console width, and when stdout is not a tty it assumes
 # **80** — a width the operator never actually uses (CLAUDE.md: "piping to a

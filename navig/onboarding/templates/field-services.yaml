@@ -1,0 +1,83 @@
+# See general-office.yaml for what a template is.
+id: field-services
+version: 1
+title: Field Services
+summary: Appointments, interventions and customer follow-up for teams on the road.
+industries: [plumbing, plumber, electrician, electrical, hvac, heating, cleaning, repair,
+             maintenance, installation, construction, builder, roofing, locksmith,
+             gardening, landscaping, field, technician, interventions,
+             plomberie,
+             plombier,
+             électricien,
+             électricité,
+             chauffage,
+             climatisation,
+             dépannage,
+             nettoyage,
+             entretien,
+             bâtiment,
+             couvreur,
+             serrurier,
+             jardinage,
+             paysagiste,
+             intervention,
+             сантехника,
+             сантехник,
+             электрик,
+             отопление,
+             ремонт,
+             уборка,
+             клининг,
+             строительство,
+             монтаж]
+items:
+  - id: planner-categories
+    title: Intervention types
+    purpose: Separate interventions, quotes and follow-ups.
+    benefit: The day's work reads as a route, not a pile.
+    data_access: Your planner only.
+    permissions: []
+    cost: none
+    optional: false
+    requires: [{core: planner}]
+    op:
+      type: planner.categories
+      args:
+        categories:
+          - {name: intervention, emoji: "🔧", label: Interventions}
+          - {name: quote, emoji: "🧾", label: Quotes}
+          - {name: followup, emoji: "📞", label: Follow-ups}
+  - id: calendar
+    title: Appointment calendar
+    purpose: Schedule interventions and see the team's day.
+    benefit: No double bookings, reminders before every visit.
+    data_access: The calendars you connect.
+    permissions: [calendar.read, calendar.write]
+    cost: none
+    optional: true
+    requires: [{plugin: navig-calendar}]
+    op: {type: plugin.enable, args: {plugin: navig-calendar}}
+  - id: contacts
+    title: Customer management
+    purpose: Keep every customer's address and history in one place.
+    benefit: Arrive knowing what was done last time.
+    data_access: The contacts you add or import.
+    permissions: [contacts.read]
+    cost: none
+    optional: true
+    requires: [{plugin: navig-contacts}]
+    op: {type: plugin.enable, args: {plugin: navig-contacts}}
+  - id: telegram
+    title: Telegram notifications
+    purpose: Get appointment changes on your phone in the van.
+    benefit: The schedule follows you on the road.
+    data_access: Messages NAVIG sends you.
+    permissions: []
+    cost: none
+    optional: true
+    requires: [{connection: telegram}]
+    op: {type: check.connection, args: {connection: telegram}}
+first_success:
+  kind: draft_intervention
+  title: First intervention (draft)
+  category: intervention

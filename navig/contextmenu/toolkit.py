@@ -269,12 +269,34 @@ def managed_items(backend: RegistryBackend | None = None) -> list[tuple[Context,
     return out
 
 
+_RUNTIME_OK: dict[str, bool] = {}
+
+
+def _runtime_runs(launcher: Path) -> bool:
+    """Can the runtime venv that owns ``launcher`` import ``navig``?
+
+    The launcher file existing proves nothing: measured 2026-12-19, the runtime venv was
+    an editable install of a worktree that had since been deleted, so its ``navig.exe``
+    died with ``ModuleNotFoundError`` — and every registered menu entry (plus a
+    scheduled task) pointed at it. Asking the venv's own interpreter is the check that
+    matches what Explorer will run — the same probe doctor's "isolated venv" row uses.
+    Cached per path: registration resolves the launcher once per entry.
+    """
+    from navig.platform.navig_cli import venv_imports_navig  # noqa: PLC0415
+
+    key = str(launcher)
+    if key not in _RUNTIME_OK:
+        python = launcher.with_name("python.exe" if launcher.suffix == ".exe" else "python")
+        _RUNTIME_OK[key] = venv_imports_navig(python)[0]
+    return _RUNTIME_OK[key]
+
+
 def navig_launcher() -> str:
     """The command prefix a registered NAVIG entry should use.
 
-    Prefer the isolated desktop runtime (Anchor installs one), then PATH, then the
-    interpreter running this package. Quoted: every caller embeds it in a command line
-    that already contains other quoted paths.
+    Prefer the isolated desktop runtime (Anchor installs one) when it can actually run,
+    then PATH, then the interpreter running this package. Quoted: every caller embeds it
+    in a command line that already contains other quoted paths.
     """
     home = Path.home()
     candidates = (
@@ -282,7 +304,7 @@ def navig_launcher() -> str:
         home / ".navig" / "runtime" / "venv" / "bin" / "navig",
     )
     for candidate in candidates:
-        if candidate.is_file():
+        if candidate.is_file() and _runtime_runs(candidate):
             return f'"{candidate}"'
     found = shutil.which("navig")
     if found:

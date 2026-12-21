@@ -12,4 +12,4 @@ Common commands:
 
 Examples:
 - `navig browser open https://example.com`
-- `navig browser screenshot --output page.png`
+- `navig browser screenshot --path page.png`

@@ -386,10 +386,73 @@ def kv(label: str, value: object, indent: int = 2):
     console.print(f"{' ' * indent}[{Colors.DIM}]{label}:[/{Colors.DIM}] {value}")
 
 
+# Field names whose string value is replaced outright in a JSON document — the
+# same names the serialized-text "JSON fields" pattern in navig.core.security
+# matched, so moving JSON redaction from text to values loses no coverage.
+_RAW_JSON_SENSITIVE_FIELD = re.compile(
+    r"(api[_-]?key|token|secret|password|passwd|access[_-]?token|"
+    r"refresh[_-]?token|auth[_-]?token|private[_-]?key)",
+    re.IGNORECASE,
+)
+
+
+def _redact_json_document(text: str) -> str | None:
+    """Redact a JSON document value by value; ``None`` when *text* is not JSON.
+
+    Running the text patterns over serialized JSON splices replacements into
+    escape sequences (``\\"`` became ``\\***REDACTED***``), which leaves a
+    document ``json.loads`` refuses. Redacting decoded string values and
+    re-serializing keeps the output valid. When nothing changes the original
+    text is returned untouched, so clean output stays byte-identical.
+    """
+    import json
+
+    from navig.core.security import redact_sensitive_text
+
+    stripped = text.strip()
+    if not stripped or stripped[0] not in "{[":
+        return None
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        return None
+
+    changed = False
+
+    def _walk(value: object, key: str | None = None) -> object:
+        nonlocal changed
+        if isinstance(value, dict):
+            return {k: _walk(v, k if isinstance(k, str) else None) for k, v in value.items()}
+        if isinstance(value, list):
+            return [_walk(item, key) for item in value]
+        if isinstance(value, str) and value:
+            if key is not None and _RAW_JSON_SENSITIVE_FIELD.fullmatch(key):
+                if value != "***REDACTED***":
+                    changed = True
+                return "***REDACTED***"
+            redacted = redact_sensitive_text(value)
+            if redacted != value:
+                changed = True
+            return redacted
+        return value
+
+    result = _walk(data)
+    if not changed:
+        return text
+    indent: int | None = None
+    lines = stripped.splitlines()
+    if len(lines) > 1:
+        indent = (len(lines[1]) - len(lines[1].lstrip(" "))) or 2
+    return json.dumps(result, indent=indent, ensure_ascii=text.isascii())
+
+
 def _redact_raw_output(text: str) -> str:
     """Redact sensitive key=value patterns from text before raw output."""
     from navig.core.security import redact_sensitive_text
 
+    as_json = _redact_json_document(text)
+    if as_json is not None:
+        return as_json
     return redact_sensitive_text(text)
 
 

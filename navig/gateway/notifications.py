@@ -206,6 +206,36 @@ class ChannelNotifier(ABC):
         """
 
 
+#: Engagement actions → Feed kinds; the gateway's own types → Feed kinds.
+_FEED_ACTION_KINDS = {
+    "evening_wrapup": "day_wrapup",
+    "heartbeat_report": "system_alert",
+    "morning_briefing": "briefing",
+}
+_FEED_TYPE_KINDS = {
+    "briefing": "briefing",
+    "alert": "system_alert",
+    "heartbeat": "system_alert",
+    "reminder": "reminder",
+    "routine": "companion",
+}
+_FEED_PRIORITY = {
+    NotificationPriority.LOW: "low",
+    NotificationPriority.NORMAL: "normal",
+    NotificationPriority.HIGH: "high",
+    NotificationPriority.CRITICAL: "critical",
+}
+
+
+def _feed_kind(notification: "Notification") -> str:
+    """Which notification type (matrix row) a gateway notification is filed as."""
+    meta = notification.metadata if isinstance(notification.metadata, dict) else {}
+    action = str(meta.get("action") or "")
+    if action:
+        return _FEED_ACTION_KINDS.get(action, "companion")
+    return _FEED_TYPE_KINDS.get(str(notification.type or ""), "companion")
+
+
 class TelegramNotifier(ChannelNotifier):
     """
     Manages automatic Telegram notifications.
@@ -576,11 +606,41 @@ class TelegramNotifier(ChannelNotifier):
             # NORMAL notifications are batched by send(); no direct queue branch.
 
     async def _send_notification(self, notification: Notification) -> bool:
-        """Send a single notification (with quiet-hours gating).
+        """Record a notification in the Feed, then send it to Telegram while that
+        kind's Telegram switch is on.
+
+        The first attempt goes through :func:`navig.notify.publish.publish` (the
+        Feed row, the live event, the other channels switched on for the kind); a
+        queue RETRY only re-sends Telegram, so a requeued alert never files a second
+        row. Telegram switched off for the kind is delivered — NAVIG OS has it.
 
         Returns True if delivered (or intentionally suppressed), False if the
         send was rejected or errored — so callers don't report a phantom success.
         """
+        meta = notification.metadata if isinstance(notification.metadata, dict) else {}
+        if meta.get("_feed_id"):
+            return await self._send_to_telegram(notification)
+        try:
+            from navig.notify.publish import plain_text, publish
+
+            kind = _feed_kind(notification)
+            outcome = await publish(
+                kind,
+                plain_text(notification.title) or kind,
+                plain_text(notification.message),
+                telegram_async=lambda: self._send_to_telegram(notification),
+                priority=_FEED_PRIORITY.get(notification.priority, "normal"),
+            )
+        except Exception:  # noqa: BLE001 — the Feed must never cost the Telegram send
+            logger.debug("feed publish failed; sending to Telegram directly", exc_info=True)
+            return await self._send_to_telegram(notification)
+        meta["_feed_id"] = outcome.get("feed_id") or "-"
+        notification.metadata = meta
+        tg = next((c for c in outcome.get("channels", []) if c["channel"] == "telegram"), None)
+        return True if tg is None else bool(tg["ok"])
+
+    async def _send_to_telegram(self, notification: Notification) -> bool:
+        """Send a single notification to Telegram (with quiet-hours gating)."""
         try:
             # Quiet-hours / DND gating
             if self._should_suppress(notification):
@@ -660,6 +720,38 @@ class TelegramNotifier(ChannelNotifier):
             keyboard=notification.keyboard or None,
         )
 
+    async def _feed_batch(self, notifications: list[Notification]) -> list[Notification]:
+        """Record each batch item in the Feed (once) and return the ones still
+        bound for Telegram. Never raises: on a Feed failure the batch goes as before."""
+        keep: list[Notification] = []
+        for n in notifications:
+            meta = n.metadata if isinstance(n.metadata, dict) else {}
+            if meta.get("_feed_id"):
+                if meta.get("_telegram", True):
+                    keep.append(n)
+                continue
+            try:
+                from navig.notify.publish import plain_text, publish
+
+                kind = _feed_kind(n)
+                outcome = await publish(
+                    kind,
+                    plain_text(n.title) or kind,
+                    plain_text(n.message),
+                    defer_telegram=True,
+                    priority=_FEED_PRIORITY.get(n.priority, "normal"),
+                )
+            except Exception:  # noqa: BLE001
+                logger.debug("feed publish failed for a batch item", exc_info=True)
+                keep.append(n)
+                continue
+            meta["_feed_id"] = outcome.get("feed_id") or "-"
+            meta["_telegram"] = bool(outcome.get("telegram_deferred"))
+            n.metadata = meta
+            if meta["_telegram"]:
+                keep.append(n)
+        return keep
+
     async def _send_batched(self, notifications: list[Notification]) -> bool:
         """Send batched notifications. Returns True when the batch was delivered.
 
@@ -668,6 +760,13 @@ class TelegramNotifier(ChannelNotifier):
         """
         if not notifications:
             return True
+
+        # The Feed first, like a single notification: each item is recorded once and
+        # its switches decide whether it belongs in the Telegram batch at all. An item
+        # already recorded (the router's alert, a requeued batch) keeps its place.
+        notifications = await self._feed_batch(notifications)
+        if not notifications:
+            return True  # nothing left for Telegram — NAVIG OS has every item
 
         from navig.gateway.channels.telegram_html import html_escape
 
@@ -741,7 +840,12 @@ class TelegramNotifier(ChannelNotifier):
         priority: NotificationPriority = NotificationPriority.HIGH,
         keyboard: list[list[dict]] | None = None,
     ) -> bool:
-        """Send an alert notification. Returns like send()."""
+        """Send an alert notification. Returns like send().
+
+        Its caller is the notify router's Telegram channel, which has already
+        recorded the message in the Feed and checked the switches — so it is
+        marked as recorded here and goes straight to Telegram, never a second row.
+        """
         return await self.send(
             Notification(
                 type="alert",
@@ -749,6 +853,7 @@ class TelegramNotifier(ChannelNotifier):
                 message=message,
                 priority=priority,
                 keyboard=keyboard,
+                metadata={"_feed_id": "router"},
             )
         )
 
@@ -839,6 +944,8 @@ class TelegramNotifier(ChannelNotifier):
             keyboard=keyboard,
             raw_message=True,
             rich_html=rich,
+            # `routine` keeps it in tomorrow's chat tidy; the Feed files it as a briefing.
+            metadata={"action": "morning_briefing"},
         )
 
     async def _evening_summary(self) -> Notification | None:
@@ -1018,6 +1125,7 @@ class TelegramNotifier(ChannelNotifier):
                 message=result.message,
                 priority=priority,
                 metadata={**(result.metadata or {}),
+                          "action": action,
                           "tidy_kind": _ENGAGEMENT_TIDY_KINDS.get(action, "notice")},
                 keyboard=keyboard,
                 card=card,

@@ -108,6 +108,9 @@ _DEFAULT_SETTINGS = {
     "target_discord": "",
     "target_whatsapp": "",
     "target_matrix": "",
+    # How long the Feed keeps a message. It is the operator's record now, not a
+    # bell backlog, so it is measured in days, with a row ceiling as a backstop.
+    "feed_retention_days": "180",
 }
 
 _initialised: str | None = None
@@ -149,6 +152,26 @@ def init_db() -> None:
         alert_cols = {r[1] for r in c.execute("PRAGMA table_info(alert_state)").fetchall()}
         if "event_type" not in alert_cols:
             c.execute("ALTER TABLE alert_state ADD COLUMN event_type TEXT")
+        # The Feed is NAVIG's own record of everything it told the operator, not
+        # just the deck channel's bell: `grp` files a row for the Feed's rail,
+        # `source` says who produced it (navig | external | mirror), `dedupe` makes
+        # an ingest idempotent, `archived` hides a row without losing it. Additive
+        # only — an older daemon reading this DB ignores the new columns.
+        feed_cols = {r[1] for r in c.execute("PRAGMA table_info(notify_feed)").fetchall()}
+        for col, ddl in (
+            ("grp", "TEXT"),
+            ("source", "TEXT NOT NULL DEFAULT 'navig'"),
+            ("dedupe", "TEXT"),
+            ("archived", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col not in feed_cols:
+                c.execute(f"ALTER TABLE notify_feed ADD COLUMN {col} {ddl}")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_feed_type ON notify_feed(type)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_feed_grp ON notify_feed(grp)")
+        c.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_feed_dedupe ON notify_feed(dedupe) "
+            "WHERE dedupe IS NOT NULL"
+        )
         # Seed the matrix: one row per (type, channel), enabled per the type's
         # defaults. INSERT OR IGNORE preserves user toggles across restarts and
         # auto-fills cells for any newly added type/channel.

@@ -1,0 +1,71 @@
+# See general-office.yaml for what a template is.
+id: it-company
+version: 1
+title: IT Company
+summary: Servers, client projects and support work for an IT team or MSP.
+industries: [it, "it services", "managed services", msp, software, saas, hosting, devops, web agency, development,
+             developer, cybersecurity, network, networking, infrastructure, servers,
+             informatique,
+             infogérance,
+             logiciel,
+             hébergement,
+             développement,
+             réseau,
+             serveurs,
+             айти,
+             "информационные технологии",
+             разработка,
+             хостинг,
+             серверы,
+             сети]
+items:
+  - id: planner-categories
+    title: Work categories
+    purpose: Separate client projects, support tickets and operations.
+    benefit: Support never disappears under project work.
+    data_access: Your planner only.
+    permissions: []
+    cost: none
+    optional: false
+    requires: [{core: planner}]
+    op:
+      type: planner.categories
+      args:
+        categories:
+          - {name: project, emoji: "📐", label: Projects}
+          - {name: support, emoji: "🛟", label: Support}
+          - {name: ops, emoji: "🖥️", label: Operations}
+  - id: hosts
+    title: Server inventory
+    purpose: Connect the servers you look after and see their health.
+    benefit: One place to check every machine.
+    data_access: The hosts you add, over SSH with your keys.
+    permissions: [hosts.read]
+    cost: none
+    optional: true
+    requires: [{core: hosts}]
+    op: {type: check.hosts, args: {}}
+  - id: github
+    title: GitHub
+    purpose: Follow repositories, pull requests and reviews.
+    benefit: Code work and operations in the same place.
+    data_access: The repositories your GitHub login can read.
+    permissions: [github.repo.read]
+    cost: none
+    optional: true
+    requires: [{plugin: navig-github}]
+    op: {type: plugin.enable, args: {plugin: navig-github}}
+  - id: telegram
+    title: Telegram alerts
+    purpose: Get server alerts on your phone.
+    benefit: Hear about an outage before your customers do.
+    data_access: Messages NAVIG sends you.
+    permissions: []
+    cost: none
+    optional: true
+    requires: [{connection: telegram}]
+    op: {type: check.connection, args: {connection: telegram}}
+first_success:
+  kind: host_health
+  title: Check your first server
+  category: ops

@@ -255,6 +255,22 @@ navig onboard --flow manual      # Full configuration with all options
 navig onboard -n                 # Non-interactive with defaults (for automation)
 ```
 
+**Guided setup (`navig setup`):** the same journey as the Deck's Setup screen
+(More → Go to → Setup) — start in a terminal, finish on a phone. Each step is judged from
+what NAVIG can verify, not from a flag; nothing is applied without being shown first.
+
+```bash
+navig setup                       # where setup stands (also: navig setup status --json)
+navig setup purpose business      # personal | business | infrastructure | join
+navig setup profile --industry plumbing --team-size 5 --location Montpellier
+navig setup profile --describe "I run a plumbing company in Montpellier…"  # AI proposes, you confirm
+navig setup templates             # General Office · Field Services · IT Company, with availability
+navig setup plan field-services   # item by item: purpose, data it uses, available now / needs connection
+navig setup apply field-services  # safe to repeat; --only <item>, --retry-failed
+navig setup first-task            # creates one real result and reads it back
+navig setup finish                # refused until every essential step is verified
+```
+
 **Workspace Templates:**
 The workspace contains markdown files that define your AI agent's personality and capabilities:
 
@@ -347,6 +363,10 @@ navig host show                    # Current host info
 navig host add <name>              # Add host
 navig host use <name>              # Switch host
 navig host test                    # Test SSH connection
+navig host deploy <name>           # Install + start NAVIG on a host over SSH
+navig host deploy <name> --profile server   # Installer profile (it owns the service)
+navig host deploy <name> --no-start         # CLI only, no daemon (e.g. before a brain import)
+navig host all "uptime" --json -y  # Every host; stdout is exactly one JSON document
 
 # Host subgroups (nested)
 navig host monitor show            # Health overview
@@ -881,6 +901,29 @@ navig host show production
 ```
 
 **Related Commands:** `navig host list`, `navig host show --inspect`
+
+---
+
+### `navig host edit [name]`
+
+Open a host's configuration file (YAML) in your editor: `$EDITOR`, then `$VISUAL`, then the
+platform default (Notepad, TextEdit, nano). Changes take effect on the next command.
+
+**Parameters:**
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `name` | string | No | Host name (uses active host if omitted) |
+
+**Examples:**
+```bash
+# Edit the active host
+navig host edit
+
+# Edit a specific host
+navig host edit production
+```
+
+**Related Commands:** `navig host show`, `navig host test`
 
 ---
 
@@ -2360,7 +2403,7 @@ navig logs show mysql
 
 **Common service names:** nginx, php-fpm, mysql, postgresql, redis, docker, app
 
-**Related Commands:** `navig health`, `navig host monitor show --services`
+**Related Commands:** `navig health`, `navig host maintenance restart`
 
 ---
 
@@ -2508,16 +2551,34 @@ In the Mini App: Settings → Telegram → Check-ins.
 
 ---
 
-### `restart <service>` (removed)
+### `navig host maintenance restart <service>`
 
-> **Removed — this name no longer resolves.** NAVIG has no service-restart verb of its own.
-> Restart a host service with the host's service manager, or a container with
-> `navig docker restart`.
+Restart a service on the active host with the host's own service manager: `systemctl`
+on Linux, `launchctl kickstart` on macOS (give the launchd label), `Restart-Service` on
+Windows. It asks for confirmation; the global `--yes` skips the prompt and `--dry-run`
+shows the command without running it. It exits 1 if the restart did not happen.
 
+**Parameters:**
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `service` | string | Yes | Systemd unit, launchd label or Windows service name |
+
+**Examples:**
 ```bash
-navig run "sudo systemctl restart nginx"
-navig docker restart nginx
+# Restart nginx on the active host
+navig host maintenance restart nginx
+
+# Without the prompt, on a named host
+navig --yes --host production host maintenance restart php-fpm
+
+# Show the command only
+navig --dry-run host maintenance restart nginx
 ```
+
+The older `restart <service>` top-level name is retired. A container is restarted with
+`navig docker restart <container>`.
+
+**Related Commands:** `navig logs show`, `navig host monitor show --services`
 
 ---
 
@@ -3524,7 +3585,7 @@ navig service start
 navig backup export
 # edit ~/.navig/hosts/production.yaml
 # If something goes wrong:
-navig backup import ~/.navig/exports/navig-export-*.json --overwrite
+navig backup import ~/.navig/exports/navig-export-*.json --replace
 ```
 
 **Share Config with Team:**
@@ -3590,8 +3651,8 @@ navig run "cd /var/www/html && php artisan cache:clear"
 navig run "php artisan config:cache"
 
 # 6. Restart services
-navig run "sudo systemctl restart php-fpm"
-navig run "sudo systemctl restart nginx"
+navig host maintenance restart php-fpm
+navig host maintenance restart nginx
 ```
 
 ---
@@ -3663,8 +3724,8 @@ navig host monitor show
 navig host security show --connections
 
 # 8. Restart services if needed
-navig run "sudo systemctl restart php-fpm"
-navig run "sudo systemctl restart nginx"
+navig host maintenance restart php-fpm
+navig host maintenance restart nginx
 ```
 
 ---
@@ -5724,6 +5785,8 @@ navig goal history <id> --cycle 3   # that cycle's full report (--json for all o
 navig goal edit <id> --objective "…"   # change the objective (or --title, --every, --max-cycles); history kept
 navig goal pause <id>           # stop scheduling; history kept (on a waiting goal: stop its reminders)
 navig goal resume <id>          # a paused goal, or one that stopped after failed cycles
+navig goal answer licence "I chose the school and enrolled"   # tell it what you did; it starts again and reads it now
+navig goal done <id>            # the goal is met: no more cycles, history kept
 navig goal grant <id>           # what its cycles may do; add `readonly`, `workspace` or `full` to change it
 navig goal build "A one-page site for my reading list"   # a goal that builds on its own (full grant); runs its first cycle now
 navig goal files <id>           # what a build goal has made (--json)
@@ -5733,6 +5796,19 @@ navig goal remove <id> --yes    # what it built stays in its folder; add --files
 navig block verify-receipt <receipt-id>   # prove a cycle's receipt is untampered
 ```
 
+- **Name a goal by its name.** Wherever a command takes `<id>` you can type a word from the
+  goal's name instead: `navig goal resume licence`, `navig goal show "master mission"`. The id and
+  the start of the id still work; a word that fits two goals lists both and picks neither.
+- **Tell a goal what happened** with `navig goal answer <goal> "…"` — the same as the card's
+  **Answer** button. The sentence is kept for the goal, a goal that was waiting on you starts
+  again, and a cycle runs now to read it (`--later` keeps it for the next scheduled cycle).
+- **From a linked machine** (one whose Brain runs elsewhere) `list`, `show`, `answer`, `resume`,
+  `pause`, `done`, `run` and `history` act on the Brain's goals over the link, so there is no
+  SSH and no empty list. The other verbs work where the goal runs. A name always means the
+  Brain's goal; goals still stored on the linked machine never run there, are named in one
+  line under the list, and are reached by their full id.
+- **In NAVIG OS** the Goals app's **Standing goals** section shows every goal, what the one that
+  waits needs from you, and a box to answer it; Resume, Run now, Pause and Mark done are buttons.
 - **`--every`** takes `30m`, `6h`, `1d`, or any cron schedule format above.
 - **What a cycle may do:** by default only read-only work (`--grant readonly`). A cycle that
   needs a change tells you what to do instead of doing it; cycles never ask for approval, so
@@ -10603,14 +10679,28 @@ from the directory (`navig mcp search <query>`), and `navig mcp remove <name>` r
 
 ---
 
-### `navig install` (v2) — Package Installer
+### `navig install` — Catalog Assets
 
 ```bash
-navig install <package>          # install with SHA-256 cache + signature verify
-navig install <package> --update # force re-download even if cached
-navig install list               # list installed packages
-navig install freeze             # pin all package versions to lock file
+navig install browse                       # everything in the Bay catalog
+navig install browse --type skill          # one kind: skill, space, plugin, block, persona, …
+navig install search git                   # every word must match; prints the install command
+navig install search backup --json         # the same, for scripts
+navig install add skill:owner/repo         # install an asset from GitHub
+navig install add space:owner/repo --upgrade   # refresh capabilities, keep memory and state
+navig install list                         # what is installed, and where (every kind)
+navig install show <name>                  # one asset: path, size, last change, state
+navig install status                       # does each asset still have the files its loader reads?
+navig install status --json                # the same for scripts; exits 1 when one cannot load
+navig install update <spec>                # reinstall one asset from its source
+navig install remove <name>                # delete an installed skill or space (asks first)
+navig install remove <name> --force        # without the question
 ```
+
+The catalog ships inside NAVIG, so `browse` and `search` work offline. `status` is a
+structural check (a skill needs its `SKILL.md`, a space its `.navig/` folder); it runs
+nothing. `remove` deletes the folder, and for a space that includes its memory and plans.
+Installs record no version, so there is no lock file to freeze.
 
 ---
 
@@ -12030,6 +12120,12 @@ is copied to it.
 - **It can do what you can do here,** like the deck key, except create new access: making
   links and pairing codes, approving devices and the remote-access switch stay at this
   computer. Turning remote access off cuts linked machines as well.
+- **A link can be limited.** `navig os link --scope presence` makes a link for the NAVIG
+  Presence headset: that device can ask, speak, and read and change its own view of your
+  goals, tasks, facts and missions, and every other route on this computer answers it
+  `scope_denied`, including the list of your other devices. `navig os devices` shows what
+  each machine may call. A scope is fixed when the link is made: to change it, revoke the
+  device and link it again. A link made without `--scope` is unlimited, as before.
 - It works even with `deck.telegram_only` on: that setting retires the shared deck key as a
   remote credential, and a link key is per machine and revocable.
 - Links work once, for 10 minutes. Your relay must be 1.4.0 or newer
@@ -12053,7 +12149,7 @@ device; allow it.
 | `navig os serve --new-password` | Generate and store a fresh password |
 | `navig os status [--json]` | Is it up, where is the source, are credentials stored |
 | `navig os pair [--json]` | Pair a phone or browser: prints a one-time link (and a QR when `qrcode` is installed) |
-| `navig os link [--json]` | A one-time link that lets another NAVIG Desktop use this computer as its brain |
+| `navig os link [--scope <name>] [--json]` | A one-time link that lets another NAVIG Desktop use this computer as its brain. `--scope presence` limits the new device to the routes the NAVIG Presence headset uses; every other route answers it `scope_denied` |
 | `navig os devices [--json]` | Paired devices and linked machines: last seen, connected now, messages today |
 | `navig os devices revoke <id>` | Remove a device; its live session ends at once |
 | `navig os account [--json]` | Which navig.run account this computer is linked to |
@@ -12638,3 +12734,45 @@ professional correspondence to French-speaking recipients `fr`; DIGITALGHOST com
 language never dictates every output language. Preference hierarchy: session > project
 (`.navig/config.yaml`) > global (`~/.navig/config.yaml`) > default. Config lives under `mind.*`; the
 resolved profile is `navig.mind.get_effective_mind()`.
+
+## 61. Unity projects (`navig unity`)
+
+Build, deploy and verify a Unity Android or Meta Quest project from the command line. A project
+opts in with a `navig-unity.json` (or `presence.config.json`) that pins the editor version, the
+application id, build profiles and what to watch; commands find it from where you stand, or take
+`--config <file>`.
+
+```bash
+navig unity status            # Unity CLI, account, licence, editors, and the editor the project pins
+navig unity editors           # editors installed on this machine
+navig unity install           # show the command that installs the pinned editor with Android support
+navig unity install --yes     # run it (several GB); never signs in and never activates a licence
+navig unity doctor            # local build · host integration · headset, each with its recovery step
+navig unity verify            # portable checks: no editor, device or credentials needed
+navig unity test              # harness, contract, core and Unity EditMode tests
+navig unity build             # test, then build the APK; reuses the verified APK if nothing changed
+navig unity devices           # attached devices; --select <serial> remembers the headset
+navig unity run               # test → build → install in place → launch → smoke
+navig unity watch             # the loop: rebuild and redeploy on every save (--build-only: no device)
+navig unity smoke             # launch the last verified APK and check this launch's milestones
+navig unity pair              # hand a `navig os link` pairing link to the app over USB
+navig unity diagnose          # the first actionable failure of the last run
+navig unity metas             # create missing .meta files for hand-written assets
+navig unity assets            # download the pinned third-party art that is too large for git (size + MD5 checked)
+navig unity assets --resolve  # pin exact files from the project's want list; --check only says what is missing
+                              # a want entry may be a file by address (type url), optionally a zip with named members to unpack
+                              # a build fetches missing pinned files itself; NAVIG_UNITY_NO_FETCH=1 makes it stop and say so instead
+```
+
+Exit codes: `0` passed · `1` failed · `3` partial (for example the headset is asleep) · `4` blocked
+(a prerequisite is missing). `--json` prints the run report, also written to
+`.dev/reports/<project>/latest.json`.
+
+A build counts only when the editor's verdict carries the run's own build id and the APK matches the
+expected application id, ABI and profile. A test run that discovers zero tests fails. Nothing is
+installed after a failed test or build, every adb call is scoped by serial, and the plugin never
+uninstalls an app or wipes its data. If the Unity editor has the project open, the build runs in a
+mirror of the working tree and the editor is left alone.
+
+Signing in and activating a licence are yours to do: `unity auth login`, then
+`unity license activate --personal --accept-eula`.

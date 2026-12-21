@@ -290,6 +290,8 @@ _EXTERNAL_CMD_MAP: dict[str, tuple[str, str]] = {
     "blueprint": ("navig.commands.blueprint", "blueprint_app"),
     "deck": ("navig.commands.deck", "deck_app"),
     "os": ("navig.commands.os_cmd", "app"),
+    # Guided setup journey — the same record as /api/deck/onboarding (navig/onboarding/journey.py).
+    "setup": ("navig.commands.setup_cmd", "setup_app"),
     "portable": ("navig.commands.portable", "portable_app"),
     "move": ("navig.commands.move", "move_app"),
     "migrate": ("navig.commands.migrate", "migrate_app"),

@@ -528,11 +528,14 @@ def test_busy_pct_mirrors_psutil_math() -> None:
 def test_local_cpu_samples_take_the_monitors_own_window(monkeypatch) -> None:
     psutil = pytest.importorskip("psutil")
     state = _bare_state()
-    state.cpu_prev = psutil.cpu_times()._replace(user=1000.0, system=1000.0, idle=8000.0)
+    # ONE live reading for both edges: Windows adds `interrupt`/`dpc`, and two live
+    # reads differ in those fields, so the window was never exactly 30 % there.
+    base = psutil.cpu_times()
+    state.cpu_prev = base._replace(user=1000.0, system=1000.0, idle=8000.0)
     monkeypatch.setattr(
         m,
         "_cpu_times_sample",
-        lambda: psutil.cpu_times()._replace(user=1030.0, system=1030.0, idle=8140.0),
+        lambda: base._replace(user=1030.0, system=1030.0, idle=8140.0),
     )
     got = m._apply_own_cpu_window(state, _samples("h", cpu=11.1, disk=50))
     cpu = [s for s in got if s.metric == "cpu_pct"][0]

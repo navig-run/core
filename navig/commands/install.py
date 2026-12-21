@@ -35,9 +35,19 @@ _TYPE_ALIASES = {"playbook": "block", "workflow": "block"}
 # helpful message at invocation time rather than a raw ImportError.
 
 
-def _not_implemented(name: str):
-    ch.warning(f"'{name}' is not yet implemented.")
-    ch.info("  Track progress: https://github.com/navig-run/core/issues")
+def _unavailable(name: str, instead: str) -> None:
+    """A verb that is registered but does nothing yet: say so, and fail.
+
+    These used to warn and return, so `navig install freeze > lock.txt` exited 0 with an
+    empty file. The verbs stay callable (hidden from help) so the message is reachable.
+    """
+    ch.error(f"'navig {name}' is not available yet.")
+    ch.info(f"  {instead}")
+    raise typer.Exit(1)
+
+
+class CatalogUnavailable(RuntimeError):
+    """This install carries no Bay catalog, so there is nothing to search."""
 
 
 # ============================================================================
@@ -567,36 +577,102 @@ def _finalize_block_install(dest: Path, asset_id: str) -> None:
     ch.dim(f"  apply: navig apply {block.id}")
 
 
-def list_assets(plain: bool = False):
-    """List community assets installed into the local store."""
-    from navig.platform.paths import spaces_dir, store_dir
+def _install_roots() -> list[tuple[str, Path]]:
+    """Every directory `install add` writes into, by asset type — the read side of `_dest_for`.
 
-    roots = [("skill", store_dir() / "skills"), ("space", spaces_dir())]
+    The list used to name two of them (skills, spaces), so a block, persona, formation,
+    prompt or webapp that `install add` had just written was missing from `install list`.
+    Plugins are absent on purpose: the plugin host installs and lists them
+    (`navig store list`).
+    """
+    from navig.platform.paths import config_dir, spaces_dir, store_dir
+
+    return [
+        ("skill", store_dir() / "skills"),
+        ("space", spaces_dir()),
+        ("block", store_dir() / "blocks"),
+        ("persona", config_dir() / "personas"),
+        ("formation", store_dir() / "formations"),
+        ("prompt", store_dir() / "prompts"),
+        ("webapp", config_dir() / "webapps"),
+    ]
+
+
+def _installed_assets() -> list[tuple[str, str, Path]]:
     found: list[tuple[str, str, Path]] = []
-    for typ, root in roots:
-        if root.exists():
-            for d in sorted(root.iterdir()):
-                if d.is_dir():
-                    found.append((typ, d.name, d))
+    for typ, root in _install_roots():
+        if root.is_dir():
+            found += [(typ, d.name, d) for d in sorted(root.iterdir()) if d.is_dir()]
+    return found
+
+
+def _asset_name(spec: str) -> str:
+    """`skill:owner/repo`, `github:…/git-ops` or a bare name → the installed folder name."""
+    return spec.split(":")[-1].strip("/").split("/")[-1]
+
+
+#: The file or folder each kind's loader reads. Its absence is the one fault `status`
+#: can state as a fact; kinds without an entry here are only checked for being non-empty.
+_ENTRY_POINT = {"skill": "SKILL.md", "space": ".navig"}
+
+
+def _asset_fault(typ: str, path: Path) -> str | None:
+    """Why this installed asset cannot load, or None. Structural only — nothing is run."""
+    try:
+        if not any(path.iterdir()):
+            return "the folder is empty"
+    except OSError as exc:
+        return f"unreadable: {exc}"
+    entry = _ENTRY_POINT.get(typ)
+    if entry and not (path / entry).exists():
+        return f"{entry} is missing"
+    return None
+
+
+def list_assets(plain: bool = False):
+    """List assets installed into the local store."""
+    found = _installed_assets()
 
     if not found:
-        ch.info("No community assets installed. Try: navig skill install github:navig-run/registry/cli-skills/...")
+        ch.info("Nothing installed yet. See what is available: navig install browse")
         return
 
+    if plain:
+        for typ, name, path in found:
+            ch.raw_print(f"{typ}\t{name}\t{path}")
+        return
+
+    from navig.console_helper import Table
+
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("Type", style="dim", no_wrap=True)
+    table.add_column("Name", style="cyan", no_wrap=True)
+    table.add_column("Path")
     for typ, name, path in found:
-        if plain:
-            print(f"{typ}\t{name}\t{path}")
-        else:
-            ch.info(f"  {typ:6} {name}  ({path})")
+        table.add_row(typ, name, str(path))
+    ch.console.print(table)
+    ch.dim(f"\n{len(found)} installed. Check them: navig install status")
 
 
 def remove_asset(spec: str, force: bool = False):
-    """Remove an installed asset by id (or full spec)."""
+    """Remove an installed skill or space by id (or full spec).
+
+    Asks first unless *force*. It used to delete at once — `--force` promised to "skip
+    confirmation" that did not exist — and a Space folder holds memory, plans and inbox.
+    """
     from navig.platform.paths import spaces_dir, store_dir
 
-    name = spec.split(":")[-1].strip("/").split("/")[-1]
+    name = _asset_name(spec)
     for dest in (store_dir() / "skills" / name, spaces_dir() / name):
         if dest.exists():
+            if not ch.confirm_operation(
+                operation_name=f"Delete {dest}",
+                operation_type="critical",
+                details="The folder and everything in it is removed. This cannot be undone.",
+                auto_confirm=force,
+            ):
+                ch.warning(f"Nothing removed: '{name}' is still installed.")
+                raise typer.Exit(1)
             shutil.rmtree(dest)
             ch.info(f"✓ Removed '{name}' ({dest})")
             return
@@ -606,21 +682,121 @@ def remove_asset(spec: str, force: bool = False):
 def update_assets(spec: str | None = None, dry_run: bool = False):
     """Update an installed asset by reinstalling it from source (requires full spec)."""
     if not spec:
-        ch.warning("Specify the asset spec to update, e.g. navig install update github:navig-run/registry/cli-skills/...")
-        return
+        # Nothing was updated; the help used to promise "omit to update all".
+        ch.error("Name the asset to update, e.g. navig install update github:navig-run/registry/cli-skills/...")
+        ch.info("  Installed assets: navig install list")
+        raise typer.Exit(1)
     install_asset(spec, force=True, dry_run=dry_run)
 
 
 def show_asset(spec: str):
-    _not_implemented("install show")
+    """Print what is on disk for one installed asset; exit 1 when it is not installed."""
+    name = _asset_name(spec)
+    matches = [row for row in _installed_assets() if row[1] == name]
+    if not matches:
+        ch.error(f"'{name}' is not installed.")
+        ch.info("  Installed assets: navig install list")
+        raise typer.Exit(1)
+
+    from datetime import datetime
+
+    from navig.console_helper import Table
+
+    for typ, _name, path in matches:
+        files = [f for f in path.rglob("*") if f.is_file()]
+        size = sum(f.stat().st_size for f in files)
+        newest = max((f.stat().st_mtime for f in files), default=path.stat().st_mtime)
+        fault = _asset_fault(typ, path)
+        table = Table(box=None, show_header=False, padding=(0, 2))
+        table.add_column("Field", style="dim", no_wrap=True)
+        table.add_column("Value")
+        table.add_row("Name", name)
+        table.add_row("Type", typ)
+        table.add_row("Path", str(path))
+        table.add_row("Files", f"{len(files)}  ({size / 1024:.0f} KB)")
+        table.add_row("Last changed", datetime.fromtimestamp(newest).strftime("%Y-%m-%d %H:%M"))
+        table.add_row("State", f"[red]✗ {fault}[/red]" if fault else "[green]● ok[/green]")
+        ch.console.print(table)
+    if any(_asset_fault(typ, path) for typ, _n, path in matches):
+        ch.dim("\nReinstall it from its source: navig install update <spec>")
 
 
 def freeze_assets(plain: bool = False):
-    _not_implemented("install freeze")
+    _unavailable(
+        "install freeze",
+        "Installs record no version yet. Installed assets: navig install list --plain",
+    )
 
 
-def status_assets():
-    _not_implemented("install status")
+def status_assets(json_out: bool = False) -> None:
+    """Check that every installed asset still has what its loader reads.
+
+    Structural, not behavioural: a skill needs its `SKILL.md`, a space its `.navig/`, and
+    every kind a non-empty folder. Exits 1 when any asset fails, so a script can gate on it.
+    """
+    rows = [
+        {"type": typ, "name": name, "path": str(path), "fault": _asset_fault(typ, path)}
+        for typ, name, path in _installed_assets()
+    ]
+    broken = [r for r in rows if r["fault"]]
+
+    if json_out:
+        ch.emit_json({"ok": not broken, "assets": rows}, ensure_ascii=False)
+    elif not rows:
+        ch.info("Nothing installed yet. See what is available: navig install browse")
+    else:
+        from navig.console_helper import Table
+
+        table = Table(box=None, show_header=True, padding=(0, 2))
+        table.add_column("Type", style="dim", no_wrap=True)
+        table.add_column("Name", style="cyan", no_wrap=True)
+        table.add_column("State", no_wrap=True)
+        table.add_column("Next step")
+        for r in rows:
+            if r["fault"]:
+                table.add_row(
+                    r["type"], r["name"], f"[red]✗ {r['fault']}[/red]",
+                    f"navig install show {r['name']}",
+                )
+            else:
+                table.add_row(r["type"], r["name"], "[green]● ok[/green]", "[dim]—[/dim]")
+        ch.console.print(table)
+        if broken:
+            ch.dim(f"\n{len(broken)} of {len(rows)} cannot load. Reinstall: navig install update <spec>")
+        else:
+            ch.dim(f"\n{len(rows)} installed, all present. Find more: navig install browse")
+    if broken:
+        raise typer.Exit(1)
+
+
+def browse_assets(
+    asset_type: str | None = None,
+    force_refresh: bool = False,
+) -> list[dict]:
+    """Every item in the Bay catalog, projected to what the installer prints.
+
+    The catalog is the one the daemon serves at ``/api/deck/bay`` and the ``navig_bay_list``
+    MCP tool reads (``gather_bay_items``); it ships inside the package, so this needs no
+    network and ``force_refresh`` has nothing to refetch. Raises :class:`CatalogUnavailable`
+    when the install carries no catalog — an empty list would read as "nothing exists".
+    """
+    from navig.gateway.deck.routes.catalog import gather_bay_items
+
+    data = gather_bay_items(kind=asset_type or None)
+    if data.get("source") == "unavailable":
+        raise CatalogUnavailable("no Bay catalog in this install")
+    return [
+        {
+            "type": str(item.get("kind") or "?"),
+            "name": str(item.get("slug") or item.get("name") or "?"),
+            "title": str(item.get("name") or ""),
+            "description": str(item.get("tagline") or item.get("description") or ""),
+            "tags": list(item.get("tags") or []),
+            "install": str(item.get("install") or ""),
+            "installed": item.get("installed"),
+        }
+        for item in data.get("items", [])
+    ]
 
 
 def search_assets(
@@ -628,16 +804,44 @@ def search_assets(
     asset_type: str | None = None,
     force_refresh: bool = False,
 ) -> list[dict]:
-    _not_implemented("install search")
-    return []
+    """Catalog items in which every word of *query* starts a word of the item.
+
+    Name, description and tags are searched. A query word matches the start of a word,
+    not any substring: `git` finds `git-ops` and `github`, not "digital". Items whose
+    name matches come first.
+    """
+    import re
+
+    words = [w for w in re.split(r"[^a-z0-9]+", query.lower()) if w]
+    found: list[tuple[bool, dict]] = []
+    for asset in browse_assets(asset_type=asset_type, force_refresh=force_refresh):
+        name_tokens = re.split(r"[^a-z0-9]+", f"{asset['name']} {asset['title']}".lower())
+        tokens = name_tokens + re.split(
+            r"[^a-z0-9]+",
+            " ".join([asset["type"], asset["description"], *asset["tags"]]).lower(),
+        )
+        if words and all(any(t.startswith(w) for t in tokens) for w in words):
+            in_name = any(t.startswith(w) for t in name_tokens for w in words)
+            found.append((not in_name, asset))
+    return [asset for _rank, asset in sorted(found, key=lambda pair: pair[0])]
 
 
-def browse_assets(
-    asset_type: str | None = None,
-    force_refresh: bool = False,
-) -> list[dict]:
-    _not_implemented("install browse")
-    return []
+def _installed_cell(asset: dict) -> str:
+    state = asset.get("installed")
+    if state is True:
+        return "[green]● installed[/green]"
+    if state is False:
+        return "[dim]○ —[/dim]"
+    return "[dim]?[/dim]"  # a kind this machine cannot enumerate: unknown, not "no"
+
+
+def _catalog_or_exit(fetch):  # noqa: ANN001, ANN202
+    try:
+        return fetch()
+    except CatalogUnavailable as exc:
+        ch.error("The Bay catalog is not available in this install.")
+        ch.info("  Browse it online: https://navig.run/bay")
+        raise typer.Exit(1) from exc
 
 
 # ============================================================================
@@ -697,7 +901,7 @@ def install_list(
     ctx: typer.Context,
     plain: bool = typer.Option(False, "--plain", help="Plain output for scripting."),
 ):
-    """List installed community assets."""
+    """List installed assets: skills, spaces, blocks, personas, formations, prompts, webapps."""
     list_assets(plain=plain)
 
 
@@ -707,7 +911,7 @@ def install_remove(
     spec: str = typer.Argument(..., help="type:owner/repo  or  type/name"),
     force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation."),
 ):
-    """Remove an installed community asset."""
+    """Remove an installed skill or space. Asks first; the folder is deleted."""
     try:
         remove_asset(spec, force=force)
     except (ValueError, SystemExit) as exc:
@@ -717,10 +921,10 @@ def install_remove(
 @install_app.command("update")
 def install_update(
     ctx: typer.Context,
-    spec: str = typer.Argument(None, help="Specific asset to update (omit to update all)."),
+    spec: str = typer.Argument(None, help="The asset's full spec, as it was installed."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview without changes."),
 ):
-    """Update one or all installed assets to latest."""
+    """Update an installed asset by reinstalling it from its source."""
     try:
         update_assets(spec, dry_run=dry_run)
     except (ValueError, SystemExit) as exc:
@@ -735,8 +939,8 @@ def install_upgrade(
 ):
     """Upgrade an asset's **capabilities only** — memory/plans/inbox/state untouched."""
     if not spec:
-        ch.warning("Specify the asset spec to upgrade, e.g. navig install upgrade space:navig-run/…")
-        return
+        ch.error("Name the asset to upgrade, e.g. navig install upgrade space:navig-run/…")
+        raise typer.Exit(1)
     try:
         install_asset(spec, upgrade=True, dry_run=dry_run)
     except (ValueError, SystemExit) as exc:
@@ -746,16 +950,16 @@ def install_upgrade(
 @install_app.command("show")
 def install_show(
     ctx: typer.Context,
-    spec: str = typer.Argument(..., help="type:owner/repo"),
+    spec: str = typer.Argument(..., help="The installed name, or the spec it was installed from."),
 ):
-    """Show details of an installed asset."""
+    """Show where an installed asset lives, its size, and whether it can load."""
     try:
         show_asset(spec)
     except (ValueError, SystemExit) as exc:
         raise typer.Exit(1) from exc
 
 
-@install_app.command("freeze")
+@install_app.command("freeze", hidden=True)
 def install_freeze(
     ctx: typer.Context,
     plain: bool = typer.Option(False, "--plain", help="Plain output for scripting."),
@@ -765,9 +969,12 @@ def install_freeze(
 
 
 @install_app.command("status")
-def install_status(ctx: typer.Context):
-    """Show health of all installed assets."""
-    status_assets()
+def install_status(
+    ctx: typer.Context,
+    json_out: bool = typer.Option(False, "--json", help="JSON output."),
+):
+    """Check that every installed asset still has the files its loader reads."""
+    status_assets(json_out=json_out)
 
 
 @install_app.command("search")
@@ -778,58 +985,60 @@ def install_search(
         None,
         "--type",
         "-t",
-        help="Filter by asset type: skill, playbook, workflow, plugin, …",
+        help="Only this kind: skill, space, plugin, block, persona, prompt, lens, …",
     ),
-    refresh: bool = typer.Option(False, "--refresh", help="Force registry re-fetch."),
+    refresh: bool = typer.Option(
+        False, "--refresh", help="Accepted for compatibility: the catalog ships with NAVIG."
+    ),
     plain: bool = typer.Option(False, "--plain", help="Plain output for scripting."),
     json_out: bool = typer.Option(False, "--json", help="JSON output."),
 ) -> None:
     """
-    Search the NAVIG community registry.
+    Search the Bay catalog: skills, spaces, plugins, blocks and personas.
+
+    Every word must match (name, description or tags). Each result carries the exact
+    command that installs it.
 
     Examples:
         navig install search docker
-        navig install search backup --type playbook
-        navig install search git --refresh
+        navig install search backup --type space
+        navig install search git --json
     """
-    results = search_assets(query, asset_type=type_filter, force_refresh=refresh)
+    results = _catalog_or_exit(
+        lambda: search_assets(query, asset_type=type_filter, force_refresh=refresh)
+    )
 
     if json_out:
         ch.emit_json(results, ensure_ascii=False)
         return
 
     if not results:
-        ch.warning(f"No assets found matching {query!r}.")
-        ch.dim("  Try 'navig install browse' to see all available assets.")
+        ch.warning(f"Nothing in the catalog matches {query!r}.")
+        ch.dim("  The whole catalog: navig install browse")
         return
 
     if plain:
         for asset in results:
-            ch.console.print(
-                f"{asset.get('type', '?')}:{asset.get('repo', asset.get('name', '?'))}"
-                f"  — {asset.get('description', '')}"
-            )
+            # raw: Rich would expand the tabs a script splits on
+            ch.raw_print(f"{asset['type']}\t{asset['name']}\t{asset['install']}")
         return
 
-    from rich.table import Table
+    from navig.console_helper import Table
 
-    table = Table(title=f"Registry search: {query!r}", show_lines=False)
-    table.add_column("Type", style="dim", width=10)
-    table.add_column("Name", style="cyan")
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("Type", style="dim", no_wrap=True)
+    table.add_column("Name", style="cyan", no_wrap=True)
+    table.add_column("State", no_wrap=True)
     table.add_column("Description")
-    table.add_column("Install", style="green")
-
     for asset in results:
-        install_spec = f"{asset.get('type', '?')}:{asset.get('repo', asset.get('name', ''))}"
-        table.add_row(
-            asset.get("type", "?"),
-            asset.get("name", "?"),
-            asset.get("description", "")[:60],
-            f"navig install add {install_spec}",
-        )
-
+        table.add_row(asset["type"], asset["name"], _installed_cell(asset), asset["description"])
     ch.console.print(table)
-    ch.dim(f"\n{len(results)} result(s). Install with: navig install add <type>:<repo>")
+
+    ch.console.print()
+    for asset in results[:5]:
+        ch.console.print(f"  [dim]{asset['name']}:[/dim] {asset['install']}", soft_wrap=True)
+    more = "" if len(results) <= 5 else "  (install commands for all: --plain)"
+    ch.dim(f"\n{len(results)} result(s).{more}")
 
 
 @install_app.command("browse")
@@ -839,56 +1048,49 @@ def install_browse(
         None,
         "--type",
         "-t",
-        help="Filter by asset type: skill, playbook, workflow, plugin, …",
+        help="Only this kind: skill, space, plugin, block, persona, prompt, lens, …",
     ),
-    refresh: bool = typer.Option(False, "--refresh", help="Force registry re-fetch."),
+    refresh: bool = typer.Option(
+        False, "--refresh", help="Accepted for compatibility: the catalog ships with NAVIG."
+    ),
     plain: bool = typer.Option(False, "--plain", help="Plain output for scripting."),
     json_out: bool = typer.Option(False, "--json", help="JSON output."),
 ) -> None:
     """
-    Browse the NAVIG community registry.
+    Browse the Bay catalog: everything NAVIG can install.
 
     Examples:
         navig install browse
         navig install browse --type skill
-        navig install browse --type playbook --plain
+        navig install browse --type space --plain
     """
-    assets = browse_assets(asset_type=type_filter, force_refresh=refresh)
+    assets = _catalog_or_exit(
+        lambda: browse_assets(asset_type=type_filter, force_refresh=refresh)
+    )
 
     if json_out:
         ch.emit_json(assets, ensure_ascii=False)
         return
 
     if not assets:
-        label = f" of type {type_filter!r}" if type_filter else ""
-        ch.warning(f"Registry is empty{label}.")
-        ch.dim("  Check your internet connection or run with --refresh.")
+        ch.warning(f"The catalog has nothing of type {type_filter!r}.")
+        ch.dim("  Every kind: navig install browse")
         return
 
     if plain:
         for asset in assets:
-            ch.console.print(
-                f"{asset.get('type', '?')}  {asset.get('name', '?')}  "
-                f"{asset.get('description', '')}"
-            )
+            # raw: Rich would expand the tabs a script splits on
+            ch.raw_print(f"{asset['type']}\t{asset['name']}\t{asset['install']}")
         return
 
-    from rich.table import Table
+    from navig.console_helper import Table
 
-    title = "Community Registry" + (f" — {type_filter}" if type_filter else "")
-    table = Table(title=title, show_lines=False)
-    table.add_column("Type", style="dim", width=10)
-    table.add_column("Name", style="cyan")
-    table.add_column("Author", style="dim")
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("Type", style="dim", no_wrap=True)
+    table.add_column("Name", style="cyan", no_wrap=True)
+    table.add_column("State", no_wrap=True)
     table.add_column("Description")
-
-    for asset in assets:
-        table.add_row(
-            asset.get("type", "?"),
-            asset.get("name", "?"),
-            asset.get("author", "—"),
-            asset.get("description", "")[:60],
-        )
-
+    for asset in sorted(assets, key=lambda a: (a["type"], a["name"])):
+        table.add_row(asset["type"], asset["name"], _installed_cell(asset), asset["description"])
     ch.console.print(table)
-    ch.dim(f"\n{len(assets)} asset(s). Install: navig install add <type>:<repo>")
+    ch.dim(f"\n{len(assets)} item(s). How to install one: navig install search <name>")

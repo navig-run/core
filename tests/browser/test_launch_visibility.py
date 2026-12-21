@@ -40,6 +40,11 @@ def captured_argv(monkeypatch, tmp_path):
         return _FakeTarget()
 
     monkeypatch.setattr("navig.browser.targets.launch_with_cdp", _fake_launch)
+    # `new(port=9999)` probes and binds the REAL port before launching. Anything on
+    # the machine holding 9999 (a parallel gate worker, another session) made these
+    # tests refuse with ok=False — the flake seen at land on 2026-12-13.
+    monkeypatch.setattr("navig.browser.targets.probe_port", lambda *a, **k: None)
+    monkeypatch.setattr("navig.browser.targets.port_is_bindable", lambda *a, **k: True)
     monkeypatch.setattr("navig.browser.targets.new_session_profile_dir",
                         lambda profile=None: str(tmp_path / "profile"))
     # Neutral config: these tests are about context defaults, and must not depend on

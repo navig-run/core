@@ -10,8 +10,8 @@ Anchor's palette instead of a right-click.
 
 Sources: registry/spaces/devtools-space/bin/menu.manifest.json
          core/generated/commands.json
-         sha256(manifest)=e3f151a111f68e6261b575cb9a0278c6b5390e161b932d13e1c31efa35f9157c
-         sha256(commands)=73e0a8f5a2f4bb28f40f4cf972f72f6844c8d562ffc833bd74f882d561152c04
+         sha256(manifest)=a4ff4de6dd0d087e710c5b56145e97307842f4c16c2169f2d7e26f495a496815
+         sha256(commands used)=c7ba8c5d120ce553ee8d9eaea6f06d00191fbf9fbf0e0a2dad068907eb2bc9aa
 """
 
 from __future__ import annotations

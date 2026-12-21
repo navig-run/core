@@ -11,6 +11,7 @@ HELP_REGISTRY: dict[str, dict[str, Any]] = {
             "add": "add new host interactively",
             "use": "switch active host",
             "show": "show host configuration",
+            "edit": "open the host's configuration in your editor",
             "test": "test SSH connection",
             "discover-local": "detect local environment",
             "monitor": "monitoring subcommands",
@@ -72,7 +73,8 @@ HELP_REGISTRY: dict[str, dict[str, Any]] = {
             "list": "list all quick actions",
             "add": "add a new quick action",
             "remove": "remove a quick action",
-            "<name>": "run a quick action by name",
+            "run": "run a quick action by name",
+            "<name>": "the same, shorter: navig quick <name>",
         },
     },
     "tunnel": {
@@ -245,7 +247,6 @@ HELP_REGISTRY: dict[str, dict[str, Any]] = {
         "commands": {
             "apply": "generate files from template",
             "validate": "check template syntax",
-            "list": "list available templates",
         },
     },
     "ai": {
@@ -308,16 +309,14 @@ HELP_REGISTRY: dict[str, dict[str, Any]] = {
         "commands": {
             "search": "search MCP directory",
             "install": "install MCP server",
-            "uninstall": "uninstall MCP server",
-            "list": "list installed servers",
+            "remove": "remove a configured MCP server",
+            "list": "list configured servers",
+            "info": "show one server's details",
             "enable": "enable MCP server",
             "disable": "disable MCP server",
-            "start": "start MCP server",
-            "stop": "stop MCP server",
-            "restart": "restart MCP server",
-            "status": "show server status",
             "serve": "start NAVIG as MCP server",
-            "config": "generate MCP config for AI tools",
+            "tools": "list the tools NAVIG's MCP server exposes",
+            "install-config": "wire an editor or agent to NAVIG's MCP server",
         },
     },
     # =========================================================================

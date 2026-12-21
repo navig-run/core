@@ -19,8 +19,9 @@ Two traps it exists to avoid, both measured:
   CHECKOUT: on 2026-12-13 ``--repo .dev/worktrees/ui-nightly`` was mapped to the main
   checkout — a week-old branch — and 179 of 180 surfaces "drifted". ``checkout_root``
   answers the checkout's own toplevel.
-- **The hourly browser sweeps** (``navig cdp stop --all`` at :01:00 and :13:57) kill a
-  batch mid-run. A run starts inside the HH:15-HH:18 window.
+- **The hourly browser sweeps** — ``navig cdp stop --all`` at :01:00 (the host cleanup
+  task) kills a batch mid-run; ``navig guard sweep`` at :13:57 closes only throwaway
+  browsers older than 3 h since 2026-12-15. A run starts inside the HH:15-HH:18 window.
 """
 
 from __future__ import annotations

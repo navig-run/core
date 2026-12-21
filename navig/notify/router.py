@@ -128,8 +128,23 @@ class NotificationRouter:
         keyboard: list[list[dict[str, str]]] | None = None,
         dedupe_key: str | None = None,
         card: Any = None,
+        media: list[dict[str, Any]] | None = None,
+        links: list[dict[str, Any]] | None = None,
+        actions: list[dict[str, Any]] | None = None,
+        source: str = "navig",
     ) -> dict[str, Any]:
-        """Fan a notification out to its enabled channels.
+        """Record a notification in the Feed, then fan it out to its enabled channels.
+
+        The Feed row is written FIRST and whatever is switched on: NAVIG OS is where
+        every message lives, so a message exists with no Telegram bot, no mailbox, no
+        channel at all. The ``deck`` cell decides whether it ALERTS there (bell +
+        toast); a type whose deck cell is off is recorded already read.
+
+        ``media`` (``[{kind: image|video|audio|file, path|url, name?}]``), ``links``
+        (``[{label, app, target?}]`` — deep links into NAVIG OS apps) and ``actions``
+        (``[{id, label, route, method?, body?, input?}]`` — what the operator can do
+        from the Feed without Telegram) are stored on the row for NAVIG OS; Telegram
+        keeps its own ``keyboard``/``card``.
 
         ``card`` (a :class:`navig.telegram.card_doc.Card`) is the producer's own
         Telegram layout, used instead of the one guessed from *body*. Telegram-only,
@@ -145,9 +160,21 @@ class NotificationRouter:
         the second one. Producers without an identity keep the text key, which is what
         stops five taps on a test button from ringing five times.
         """
+        record_data = dict(data or {})
+        for key, value in (("media", media), ("links", links), ("actions", actions)):
+            if value:
+                record_data[key] = value
+
         settings = prefs.get_settings()
         if not settings["master_enabled"]:
-            return {"type": type_key, "skipped": "master_off", "channels": []}
+            # Every channel is off, the record is not: the operator silenced the
+            # noise, not the history. Recorded read so the bell stays quiet.
+            item = self._record(
+                type_key, title, body, priority, record_data, alert=False, source=source,
+                skipped="master_off",
+            )
+            await self._announce(item, alert=False)
+            return {"type": type_key, "skipped": "master_off", "channels": [], "feed_id": item.get("id")}
 
         channels = prefs.enabled_channels(type_key)
 
@@ -221,8 +248,24 @@ class NotificationRouter:
                 ],
             }
 
+        # The record. One row per event (the collapse above already dropped a repeat),
+        # alerting in NAVIG OS only when the deck cell is on for this type.
+        alert = "deck" in channels
+        item = self._record(type_key, title, text, priority, record_data, alert=alert, source=source)
+        if not alert:
+            # Silent rows still refresh an open Feed; only alerting rows are a
+            # `notification` (which is what rings / toasts in NAVIG OS).
+            await self._announce(item, alert=False)
+
         results: list[dict[str, Any]] = []
+        not_set_up = [ch for ch in channels if _not_set_up(ch)]
         for ch in channels:
+            if ch in not_set_up:
+                # Switched on in the matrix but never set up (no recipient): not a
+                # delivery failure. Counting it as one turned every briefing's mail
+                # copy into a red "email failed" and a channel-health alarm for a
+                # channel the operator never configured.
+                continue
             try:
                 ok, detail = await self._send_one(
                     ch,
@@ -234,6 +277,7 @@ class NotificationRouter:
                     keyboard=keyboard,
                     dedupe_key=dedupe_key,
                     card=card,
+                    feed_item=item,
                 )
             except Exception as exc:  # noqa: BLE001 — isolate per-channel failures
                 logger.debug("notify channel %s failed: %s", ch, exc)
@@ -251,7 +295,59 @@ class NotificationRouter:
         if results and not any(r["ok"] for r in results):
             dedupe.release(collapse)
 
-        return {"type": type_key, "priority": priority, "channels": results}
+        # Where it went, on the row: the Feed shows "also sent to Telegram ✓" and a
+        # channel that failed is visible next to the message it lost.
+        if item.get("id"):
+            try:
+                patch: dict[str, Any] = {
+                    "delivered": [{"channel": r["channel"], "ok": bool(r["ok"])} for r in results]
+                }
+                if not_set_up:
+                    patch["not_set_up"] = not_set_up
+                feed.update_data(item["id"], patch)
+            except Exception:  # noqa: BLE001 — bookkeeping must never fail a dispatch
+                logger.debug("feed delivery note failed", exc_info=True)
+
+        return {
+            "type": type_key,
+            "priority": priority,
+            "channels": results,
+            "feed_id": item.get("id"),
+        }
+
+    def _record(
+        self,
+        type_key: str,
+        title: str,
+        body: str,
+        priority: str,
+        data: dict[str, Any],
+        *,
+        alert: bool,
+        source: str = "navig",
+        skipped: str | None = None,
+    ) -> dict[str, Any]:
+        """Write the Feed row. Never raises: a broken store must not stop the
+        Telegram/Pushover delivery that follows — it is logged and skipped."""
+        if skipped:
+            data = {**data, "skipped": skipped}
+        try:
+            return feed.append(
+                type_key, title, body, priority=priority, data=data, source=source, read=not alert
+            )
+        except Exception:  # noqa: BLE001
+            logger.warning("notify: could not record %r in the feed", type_key, exc_info=True)
+            return {}
+
+    async def _announce(self, item: dict[str, Any], *, alert: bool) -> None:
+        """Push the row to live NAVIG OS windows. ``notification`` = it alerts;
+        ``feed_item`` = recorded silently (refresh only)."""
+        if not item or self._gateway is None or not getattr(self._gateway, "system_events", None):
+            return
+        try:
+            await self._gateway.system_events.emit("notification" if alert else "feed_item", item)
+        except Exception:  # noqa: BLE001
+            logger.debug("feed SSE emit failed", exc_info=True)
 
     async def send_test(self, channel: str) -> dict[str, Any]:
         """Deliver ONE test message to *channel*, bypassing the routing matrix.
@@ -300,14 +396,15 @@ class NotificationRouter:
         keyboard: list[list[dict[str, str]]] | None = None,
         dedupe_key: str | None = None,
         card: Any = None,
+        feed_item: dict[str, Any] | None = None,
     ) -> tuple[bool, str]:
         if channel == "deck":
-            item = feed.append(type_key, title, body, priority=priority, data=data)
-            if self._gateway is not None and getattr(self._gateway, "system_events", None):
-                try:
-                    await self._gateway.system_events.emit("notification", item)
-                except Exception:  # noqa: BLE001
-                    logger.debug("notification SSE emit failed", exc_info=True)
+            # dispatch() already recorded the row; the deck channel is the ALERT.
+            # A direct caller (send_test) has no row yet, so write it here.
+            item = feed_item or feed.append(type_key, title, body, priority=priority, data=data)
+            if not item:
+                return False, "feed store unavailable"
+            await self._announce(item, alert=True)
             return True, item["id"]
 
         if channel in ("telegram", "matrix"):
@@ -447,6 +544,18 @@ class NotificationRouter:
             return ok, (err or status)
 
         return False, "unknown channel"
+
+
+def _not_set_up(channel: str) -> bool:
+    """A channel switched on for a type that cannot deliver anywhere yet: email with
+    no recipient. (Adapter channels already answer "no target configured" cheaply;
+    email is the one whose default rows send every briefing to nobody.)"""
+    if channel != "email":
+        return False
+    try:
+        return not prefs.get_target("email").strip()
+    except Exception:  # noqa: BLE001 — unknown means try, as before
+        return False
 
 
 _router: NotificationRouter | None = None

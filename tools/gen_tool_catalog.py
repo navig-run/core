@@ -596,7 +596,25 @@ class GenerationError(SystemExit):
 
 
 def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    # Line endings normalised: the file is stored LF and checks out CRLF under
+    # core.autocrlf, so a raw-byte hash made the catalogue read as stale on one OS or
+    # the other once regen began enforcing it.
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _commands_sha() -> str:
+    """Hash what the catalogue READS from the command manifest, not the whole file.
+
+    The catalogue uses a command's existence and its ``summary``, for the rows in
+    ``NAVIG_TOOLS`` and ``PALETTE_TOOLS`` only. Hashing the raw file made the header
+    change on every manifest regen (``generated_at``) and every unrelated command edit,
+    so the committed catalogue read as stale on ``main`` with no row changed (measured
+    2026-12-19: the hash line was the only diff).
+    """
+    commands = _load_commands()
+    used = sorted({entry["path"] for entry in (*NAVIG_TOOLS, *PALETTE_TOOLS)})
+    rows = [[path, str((commands.get(path) or {}).get("summary") or "")] for path in used]
+    return hashlib.sha256(json.dumps(rows, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
 def _load_commands() -> dict[str, dict]:
@@ -852,7 +870,7 @@ def render(tools: list[dict]) -> str:
         bucket.sort(key=lambda tool: (tool["order"], tool["id"]))
 
     manifest_sha = _sha256(MANIFEST_PATH)
-    commands_sha = _sha256(COMMANDS_PATH)
+    commands_sha = _commands_sha()
     lines: list[str] = []
     lines.append('"""The context-menu catalogue: every tool NAVIG can put in the menu.')
     lines.append("")
@@ -867,7 +885,7 @@ def render(tools: list[dict]) -> str:
     lines.append(f"Sources: {MANIFEST_PATH.relative_to(ROOT).as_posix()}")
     lines.append(f"         {COMMANDS_PATH.relative_to(ROOT).as_posix()}")
     lines.append(f"         sha256(manifest)={manifest_sha}")
-    lines.append(f"         sha256(commands)={commands_sha}")
+    lines.append(f"         sha256(commands used)={commands_sha}")
     lines.append('"""')
     lines.append("")
     lines.append("from __future__ import annotations")

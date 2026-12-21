@@ -190,9 +190,60 @@ def test_command_paths_execute_and_print(call, capsys) -> None:
 
 
 def test_restart_remote_service_reports_its_outcome(capsys, remote) -> None:
+    remote.target_platform.return_value = "linux"
     remote.execute_command.return_value = _completed("", returncode=0)
+    mon.restart_remote_service("nginx", {"yes": True})
+    assert "Restarted service" in capsys.readouterr().out
+    assert remote.execute_command.call_args.args[0] == "sudo systemctl restart nginx"
+
+
+def test_restart_is_reachable_as_a_command(remote) -> None:
+    """The function had tests and a host-lock entry for months, and no command called it."""
+    from typer.testing import CliRunner
+
+    from navig.commands.host import host_maintenance_app
+
+    remote.target_platform.return_value = "linux"
+    remote.execute_command.return_value = _completed("", returncode=0)
+    result = CliRunner().invoke(host_maintenance_app, ["restart", "nginx"], obj={"yes": True})
+    assert result.exit_code == 0, result.output
+    assert remote.execute_command.call_args.args[0] == "sudo systemctl restart nginx"
+
+
+@pytest.mark.parametrize(
+    "service, platform_name, returncode",
+    [
+        pytest.param("nginx; rm -rf /", "linux", 0, id="refused-name"),
+        pytest.param("nginx", "unknown", 0, id="unrecognised-os"),
+        pytest.param("nginx", "linux", 1, id="restart-failed"),
+    ],
+)
+def test_restart_that_did_not_happen_exits_nonzero(
+    remote, service: str, platform_name: str, returncode: int
+) -> None:
+    import typer
+
+    remote.target_platform.return_value = platform_name
+    remote.execute_command.return_value = _completed("", returncode=returncode)
+    with pytest.raises(typer.Exit) as exc:
+        mon.restart_remote_service(service, {"yes": True})
+    assert exc.value.exit_code == 1
+
+
+def test_restart_dry_run_runs_nothing(capsys, remote) -> None:
+    remote.target_platform.return_value = "linux"
+    mon.restart_remote_service("nginx", {"dry_run": True})
+    assert "sudo systemctl restart nginx" in capsys.readouterr().out
+    remote.execute_command.assert_not_called()
+
+
+def test_restart_declined_runs_nothing(monkeypatch, remote) -> None:
+    from navig import console_helper as ch
+
+    monkeypatch.setattr(ch, "confirm_operation", lambda **_k: False)
+    remote.target_platform.return_value = "linux"
     mon.restart_remote_service("nginx", {})
-    assert capsys.readouterr().out
+    remote.execute_command.assert_not_called()
 
 
 # ── the local-Windows fast paths (no SSH) ────────────────────────────────────

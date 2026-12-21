@@ -32,6 +32,8 @@ Configure in the Twilio console:
 from __future__ import annotations
 
 import logging
+import time
+from collections import OrderedDict
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -236,6 +238,32 @@ async def _answer(gateway: "NavigGateway", sender: str, body: str) -> None:
         logger.warning("sms reply failed", exc_info=True)
 
 
+#: How many recent message ids we remember, and for how long. Twilio retries a slow
+#: webhook with the same MessageSid, and a captured signed request stays valid forever
+#: (the signature carries no timestamp) — without this either would mean a second
+#: agent turn, a second reply and a second notification for one text.
+_SEEN_MAX = 1024
+_SEEN_TTL_S = 24 * 3600.0
+_seen_sids: "OrderedDict[str, float]" = OrderedDict()
+
+
+def _already_seen(form: dict, now: float | None = None) -> bool:
+    """True when this message id was handled recently; records it otherwise."""
+    sid = str(form.get("MessageSid") or form.get("SmsSid") or form.get("messageId") or "").strip()
+    if not sid:
+        return False
+    now = time.monotonic() if now is None else now
+    while _seen_sids:
+        oldest, at = next(iter(_seen_sids.items()))
+        if now - at <= _SEEN_TTL_S and len(_seen_sids) < _SEEN_MAX:
+            break
+        _seen_sids.pop(oldest, None)
+    if sid in _seen_sids:
+        return True
+    _seen_sids[sid] = now
+    return False
+
+
 def _make_handler(gateway: "NavigGateway"):
     async def handler(request: "web.Request") -> "web.Response":
         return await _handle(request, gateway)
@@ -258,6 +286,9 @@ async def _handle(request: "web.Request", gateway: "NavigGateway | None") -> "we
         return web.Response(text=_TWIML_OK, content_type="application/xml")
     if not _account_sid_ok(form):
         logger.warning("inbound sms rejected: AccountSid mismatch")
+        return web.Response(text=_TWIML_OK, content_type="application/xml")
+    if _already_seen(form):
+        logger.info("inbound sms ignored: message id already handled (retry or replay)")
         return web.Response(text=_TWIML_OK, content_type="application/xml")
 
     to_agent = False

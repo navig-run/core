@@ -9,6 +9,6 @@ Common commands:
 - `navig docker restart <container>`
 
 Examples:
-- `navig docker ps --json`
-- `navig docker logs myapp --lines 200`
+- `navig docker ps --format json`
+- `navig docker logs myapp --tail 200`
 - `navig docker exec myapp -- sh -lc "printenv | head"`

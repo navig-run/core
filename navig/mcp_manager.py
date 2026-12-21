@@ -26,6 +26,30 @@ logger = logging.getLogger(__name__)
 _INSTALL_TIMEOUT = 300.0
 
 
+def _resolve_env(server: str, env: dict[str, Any]) -> dict[str, str] | None:
+    """*env* with every ``vault://`` reference replaced by its value; ``None`` when one is missing.
+
+    A server started without its key fails in ways that look like the server's own
+    bug, so a missing secret stops the start here and names the reference (never
+    the value).
+    """
+    resolved: dict[str, str] = {}
+    for var, value in env.items():
+        text = str(value)
+        if not text.startswith("vault://"):
+            resolved[var] = text
+            continue
+        try:
+            from navig.vault.federation_client import resolve  # noqa: PLC0415
+
+            resolved[var] = resolve(text)
+        except Exception:  # noqa: BLE001 — KeyError or a locked/absent vault
+            ch.error(f"MCP server '{server}' needs {var}: {text} is not in the vault")
+            ch.info("Store it with: navig vault set <provider> --key <key>, then start again")
+            return None
+    return resolved
+
+
 class MCPServer:
     """Represents an MCP server instance."""
 
@@ -65,7 +89,9 @@ class MCPServer:
         try:
             command = self.config.get("command")
             args = self.config.get("args", [])
-            env_overrides = self.config.get("env", {})
+            env_overrides = _resolve_env(self.name, self.config.get("env", {}) or {})
+            if env_overrides is None:
+                return False
 
             full_command = [command] + args
 
@@ -241,105 +267,25 @@ class MCPManager:
             return False
 
     def search_directory(self, query: str) -> list[dict[str, Any]]:
-        """Search MCP directory for servers.
+        """Catalog entries matching *query* (every entry for an empty query).
 
-        Args:
-            query: Search query string
-
-        Returns:
-            List of matching server metadata
+        The catalog lives in ``navig.mcp_catalog``; each entry was checked against
+        its package registry, so an install from here pulls a maintained package.
         """
-        ch.info(f"Searching MCP directory for: {query}")
+        from navig import mcp_catalog  # noqa: PLC0415
 
-        try:
-            # Known MCP servers from the official Model Context Protocol ecosystem
-            # AUDIT: MANUAL REVIEW REQUIRED — official registry integration needs versioning, trust, and signature verification policy.
-            # Extend with official MCP registry lookups here when the ecosystem matures
-            # Reference: https://github.com/modelcontextprotocol/servers
-            common_servers = [
-                {
-                    "name": "filesystem",
-                    "description": "Access local filesystem with configurable allowed directories",
-                    "type": "npm",
-                    "package": "@modelcontextprotocol/server-filesystem",
-                },
-                {
-                    "name": "github",
-                    "description": "GitHub API integration for repositories, issues, PRs",
-                    "type": "npm",
-                    "package": "@modelcontextprotocol/server-github",
-                },
-                {
-                    "name": "sqlite",
-                    "description": "SQLite database access and querying",
-                    "type": "npm",
-                    "package": "@modelcontextprotocol/server-sqlite",
-                },
-                {
-                    "name": "brave-search",
-                    "description": "Web search via Brave Search API",
-                    "type": "npm",
-                    "package": "@modelcontextprotocol/server-brave-search",
-                },
-                {
-                    "name": "memory",
-                    "description": "Persistent knowledge graph memory for context",
-                    "type": "npm",
-                    "package": "@modelcontextprotocol/server-memory",
-                },
-                {
-                    "name": "puppeteer",
-                    "description": "Browser automation for web scraping and interaction",
-                    "type": "npm",
-                    "package": "@modelcontextprotocol/server-puppeteer",
-                },
-                {
-                    "name": "fetch",
-                    "description": "HTTP fetch capabilities for web content retrieval",
-                    "type": "npm",
-                    "package": "@modelcontextprotocol/server-fetch",
-                },
-                {
-                    "name": "slack",
-                    "description": "Slack workspace integration for channels and messages",
-                    "type": "npm",
-                    "package": "@modelcontextprotocol/server-slack",
-                },
-                {
-                    "name": "postgres",
-                    "description": "PostgreSQL database access with schema inspection",
-                    "type": "npm",
-                    "package": "@modelcontextprotocol/server-postgres",
-                },
-                {
-                    "name": "google-drive",
-                    "description": "Google Drive file access and search",
-                    "type": "npm",
-                    "package": "@modelcontextprotocol/server-gdrive",
-                },
-                {
-                    "name": "google-maps",
-                    "description": "Google Maps API for location services",
-                    "type": "npm",
-                    "package": "@modelcontextprotocol/server-google-maps",
-                },
-            ]
+        return mcp_catalog.search(query)
 
-            # Filter by query
-            results = [
-                s
-                for s in common_servers
-                if query.lower() in s["name"].lower() or query.lower() in s["description"].lower()
-            ]
-
-            ch.success(f"Found {len(results)} matching server(s)")
-            return results
-
-        except Exception as e:
-            ch.error(f"Failed to search MCP directory: {e}")
-            return []
-
-    def install_server(self, name: str, package: str, server_type: str = "npm") -> bool:
+    def install_server(
+        self,
+        name: str,
+        package: str,
+        server_type: str = "npm",
+        *,
+        module: str | None = None,
+        extra_args: list[str] | None = None,
+        env: dict[str, str] | None = None,
+    ) -> bool:
         """Install an MCP server.
 
         Args:
@@ -399,7 +345,10 @@ class MCPManager:
                     return False
 
                 command = sys.executable
-                args = ["-m", package]
+                # The import name, not the distribution name: "mcp-server-fetch"
+                # installs the module mcp_server_fetch, and `-m mcp-server-fetch`
+                # cannot run.
+                args = ["-m", module or package.replace("-", "_")]
 
             elif server_type == "standalone":
                 ch.warning("Standalone servers must be configured manually")
@@ -415,8 +364,11 @@ class MCPManager:
                 "type": server_type,
                 "package": package,
                 "command": command,
-                "args": args,
-                "env": {},
+                "args": args + [
+                    a.replace("{home}", str(Path.home())) for a in (extra_args or [])
+                ],
+                # vault:// references only; resolved at start, never stored as values.
+                "env": dict(env or {}),
                 "enabled": False,
             }
 
@@ -425,6 +377,8 @@ class MCPManager:
                 return False
 
             ch.success(f"MCP server '{name}' installed")
+            for var, ref in (env or {}).items():
+                ch.info(f"Needs {var} from the vault ({ref}) — store it with: navig vault set")
             # (was a NON-f-string: it printed the literal "{name}" — and named a
             # command that did not exist. `navig mcp enable` is wired now.)
             ch.info(f"Enable with: navig mcp enable {name}")

@@ -70,12 +70,62 @@ def _command_modules() -> list[Path]:
     return out
 
 
-def _stub_functions(path: Path):
-    """Functions whose LAST statement is the not-implemented warning.
+#: Calls that only print. An announcement followed by nothing but these still returns 0.
+_PRINTERS = frozenset(
+    {"warning", "info", "error", "dim", "print", "success", "hint", "raw_print", "panel"}
+)
 
-    Last-statement only, deliberately: a warning mid-function may be followed by real
-    work, and flagging that would be wrong. This shape — announce, then fall off the end —
-    is exactly the one that returns 0.
+
+def _call_text(call: ast.Call) -> str:
+    parts: list[str] = []
+    for arg in call.args:
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            parts.append(arg.value)
+        elif isinstance(arg, ast.JoinedStr):  # `navig email search` used an f-string
+            parts += [
+                v.value for v in arg.values
+                if isinstance(v, ast.Constant) and isinstance(v.value, str)
+            ]
+    return " ".join(parts).lower()
+
+
+def _is_print(stmt: ast.stmt) -> bool:
+    if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
+        return False
+    func = stmt.value.func
+    return getattr(func, "attr", getattr(func, "id", None)) in _PRINTERS
+
+
+def _tail_blocks(body: list[ast.stmt]):
+    """Every statement list from which control falls off the END of the function."""
+    yield body
+    if not body:
+        return
+    last = body[-1]
+    if isinstance(last, ast.If):
+        yield from _tail_blocks(last.body)
+        yield from _tail_blocks(last.orelse)
+    elif isinstance(last, (ast.With, ast.AsyncWith)):
+        yield from _tail_blocks(last.body)
+    elif isinstance(last, ast.Try):
+        yield from _tail_blocks(last.body)
+        for handler in last.handlers:
+            yield from _tail_blocks(handler.body)
+        yield from _tail_blocks(last.orelse)
+
+
+def _stub_functions(path: Path):
+    """Functions that announce "not implemented" and then fall off the end.
+
+    The first version asked for the announcement to be the function's LAST statement, and
+    two stubs walked past it for months (found 2026-12-19): `navig install`'s helper printed
+    one more line after the warning (a "track progress" link), and `navig ahk install
+    --portable` announced inside an `if` branch and then printed a download link. So the
+    rule is now: the announcement sits in a block control falls out of — the function body,
+    or a branch in tail position — and everything after it in that block only prints.
+
+    Still deliberately narrow: an announcement followed by real work, a `return` or a
+    `raise` is not flagged.
     """
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -84,25 +134,20 @@ def _stub_functions(path: Path):
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or not fn.body:
             continue
-        last = fn.body[-1]
-        if not (isinstance(last, ast.Expr) and isinstance(last.value, ast.Call)):
-            continue
-        call = last.value
-        if getattr(call.func, "attr", None) != "warning":
-            continue
-        first = call.args[0] if call.args else None
-        # An f-string announcement counts too — `navig email search` used one.
-        if isinstance(first, ast.Constant) and isinstance(first.value, str):
-            text = first.value
-        elif isinstance(first, ast.JoinedStr):
-            text = "".join(
-                v.value for v in first.values
-                if isinstance(v, ast.Constant) and isinstance(v.value, str)
+        for block in _tail_blocks(fn.body):
+            hit = next(
+                (
+                    stmt
+                    for i, stmt in enumerate(block)
+                    if _is_print(stmt)
+                    and any(m in _call_text(stmt.value) for m in _MARKERS)
+                    and all(_is_print(later) for later in block[i + 1 :])
+                ),
+                None,
             )
-        else:
-            text = ""
-        if any(m in text.lower() for m in _MARKERS):
-            yield fn.name, last.lineno
+            if hit is not None:
+                yield fn.name, hit.lineno
+                break
 
 
 def test_the_marker_still_exists_somewhere():
@@ -154,6 +199,44 @@ def test_the_guard_actually_detects_the_shape(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert list(_stub_functions(fixed)) == []
+
+
+def test_the_guard_sees_the_two_shapes_that_got_past_it(tmp_path: Path) -> None:
+    """Both were live until 2026-12-19; neither ended on the announcement itself."""
+    helper = tmp_path / "helper_cmd.py"
+    helper.write_text(
+        "from navig import console_helper as ch\n"
+        "def _not_implemented(name):\n"
+        "    ch.warning(f\"'{name}' is not yet implemented.\")\n"
+        "    ch.info('  Track progress: https://example.invalid/issues')\n",
+        encoding="utf-8",
+    )
+    assert [n for n, _ in _stub_functions(helper)] == ["_not_implemented"]
+
+    branch = tmp_path / "branch_cmd.py"
+    branch.write_text(
+        "from navig import console_helper as ch\n"
+        "def install(portable, console, steps):\n"
+        "    if portable:\n"
+        "        ch.info('Installing the portable build')\n"
+        "        ch.warning('Portable installation not yet implemented')\n"
+        "        ch.info('Download it manually')\n"
+        "    else:\n"
+        "        console.print(steps)\n",
+        encoding="utf-8",
+    )
+    assert [n for n, _ in _stub_functions(branch)] == ["install"]
+
+    worked = tmp_path / "worked_cmd.py"
+    worked.write_text(
+        "from navig import console_helper as ch\n"
+        "def test_channel(kind, run):\n"
+        "    if kind == 'discord':\n"
+        "        ch.dim('Discord test not yet implemented — verify in the portal.')\n"
+        "    return run(kind)\n",
+        encoding="utf-8",
+    )
+    assert list(_stub_functions(worked)) == []
 
 
 # ── a stub that REDIRECTS must redirect somewhere real ───────────────────────

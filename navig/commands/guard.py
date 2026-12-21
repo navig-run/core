@@ -785,6 +785,69 @@ def sweep_cdp_dirs(
     return report
 
 
+#: A throwaway navig cdp browser this old is abandoned, not in use. A batch run relaunches
+#: its browser per pass (the nightly UI health: ≤ ~70 min each); an interactive isolated
+#: browser is closed by the turn that opened it. Three hours is a leak by any of them.
+STALE_CDP_SESSION_MIN = 180
+
+
+def _under(path: str, root: Path | None, prefix: str = "") -> bool:
+    """Is `path` a direct child of `root` (whose name starts with `prefix`)?"""
+    if root is None:
+        return False
+    p = Path(path.strip().strip('"'))
+    return (os.path.normcase(str(p.parent)) == os.path.normcase(str(root))
+            and p.name.lower().startswith(prefix))
+
+
+def sweep_stale_cdp_sessions(
+    chrome_cmds: dict[int, str],
+    start_of: dict[int, float],
+    *,
+    min_age_min: int = STALE_CDP_SESSION_MIN,
+    dry_run: bool = False,
+    now: float | None = None,
+    tmp_root: Path | None = None,
+    sessions_root: Path | None = None,
+    kill_fn: Any = None,
+) -> dict[str, Any]:
+    """Close throwaway navig cdp browsers old enough to be abandoned.
+
+    Replaces an unconditional `navig cdp stop --all`, which closed EVERY navig browser
+    each hour — a nightly UI-health pass mid-batch (it lost its browser twice a pass,
+    2026-12-15) and the operator's persistent browser workspace with it. Only a browser
+    on a throwaway profile (a `sessions/` profile or a temp `cdp-*` dir) is eligible, and
+    only once it is `min_age_min` old; named profiles are never touched.
+    Returns {"killed": [pid], "skipped": [(pid, why)], "profiles": [udd closed]}.
+    """
+    report: dict[str, Any] = {"killed": [], "skipped": [], "profiles": []}
+    if min_age_min <= 0:
+        return report
+    now = now if now is not None else time.time()
+    tmp_root = tmp_root if tmp_root is not None else _cdp_tmp_root()
+    sessions_root = (sessions_root if sessions_root is not None
+                     else paths.config_dir() / "cdp-profiles" / "sessions")
+    kill = kill_fn or kill_tree
+    for pid, cmd in sorted(chrome_cmds.items()):
+        if "--type=" in cmd or "--remote-debugging-port" not in cmd:
+            continue
+        udd = parse_user_data_dir(cmd)
+        if not udd or not (_under(udd, sessions_root) or _under(udd, tmp_root, "cdp-")):
+            continue
+        ct = _ct(start_of, pid)
+        if not ct:
+            report["skipped"].append((pid, "start time unreadable"))
+            continue
+        age_min = int((now - ct) // 60)
+        if age_min < min_age_min:
+            report["skipped"].append((pid, f"{age_min} min old (< {min_age_min})"))
+            continue
+        if dry_run or kill(pid):
+            report["killed"].append(pid)
+            report["profiles"].append(udd.strip().strip('"'))
+    return report
+
+
 def _join_argv(argv: list[str]) -> str:
     """argv -> one cmdline string, quoting a --user-data-dir value that holds
     whitespace so `parse_user_data_dir` keeps the whole path (a "John Doe" Windows profile)."""
@@ -870,18 +933,6 @@ def kill_tree(pid: int) -> int:
     except (psutil.NoSuchProcess, psutil.AccessDenied, UnboundLocalError):
         pass
     return killed
-
-
-def _navig_cdp_stop_all() -> None:
-    """Let navig close its own live browsers before we delete profile dirs."""
-    # encoding named: the child is navig itself and writes the console page,
-    # so a bare text=True decodes with the ANSI table (the subprocess-encoding
-    # guard in tests/quality names this line). Same remedy as _run_pwsh below.
-    subprocess.run(
-        [sys.executable, "-m", "navig", "cdp", "stop", "--all"],
-        capture_output=True, encoding=console_encoding(), errors="replace",
-        timeout=90,
-    )
 
 
 def sweep_once(
@@ -977,8 +1028,14 @@ def sweep_once(
             "killed_reasons": leaked.get("killed_reasons", []),
         }
         if cdp_dirs:
-            dirs = sweep_cdp_dirs(dry_run=dry_run, chrome_cmds=chrome_cmds,
-                                  stop_fn=None if dry_run else _navig_cdp_stop_all)
+            stale = sweep_stale_cdp_sessions(chrome_cmds, start_of, dry_run=dry_run)
+            # A browser just closed no longer holds its profile: drop its processes (the
+            # renderers carry the same --user-data-dir) so the dir is reclaimed this run.
+            closed = {u.lower() for u in stale["profiles"]}
+            remaining = {p: c for p, c in chrome_cmds.items()
+                         if (parse_user_data_dir(c) or "").strip().strip('"').lower() not in closed}
+            dirs = sweep_cdp_dirs(dry_run=dry_run, chrome_cmds=remaining, stop_fn=None)
+            dirs["stale_sessions_closed"] = len(stale["killed"])
             passes["cdp_dirs"] = dirs
 
     # ── pass 4: leaf CPU-spinners (sustained burn + multi-day age) ─────────
@@ -1011,7 +1068,8 @@ def sweep_once(
     if spin:
         parts.append(f"spin killed={passes['spin']['killed']}")
     if "cdp_dirs" in passes and not passes["cdp_dirs"].get("skipped"):
-        parts.append(f"cdp-dirs freed={passes['cdp_dirs'].get('freed_mb', 0)}MB")
+        parts.append(f"cdp-dirs freed={passes['cdp_dirs'].get('freed_mb', 0)}MB "
+                     f"stale-cdp={passes['cdp_dirs'].get('stale_sessions_closed', 0)}")
     pressure = passes["pressure"]["hits"]
     if pressure:
         detail = "/".join(f"{p['name']}={p['mb'] / 1024:.1f}GB({p['count']})" for p in pressure)
@@ -1177,27 +1235,46 @@ def _task_action(exe: str, args: str) -> str:
            f"-Argument '{args.replace(chr(39), chr(39) * 2)}')"
 
 
+# Task Scheduler's defaults (no -Settings) stop a task after 72 hours, never start or
+# keep it on battery, and never restart it. The watcher is a forever process started
+# only at logon, so on those defaults it died three days after each boot and stayed
+# dead until the next logon (measured 2026-12-18: last watch line 72 h after start,
+# task result 0x41306 "terminated"). The watcher therefore has no time limit and
+# restarts after a crash; the hourly sweep is bounded so a hung pass cannot pile up.
+_GUARD_SETTINGS = (
+    "New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) "
+    "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable "
+    "-RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew"
+)
+_SWEEP_SETTINGS = (
+    "New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 30) "
+    "-AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable "
+    "-MultipleInstances IgnoreNew"
+)
+
+
+def _register_task_script(name: str, action_cmd: str, *, hourly: bool, user: str) -> str:
+    """The PowerShell that registers (or re-registers, -Force) one guard task."""
+    if hourly:
+        trigger = "New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours 1)"
+        logon, settings, label = "S4U", _SWEEP_SETTINGS, "hourly"
+    else:
+        trigger = "New-ScheduledTaskTrigger -AtLogOn"
+        logon, settings, label = "Interactive", _GUARD_SETTINGS, "at logon"
+    return f"""
+$ErrorActionPreference = 'Stop'
+$act = {action_cmd}
+$trg = {trigger}
+$prn = New-ScheduledTaskPrincipal -UserId '{user}' -LogonType {logon} -RunLevel Highest
+$set = {settings}
+Register-ScheduledTask -TaskName '{name}' -Action $act -Trigger $trg -Principal $prn -Settings $set -Force | Out-Null
+'ok {name} ({label})'
+"""
+
+
 def _register_task(name: str, action_cmd: str, *, hourly: bool) -> tuple[int, str]:
     principal_user = os.environ.get("USERNAME") or "current-user"
-    if hourly:
-        script = f"""
-$ErrorActionPreference = 'Stop'
-$act = {action_cmd}
-$trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(2) -RepetitionInterval (New-TimeSpan -Hours 1)
-$prn = New-ScheduledTaskPrincipal -UserId '{principal_user}' -LogonType S4U -RunLevel Highest
-Register-ScheduledTask -TaskName '{name}' -Action $act -Trigger $trg -Principal $prn -Force | Out-Null
-'ok {name} (hourly)'
-"""
-    else:
-        script = f"""
-$ErrorActionPreference = 'Stop'
-$act = {action_cmd}
-$trg = New-ScheduledTaskTrigger -AtLogOn
-$prn = New-ScheduledTaskPrincipal -UserId '{principal_user}' -LogonType Interactive -RunLevel Highest
-Register-ScheduledTask -TaskName '{name}' -Action $act -Trigger $trg -Principal $prn -Force | Out-Null
-'ok {name} (at logon)'
-"""
-    return _run_pwsh(script)
+    return _run_pwsh(_register_task_script(name, action_cmd, hourly=hourly, user=principal_user))
 
 
 def _task_exists(name: str) -> bool:

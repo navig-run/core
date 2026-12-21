@@ -442,7 +442,7 @@ services:
 
   # ── Ollama (CPU) ─────────────────────────────────
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.20
     container_name: navig-ollama
     restart: unless-stopped
     environment:

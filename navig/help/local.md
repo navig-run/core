@@ -12,6 +12,6 @@ Common commands:
 - `navig local interfaces` — show network interfaces
 
 Examples:
-- `navig local show --json`
+- `navig local show --resources`
 - `navig local ports`
 - `navig local dns example.com`

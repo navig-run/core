@@ -12,4 +12,4 @@ Common commands:
 
 Examples:
 - `navig agent start --background`
-- `navig agent status --json`
+- `navig agent status --plain`

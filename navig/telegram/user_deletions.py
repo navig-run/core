@@ -991,6 +991,75 @@ async def deliver(client, text: str, *, keyboard: dict[str, Any] | None = None,
     return {"sent": True, "via": "saved", "fallback": fallback}
 
 
+#: The Feed row (NAVIG OS) these alerts are filed under — the same "Deleted messages"
+#: switch as the business-chat digest, so one toggle governs both.
+FEED_TYPE = "deletions_digest"
+
+
+async def filed(client, text: str, *, keyboard: dict[str, Any] | None = None,
+                html: str = "", summary: str = "") -> dict[str, Any]:
+    """:func:`deliver`, with the alert filed in the Feed first.
+
+    Every NAVIG message is recorded in NAVIG OS (``navig.notify.publish``) and sent to
+    Telegram only while the "Deleted messages" switch allows it. ``summary`` is the
+    Feed copy: chat names and counts only — the same lock-screen-safe line the
+    business digest files — never the deleted words themselves. The Feed can never
+    cost the alert: if it fails before sending, the alert goes out directly."""
+    out: dict[str, Any] = {}
+
+    async def _send() -> bool:
+        out.update(await deliver(client, text, keyboard=keyboard, html=html))
+        return bool(out.get("sent"))
+
+    title, body = (summary or text.split("\n", 1)[0]), ""
+    if "\n" in title:
+        title, body = title.split("\n", 1)
+    try:
+        from navig.notify.publish import publish  # noqa: PLC0415
+
+        outcome = await publish(
+            FEED_TYPE, title, body, telegram_async=_send,
+            links=[{"label": "Open Telegram", "app": "telegram", "target": "section/chats"}])
+    except Exception:  # noqa: BLE001 — the Feed must never cost the alert
+        logger.debug("deletion alert: feed publish failed", exc_info=True)
+        return out or await deliver(client, text, keyboard=keyboard, html=html)
+    if out:
+        return {**out, "feed_id": outcome.get("feed_id")}
+    tg = next((c for c in outcome.get("channels", []) if c.get("channel") == "telegram"), None)
+    if tg is None:
+        reason = outcome.get("skipped") or "Telegram is switched off for Deleted messages"
+        # On purpose, not a failure: the owner turned Telegram off for this type.
+        return {"sent": False, "reason": reason, "switched_off": True,
+                "feed_id": outcome.get("feed_id")}
+    return {"sent": False, "reason": tg.get("detail") or "not delivered",
+            "feed_id": outcome.get("feed_id")}
+
+
+#: ``notify`` reasons that mean "nothing to send", not "sending failed".
+_QUIET_NOTIFY_REASONS = ("only quiet reasons",)
+
+
+def notify_outcome(note: dict[str, Any] | None) -> tuple[str, str] | None:
+    """How a scan should report its alert: ``(level, text)``, or None for silence.
+
+    A scan run from cron used to say nothing when its alert failed, so a broken
+    bot looked exactly like a quiet day. Levels: ``success`` · ``info`` (held back
+    on purpose) · ``warning`` (it should have gone out and did not)."""
+    if not note:
+        return None
+    if note.get("sent"):
+        where = {"bot": "the navig bot (your DM)", "saved": "Saved Messages"}.get(
+            str(note.get("via") or ""), "your alert target")
+        return "success", f"alert sent to {where}"
+    reason = str(note.get("reason") or "")
+    if reason in _QUIET_NOTIFY_REASONS or reason.startswith("mode is"):
+        return None
+    if note.get("switched_off"):
+        return "info", "alert filed in NAVIG OS only (Telegram is off for Deleted messages)"
+    filed_note = " · kept in the NAVIG OS Feed" if note.get("feed_id") else ""
+    return "warning", f"alert not sent: {reason or 'unknown reason'}{filed_note}"
+
+
 async def notify(client, report: dict[str, Any], store=None) -> dict[str, Any]:
     """Send one alert (digest shape) to the bot DM, Saved Messages or the target chat."""
     if mode() not in ("instant", "digest"):
@@ -1000,8 +1069,9 @@ async def notify(client, report: dict[str, Any], store=None) -> dict[str, Any]:
         return {"sent": False, "reason": "only quiet reasons"}
     text = alert_text(rows, store, hint=False)
     try:
-        sent = await deliver(client, text, keyboard=alert_keyboard(),
-                             html=alert_html(rows, store, owner=_owner_chat()))
+        sent = await filed(client, text, keyboard=alert_keyboard(),
+                           html=alert_html(rows, store, owner=_owner_chat()),
+                           summary=alert_text(rows, None, hint=False))
     except Exception as exc:  # noqa: BLE001 — an alert must never break the record
         logger.warning("telegram deletion alert not sent: %s", exc)
         return {"sent": False, "reason": str(exc)}
@@ -1044,7 +1114,7 @@ async def _mark_live(client, store, chat_id: int, ids: list[int], stats: dict[st
                         "type": room.get("type"), "loud": len(loud), "loud_ids": loud_ids}],
                       store, owner=_owner_chat())
     try:
-        await deliver(client, text, keyboard=alert_keyboard(), html=html)
+        await filed(client, text, keyboard=alert_keyboard(), html=html, summary=f"🗑 {head}")
     except Exception as exc:  # noqa: BLE001
         logger.warning("instant deletion alert not sent: %s", exc)
 

@@ -4541,6 +4541,9 @@ class TelegramCommandsMixin:
             ),
             parse_mode=None,
         )
+        # The entry itself is filed in NAVIG OS too: the journal is readable there,
+        # with or without this chat.
+        await _feed_reply("journal_saved", f"📓 {day or path.stem}", text)
 
         # Reading the entry back — strictly AFTER the write is confirmed, and
         # strictly best-effort. The entry is the thing that must never be lost;
@@ -4612,6 +4615,7 @@ class TelegramCommandsMixin:
                 return
             heading = _t("habit.journal.reflect.heading")
             await self.send_message(chat_id, f"{heading}\n\n{body}", parse_mode=None)
+            await _feed_reply("journal_reflection", heading, body)
         except Exception as exc:  # noqa: BLE001
             logger.warning("journal reflection failed (chat=%s): %s", chat_id, exc)
 
@@ -4633,6 +4637,7 @@ class TelegramCommandsMixin:
                 return
             week_heading = _t("habit.journal.reflect.week_heading")
             await self.send_message(chat_id, f"{week_heading}\n\n{week_body}", parse_mode=None)
+            await _feed_reply("journal_reflection", week_heading, week_body)
         except Exception as exc:  # noqa: BLE001
             logger.warning("weekly journal reflection failed (chat=%s): %s", chat_id, exc)
 
@@ -10911,13 +10916,28 @@ class TelegramCommandsMixin:
     # longer than Telegram's per-scope cap. These answer questions about the chats.
     _OWNER_PRIORITY_COMMANDS: tuple[str, ...] = ("deleted", "sweep", "blocked", "blockcheck")
 
-    async def _register_owner_commands(self, commands: list[dict[str, str]]) -> None:
+    def _plugin_menu_entries(self, taken: set[Any]) -> list[dict[str, str]]:
+        """Plugin chat commands as menu entries, minus any name already listed."""
+        try:
+            from navig.telegram import plugin_commands  # noqa: PLC0415
+        except ImportError:
+            return []
+        try:
+            return [e for e in plugin_commands.menu_entries() if e["command"] not in taken]
+        except Exception as exc:  # noqa: BLE001 — a plugin must never cost the core menu
+            logger.warning("plugin commands left out of the bot menu: %s", exc)
+            return []
+
+    async def _register_owner_commands(
+        self, commands: list[dict[str, str]], head: tuple[str, ...] = ()
+    ) -> None:
         """Publish the priority commands in the operator's own DM.
 
         Telegram caps a command scope at :data:`MAX_BOT_COMMANDS`, so a registry with
         more commands than that silently loses its tail — exactly where the
-        own-account surfaces live. A chat scope overrides the default for one
-        conversation, so the operator keeps the full list plus these four at its head.
+        own-account surfaces and the plugin commands (*head*) live. A chat scope
+        overrides the default for one conversation, so the operator keeps the full list
+        with those at its head.
         """
         if len(commands) <= MAX_BOT_COMMANDS:
             return  # the default scope already carries them
@@ -10930,7 +10950,7 @@ class TelegramCommandsMixin:
             return
         priority = [
             c
-            for name in TelegramCommandsMixin._OWNER_PRIORITY_COMMANDS
+            for name in (*TelegramCommandsMixin._OWNER_PRIORITY_COMMANDS, *head)
             for c in commands
             if c.get("command") == name
         ]
@@ -10958,6 +10978,10 @@ class TelegramCommandsMixin:
         deck_url = self._get_deck_url()
         if deck_url and not any(c.get("command") == "deck" for c in commands):
             commands.append({"command": "deck", "description": "Open the command deck"})
+        # Plugin chat commands (``/mail``, ``/vacation``) answer through the plugin seam but
+        # are not in the core registry, so without this they never reached the "/" menu.
+        plugin_entries = self._plugin_menu_entries({c.get("command") for c in commands})
+        commands.extend(plugin_entries)
         # Keep the untruncated list: the owner's chat scope is built from it, because
         # the cap below drops the tail where the own-account surfaces sit.
         all_commands = list(commands)
@@ -10979,7 +11003,9 @@ class TelegramCommandsMixin:
             logger.info("Registered %d bot commands with Telegram", len(commands))
         else:
             logger.warning("Failed to register bot commands")
-        await self._register_owner_commands(all_commands)
+        await self._register_owner_commands(
+            all_commands, head=tuple(c["command"] for c in plugin_entries)
+        )
 
         # Use the already-resolved deck_url (no second config read). When the deck was
         # deployed by `navig miniapp deploy`, that command owns the menu button (it
@@ -12104,3 +12130,12 @@ def _active_persona_name(user_id: int) -> str:
 
     return get_active_persona(user_id)
 
+
+async def _feed_reply(type_key: str, title: str, body: str) -> None:
+    """Keep a copy of a chat reply in the Feed (NAVIG OS). Never costs the reply."""
+    try:
+        from navig.notify.publish import plain_text, record_reply  # noqa: PLC0415
+
+        await record_reply(type_key, plain_text(title) or type_key, plain_text(body))
+    except Exception:  # noqa: BLE001
+        logger.debug("feed reply note failed (%s)", type_key, exc_info=True)

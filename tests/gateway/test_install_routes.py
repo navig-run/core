@@ -34,7 +34,7 @@ def _gw():
 
 
 @pytest.fixture(autouse=True)
-def _fixed_lan_ip():
+def _fixed_lan_ip(request):
     """Pin `_lan_ip` so URL assertions are machine-independent.
 
     `_gw()` binds to `127.0.0.1`, and a loopback bind now advertises the LAN IP
@@ -43,6 +43,9 @@ def _fixed_lan_ip():
     """
     from unittest.mock import patch
 
+    if request.node.name.startswith("test_lan_ip_"):
+        yield  # these tests exercise the real _lan_ip
+        return
     with patch("navig.gateway.routes.install._lan_ip", return_value="192.0.2.77"):
         yield
 
@@ -361,3 +364,90 @@ def test_localhost_string_is_advertised_as_the_lan_ip():
     gw = _gw()
     gw.config = GatewayConfig({"gateway": {"host": "localhost", "port": 8789}})
     assert install_routes._get_my_url(gw) == "http://192.0.2.77:8789"
+
+
+# ---------------------------------------------------------------------------
+# The advertised URL follows the address the requester actually used. Before,
+# it always came from `_lan_ip()` — the default-route interface — which on an
+# offline LAN fell back to 127.0.0.1 and on a multi-homed brain named an
+# interface the joiner might not share.
+# ---------------------------------------------------------------------------
+
+
+def _host_req(host: str):
+    from aiohttp.test_utils import make_mocked_request
+
+    return make_mocked_request("GET", "/install", headers={"Host": host})
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["192.0.2.10:8789", "outpost.local:8789", "[2001:db8::5]:8789", "brain"],
+)
+def test_the_host_the_requester_used_is_advertised(host: str) -> None:
+    pytest.importorskip("aiohttp")
+    from navig.gateway.routes import install as install_routes
+
+    assert install_routes._advertised_url(_host_req(host), _gw()) == f"http://{host}"
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["127.0.0.1:8789", "localhost:8789", "[::1]:8789", "0.0.0.0:8789", "app.localhost"],
+)
+def test_a_loopback_host_falls_back_to_the_lan_ip(host: str) -> None:
+    pytest.importorskip("aiohttp")
+    from navig.gateway.routes import install as install_routes
+
+    assert install_routes._advertised_url(_host_req(host), _gw()) == "http://192.0.2.77:8789"
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "evil.example';iex(irm x)#",
+        'a"b:8789',
+        "user@192.0.2.10:8789",
+        "192.0.2.10:8789/path",
+        "192.0.2.10:99999",
+        "",
+    ],
+)
+def test_a_malformed_host_is_never_echoed(host: str) -> None:
+    pytest.importorskip("aiohttp")
+    from navig.gateway.routes import install as install_routes
+
+    assert install_routes._advertised_url(_host_req(host), _gw()) == "http://192.0.2.77:8789"
+
+
+async def test_the_scripts_carry_the_address_the_joiner_reached(app):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async with TestClient(TestServer(app)) as client:
+        r = await client.get("/install/unix.sh", headers={"Host": "192.0.2.10:8789"})
+        body = await r.text()
+        cfg = await (await client.get("/install/config", headers={"Host": "192.0.2.10:8789"})).json()
+    assert r.status == 200
+    assert "GATEWAY='http://192.0.2.10:8789'" in body
+    assert cfg["gateway_url"] == "http://192.0.2.10:8789"
+
+
+def test_lan_ip_survives_a_lan_with_no_default_route(monkeypatch) -> None:
+    """An offline LAN: the UDP 'connect' raises, so the resolver's address is used."""
+    import socket as _socket
+
+    from navig.gateway.routes import install as install_routes
+
+    class _NoRoute:
+        def __init__(self, *_a, **_k) -> None: ...
+
+        def connect(self, _addr) -> None:
+            raise OSError(101, "Network is unreachable")
+
+        def close(self) -> None: ...
+
+    monkeypatch.setattr(_socket, "socket", _NoRoute)
+    monkeypatch.setattr(
+        _socket, "gethostbyname_ex", lambda _n: ("h", [], ["127.0.1.1", "192.0.2.33"])
+    )
+    assert install_routes._lan_ip() == "192.0.2.33"

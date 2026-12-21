@@ -9,6 +9,10 @@
 #   POSTGRES_PASSWORD
 #   LETSENCRYPT_EMAIL
 
+# Images are pinned on purpose (never `latest`): an unattended `up -d` must not change
+# the bridge or homeserver version. Bump the tags here and in navig-matrix's
+# `_BRIDGE_META` together; the plugin's tests compare the two.
+
 name: navig-synapse
 
 services:
@@ -33,7 +37,7 @@ services:
 
   # ── Synapse ─────────────────────────────────────────────────────────────────
   synapse:
-    image: matrixdotorg/synapse:latest
+    image: matrixdotorg/synapse:v1.166.0
     container_name: navig-synapse
     restart: unless-stopped
     depends_on:
@@ -59,7 +63,7 @@ services:
   # Bridges your personal Telegram account (not just the bot).
   # All contacts and chats become Matrix rooms.
   bridge-telegram:
-    image: dock.mau.dev/mautrix/telegram:latest
+    image: dock.mau.dev/mautrix/telegram:v0.2611.0
     container_name: navig-bridge-telegram
     restart: unless-stopped
     depends_on:
@@ -71,7 +75,7 @@ services:
   # ── mautrix-whatsapp ────────────────────────────────────────────────────────
   # Bridges WhatsApp via the multi-device API (QR scan once).
   bridge-whatsapp:
-    image: dock.mau.dev/mautrix/whatsapp:latest
+    image: dock.mau.dev/mautrix/whatsapp:v0.2611.0
     container_name: navig-bridge-whatsapp
     restart: unless-stopped
     depends_on:
@@ -83,7 +87,7 @@ services:
   # ── mautrix-meta (Facebook Messenger + Instagram DMs) ──────────────────────
   # Bridges Messenger and Instagram DMs via personal account login.
   bridge-meta:
-    image: dock.mau.dev/mautrix/meta:latest
+    image: dock.mau.dev/mautrix/meta:v0.2611.0
     container_name: navig-bridge-meta
     restart: unless-stopped
     depends_on:

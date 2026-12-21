@@ -14,6 +14,9 @@ capability (``navig.mcp.capability``).
     POST /api/deck/brain/data/recall/<op>         {args, scope_widened}
     POST /api/deck/brain/data/runtime/<op>        <that tool's own arguments>
     POST /api/deck/brain/data/goals/<op>          <that tool's own arguments>
+    POST /api/deck/brain/data/standing-goal/list  {all}
+    POST /api/deck/brain/data/standing-goal/act   {goal, action, text, later}
+    POST /api/deck/brain/data/standing-goal/history {goal, limit}
 
 Responses are the same envelope the rest of the deck uses — ``{"ok": true, "data": …}`` or
 ``{"ok": false, "error": …, "code": …}`` — because the client refuses anything else. That
@@ -323,17 +326,12 @@ STANDING_GOAL_FILE_MAX_BYTES = 20 * 1024 * 1024
 
 
 def _standing_goal_id(ref: str) -> str | None:
-    """The one standing goal whose id starts with *ref*, or None (unknown or ambiguous)."""
+    """The one standing goal *ref* names — by id, id prefix or name — or None."""
+    from navig.missions.standing_goals import find_goal
     from navig.store.board import get_board_store
 
-    ref = str(ref or "").strip()
-    if not ref:
-        return None
-    ids = [str(g.get("id")) for g in get_board_store().list_pursuits()]
-    if ref in ids:
-        return ref
-    hits = [gid for gid in ids if gid.startswith(ref)]
-    return hits[0] if len(hits) == 1 else None
+    goal, _why = find_goal(str(ref or ""), get_board_store().list_pursuits())
+    return str(goal["id"]) if goal is not None else None
 
 
 async def handle_standing_goal_files(request: web.Request) -> web.Response:
@@ -397,7 +395,108 @@ async def handle_standing_goal_file(request: web.Request) -> web.Response:
     return _ok(payload)
 
 
+async def handle_standing_goal_list(request: web.Request) -> web.Response:
+    """The operator's standing goals — what `navig goal list` and NAVIG OS show."""
+    if (denied := _guard(request)) is not None:
+        return denied
+    body = await _body(request)
+
+    def _list() -> dict[str, Any]:
+        from navig.missions import standing_goals as sg
+        from navig.store.board import get_board_store
+
+        goals = get_board_store().list_pursuits()
+        if not body.get("all"):
+            goals = [g for g in goals if g.get("run_state") == "active" or sg.can_resume(g)]
+        return {"goals": [sg.overview(g) for g in goals]}
+
+    return _ok(await asyncio.to_thread(_list))
+
+
+def _start_cycle_in_daemon(goal: dict[str, Any]) -> None:
+    """Start one cycle and return; its report arrives as a notification like any other.
+
+    Runs ON the gateway's event loop: ``spawn`` needs a running loop, and the action
+    itself runs in a worker thread (see ``handle_standing_goal_act``).
+    """
+    from navig.core.background import spawn
+    from navig.missions import standing_goals as sg
+
+    async def _run() -> None:
+        outcome = await asyncio.to_thread(sg.run_via_daemon, goal)
+        logger.info("goal %s: run requested over the link → %s", goal.get("id"), outcome)
+
+    spawn(_run(), name=f"goal-run-{goal.get('id')}")
+
+
+async def handle_standing_goal_act(request: web.Request) -> web.Response:
+    """One operator action on a goal named by id or by words from its name."""
+    if (denied := _guard(request)) is not None:
+        return denied
+    body = await _body(request)
+    action = str(body.get("action") or "")
+    loop = asyncio.get_running_loop()
+
+    def _start_from_worker(goal: dict[str, Any]) -> None:
+        # `_act` runs in a worker thread with no event loop; calling spawn() there raised
+        # "no current event loop" AFTER the answer was stored and the goal resumed. Hand
+        # the start to the loop's own thread.
+        loop.call_soon_threadsafe(_start_cycle_in_daemon, goal)
+
+    # `later`: keep the answer for the next scheduled cycle — start nothing now.
+    starter = None if body.get("later") else _start_from_worker
+
+    def _act() -> tuple[int, dict[str, Any] | str]:
+        from navig.missions import standing_goals as sg
+        from navig.store.board import get_board_store
+
+        store = get_board_store()
+        if action not in sg.ACTIONS:
+            return 400, f"unknown action '{action}' (one of: {', '.join(sg.ACTIONS)})"
+        goal, why = sg.find_goal(str(body.get("goal") or ""), store.list_pursuits())
+        if goal is None:
+            # An unknown goal is an answer, not a missing route: the client reads a 404
+            # from the Brain as "that Brain has not been upgraded".
+            return 200, {"done": False, "goal": None, "note": why}
+        changed, note = sg.act(
+            str(goal["id"]), action, text=str(body.get("text") or ""), store=store,
+            start_cycle=starter,
+        )
+        current = sg.overview(store.get_goal(str(goal["id"])) or changed or goal)
+        return 200, {"done": changed is not None, "goal": current, "note": note}
+
+    status, payload = await asyncio.to_thread(_act)
+    if status != 200:
+        return _err(str(payload), status, code="bad_action")
+    return _ok(payload)
+
+
+async def handle_standing_goal_history(request: web.Request) -> web.Response:
+    """A goal's past cycles, newest first — `navig goal history` for a linked machine."""
+    if (denied := _guard(request)) is not None:
+        return denied
+    body = await _body(request)
+
+    def _history() -> dict[str, Any]:
+        from navig.missions import standing_goals as sg
+        from navig.store.board import get_board_store
+
+        goal, why = sg.find_goal(str(body.get("goal") or ""), get_board_store().list_pursuits())
+        if goal is None:
+            return {"goal_id": None, "cycles": [], "note": why}
+        try:
+            limit = max(1, min(int(body.get("limit") or 20), 500))
+        except (TypeError, ValueError):
+            limit = 20
+        return {"goal_id": goal["id"], "cycles": sg.history(str(goal["id"]), limit=limit), "note": ""}
+
+    return _ok(await asyncio.to_thread(_history))
+
+
 def register(app: web.Application) -> None:
+    app.router.add_post(f"{PREFIX}/standing-goal/list", handle_standing_goal_list)
+    app.router.add_post(f"{PREFIX}/standing-goal/act", handle_standing_goal_act)
+    app.router.add_post(f"{PREFIX}/standing-goal/history", handle_standing_goal_history)
     app.router.add_post(f"{PREFIX}/standing-goal/files", handle_standing_goal_files)
     app.router.add_post(f"{PREFIX}/standing-goal/file", handle_standing_goal_file)
     app.router.add_post(f"{PREFIX}/health", handle_health)

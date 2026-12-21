@@ -307,3 +307,42 @@ def test_the_card_button_rule_has_teeth(tmp_path: Path) -> None:
     _messages, buttons, _sends, seen = _scan(sample)
     assert seen == 4, f"not every CardButton was read: {seen}"
     assert len(buttons) == 2 and "Run now" in buttons[0] and "Close" in buttons[1], buttons
+
+
+# --- The product term: Russian and French say "пространство" / "espace" -------------
+#
+# The term was translated almost everywhere; the natural-language intent card still
+# said "Space", so a Russian or French reader met one English word in a translated
+# card. Command names, placeholders and <code> spans stay literal and are not checked.
+
+_LITERAL = re.compile(r"<code>.*?</code>|<pre>.*?</pre>|\{[^}]*\}|/\w+|--\w+", re.S)
+_ENGLISH_SPACE = re.compile(r"\bSpaces?\b")
+
+
+def _locale_strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, list):
+        for item in value:
+            yield from _locale_strings(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _locale_strings(item)
+
+
+@pytest.mark.parametrize("lang", ["ru", "fr"])
+def test_translated_prose_never_says_space_in_english(lang: str) -> None:
+    import json  # noqa: PLC0415
+
+    path = TELEGRAM_DIR.parent / "locales" / f"{lang}.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert len(data) > 500, "locale file looks truncated"
+    offenders = [
+        key
+        for key, value in data.items()
+        for text in _locale_strings(value)
+        if _ENGLISH_SPACE.search(_LITERAL.sub("", text))
+    ]
+    assert offenders == []
+    expected = {"ru": "Пространство", "fr": "Espace"}[lang]
+    assert data["nl.card.space"] == expected

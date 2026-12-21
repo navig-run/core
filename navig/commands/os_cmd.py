@@ -675,6 +675,11 @@ def pair(
 
 @app.command("link")
 def link(
+    scope: str = typer.Option(
+        "", "--scope",
+        help="Limit what the linked machine may call to one named set of routes "
+             "(presence: the NAVIG Presence headset). Default: everything, like this computer.",
+    ),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Let ANOTHER NAVIG OS use this computer as its brain, through your own relay.
@@ -682,16 +687,38 @@ def link(
     Prints a one-time link. Paste it into the other machine's NAVIG OS
     (Settings → Connect to my NAVIG). It gets its own key, never this computer's, and
     you can remove it any time: navig os devices revoke <id>
+
+    With --scope the new machine can call only that scope's routes; everything else on
+    this computer answers it with "not allowed". The scope is fixed for the life of the
+    link: to change it, revoke the device and link it again.
     """
-    status_code, data = _daemon("/api/deck/os/link", method="POST")
+    status_code, data = _daemon(
+        "/api/deck/os/link", method="POST", body={"scope": scope.strip()} if scope.strip() else None
+    )
     if status_code != 200:
         _fail(as_json, data, status_code, "Could not make a link.")
 
     url = str(data.get("link") or "")
+    granted = str(data.get("scope") or "")
+    if scope.strip() and granted != scope.strip():
+        # A daemon older than scopes ignores the field and would hand out a full link.
+        # Never print that as if it were the limited one that was asked for.
+        _fail(
+            as_json,
+            {"error": "scope_unsupported",
+             "message": "The NAVIG running on this computer predates --scope. Update it, then make the link again."},
+            409, "Could not make a scoped link.",
+        )
     if as_json:
-        ch.emit_json({"ok": True, "link": url, "expires_at": data.get("expires_at")})
+        payload = {"ok": True, "link": url, "expires_at": data.get("expires_at")}
+        if granted:
+            payload["scope"] = granted
+        ch.emit_json(payload)
         return
-    ch.success("Paste this into the other NAVIG OS (Settings → Connect to my NAVIG):")
+    if granted:
+        ch.success(f"Paste this into the other device. It will be limited to the '{granted}' routes:")
+    else:
+        ch.success("Paste this into the other NAVIG OS (Settings → Connect to my NAVIG):")
     ch.console.print(url, highlight=False, markup=False, soft_wrap=True)
     ttl = int(data.get("ttl_s") or 600)
     ch.dim(f"It works once, for {ttl // 60} minutes. Treat it like a password until it is used.")
@@ -723,6 +750,14 @@ def _ago(stamp: object) -> str:
     return then.date().isoformat()
 
 
+def _may_call(device: dict) -> str:
+    """What a paired device can reach, for the devices table."""
+    if device.get("kind") != "brain":
+        return "[dim]the OS screen[/dim]"
+    scope = str(device.get("scope") or "")
+    return f"[cyan]{scope}[/cyan] only" if scope else "everything"
+
+
 @devices_app.callback(invoke_without_command=True)
 def devices(
     ctx: typer.Context,
@@ -743,6 +778,7 @@ def devices(
         {"name": "ID", "style": "cyan"},
         {"name": "Device", "style": "white"},
         {"name": "Uses", "style": "white"},
+        {"name": "May call", "style": "white"},
         {"name": "Paired", "style": "white"},
         {"name": "Last seen", "style": "white"},
         {"name": "Today", "style": "white", "justify": "right"},
@@ -753,6 +789,7 @@ def devices(
             str(d.get("id", "")),
             str(d.get("name", "")),
             "this brain" if d.get("kind") == "brain" else "NAVIG OS here",
+            _may_call(d),
             _ago(d.get("created_at")),
             _ago(d.get("last_seen")),
             f"{int(d.get('msgs_today') or 0):,} msgs",

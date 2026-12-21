@@ -12,7 +12,9 @@ from __future__ import annotations
 # The rest map to existing senders (NotificationManager / messaging adapters /
 # Gmail connector).
 CHANNELS: list[dict[str, str]] = [
-    {"key": "deck",     "label": "Deck",     "desc": "In-app bell, Inbox & toasts"},
+    # Every message is recorded in the Feed whatever this cell says; the cell is
+    # whether it ALERTS there (bell unread + toast). See navig.notify.feed.
+    {"key": "deck",     "label": "NAVIG OS", "desc": "Alerts in the Feed (bell & toast) — every message is kept there anyway"},
     {"key": "telegram", "label": "Telegram", "desc": "Your bound Telegram chat"},
     {"key": "email",    "label": "Email",    "desc": "Sent via the Gmail connector"},
     {"key": "sms",      "label": "SMS",      "desc": "Twilio / Vonage — costs apply"},
@@ -118,6 +120,40 @@ NOTIFICATION_TYPES: list[dict] = [
     {"key": "webflow_needs_user", "label": "Webflow needs you", "category": "NAVIG",    "default_channels": ["deck", "telegram"]},
     # Games — free-game claims (navig-games plugin).
     {"key": "free_game",        "label": "Free games",         "category": "Games",    "default_channels": ["deck", "telegram"]},
+    # ── What used to reach the operator ONLY as a Telegram message ──────────────
+    # Each producer below sent straight to the Bot API, so without a bot nothing
+    # existed. They are matrix rows now: the Feed (NAVIG OS) records every one, and
+    # the defaults reproduce today's phone exactly (deck + telegram) so the update
+    # changes nothing the operator sees until they choose otherwise.
+    {"key": "report",           "label": "Scheduled reports",  "category": "Reports",  "default_channels": ["deck", "telegram"]},
+    # A scheduled job's own output. Deck only: "(no output)" is not news for a phone.
+    {"key": "job_output",       "label": "Job output",         "category": "Reports",  "default_channels": ["deck"]},
+    {"key": "tasks_due",        "label": "Tasks due",          "category": "Reports",  "default_channels": ["deck", "telegram"]},
+    {"key": "deadlines",        "label": "Deadlines",          "category": "Reports",  "default_channels": ["deck", "telegram"]},
+    {"key": "paperwork_filed",  "label": "Paperwork filed",    "category": "Reports",  "default_channels": ["deck", "telegram"]},
+    {"key": "vacation_digest",  "label": "Vacation digest",    "category": "Reports",  "default_channels": ["deck", "telegram"]},
+    {"key": "autofix",          "label": "Autofix pushes",     "category": "Reports",  "default_channels": ["deck", "telegram"]},
+    {"key": "campaign_daily",   "label": "Campaign day",       "category": "Campaigns", "default_channels": ["deck", "telegram"]},
+    {"key": "mail_priority",    "label": "Mail by category",   "category": "Messages", "default_channels": ["deck", "telegram"]},
+    # Alias mail (support@…) arrives from the navig-email edge worker's Signals source.
+    # The worker sends its own Telegram card, so this row is NAVIG OS only by default —
+    # Telegram on here would deliver every forward twice.
+    {"key": "mail_forward",     "label": "Alias mail",         "category": "Messages", "default_channels": ["deck"]},
+    {"key": "mail_otp",         "label": "One-time codes",     "category": "Messages", "default_channels": ["deck", "telegram"]},
+    {"key": "journal_saved",    "label": "Journal saved",      "category": "Journal",  "default_channels": ["deck", "telegram"]},
+    {"key": "journal_reflection", "label": "Journal reflections", "category": "Journal", "default_channels": ["deck", "telegram"]},
+    {"key": "weigh_in",         "label": "Weigh-in",           "category": "Health",   "default_channels": ["deck", "telegram"]},
+    {"key": "weekly_checkin",   "label": "Weekly check-in",    "category": "Health",   "default_channels": ["deck", "telegram"]},
+    {"key": "habits_checkin",   "label": "Habits check-in",    "category": "Health",   "default_channels": ["deck", "telegram"]},
+    # Medication / pill check-ins (navig.checkins): the ask, the missed-dose nudge,
+    # a snoozed re-ask. Answerable in NAVIG OS too (POST /api/deck/health/dose).
+    {"key": "medication",       "label": "Medication check-ins", "category": "Health", "default_channels": ["deck", "telegram"]},
+    {"key": "water",            "label": "Water reminders",    "category": "Health",   "default_channels": ["deck", "telegram"]},
+    {"key": "companion",        "label": "Greetings & nudges", "category": "Companion", "default_channels": ["deck", "telegram"]},
+    {"key": "day_wrapup",       "label": "Day wrap-up",        "category": "Companion", "default_channels": ["deck", "telegram"]},
+    {"key": "tiktok",           "label": "TikTok downloads",   "category": "Media",    "default_channels": ["deck", "telegram"]},
+    {"key": "transcript",       "label": "Transcripts",        "category": "Media",    "default_channels": ["deck", "telegram"]},
+    {"key": "deletions_digest", "label": "Deleted messages",   "category": "Privacy",  "default_channels": ["deck", "telegram"]},
     {"key": "custom",           "label": "Custom / other",     "category": "Other",    "default_channels": ["deck"]},
 ]
 TYPE_KEYS: list[str] = [t["key"] for t in NOTIFICATION_TYPES]
@@ -145,4 +181,24 @@ def emoji_for_type(type_key: str) -> str:
         "webflow_needs_user": "⏸️",
         "sale": "💰", "sales_digest": "📊", "sales_check_failed": "⚠️",
         "custom": "📢", "recall_digest": "🌱",
+        "report": "📋", "job_output": "⚙️", "tasks_due": "📋", "deadlines": "🗓", "paperwork_filed": "🗂",
+        "vacation_digest": "🏖", "autofix": "🛠", "campaign_daily": "📣",
+        "mail_priority": "📧", "mail_forward": "📨", "mail_otp": "🔐",
+        "journal_saved": "📓", "journal_reflection": "🫧",
+        "weigh_in": "⚖️", "weekly_checkin": "🗒", "habits_checkin": "☀️", "medication": "💊", "water": "💧",
+        "companion": "💬", "day_wrapup": "🌙",
+        "tiktok": "🎵", "transcript": "📝", "deletions_digest": "🗑",
     }.get(type_key, "📢")
+
+
+def category_for_type(type_key: str) -> str:
+    """The group a type is filed under in the Feed (its matrix category).
+
+    Dynamic Signals rows share "Signals"; anything unregistered is "Other" so a
+    stray producer still lands somewhere the operator can see it."""
+    if type_key.startswith("signal:"):
+        return "Signals"
+    for t in NOTIFICATION_TYPES:
+        if t["key"] == type_key:
+            return str(t.get("category") or "Other")
+    return "Other"

@@ -173,13 +173,6 @@ def download_file_cmd(remote: str, local: Path | None, options: dict[str, Any]):
         raise typer.Exit(1)
 
 
-def list_remote_directory(remote_path: str, options: dict[str, Any]):
-    """List remote directory contents (legacy compatibility wrapper)."""
-    from navig.commands.files_advanced import list_dir_cmd
-
-    list_dir_cmd(remote_path, options, all=False, long=True, human=True)
-
-
 import typer
 
 from navig.cli import show_subcommand_help

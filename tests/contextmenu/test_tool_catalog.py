@@ -41,6 +41,19 @@ def test_committed_catalogue_matches_the_generator():
     )
 
 
+def test_the_provenance_hash_is_the_same_on_lf_and_crlf_checkouts(tmp_path):
+    # The manifest is stored LF and checks out CRLF under core.autocrlf: a raw-byte hash
+    # made the catalogue stale on one OS or the other once regen enforced it.
+    spec = importlib.util.spec_from_file_location("gen_tool_catalog_eol", GENERATOR)
+    assert spec is not None and spec.loader is not None
+    generator = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(generator)
+    lf, crlf = tmp_path / "lf.json", tmp_path / "crlf.json"
+    lf.write_bytes(b'{\n  "a": 1\n}\n')
+    crlf.write_bytes(b'{\r\n  "a": 1\r\n}\r\n')
+    assert generator._sha256(lf) == generator._sha256(crlf)
+
+
 def test_every_row_is_complete_and_unique():
     ids = [tool.id for tool in tool_catalog.CATALOG]
     assert len(ids) == len(set(ids))

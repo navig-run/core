@@ -182,6 +182,34 @@ def test_remove_deletes_links_into_other_checkouts_but_never_their_targets(repo:
     assert (shared / "pkg" / "index.js").read_text(encoding="utf-8") == "keep\n"
 
 
+def test_remove_deletes_per_entry_links_and_scoped_links_without_following(repo: Path) -> None:
+    """``navig repo new`` lays a worktree's node_modules out as a REAL folder whose entries
+    are links — one per package, plus links one level down inside an ``@scope`` folder
+    (seen 2026-12-20 in a Schema worktree: 259 links across four node_modules). Removing
+    the worktree must drop every link without walking into the main checkout's packages."""
+    shared = repo.parent / "main-node_modules"
+    (shared / "pkg").mkdir(parents=True)
+    (shared / "pkg" / "index.js").write_text("keep\n", encoding="utf-8")
+    (shared / "scoped").mkdir()
+    (shared / "scoped" / "index.js").write_text("keep\n", encoding="utf-8")
+    (repo / ".gitignore").write_text("node_modules\n", encoding="utf-8")
+    _run("add", ".gitignore", cwd=repo)
+    _run("commit", "-m", "ignore deps", cwd=repo)
+    wt = _worktree(repo, "per-entry")
+    deps = wt / "node_modules"
+    _link_dir(deps / "pkg", shared / "pkg")
+    _link_dir(deps / "@scope" / "scoped", shared / "scoped")
+    _link_dir(deps / "@scope" / "all", shared)
+    (deps / ".modules.yaml").write_text("layout: linked\n", encoding="utf-8")
+
+    result = runner.invoke(repo_app, ["remove", "per-entry", "--repo", str(repo)])
+
+    assert result.exit_code == 0, result.output
+    assert not wt.exists()
+    assert (shared / "pkg" / "index.js").read_text(encoding="utf-8") == "keep\n"
+    assert (shared / "scoped" / "index.js").read_text(encoding="utf-8") == "keep\n"
+
+
 def test_remove_still_protects_uncommitted_work_after_unlocking(repo: Path) -> None:
     """Clearing the dead lock must not weaken the dirty-tree refusal."""
     wt = _worktree(repo, "dirty-dead")

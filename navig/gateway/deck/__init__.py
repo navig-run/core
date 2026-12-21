@@ -1147,7 +1147,10 @@ def register_deck_routes(
         # Notifications — cross-channel router: deck feed + per-type×channel matrix
         from navig.gateway.deck.routes.notify import (
             handle_notify_briefing_now,
+            handle_notify_feed_archive,
+            handle_notify_feed_groups,
             handle_notify_feed_list,
+            handle_notify_feed_media,
             handle_notify_feed_read,
             handle_notify_feed_read_all,
             handle_notify_monitors_get,
@@ -1162,8 +1165,27 @@ def register_deck_routes(
             handle_notify_test,
         )
         app.router.add_get("/api/deck/notify/feed", handle_notify_feed_list)
+        app.router.add_get("/api/deck/notify/feed/groups", handle_notify_feed_groups)
         app.router.add_post("/api/deck/notify/feed/read-all", handle_notify_feed_read_all)
         app.router.add_post("/api/deck/notify/feed/{id}/read", handle_notify_feed_read)
+        app.router.add_post("/api/deck/notify/feed/{id}/archive", handle_notify_feed_archive)
+        app.router.add_get("/api/deck/notify/feed/{id}/media/{n}", handle_notify_feed_media)
+        # The weigh-in without Telegram: log a weight from the Feed / NAVIG OS.
+        from navig.gateway.deck.routes.weigh import handle_health_weigh_in
+
+        app.router.add_post("/api/deck/health/weigh-in", handle_health_weigh_in)
+        # A medication check-in answered from NAVIG OS (same record + double-dose guard).
+        from navig.gateway.deck.routes.dose import handle_health_dose
+
+        app.router.add_post("/api/deck/health/dose", handle_health_dose)
+        # The evening journal without Telegram: write today's entry from NAVIG OS.
+        from navig.gateway.deck.routes.journal_entry import handle_journal_write
+
+        app.router.add_post("/api/deck/journal", handle_journal_write)
+        # A TikTok link pasted in NAVIG OS: card / download / transcript into the Feed.
+        from navig.gateway.deck.routes.tiktok_feed import handle_tiktok_from_os
+
+        app.router.add_post("/api/deck/media/tiktok", handle_tiktok_from_os)
         app.router.add_get("/api/deck/notify/prefs", handle_notify_prefs_get)
         app.router.add_post("/api/deck/notify/prefs", handle_notify_prefs_post)
         app.router.add_post("/api/deck/notify/test", handle_notify_test)
@@ -1353,6 +1375,11 @@ def register_deck_routes(
         # database as the prompt library; same catalog as `navig presets`.
         from navig.gateway.deck.routes import presets as _presets
         _presets.register(app)
+
+        # Guided setup — one journey (purpose, business profile, template plan, first
+        # success) that the OS, Deck, Orb and `navig setup` all read. Operator-only.
+        from navig.gateway.deck.routes import onboarding as _onboarding
+        _onboarding.register(app)
 
         # NAVIG Voice — the reader surface the Dock (and any remote client) speaks through.
         from navig.gateway.deck.routes import voice as _voice

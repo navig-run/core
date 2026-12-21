@@ -736,15 +736,3 @@ def discover_local_host(
         ch.error(f"Failed to save host configuration: {e}")
         return None
 
-
-def should_prompt_local_discovery() -> bool:
-    """
-    Check if we should prompt for local discovery.
-
-    Returns True if:
-    - No hosts are configured
-    - Running for the first time
-    """
-    config_manager = get_config_manager()
-    hosts = config_manager.list_hosts()
-    return len(hosts) == 0

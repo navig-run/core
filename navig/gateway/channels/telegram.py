@@ -8621,6 +8621,7 @@ _COMMAND_INTERNAL_METHODS = (
     "_handle_user",
     "_parse_remindme_request",
     "_register_owner_commands",   # setMyCommands scoped to the operator's own DM
+    "_plugin_menu_entries",       # plugin chat commands in the "/" menu
 )
 
 # The same shape in every other mixin the channel hands itself to. Each list is the

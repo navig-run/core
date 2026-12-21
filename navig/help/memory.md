@@ -12,6 +12,6 @@ Common commands:
 - `navig memory search <query>` — search memory bank
 
 Examples:
-- `navig memory sessions --json`
+- `navig memory sessions --plain`
 - `navig memory stats`
 - `navig memory search "nginx config"`

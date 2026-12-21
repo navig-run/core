@@ -79,7 +79,7 @@ class TestFirstRunSkipConditions:
             _nm._check_first_run()
         engine_cls.assert_not_called()
 
-    @pytest.mark.parametrize("cmd", ["onboard", "quickstart", "service", "update", "version", "mcp"])
+    @pytest.mark.parametrize("cmd", ["onboard", "quickstart", "service", "update", "version", "mcp", "setup"])
     def test_skips_for_guarded_subcommands(self, tmp_path, cmd):
         """Commands listed in _SKIP_CMDS must not trigger onboarding."""
         (tmp_path / ".navig").mkdir(parents=True, exist_ok=True)  # no artifact

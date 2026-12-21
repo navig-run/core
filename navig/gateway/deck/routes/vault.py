@@ -586,9 +586,20 @@ async def handle_deck_vault_logins_discover(request: "web.Request") -> "web.Resp
     except Exception as exc:  # noqa: BLE001
         return web.json_response({"error": f"browser engine unavailable: {exc}"}, status=500)
     discover_signed_in_sites = _sis.discover_signed_in_sites
-    # navig-browser < 0.3.5 has no browser_found: still discover, just without the
-    # "no such browser on this host" distinction (core pins navig-browser>=0.1.0).
+    # navig-browser < 0.3.5 has no browser_found (core pins navig-browser>=0.1.0).
+    # Rebuild it from the two helpers those versions already ship, so a headless
+    # brain on an older engine still answers "no browser here" instead of offering
+    # a scan that can only come back empty. Only an engine with neither falls back
+    # to "assume found".
     browser_found = getattr(_sis, "browser_found", None)
+    if browser_found is None:
+        _root = getattr(_sis, "_user_data_root", None)
+        _profiles = getattr(_sis, "profile_dirs", None)
+        if _root is not None and _profiles is not None:
+
+            def browser_found(app: str) -> bool:
+                root = _root(app)
+                return bool(root and _profiles(root))
 
     probe = request.query.get("probe") in ("1", "true")
 

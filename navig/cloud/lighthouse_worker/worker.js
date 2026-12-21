@@ -2792,11 +2792,16 @@ function decidePromote(authedOthers) {
 }
 __name(decidePromote, "decidePromote");
 function inboundTooBig(message) {
-  if (message.length > OS_MAX_INBOUND_BYTES) return true;
-  if (message.length * 3 <= OS_MAX_INBOUND_BYTES) return false;
-  return new TextEncoder().encode(message).byteLength > OS_MAX_INBOUND_BYTES;
+  return overBytes(message, OS_MAX_INBOUND_BYTES);
 }
 __name(inboundTooBig, "inboundTooBig");
+function overBytes(text, cap) {
+  if (text.length > cap) return true;
+  if (text.length * 3 <= cap) return false;
+  return new TextEncoder().encode(text).byteLength > cap;
+}
+__name(overBytes, "overBytes");
+var UPLINK_MAX_FRAME_BYTES = 12 * 1024 * 1024;
 function sendableCloseCode(code) {
   const n = typeof code === "number" && Number.isInteger(code) ? code : 1e3;
   if (n === 1e3 || n >= 3e3 && n <= 4999) return n;
@@ -3154,7 +3159,9 @@ var BrainSocket = class {
       if (k === "host" || k === "connection" || k === "upgrade") return;
       headers[k] = v;
     });
+    if (Number(request.headers.get("content-length") ?? 0) > UPLINK_MAX_FRAME_BYTES) return tooLarge();
     const body = request.method === "GET" || request.method === "HEAD" ? "" : await request.text();
+    if (overBytes(body, UPLINK_MAX_FRAME_BYTES)) return tooLarge();
     if (!ws) {
       if (kind === "deck") return this.offlineResponse(offlineSnapshotAllowed(url.pathname));
       this.enqueue(kind, path, headers, body, kind === "telegram" ? crypto.randomUUID() : null);
@@ -3165,10 +3172,12 @@ var BrainSocket = class {
     }
     const id = crypto.randomUUID();
     const frame = { t: "req", id, kind, method: request.method, path, headers, body };
+    const wire = JSON.stringify(frame);
+    if (overBytes(wire, UPLINK_MAX_FRAME_BYTES)) return tooLarge();
     if (kind === "telegram") {
       this.enqueue(kind, path, headers, body, id);
       try {
-        ws.send(JSON.stringify(frame));
+        ws.send(wire);
       } catch {
         this.sql.exec("DELETE FROM queue WHERE req_id = ?", id);
         return new Response(JSON.stringify({ error: "uplink_send_failed" }), {
@@ -3188,7 +3197,7 @@ var BrainSocket = class {
       }, REQUEST_TIMEOUT_MS);
       this.pending.set(id, { resolve, timer });
       try {
-        ws.send(JSON.stringify(frame));
+        ws.send(wire);
       } catch {
         clearTimeout(timer);
         this.pending.delete(id);
@@ -3314,6 +3323,13 @@ data: ${data}
     }
   }
 };
+function tooLarge() {
+  return new Response(JSON.stringify({ error: "body_too_large", max_bytes: UPLINK_MAX_FRAME_BYTES }), {
+    status: 413,
+    headers: { "content-type": "application/json" }
+  });
+}
+__name(tooLarge, "tooLarge");
 
 // src/ownership_core.ts
 var SINGLETON_ROLES = ["brain", "all-in-one"];
@@ -3870,7 +3886,7 @@ async function sha256Hex(input) {
 __name(sha256Hex, "sha256Hex");
 
 // src/index.ts
-var LIGHTHOUSE_VERSION = "1.8.1";
+var LIGHTHOUSE_VERSION = "1.8.2";
 var app = new Hono3();
 app.use(
   "*",

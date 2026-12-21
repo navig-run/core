@@ -680,11 +680,6 @@ def health_check(options: dict[str, Any]) -> None:
     console.print(f"\n[green]{_safe_symbol(chr(0x2713), 'OK')}[/green] Health check complete")
 
 
-def run_health_check(options: dict[str, Any]) -> None:
-    """Legacy compatibility wrapper for comprehensive health checks."""
-    health_check(options)
-
-
 def service_log_command(
     service: str, lines: int, *, follow: bool, platform: str
 ) -> str | None:
@@ -770,20 +765,21 @@ def view_service_logs(service: str, tail: bool, lines: int, options: dict[str, A
 
 
 def restart_remote_service(service: str, options: dict[str, Any]) -> None:
-    """Legacy compatibility wrapper to restart a remote service."""
+    """Restart one service on the active host (`navig host maintenance restart`).
+
+    Every way the restart can fail to happen exits non-zero — a refused name, an
+    unrecognised host OS, a failed command. A declined confirmation is the one clean return.
+    """
+    import typer  # noqa: PLC0415
+
+    from navig import console_helper as ch  # noqa: PLC0415
+
     config = get_config_manager()
     app_name = require_active_server(options, config)
 
     if not re.fullmatch(r"[A-Za-z0-9@_.-]+", service):
         console.print(f"[red]Invalid service name:[/red] {service}")
-        return
-
-    # Multi-agent safety: claim the host before mutating it (navig.core.host_lock).
-    # This lives in `monitoring`, which is otherwise read-only — restarting a service on a
-    # server another session is deploying to is exactly the collision #1099 exists for.
-    from navig.core import host_lock  # noqa: PLC0415
-
-    host_lock.guard_remote(config, app_name, f"navig monitoring restart-service: {service}")
+        raise typer.Exit(1)
 
     server_config = config.load_server_config(app_name)
     remote = RemoteOperations(config)
@@ -795,15 +791,38 @@ def restart_remote_service(service: str, options: dict[str, Any]) -> None:
             f"[yellow]Cannot restart {service} on {app_name}:[/yellow] did not recognize "
             "the host's OS, so no init command was assumed."
         )
+        raise typer.Exit(1)
+
+    if options.get("dry_run"):
+        console.print(f"[yellow]DRY RUN:[/yellow] Would run on {app_name}: {cmd}")
         return
+
+    if not ch.confirm_operation(
+        operation_name=f"Restart service: {service}",
+        operation_type="standard",
+        host=app_name,
+        auto_confirm=options.get("yes", False),
+        force_confirm=options.get("confirm", False),
+    ):
+        ch.warning("Cancelled.")
+        return
+
+    # Multi-agent safety: claim the host before mutating it (navig.core.host_lock).
+    # This lives in `monitoring`, which is otherwise read-only — restarting a service on a
+    # server another session is deploying to is exactly the collision #1099 exists for.
+    # Only on the real path: a --dry-run touches nothing, so it must not contend for the lock.
+    from navig.core import host_lock  # noqa: PLC0415
+
+    host_lock.guard_remote(config, app_name, f"navig host maintenance restart: {service}")
 
     result = remote.execute_command(cmd, server_config)
 
     if result.returncode == 0:
         console.print(f"[green]Restarted service:[/green] {service}")
-    else:
-        error_text = (result.stderr or result.stdout or "Service restart failed").strip()
-        console.print(f"[red]{error_text}[/red]")
+        return
+    error_text = (result.stderr or result.stdout or "Service restart failed").strip()
+    console.print(f"[red]{error_text}[/red]")
+    raise typer.Exit(1)
 
 
 def generate_report(options: dict[str, Any]) -> None:

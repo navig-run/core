@@ -320,6 +320,16 @@ def _card_overflows(meta: dict | None) -> bool:
         return False
 
 
+async def _feed_note(type_key: str, title: str, body: str, *, media=None) -> None:
+    """Keep a copy of this reply in the Feed (NAVIG OS). Never costs the reply."""
+    try:
+        from navig.notify.publish import plain_text, record_reply
+
+        await record_reply(type_key, plain_text(title) or "TikTok", plain_text(body), media=media)
+    except Exception:  # noqa: BLE001
+        logger.debug("tiktok: feed note failed", exc_info=True)
+
+
 def _url_from_ref(chat_id, message_id) -> str | None:
     """Re-extract the TikTok URL from a cataloged message (callbacks carry no body)."""
     try:
@@ -395,6 +405,14 @@ async def offer_card(channel, chat_id: int, message_id: int, text: str, *,
         )
         # send_message returns None on a rejected send WITHOUT raising — only report
         # success (callers may treat True as "I own this message") when it landed.
+        if sent is not None:
+            cover = ((meta or {}).get("thumbnail") or "").strip()
+            await _feed_note(
+                "tiktok",
+                str((meta or {}).get("title") or (meta or {}).get("description") or "TikTok")[:160],
+                f"{card}\n{url}",
+                media=[{"kind": "image", "url": cover}] if cover.startswith("https://") else None,
+            )
         return sent is not None
     except Exception as exc:  # noqa: BLE001
         # WARNING: a card send that raised used to be debug-only, so "the card
@@ -1067,6 +1085,16 @@ async def _do_download(channel, chat_id: int, url: str) -> None:
                     _t("tiktok.download.rejected", path=_html.escape(saved)),
                     parse_mode="HTML",
                 )
+            else:
+                # The download also belongs in NAVIG OS: keep the file (Telegram has
+                # its own copy now) and file it in the Feed, playable from there.
+                saved = clip.keep("videos")
+            await _feed_note(
+                "tiktok",
+                _t("tiktok.download.caption"),
+                url,
+                media=[{"kind": "video", "path": saved, "name": os.path.basename(saved)}],
+            )
     except _NO_VIDEO:
         # A `/video/` link that is really a slideshow: the URL never said so, and
         # only the format list gave it away. Same destination as the check above.
@@ -1451,6 +1479,8 @@ async def _do_transcript(channel, chat_id: int, url: str) -> None:
                 chat_id, markdown=_t("tiktok.transcript.title") + "\n\n" + "\n\n".join(sections)
             )
             await channel.send_message(chat_id, caveat, parse_mode=None)
+            await _feed_note("transcript", _t("tiktok.transcript.title"),
+                             "\n\n".join(sections) + f"\n\n{url}")
         else:
             await channel.send_message(
                 chat_id, _t("tiktok.transcript.no_speech") + "\n\n" + caveat, parse_mode=None)
@@ -1469,6 +1499,8 @@ async def _do_transcript(channel, chat_id: int, url: str) -> None:
     await channel.send_rich_message(
         chat_id, markdown=_t("tiktok.transcript.title") + "\n\n" + "\n\n".join(sections)
     )
+    await _feed_note("transcript", _t("tiktok.transcript.title"),
+                     "\n\n".join(sections) + f"\n\n{url}")
     if caveat:
         # Text WAS read — and may be noise. Saying so beats presenting garbage
         # as the clip's captions.

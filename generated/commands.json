@@ -2361,7 +2361,7 @@
       "path": "navig ahk install",
       "since": "",
       "status": "stable",
-      "summary": "Detect or install AutoHotkey v2.",
+      "summary": "Detect AutoHotkey v2, or show how to install it.",
       "tags": []
     },
     {
@@ -26125,6 +26125,53 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig distribution broadcast pin"
+      ],
+      "handler": "broadcast_pin",
+      "module": "navig_distribution.commands.broadcast",
+      "options": [
+        {
+          "flags": [
+            "--workspace",
+            "-w"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--repo"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--ref"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--no-fetch"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig distribution broadcast pin",
+      "since": "",
+      "status": "stable",
+      "summary": "Snapshot the navig code the workspace's jobs import into <workspace>/_pin/site.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig distribution broadcast plan"
       ],
       "handler": "broadcast_plan",
@@ -38437,6 +38484,12 @@
         },
         {
           "flags": [
+            "--quality"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
             "--list-presets"
           ],
           "takes_value": false
@@ -38470,6 +38523,40 @@
       "since": "",
       "status": "stable",
       "summary": "\ud83c\udf9e Animated character GIF \u2014 the same character in several poses, keyed, aligned and looped.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "spec",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig generate app-icons"
+      ],
+      "handler": "media_app_icons",
+      "module": "navig_generate.commands.lab",
+      "options": [
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig generate app-icons",
+      "since": "",
+      "status": "stable",
+      "summary": "Build a desktop app's icon set (PNG, ICO, ICNS, tray) from its SVG sources.",
       "tags": []
     },
     {
@@ -40133,6 +40220,35 @@
     },
     {
       "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig generate spend"
+      ],
+      "handler": "image_spend",
+      "module": "navig_generate.commands.generate",
+      "options": [
+        {
+          "flags": [
+            "--days",
+            "-d"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig generate spend",
+      "since": "",
+      "status": "stable",
+      "summary": "Estimated paid image spend per day and provider, against the daily budget.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [
         {
           "name": "files",
@@ -40237,6 +40353,55 @@
     },
     {
       "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig generate style diff"
+      ],
+      "handler": "style_diff",
+      "module": "navig_generate.commands.generate",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig generate style diff",
+      "since": "",
+      "status": "stable",
+      "summary": "Compare the bundled catalogue with the channel's copy, field by field.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig generate style export"
+      ],
+      "handler": "style_export",
+      "module": "navig_generate.commands.generate",
+      "options": [],
+      "path": "navig generate style export",
+      "since": "",
+      "status": "stable",
+      "summary": "Write the bundled catalogue to the channel copy, byte for byte.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [],
       "examples": [
         "navig generate style list"
@@ -40255,6 +40420,64 @@
       "since": "",
       "status": "stable",
       "summary": "List every template id with its kind and title.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "style-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig generate style render"
+      ],
+      "handler": "style_render",
+      "module": "navig_generate.commands.generate",
+      "options": [
+        {
+          "flags": [
+            "--subject"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--provider"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--size"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--quality"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--n"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig generate style render",
+      "since": "",
+      "status": "stable",
+      "summary": "Generate an image in a template's look \u2014 its prompt plus the no-text law.",
       "tags": []
     },
     {
@@ -44515,6 +44738,39 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "goal-ref",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "text",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig goal answer"
+      ],
+      "handler": "goal_answer",
+      "module": "navig.commands.goal",
+      "options": [
+        {
+          "flags": [
+            "--later"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig goal answer",
+      "since": "",
+      "status": "stable",
+      "summary": "Tell a goal what you did or decided \u2014 it reads it, and starts again if it was waiting on you.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "what",
           "required": true,
           "variadic": false
@@ -44557,6 +44813,27 @@
       "since": "",
       "status": "stable",
       "summary": "Start a goal that builds on its own (full grant) and run its first cycle now.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "goal-ref",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig goal done"
+      ],
+      "handler": "goal_done",
+      "module": "navig.commands.goal",
+      "options": [],
+      "path": "navig goal done",
+      "since": "",
+      "status": "stable",
+      "summary": "Say the goal is met: no more cycles, its history is kept.",
       "tags": []
     },
     {
@@ -48816,6 +49093,18 @@
             "--dry-run"
           ],
           "takes_value": false
+        },
+        {
+          "flags": [
+            "--profile"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--no-start"
+          ],
+          "takes_value": false
         }
       ],
       "path": "navig host deploy",
@@ -48858,6 +49147,27 @@
       "since": "",
       "status": "stable",
       "summary": "Discover and configure local development environment.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "name",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig host edit"
+      ],
+      "handler": "host_edit",
+      "module": "navig.commands.host",
+      "options": [],
+      "path": "navig host edit",
+      "since": "",
+      "status": "stable",
+      "summary": "Open a host's configuration file in your editor ($EDITOR, then $VISUAL).",
       "tags": []
     },
     {
@@ -49089,6 +49399,27 @@
       "since": "",
       "status": "stable",
       "summary": "Install a package on the remote host.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "service",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig host maintenance restart"
+      ],
+      "handler": "host_maintenance_restart",
+      "module": "navig.commands.host",
+      "options": [],
+      "path": "navig host maintenance restart",
+      "since": "",
+      "status": "stable",
+      "summary": "Restart a service on the host with its own service manager.",
       "tags": []
     },
     {
@@ -50997,29 +51328,7 @@
       "path": "navig install browse",
       "since": "",
       "status": "stable",
-      "summary": "Browse the NAVIG community registry.",
-      "tags": []
-    },
-    {
-      "aliases": [],
-      "arguments": [],
-      "examples": [
-        "navig install freeze"
-      ],
-      "handler": "install_freeze",
-      "module": "navig.commands.install",
-      "options": [
-        {
-          "flags": [
-            "--plain"
-          ],
-          "takes_value": false
-        }
-      ],
-      "path": "navig install freeze",
-      "since": "",
-      "status": "stable",
-      "summary": "Print installed assets as type/name==version specs.",
+      "summary": "Browse the Bay catalog: everything NAVIG can install.",
       "tags": []
     },
     {
@@ -51041,7 +51350,7 @@
       "path": "navig install list",
       "since": "",
       "status": "stable",
-      "summary": "List installed community assets.",
+      "summary": "List installed assets: skills, spaces, blocks, personas, formations, prompts, webapps.",
       "tags": []
     },
     {
@@ -51070,7 +51379,7 @@
       "path": "navig install remove",
       "since": "",
       "status": "stable",
-      "summary": "Remove an installed community asset.",
+      "summary": "Remove an installed skill or space. Asks first; the folder is deleted.",
       "tags": []
     },
     {
@@ -51117,7 +51426,7 @@
       "path": "navig install search",
       "since": "",
       "status": "stable",
-      "summary": "Search the NAVIG community registry.",
+      "summary": "Search the Bay catalog: skills, spaces, plugins, blocks and personas.",
       "tags": []
     },
     {
@@ -51138,7 +51447,7 @@
       "path": "navig install show",
       "since": "",
       "status": "stable",
-      "summary": "Show details of an installed asset.",
+      "summary": "Show where an installed asset lives, its size, and whether it can load.",
       "tags": []
     },
     {
@@ -51149,11 +51458,18 @@
       ],
       "handler": "install_status",
       "module": "navig.commands.install",
-      "options": [],
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
       "path": "navig install status",
       "since": "",
       "status": "stable",
-      "summary": "Show health of all installed assets.",
+      "summary": "Check that every installed asset still has the files its loader reads.",
       "tags": []
     },
     {
@@ -51181,7 +51497,7 @@
       "path": "navig install update",
       "since": "",
       "status": "stable",
-      "summary": "Update one or all installed assets to latest.",
+      "summary": "Update an installed asset by reinstalling it from its source.",
       "tags": []
     },
     {
@@ -60094,6 +60410,53 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig mstore funnel"
+      ],
+      "handler": "funnel_verb",
+      "module": "navig_msstore",
+      "options": [
+        {
+          "flags": [
+            "--ledger"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--days",
+            "-d"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--top"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--live"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mstore funnel",
+      "since": "",
+      "status": "stable",
+      "summary": "Install \u2192 paid funnel per app: conversion, $/1k installs and headroom.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig mstore info"
       ],
       "handler": "info",
@@ -64599,6 +64962,82 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig obs publish"
+      ],
+      "handler": "publish",
+      "module": "navig_obs.commands.publish",
+      "options": [
+        {
+          "flags": [
+            "--session"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--to"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--host"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--recording"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--focus"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--layout"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--ttl-hours"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--resend-card"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig obs publish",
+      "since": "",
+      "status": "stable",
+      "summary": "Park each character clip on the brain for approval, with a Telegram review card.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig obs record directory"
       ],
       "handler": "record_directory",
@@ -66812,6 +67251,12 @@
       "handler": "link",
       "module": "navig.commands.os_cmd",
       "options": [
+        {
+          "flags": [
+            "--scope"
+          ],
+          "takes_value": true
+        },
         {
           "flags": [
             "--json"
@@ -74227,6 +74672,177 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "bucket",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "key",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig r2 head"
+      ],
+      "handler": "head_cmd",
+      "module": "navig_r2",
+      "options": [
+        {
+          "flags": [
+            "--account-ref"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--token-ref"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--token-profile"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--token-id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig r2 head",
+      "since": "",
+      "status": "stable",
+      "summary": "Does the object exist, and how big is it? Read-only.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "file",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "bucket",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "key",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig r2 put"
+      ],
+      "handler": "put_cmd",
+      "module": "navig_r2",
+      "options": [
+        {
+          "flags": [
+            "--content-type"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--approve"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--overwrite"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--account-ref"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--token-ref"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--token-profile"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--token-id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig r2 put",
+      "since": "",
+      "status": "stable",
+      "summary": "Upload one file. Refuses to replace an object unless --overwrite; writes only with --approve.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "url",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig r2 verify"
+      ],
+      "handler": "verify_cmd",
+      "module": "navig_r2",
+      "options": [
+        {
+          "flags": [
+            "--file"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig r2 verify",
+      "since": "",
+      "status": "stable",
+      "summary": "Download a public URL and compare its SHA-256 with a local file. Read-only.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "keyword",
           "required": true,
           "variadic": false
@@ -76959,6 +77575,901 @@
     },
     {
       "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema citizens search"
+      ],
+      "handler": "citizens_search",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--query",
+            "-q"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--zone"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--sort"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--offset"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--ndjson"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema citizens search",
+      "since": "",
+      "status": "stable",
+      "summary": "Search the citizens roster.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema citizens stats"
+      ],
+      "handler": "citizens_stats",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema citizens stats",
+      "since": "",
+      "status": "stable",
+      "summary": "The Outpost dashboard counters.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema config history"
+      ],
+      "handler": "config_history",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--key"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--ndjson"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema config history",
+      "since": "",
+      "status": "stable",
+      "summary": "Who flipped which module, and when.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema config list"
+      ],
+      "handler": "config_list",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema config list",
+      "since": "",
+      "status": "stable",
+      "summary": "Every module switch and whether it is on.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema health"
+      ],
+      "handler": "health",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema health",
+      "since": "",
+      "status": "stable",
+      "summary": "Deep health: database, secrets, provisioning, backups, mail.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema launch check"
+      ],
+      "handler": "launch_check",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema launch check",
+      "since": "",
+      "status": "stable",
+      "summary": "Every launch gate and whether the launch is green (exit 1 when it is not).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema login"
+      ],
+      "handler": "login",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--base-url"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--code-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema login",
+      "since": "",
+      "status": "stable",
+      "summary": "Sign this terminal in with a single-use handoff link.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema logout"
+      ],
+      "handler": "logout",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema logout",
+      "since": "",
+      "status": "stable",
+      "summary": "End this terminal's SCHEMA session and forget it.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema logs"
+      ],
+      "handler": "logs",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--verb"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--target-type"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--citizen"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--since"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--until"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--ndjson"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema logs",
+      "since": "",
+      "status": "stable",
+      "summary": "The staff audit ledger (what the Outpost log shows) \u2014 not raw server logs.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema missions list"
+      ],
+      "handler": "missions_list",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--zone"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--state"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--offset"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--ndjson"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema missions list",
+      "since": "",
+      "status": "stable",
+      "summary": "Mission boards.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema moderation queue"
+      ],
+      "handler": "moderation_queue",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--days"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema moderation queue",
+      "since": "",
+      "status": "stable",
+      "summary": "Closed-door refusals: who switched-off modules turned away, by kind.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema ops list"
+      ],
+      "handler": "ops_list",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema ops list",
+      "since": "",
+      "status": "stable",
+      "summary": "The operations this credential may run here (from SCHEMA, live).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "op-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig schema ops run"
+      ],
+      "handler": "ops_run",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--input",
+            "-i"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--ndjson"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema ops run",
+      "since": "",
+      "status": "stable",
+      "summary": "Run any operation by id with a JSON input (see `ops list` for ids).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema perf"
+      ],
+      "handler": "perf",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--hours"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--ndjson"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema perf",
+      "since": "",
+      "status": "stable",
+      "summary": "Route latency: typical and worst p95 per route (read-only).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema proofs queue"
+      ],
+      "handler": "proofs_queue",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--status"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--zone"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--page"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--ndjson"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema proofs queue",
+      "since": "",
+      "status": "stable",
+      "summary": "Proofs waiting for review.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema queues"
+      ],
+      "handler": "queues",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema queues",
+      "since": "",
+      "status": "stable",
+      "summary": "What waits for staff: proofs, reports, feedback, the Outpost queues.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema status"
+      ],
+      "handler": "status",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema status",
+      "since": "",
+      "status": "stable",
+      "summary": "API liveness and build, and who you are there.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema whoami"
+      ],
+      "handler": "whoami",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema whoami",
+      "since": "",
+      "status": "stable",
+      "summary": "Which environments you are signed in to, and as whom (asks SCHEMA).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "slug",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig schema zones inspect"
+      ],
+      "handler": "zones_inspect",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema zones inspect",
+      "since": "",
+      "status": "stable",
+      "summary": "One zone's row from the zones list, matched exactly by slug.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig schema zones list"
+      ],
+      "handler": "zones_list",
+      "module": "navig_schema.commands",
+      "options": [
+        {
+          "flags": [
+            "--query",
+            "-q"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--env",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--plain"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--ndjson"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig schema zones list",
+      "since": "",
+      "status": "stable",
+      "summary": "Every zone with its live member count.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [
         {
           "name": "name",
@@ -78186,6 +79697,333 @@
       "since": "",
       "status": "stable",
       "summary": "View or edit layered NAVIG settings (VSCode-style, 5 layers).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig setup"
+      ],
+      "handler": "setup_root",
+      "module": "navig.commands.setup_cmd",
+      "options": [],
+      "path": "navig setup",
+      "since": "",
+      "status": "stable",
+      "summary": "Show where setup stands when run without a subcommand.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "template",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig setup apply"
+      ],
+      "handler": "apply",
+      "module": "navig.commands.setup_cmd",
+      "options": [
+        {
+          "flags": [
+            "--only"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--retry-failed"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig setup apply",
+      "since": "",
+      "status": "stable",
+      "summary": "Set up the recommended features. Safe to repeat: nothing is duplicated.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig setup finish"
+      ],
+      "handler": "finish",
+      "module": "navig.commands.setup_cmd",
+      "options": [],
+      "path": "navig setup finish",
+      "since": "",
+      "status": "stable",
+      "summary": "Mark setup finished. Refused until every essential step is verified.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig setup first-task"
+      ],
+      "handler": "first_task",
+      "module": "navig.commands.setup_cmd",
+      "options": [
+        {
+          "flags": [
+            "--title"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig setup first-task",
+      "since": "",
+      "status": "stable",
+      "summary": "Create the first real result for your setup, then prove it exists.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "code",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig setup language"
+      ],
+      "handler": "language",
+      "module": "navig.commands.setup_cmd",
+      "options": [],
+      "path": "navig setup language",
+      "since": "",
+      "status": "stable",
+      "summary": "Choose the language setup talks in.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "template",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig setup plan"
+      ],
+      "handler": "show_plan",
+      "module": "navig.commands.setup_cmd",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig setup plan",
+      "since": "",
+      "status": "stable",
+      "summary": "Preview a template on this install, item by item. Runs nothing.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig setup profile"
+      ],
+      "handler": "profile",
+      "module": "navig.commands.setup_cmd",
+      "options": [
+        {
+          "flags": [
+            "--company"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--industry"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--country"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--timezone"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--team-size"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--location"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--goal"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--tool"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--describe"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig setup profile",
+      "since": "",
+      "status": "stable",
+      "summary": "Describe the business. Nothing is required; nothing is invented.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "value",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig setup purpose"
+      ],
+      "handler": "purpose",
+      "module": "navig.commands.setup_cmd",
+      "options": [],
+      "path": "navig setup purpose",
+      "since": "",
+      "status": "stable",
+      "summary": "How you will use NAVIG. You can add capabilities later without reinstalling.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig setup reopen"
+      ],
+      "handler": "reopen",
+      "module": "navig.commands.setup_cmd",
+      "options": [],
+      "path": "navig setup reopen",
+      "since": "",
+      "status": "stable",
+      "summary": "Run setup again. Keeps every answer you gave.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig setup start"
+      ],
+      "handler": "start",
+      "module": "navig.commands.setup_cmd",
+      "options": [],
+      "path": "navig setup start",
+      "since": "",
+      "status": "stable",
+      "summary": "Begin guided setup (marks the welcome step).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig setup status"
+      ],
+      "handler": "status",
+      "module": "navig.commands.setup_cmd",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig setup status",
+      "since": "",
+      "status": "stable",
+      "summary": "Where setup stands \u2014 each step judged from what NAVIG can verify.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig setup templates"
+      ],
+      "handler": "list_templates",
+      "module": "navig.commands.setup_cmd",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig setup templates",
+      "since": "",
+      "status": "stable",
+      "summary": "Business templates and how much of each is available on this install.",
       "tags": []
     },
     {
@@ -87338,6 +89176,12 @@
             "--resolve-only"
           ],
           "takes_value": false
+        },
+        {
+          "flags": [
+            "--kind"
+          ],
+          "takes_value": true
         }
       ],
       "path": "navig telegram send",
@@ -90343,6 +92187,547 @@
       "since": "",
       "status": "stable",
       "summary": "Undo the last green (undoable) operation \u2014 confirm-gated.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity assets"
+      ],
+      "handler": "assets",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--resolve"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--check"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--verify"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity assets",
+      "since": "",
+      "status": "stable",
+      "summary": "Download the pinned third-party art that is too large for git, verified by size and MD5.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity build"
+      ],
+      "handler": "build",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--profile"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--skip-unity-tests"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity build",
+      "since": "",
+      "status": "stable",
+      "summary": "Test, then build the APK. Reuses the verified APK when no input changed.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity devices"
+      ],
+      "handler": "devices",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--select"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--forget"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity devices",
+      "since": "",
+      "status": "stable",
+      "summary": "Attached Android devices, and which headset is remembered.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity diagnose"
+      ],
+      "handler": "diagnose",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity diagnose",
+      "since": "",
+      "status": "stable",
+      "summary": "Explain the last run: its first actionable failure, with the log excerpt.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity doctor"
+      ],
+      "handler": "doctor",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--unity-path"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity doctor",
+      "since": "",
+      "status": "stable",
+      "summary": "What this machine can do for the project: build locally, reach the host, deploy to a headset.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity editors"
+      ],
+      "handler": "editors",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity editors",
+      "since": "",
+      "status": "stable",
+      "summary": "Unity editors installed on this machine, with their modules.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity install"
+      ],
+      "handler": "install",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity install",
+      "since": "",
+      "status": "stable",
+      "summary": "Install the editor the project pins, with Android Build Support (several GB).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity metas"
+      ],
+      "handler": "metas",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig unity metas",
+      "since": "",
+      "status": "stable",
+      "summary": "Create the missing .meta file for every hand-written asset. Existing ones are never rewritten.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity pair"
+      ],
+      "handler": "pair",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--serial",
+            "-s"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--link"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig unity pair",
+      "since": "",
+      "status": "stable",
+      "summary": "Hand a `navig os link` pairing link to the app on the headset over USB.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity run"
+      ],
+      "handler": "run",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--profile"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--serial",
+            "-s"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity run",
+      "since": "",
+      "status": "stable",
+      "summary": "Test, build, install in place (saves kept), launch and smoke-test on the headset.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity smoke"
+      ],
+      "handler": "smoke",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--profile"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--serial",
+            "-s"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity smoke",
+      "since": "",
+      "status": "stable",
+      "summary": "Launch the last verified APK and check the startup milestones of this very launch.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity status"
+      ],
+      "handler": "status",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity status",
+      "since": "",
+      "status": "stable",
+      "summary": "The Unity toolchain on this machine: CLI, account, licence, editors, and what the project pins.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity test"
+      ],
+      "handler": "test",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--portable"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity test",
+      "since": "",
+      "status": "stable",
+      "summary": "Harness tests, contract checks, engine-free core tests and Unity EditMode tests.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity verify"
+      ],
+      "handler": "verify",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity verify",
+      "since": "",
+      "status": "stable",
+      "summary": "Portable checks only: no Unity editor, device or credentials needed.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig unity watch"
+      ],
+      "handler": "watch",
+      "module": "navig_unity.commands.unity",
+      "options": [
+        {
+          "flags": [
+            "--config",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--profile"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--serial",
+            "-s"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--build-only"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig unity watch",
+      "since": "",
+      "status": "stable",
+      "summary": "The development loop: build once, then rebuild and redeploy on every change. Ctrl+C stops it.",
       "tags": []
     },
     {
@@ -96226,7 +98611,7 @@
       "tags": []
     }
   ],
-  "generated_at": "2026-12-13T21:30:54.085798+00:00",
+  "generated_at": "2026-12-19T23:10:35.385104+00:00",
   "groups": {
     "action": "Manage quick actions (stored shortcuts)",
     "agent": "Manage autonomous agent mode",
@@ -96383,6 +98768,7 @@
     "prompts": "Your prompt library: import, find, fill, copy and manage prompts",
     "queue": "Task queue for async operations",
     "quick": "Quick action shortcuts for frequent operations",
+    "r2": "Read and write single objects in a Cloudflare R2 bucket (S3 endpoint, vault credentials).",
     "radar": "Track mentions and keywords across channels",
     "recall": "Recall \u2014 search decisions, plans, ideas and tables from past AI conversations.",
     "receipt": "Sign, list and verify execution receipts (durable verdicts).",
@@ -96390,6 +98776,7 @@
     "repo": "Multi-agent repo coordination: cross-worktree conflict radar, stale-work report, main-checkout agent lock",
     "router": "\ud83e\udded Native LLM router: aliases, fallbacks, retries, cost \u2014 one OpenAI/Anthropic endpoint.",
     "scaffold": "Scaffold project structures from templates",
+    "schema": "Operate SCHEMA: health, queues, citizens, zones, missions, config, audit \u2014 the Outpost's reads, from a terminal.",
     "script": "Manage and run automation scripts",
     "security": "Security management \u2014 host-secret migration and local audits.",
     "serve": "Expose a loopback OpenAI-compatible endpoint so other coding agents can use NAVIG's providers.",
@@ -96397,6 +98784,7 @@
     "server-template": "Manage per-server template configurations",
     "service": "Manage NAVIG as a persistent background service (daemon)",
     "sessions": "Read and finish the Claude Code sessions open in VS Code over CDP.",
+    "setup": "Guided setup: purpose, business profile, a recommended plan, and a first real task",
     "signals": "Inbound Signals \u2014 signed webhooks from your own apps (or Stripe) \u2192 deck + Telegram.",
     "signing": "Read-only Windows signing inspection; signing delegates to the project's own policy.",
     "skill": "Manage AI skill definitions",
@@ -96422,6 +98810,7 @@
     "trigger": "Event-driven automation triggers",
     "tunnel": "Manage SSH tunnels",
     "tv": "Full control of a Fire TV / Android TV over ADB: power, d-pad, apps, text, volume, screenshots.",
+    "unity": "Build, deploy and verify a Unity Android / Meta Quest project: doctor, editors, test, build, run, watch, smoke.",
     "unpack": "\ud83d\udda5 PC game archives: classify a drop folder, extract every game into per-game folders, export text/media/audio by language (video excluded by default).",
     "update": "Upgrade NAVIG across local and remote nodes.",
     "user": "Manage user identity and profile",
@@ -96437,5 +98826,5 @@
     "wut": "Show what NAVIG thinks is happening (context snapshot)"
   },
   "schema_version": "1.0.0",
-  "total": 2762
+  "total": 2823
 }

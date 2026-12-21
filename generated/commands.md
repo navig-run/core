@@ -1,6 +1,6 @@
 # NAVIG Command Reference
 
-_Generated 2026-12-13T21:30:54.085798+00:00_
+_Generated 2026-12-19T23:10:35.385104+00:00_
 
 ## `navig action add`
 **Status:** `stable` · **Since:** 
@@ -548,7 +548,7 @@ navig ahk generate
 
 ## `navig ahk install`
 **Status:** `stable` · **Since:** 
-Detect or install AutoHotkey v2.
+Detect AutoHotkey v2, or show how to install it.
 **Examples:**
 ```sh
 navig ahk install
@@ -5784,6 +5784,14 @@ Freeze one named post for review — the artifact is now fixed.
 navig distribution broadcast freeze
 ```
 
+## `navig distribution broadcast pin`
+**Status:** `stable` · **Since:** 
+Snapshot the navig code the workspace's jobs import into <workspace>/_pin/site.
+**Examples:**
+```sh
+navig distribution broadcast pin
+```
+
 ## `navig distribution broadcast plan`
 **Status:** `stable` · **Since:** 
 What the channel will post, day by day, and what already shipped.
@@ -8544,6 +8552,14 @@ navig generate analyze
 navig generate animate
 ```
 
+## `navig generate app-icons`
+**Status:** `stable` · **Since:** 
+Build a desktop app's icon set (PNG, ICO, ICNS, tray) from its SVG sources.
+**Examples:**
+```sh
+navig generate app-icons
+```
+
 ## `navig generate bg-swap`
 **Status:** `stable` · **Since:** 
 🏞 New background, the subject's own pixels kept in front.
@@ -8848,6 +8864,14 @@ navig generate restore
 navig generate sizes
 ```
 
+## `navig generate spend`
+**Status:** `stable` · **Since:** 
+Estimated paid image spend per day and provider, against the daily budget.
+**Examples:**
+```sh
+navig generate spend
+```
+
 ## `navig generate stamp`
 **Status:** `stable` · **Since:** 
 🏷 Mark files as AI-generated (IPTC DigitalSourceType), with alt text when you give it.
@@ -8864,12 +8888,36 @@ navig generate stamp
 navig generate statement
 ```
 
+## `navig generate style diff`
+**Status:** `stable` · **Since:** 
+Compare the bundled catalogue with the channel's copy, field by field.
+**Examples:**
+```sh
+navig generate style diff
+```
+
+## `navig generate style export`
+**Status:** `stable` · **Since:** 
+Write the bundled catalogue to the channel copy, byte for byte.
+**Examples:**
+```sh
+navig generate style export
+```
+
 ## `navig generate style list`
 **Status:** `stable` · **Since:** 
 List every template id with its kind and title.
 **Examples:**
 ```sh
 navig generate style list
+```
+
+## `navig generate style render`
+**Status:** `stable` · **Since:** 
+Generate an image in a template's look — its prompt plus the no-text law.
+**Examples:**
+```sh
+navig generate style render
 ```
 
 ## `navig generate style show`
@@ -9608,12 +9656,28 @@ Start a standing goal. Its first cycle runs at the first scheduled time.
 navig goal add
 ```
 
+## `navig goal answer`
+**Status:** `stable` · **Since:** 
+Tell a goal what you did or decided — it reads it, and starts again if it was waiting on you.
+**Examples:**
+```sh
+navig goal answer
+```
+
 ## `navig goal build`
 **Status:** `stable` · **Since:** 
 Start a goal that builds on its own (full grant) and run its first cycle now.
 **Examples:**
 ```sh
 navig goal build
+```
+
+## `navig goal done`
+**Status:** `stable` · **Since:** 
+Say the goal is met: no more cycles, its history is kept.
+**Examples:**
+```sh
+navig goal done
 ```
 
 ## `navig goal edit`
@@ -10608,6 +10672,14 @@ Discover and configure local development environment.
 navig host discover-local
 ```
 
+## `navig host edit`
+**Status:** `stable` · **Since:** 
+Open a host's configuration file in your editor ($EDITOR, then $VISUAL).
+**Examples:**
+```sh
+navig host edit
+```
+
 ## `navig host firewall`
 **Status:** `stable` · **Since:** 
 Show the Hetzner Cloud firewall(s) for a host.
@@ -10681,6 +10753,14 @@ Install a package on the remote host.
 **Examples:**
 ```sh
 navig host maintenance install
+```
+
+## `navig host maintenance restart`
+**Status:** `stable` · **Since:** 
+Restart a service on the host with its own service manager.
+**Examples:**
+```sh
+navig host maintenance restart
 ```
 
 ## `navig host maintenance run`
@@ -11125,23 +11205,15 @@ navig install add
 
 ## `navig install browse`
 **Status:** `stable` · **Since:** 
-Browse the NAVIG community registry.
+Browse the Bay catalog: everything NAVIG can install.
 **Examples:**
 ```sh
 navig install browse
 ```
 
-## `navig install freeze`
-**Status:** `stable` · **Since:** 
-Print installed assets as type/name==version specs.
-**Examples:**
-```sh
-navig install freeze
-```
-
 ## `navig install list`
 **Status:** `stable` · **Since:** 
-List installed community assets.
+List installed assets: skills, spaces, blocks, personas, formations, prompts, webapps.
 **Examples:**
 ```sh
 navig install list
@@ -11149,7 +11221,7 @@ navig install list
 
 ## `navig install remove`
 **Status:** `stable` · **Since:** 
-Remove an installed community asset.
+Remove an installed skill or space. Asks first; the folder is deleted.
 **Examples:**
 ```sh
 navig install remove
@@ -11157,7 +11229,7 @@ navig install remove
 
 ## `navig install search`
 **Status:** `stable` · **Since:** 
-Search the NAVIG community registry.
+Search the Bay catalog: skills, spaces, plugins, blocks and personas.
 **Examples:**
 ```sh
 navig install search
@@ -11165,7 +11237,7 @@ navig install search
 
 ## `navig install show`
 **Status:** `stable` · **Since:** 
-Show details of an installed asset.
+Show where an installed asset lives, its size, and whether it can load.
 **Examples:**
 ```sh
 navig install show
@@ -11173,7 +11245,7 @@ navig install show
 
 ## `navig install status`
 **Status:** `stable` · **Since:** 
-Show health of all installed assets.
+Check that every installed asset still has the files its loader reads.
 **Examples:**
 ```sh
 navig install status
@@ -11181,7 +11253,7 @@ navig install status
 
 ## `navig install update`
 **Status:** `stable` · **Since:** 
-Update one or all installed assets to latest.
+Update an installed asset by reinstalling it from its source.
 **Examples:**
 ```sh
 navig install update
@@ -13595,6 +13667,14 @@ Preflight the whole Store chain: tooling, credentials, block, and (per app) read
 navig mstore doctor
 ```
 
+## `navig mstore funnel`
+**Status:** `stable` · **Since:** 
+Install → paid funnel per app: conversion, $/1k installs and headroom.
+**Examples:**
+```sh
+navig mstore funnel
+```
+
 ## `navig mstore info`
 **Status:** `stable` · **Since:** 
 Explain how `navig mstore` relates to the menu and the block.
@@ -14745,6 +14825,14 @@ Switch to another profile.
 **Examples:**
 ```sh
 navig obs profiles use
+```
+
+## `navig obs publish`
+**Status:** `stable` · **Since:** 
+Park each character clip on the brain for approval, with a Telegram review card.
+**Examples:**
+```sh
+navig obs publish
 ```
 
 ## `navig obs record directory`
@@ -17019,6 +17107,30 @@ Minimal onboarding to get NAVIG usable in under 5 minutes.
 navig quickstart
 ```
 
+## `navig r2 head`
+**Status:** `stable` · **Since:** 
+Does the object exist, and how big is it? Read-only.
+**Examples:**
+```sh
+navig r2 head
+```
+
+## `navig r2 put`
+**Status:** `stable` · **Since:** 
+Upload one file. Refuses to replace an object unless --overwrite; writes only with --approve.
+**Examples:**
+```sh
+navig r2 put
+```
+
+## `navig r2 verify`
+**Status:** `stable` · **Since:** 
+Download a public URL and compare its SHA-256 with a local file. Read-only.
+**Examples:**
+```sh
+navig r2 verify
+```
+
 ## `navig radar add`
 **Status:** `stable` · **Since:** 
 Add a keyword to radar.
@@ -17587,6 +17699,166 @@ Validate a template file syntax.
 navig scaffold validate
 ```
 
+## `navig schema citizens search`
+**Status:** `stable` · **Since:** 
+Search the citizens roster.
+**Examples:**
+```sh
+navig schema citizens search
+```
+
+## `navig schema citizens stats`
+**Status:** `stable` · **Since:** 
+The Outpost dashboard counters.
+**Examples:**
+```sh
+navig schema citizens stats
+```
+
+## `navig schema config history`
+**Status:** `stable` · **Since:** 
+Who flipped which module, and when.
+**Examples:**
+```sh
+navig schema config history
+```
+
+## `navig schema config list`
+**Status:** `stable` · **Since:** 
+Every module switch and whether it is on.
+**Examples:**
+```sh
+navig schema config list
+```
+
+## `navig schema health`
+**Status:** `stable` · **Since:** 
+Deep health: database, secrets, provisioning, backups, mail.
+**Examples:**
+```sh
+navig schema health
+```
+
+## `navig schema launch check`
+**Status:** `stable` · **Since:** 
+Every launch gate and whether the launch is green (exit 1 when it is not).
+**Examples:**
+```sh
+navig schema launch check
+```
+
+## `navig schema login`
+**Status:** `stable` · **Since:** 
+Sign this terminal in with a single-use handoff link.
+**Examples:**
+```sh
+navig schema login
+```
+
+## `navig schema logout`
+**Status:** `stable` · **Since:** 
+End this terminal's SCHEMA session and forget it.
+**Examples:**
+```sh
+navig schema logout
+```
+
+## `navig schema logs`
+**Status:** `stable` · **Since:** 
+The staff audit ledger (what the Outpost log shows) — not raw server logs.
+**Examples:**
+```sh
+navig schema logs
+```
+
+## `navig schema missions list`
+**Status:** `stable` · **Since:** 
+Mission boards.
+**Examples:**
+```sh
+navig schema missions list
+```
+
+## `navig schema moderation queue`
+**Status:** `stable` · **Since:** 
+Closed-door refusals: who switched-off modules turned away, by kind.
+**Examples:**
+```sh
+navig schema moderation queue
+```
+
+## `navig schema ops list`
+**Status:** `stable` · **Since:** 
+The operations this credential may run here (from SCHEMA, live).
+**Examples:**
+```sh
+navig schema ops list
+```
+
+## `navig schema ops run`
+**Status:** `stable` · **Since:** 
+Run any operation by id with a JSON input (see `ops list` for ids).
+**Examples:**
+```sh
+navig schema ops run
+```
+
+## `navig schema perf`
+**Status:** `stable` · **Since:** 
+Route latency: typical and worst p95 per route (read-only).
+**Examples:**
+```sh
+navig schema perf
+```
+
+## `navig schema proofs queue`
+**Status:** `stable` · **Since:** 
+Proofs waiting for review.
+**Examples:**
+```sh
+navig schema proofs queue
+```
+
+## `navig schema queues`
+**Status:** `stable` · **Since:** 
+What waits for staff: proofs, reports, feedback, the Outpost queues.
+**Examples:**
+```sh
+navig schema queues
+```
+
+## `navig schema status`
+**Status:** `stable` · **Since:** 
+API liveness and build, and who you are there.
+**Examples:**
+```sh
+navig schema status
+```
+
+## `navig schema whoami`
+**Status:** `stable` · **Since:** 
+Which environments you are signed in to, and as whom (asks SCHEMA).
+**Examples:**
+```sh
+navig schema whoami
+```
+
+## `navig schema zones inspect`
+**Status:** `stable` · **Since:** 
+One zone's row from the zones list, matched exactly by slug.
+**Examples:**
+```sh
+navig schema zones inspect
+```
+
+## `navig schema zones list`
+**Status:** `stable` · **Since:** 
+Every zone with its live member count.
+**Examples:**
+```sh
+navig schema zones list
+```
+
 ## `navig script edit`
 **Status:** `stable` · **Since:** 
 Open script in editor.
@@ -17889,6 +18161,102 @@ View or edit layered NAVIG settings (VSCode-style, 5 layers).
 **Examples:**
 ```sh
 navig settings
+```
+
+## `navig setup`
+**Status:** `stable` · **Since:** 
+Show where setup stands when run without a subcommand.
+**Examples:**
+```sh
+navig setup
+```
+
+## `navig setup apply`
+**Status:** `stable` · **Since:** 
+Set up the recommended features. Safe to repeat: nothing is duplicated.
+**Examples:**
+```sh
+navig setup apply
+```
+
+## `navig setup finish`
+**Status:** `stable` · **Since:** 
+Mark setup finished. Refused until every essential step is verified.
+**Examples:**
+```sh
+navig setup finish
+```
+
+## `navig setup first-task`
+**Status:** `stable` · **Since:** 
+Create the first real result for your setup, then prove it exists.
+**Examples:**
+```sh
+navig setup first-task
+```
+
+## `navig setup language`
+**Status:** `stable` · **Since:** 
+Choose the language setup talks in.
+**Examples:**
+```sh
+navig setup language
+```
+
+## `navig setup plan`
+**Status:** `stable` · **Since:** 
+Preview a template on this install, item by item. Runs nothing.
+**Examples:**
+```sh
+navig setup plan
+```
+
+## `navig setup profile`
+**Status:** `stable` · **Since:** 
+Describe the business. Nothing is required; nothing is invented.
+**Examples:**
+```sh
+navig setup profile
+```
+
+## `navig setup purpose`
+**Status:** `stable` · **Since:** 
+How you will use NAVIG. You can add capabilities later without reinstalling.
+**Examples:**
+```sh
+navig setup purpose
+```
+
+## `navig setup reopen`
+**Status:** `stable` · **Since:** 
+Run setup again. Keeps every answer you gave.
+**Examples:**
+```sh
+navig setup reopen
+```
+
+## `navig setup start`
+**Status:** `stable` · **Since:** 
+Begin guided setup (marks the welcome step).
+**Examples:**
+```sh
+navig setup start
+```
+
+## `navig setup status`
+**Status:** `stable` · **Since:** 
+Where setup stands — each step judged from what NAVIG can verify.
+**Examples:**
+```sh
+navig setup status
+```
+
+## `navig setup templates`
+**Status:** `stable` · **Since:** 
+Business templates and how much of each is available on this install.
+**Examples:**
+```sh
+navig setup templates
 ```
 
 ## `navig signals add`
@@ -20745,6 +21113,126 @@ Undo the last green (undoable) operation — confirm-gated.
 **Examples:**
 ```sh
 navig undo
+```
+
+## `navig unity assets`
+**Status:** `stable` · **Since:** 
+Download the pinned third-party art that is too large for git, verified by size and MD5.
+**Examples:**
+```sh
+navig unity assets
+```
+
+## `navig unity build`
+**Status:** `stable` · **Since:** 
+Test, then build the APK. Reuses the verified APK when no input changed.
+**Examples:**
+```sh
+navig unity build
+```
+
+## `navig unity devices`
+**Status:** `stable` · **Since:** 
+Attached Android devices, and which headset is remembered.
+**Examples:**
+```sh
+navig unity devices
+```
+
+## `navig unity diagnose`
+**Status:** `stable` · **Since:** 
+Explain the last run: its first actionable failure, with the log excerpt.
+**Examples:**
+```sh
+navig unity diagnose
+```
+
+## `navig unity doctor`
+**Status:** `stable` · **Since:** 
+What this machine can do for the project: build locally, reach the host, deploy to a headset.
+**Examples:**
+```sh
+navig unity doctor
+```
+
+## `navig unity editors`
+**Status:** `stable` · **Since:** 
+Unity editors installed on this machine, with their modules.
+**Examples:**
+```sh
+navig unity editors
+```
+
+## `navig unity install`
+**Status:** `stable` · **Since:** 
+Install the editor the project pins, with Android Build Support (several GB).
+**Examples:**
+```sh
+navig unity install
+```
+
+## `navig unity metas`
+**Status:** `stable` · **Since:** 
+Create the missing .meta file for every hand-written asset. Existing ones are never rewritten.
+**Examples:**
+```sh
+navig unity metas
+```
+
+## `navig unity pair`
+**Status:** `stable` · **Since:** 
+Hand a `navig os link` pairing link to the app on the headset over USB.
+**Examples:**
+```sh
+navig unity pair
+```
+
+## `navig unity run`
+**Status:** `stable` · **Since:** 
+Test, build, install in place (saves kept), launch and smoke-test on the headset.
+**Examples:**
+```sh
+navig unity run
+```
+
+## `navig unity smoke`
+**Status:** `stable` · **Since:** 
+Launch the last verified APK and check the startup milestones of this very launch.
+**Examples:**
+```sh
+navig unity smoke
+```
+
+## `navig unity status`
+**Status:** `stable` · **Since:** 
+The Unity toolchain on this machine: CLI, account, licence, editors, and what the project pins.
+**Examples:**
+```sh
+navig unity status
+```
+
+## `navig unity test`
+**Status:** `stable` · **Since:** 
+Harness tests, contract checks, engine-free core tests and Unity EditMode tests.
+**Examples:**
+```sh
+navig unity test
+```
+
+## `navig unity verify`
+**Status:** `stable` · **Since:** 
+Portable checks only: no Unity editor, device or credentials needed.
+**Examples:**
+```sh
+navig unity verify
+```
+
+## `navig unity watch`
+**Status:** `stable` · **Since:** 
+The development loop: build once, then rebuild and redeploy on every change. Ctrl+C stops it.
+**Examples:**
+```sh
+navig unity watch
 ```
 
 ## `navig unpack doctor`

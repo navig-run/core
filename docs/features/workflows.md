@@ -17,19 +17,19 @@ The NAVIG Workflow System allows you to define and execute sequences of NAVIG co
 
 ```bash
 # List available workflows
-navig workflow list
+navig flow list
 
 # Preview a workflow (dry-run)
-navig workflow run server-health --dry-run
+navig flow run server-health --dry-run
 
 # Execute a workflow
-navig workflow run server-health
+navig flow run server-health
 
 # Create a custom workflow
-navig workflow create my-deployment
+navig flow add my-deployment
 
 # Override variables at runtime
-navig workflow run db-snapshot --var host=staging --var db_name=mydb
+navig flow run db-snapshot --var host=staging --var db_name=mydb
 ```
 
 ## Workflow Locations
@@ -49,12 +49,12 @@ Workflows are discovered from multiple locations in priority order:
 
 ## CLI Commands
 
-### `navig workflow list`
+### `navig flow list`
 
 List all available workflows.
 
 ```bash
-navig workflow list
+navig flow list
 
 # Output:
 #  Name            | Source      | Description                    | Steps
@@ -63,12 +63,12 @@ navig workflow list
 #  my-workflow     | 🏠 global   | Custom deployment              | 5
 ```
 
-### `navig workflow show <name>`
+### `navig flow show <name>`
 
 Display workflow definition and steps.
 
 ```bash
-navig workflow show server-health
+navig flow show server-health
 
 # Shows:
 # - Name and description
@@ -77,25 +77,25 @@ navig workflow show server-health
 # - All steps with commands
 ```
 
-### `navig workflow run <name>`
+### `navig flow run <name>`
 
 Execute a workflow.
 
 ```bash
 # Basic execution
-navig workflow run server-health
+navig flow run server-health
 
 # Dry-run (preview only)
-navig workflow run server-health --dry-run
+navig flow run server-health --dry-run
 
 # Skip all prompts
-navig workflow run server-health --yes
+navig flow run server-health --yes
 
 # Override variables
-navig workflow run db-snapshot --var host=staging --var db_name=testdb
+navig flow run db-snapshot --var host=staging --var db_name=testdb
 
 # Verbose output
-navig workflow run server-health --verbose
+navig flow run server-health --verbose
 ```
 
 **Options:**
@@ -104,47 +104,47 @@ navig workflow run server-health --verbose
 - `--verbose, -v` - Show detailed command output
 - `--var, -V` - Override variables (format: `name=value`)
 
-### `navig workflow validate <name>`
+### `navig flow test <name>`
 
 Validate workflow syntax and structure.
 
 ```bash
-navig workflow validate my-workflow
+navig flow test my-workflow
 
 # Output: ✓ Workflow 'my-workflow' is valid
 #         • 5 steps
 #         • 3 variables
 ```
 
-### `navig workflow create <name>`
+### `navig flow add <name>`
 
 Create a new workflow from template.
 
 ```bash
 # Create in project-local directory
-navig workflow create deployment
+navig flow add deployment
 
 # Create in global directory
-navig workflow create deployment --global
+navig flow add deployment --global
 ```
 
-### `navig workflow delete <name>`
+### `navig flow remove <name>`
 
 Delete a workflow.
 
 ```bash
-navig workflow delete my-workflow
+navig flow remove my-workflow
 
 # Force delete without confirmation
-navig workflow delete my-workflow --force
+navig flow remove my-workflow --force
 ```
 
-### `navig workflow edit <name>`
+### `navig flow edit <name>`
 
 Open workflow in default editor.
 
 ```bash
-navig workflow edit my-workflow
+navig flow edit my-workflow
 ```
 
 ## Workflow File Format
@@ -232,7 +232,7 @@ The bundled ops workflows are now **Blocks** — installable, verifiable outcome
 This engine still runs your **own** `~/.navig/workflows/*.yaml` (below); the built-in
 sequences moved to Blocks (installed from the community `registry/blocks/`).
 
-| Was `navig workflow run …` | Now `navig apply …` | Verify |
+| Was the built-in flow | Now `navig apply …` | Verify |
 |---|---|---|
 | `safe-deployment` | `navig apply safe-deployment --approve backup --approve upload --approve permissions --approve restart` | post-deploy `navig health` |
 | `db-snapshot` | `navig apply db-snapshot --approve dump --approve cleanup` | downloaded dump `file_exists` |
@@ -289,7 +289,7 @@ steps:
 Always test new workflows with `--dry-run` first:
 
 ```bash
-navig workflow run my-new-workflow --dry-run
+navig flow run my-new-workflow --dry-run
 ```
 
 ### 6. Version Your Workflows
@@ -366,7 +366,7 @@ steps:
 Execute:
 
 ```bash
-navig workflow run deploy-app --var app=myapp --var git_branch=release/v2.0
+navig flow run deploy-app --var app=myapp --var git_branch=release/v2.0
 ```
 
 ## Troubleshooting
@@ -374,25 +374,25 @@ navig workflow run deploy-app --var app=myapp --var git_branch=release/v2.0
 ### Workflow Not Found
 
 ```bash
-navig workflow list  # Check if workflow is discoverable
-navig workflow validate my-workflow  # Check for syntax errors
+navig flow list  # Check if workflow is discoverable
+navig flow test my-workflow  # Check for syntax errors
 ```
 
 ### Variable Errors
 
 ```bash
 # Validation will catch undefined variables
-navig workflow validate my-workflow
+navig flow test my-workflow
 
 # Override at runtime
-navig workflow run my-workflow --var missing_var=value
+navig flow run my-workflow --var missing_var=value
 ```
 
 ### Step Failures
 
 ```bash
 # Use dry-run to preview
-navig workflow run my-workflow --dry-run --verbose
+navig flow run my-workflow --dry-run --verbose
 
 # Add continue_on_error for non-critical steps
 ```

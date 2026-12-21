@@ -670,44 +670,73 @@ def habit_checkin(
         return
 
     target = chat_id or _resolve_default_chat_id()
-    if not target:
-        ch.error("No Telegram chat id.", "Set telegram.allowed_users or pass --chat-id.")
-        raise typer.Exit(1)
 
+    from navig.notify.publish import publish_sync, split_title
     from navig.telegram.api import _api_call, _load_telegram_token
 
-    if midday and habit_tracker.is_day_closed(int(target), day):
+    if target and midday and habit_tracker.is_day_closed(int(target), day):
         ch.dim(f"{day} already closed — no midday card.")
         return
 
-    try:
+    sent: dict[str, Any] = {}
+
+    def _send_card() -> bool:
         # Rich first: the card carries a real task list and headings there. A Bot
         # API server that does not know sendRichMessage answers "unknown method",
         # so the plain body — the one that always parses — is the fallback.
         try:
-            result = _api_call(
-                _load_telegram_token(),
-                "sendRichMessage",
-                {
-                    "chat_id": target,
-                    "rich_message": {"html": rich},
-                    "reply_markup": keyboard,
-                },
-            )
-        except Exception:  # noqa: BLE001 — any refusal falls back to plain
-            result = _api_call(
-                _load_telegram_token(),
-                "sendMessage",
-                {
-                    "chat_id": target,
-                    "text": text,
-                    "parse_mode": "HTML",
-                    "reply_markup": keyboard,
-                },
-            )
-    except Exception as exc:  # noqa: BLE001
-        ch.error("Could not send the check-in card.", str(exc))
-        raise typer.Exit(1) from exc
+            try:
+                sent["result"] = _api_call(
+                    _load_telegram_token(),
+                    "sendRichMessage",
+                    {
+                        "chat_id": target,
+                        "rich_message": {"html": rich},
+                        "reply_markup": keyboard,
+                    },
+                )
+            except Exception:  # noqa: BLE001 — any refusal falls back to plain
+                sent["result"] = _api_call(
+                    _load_telegram_token(),
+                    "sendMessage",
+                    {
+                        "chat_id": target,
+                        "text": text,
+                        "parse_mode": "HTML",
+                        "reply_markup": keyboard,
+                    },
+                )
+        except Exception as exc:  # noqa: BLE001
+            sent["error"] = str(exc)
+            return False
+        return True
+
+    # A NAVIG message: recorded in NAVIG OS first (where the habits can be marked in
+    # the Life app), sent to Telegram only while `habits_checkin` is switched on
+    # there and a chat is set up. No chat is no longer an error — the card lives in
+    # the Feed.
+    title, body = split_title(text)
+    outcome = publish_sync(
+        "habits_checkin",
+        title or "Check-in",
+        body,
+        telegram=_send_card if target else None,
+        links=[{"label": "Open Life", "app": "life"}],
+        data={"card": "morning" if morning else "checkin", "day": day, "tracker": str(path)},
+    )
+    if midday:
+        # Replace, never stack — in NAVIG OS too: the midday card is the morning
+        # card re-rendered, so the 08:00 row it supersedes is archived.
+        _archive_morning_rows(day, tracker=str(path), keep=outcome.get("feed_id"))
+    tg = next((c for c in outcome.get("channels", []) if c["channel"] == "telegram"), None)
+    if tg is None or not target:
+        where = "NAVIG OS" if outcome.get("feed_id") else "nowhere"
+        ch.success(f"Check-in card filed in {where} (Telegram is off for it, or no chat is set up).")
+        return
+    if not tg["ok"]:
+        ch.error("Could not send the check-in card.", sent.get("error") or tg.get("detail", ""))
+        raise typer.Exit(1)
+    result = sent.get("result") or {}
 
     # The card is sent from here but its buttons are handled by the gateway — a
     # different process whose active space is very likely something else. Record
@@ -753,6 +782,30 @@ def _delete_closing_card(
         ch.dim(f"Could not delete the closing card {message_id} ({exc}).")
     habit_tracker.forget_closing(target)
     return ok
+
+
+def _archive_morning_rows(day: str, *, tracker: str, keep: str | None) -> int:
+    """Archive *day*'s earlier morning-card rows for *tracker* in the Feed, all but *keep*.
+
+    Scoped to the tracker: several spaces can each have their own card the same day,
+    and refreshing one must not archive another's."""
+    try:
+        from navig.notify import feed
+
+        done = 0
+        for row in feed.list_items(limit=50, type_key="habits_checkin"):
+            data = row.get("data") or {}
+            if (
+                row.get("id") == keep
+                or data.get("card") != "morning"
+                or data.get("day") != day
+                or data.get("tracker") != tracker
+            ):
+                continue
+            done += bool(feed.set_archived(row["id"]))
+        return done
+    except Exception:  # noqa: BLE001 — tidying the Feed never fails the card
+        return 0
 
 
 def _delete_morning_card(target: int, api_call: Any, token: str) -> bool:

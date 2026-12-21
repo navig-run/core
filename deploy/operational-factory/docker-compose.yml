@@ -42,7 +42,7 @@ services:
     networks: [of_internal]
 
   ollama:
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.20
     restart: unless-stopped
     environment:
       OLLAMA_HOST: 0.0.0.0

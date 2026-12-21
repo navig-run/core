@@ -95,15 +95,57 @@ def _gateway_sender(gateway: Any) -> Send:
     return channel_sender(channel) if channel is not None else http_sender()
 
 
-async def _send_message(send: Send, chat: int, text: str, markup: Any = None) -> int:
-    """Send and return the message id; raise :class:`SendFailed` when it did not land."""
+async def _send_message(
+    send: Send,
+    chat: int,
+    text: str,
+    markup: Any = None,
+    *,
+    kind: str | None = None,
+    actions: list[dict[str, Any]] | None = None,
+    links: list[dict[str, Any]] | None = None,
+) -> int | None:
+    """Send and return the message id; raise :class:`SendFailed` when it did not land.
+
+    With ``kind`` the check-in is a NAVIG message: recorded in NAVIG OS first
+    (``actions`` / ``links`` let it be answered there), sent to Telegram only while
+    that type's Telegram switch is on. Telegram off returns ``None`` — there is no
+    message id, and the question waits in the Feed. A refused send still raises
+    :class:`SendFailed` (the scheduler retries) and the retry lands on the same
+    Feed row.
+    """
     from navig.telegram import chat_tidy  # noqa: PLC0415
 
     payload: dict[str, Any] = {"chat_id": chat, "text": text, "parse_mode": "HTML"}
     if markup is not None:
         payload["reply_markup"] = markup
-    with chat_tidy.routine("checkin"):
-        result = await send("sendMessage", payload)
+
+    async def _telegram() -> Any:
+        with chat_tidy.routine("checkin"):
+            return await send("sendMessage", payload)
+
+    if kind is None:
+        result = await _telegram()
+    else:
+        import hashlib  # noqa: PLC0415
+
+        from navig.notify.publish import publish, split_title  # noqa: PLC0415
+
+        box: dict[str, Any] = {}
+
+        async def _tracked() -> Any:
+            box["result"] = await _telegram()
+            return state.message_id_of(box["result"])
+
+        title, body = split_title(text)
+        digest = hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:12]
+        outcome = await publish(
+            kind, title or kind, body, telegram_async=_tracked, actions=actions, links=links,
+            dedupe=f"checkin:{kind}:{chat}:{_now().date().isoformat()}:{digest}",
+        )
+        if not any(c["channel"] == "telegram" for c in outcome.get("channels", [])):
+            return None  # Telegram is off for this kind: the Feed holds the question
+        result = box.get("result")
     mid = state.message_id_of(result)
     if mid is None:
         raise SendFailed(f"Telegram did not accept the check-in for chat {chat}")
@@ -275,7 +317,12 @@ async def _run_weigh(chat: int, *, send: Send, now: datetime | None) -> str:
     text, markup = body_actions.build_weigh_prompt(path, when)
     bm.mark_weigh_asked(chat, when)  # BEFORE the send — see the module docstring
     try:
-        mid = await _send_message(send, chat, text, markup)
+        mid = await _send_message(
+            send, chat, text, markup, kind="weigh_in",
+            actions=[{"id": "log", "label": "Log weight", "route": "/health/weigh-in",
+                      "input": "number", "body": {"day": when}}],
+            links=[{"label": "Open Health", "app": "life"}],
+        )
     except Exception:
         bm.unmark_weigh_asked(chat, when)
         raise
@@ -296,7 +343,10 @@ async def _run_weekly(chat: int, *, send: Send, now: datetime | None) -> str:
     text, markup = body_actions.build_weekly_card(path, when)
     state.mark_asked(chat, d.WEIGH_ID, WEEKLY, when)
     try:
-        mid = await _send_message(send, chat, text, markup)
+        mid = await _send_message(
+            send, chat, text, markup, kind="weekly_checkin",
+            links=[{"label": "Open Health", "app": "life"}],
+        )
     except Exception:
         state.unmark_asked(chat, d.WEIGH_ID, WEEKLY, when)
         raise
@@ -313,6 +363,19 @@ def _rows(chat: int) -> list[dict[str, Any]]:
     except records.RecordsReadError as exc:
         logger.warning("check-in record unreadable: %s", exc)
         raise
+
+
+_HEALTH_LINK = [{"label": "Open Health", "app": "life"}]
+
+
+def _dose_actions(item: d.CheckinItem, day: str, slot: str | None) -> list[dict[str, Any]]:
+    """Taken / Skipped from NAVIG OS — the card's two answers, through the same
+    record and double-dose guard as the Telegram tap (POST /api/deck/health/dose)."""
+    base = {"item": item.id, "day": day, "slot": slot}
+    return [
+        {"id": "taken", "label": "Taken", "route": "/health/dose", "body": {**base, "status": "taken"}},
+        {"id": "skipped", "label": "Skipped", "route": "/health/dose", "body": {**base, "status": "skipped"}},
+    ]
 
 
 async def _run_pill_ask(
@@ -332,11 +395,15 @@ async def _run_pill_ask(
     text, markup = cards.pill_card(item, day, slot)
     state.mark_asked(chat, item.id, slot, day)
     try:
-        mid = await _send_message(send, chat, text, markup)
+        mid = await _send_message(
+            send, chat, text, markup, kind="medication",
+            actions=_dose_actions(item, day, slot), links=_HEALTH_LINK,
+        )
     except Exception:
         state.unmark_asked(chat, item.id, slot, day)
         raise
-    state.add_prompt(chat, mid, item=item.id, day=day, slot=slot, kind="card")
+    if mid is not None:  # None: Telegram is off for medication — the Feed holds it
+        state.add_prompt(chat, mid, item=item.id, day=day, slot=slot, kind="card")
     return f"pill check-in {item.id} {cards.fmt_slot(slot)} sent to chat {chat}"
 
 
@@ -354,11 +421,15 @@ async def _run_pill_nudge(
         return f"skipped: {item.id} {cards.fmt_slot(slot)} already nudged — never twice"
     text, markup = cards.pill_card(item, day, slot, nudge=True)
     try:
-        mid = await _send_message(send, chat, text, markup)
+        mid = await _send_message(
+            send, chat, text, markup, kind="medication",
+            actions=_dose_actions(item, day, slot), links=_HEALTH_LINK,
+        )
     except Exception:
         state.release_nudge(chat, item.id, slot, day)
         raise
-    state.add_prompt(chat, mid, item=item.id, day=day, slot=slot, kind="card")
+    if mid is not None:
+        state.add_prompt(chat, mid, item=item.id, day=day, slot=slot, kind="card")
     return f"missed-dose nudge for {item.id} {cards.fmt_slot(slot)} sent to chat {chat}"
 
 
@@ -416,11 +487,12 @@ async def _run_water(
     text, markup = cards.water_card(item, day, total, reminder=True)
     state.mark_asked(chat, item.id, slot, day)
     try:
-        mid = await _send_message(send, chat, text, markup)
+        mid = await _send_message(send, chat, text, markup, kind="water", links=_HEALTH_LINK)
     except Exception:
         state.unmark_asked(chat, item.id, slot, day)
         raise
-    state.set_water_card(chat, item.id, mid, day)
+    if mid is not None:
+        state.set_water_card(chat, item.id, mid, day)
     return f"water reminder sent to chat {chat} ({total}/{item.target})"
 
 
@@ -667,12 +739,16 @@ async def tick(
             continue
         text, markup = cards.pill_card(item, day, slot)
         try:
-            mid = await _send_message(send, chat, text, markup)
+            mid = await _send_message(
+                send, chat, text, markup, kind="medication",
+                actions=_dose_actions(item, day, slot), links=_HEALTH_LINK,
+            )
         except Exception as exc:  # noqa: BLE001
             logger.warning("snoozed check-in %s could not be re-sent: %s", item.id, exc)
             state.add_snooze(chat, item.id, slot, day, now.timestamp() + 60)
             continue
-        state.add_prompt(chat, mid, item=item.id, day=day, slot=slot, kind="card")
+        if mid is not None:
+            state.add_prompt(chat, mid, item=item.id, day=day, slot=slot, kind="card")
         resent += 1
     expired = await expire_stale(send=send, now=now)
     return {"snoozed": resent, "expired": expired}

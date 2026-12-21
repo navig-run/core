@@ -708,3 +708,52 @@ async def test_sibling_retry_never_crosses_language(engine, monkeypatch):
         resp = await c.post("/api/deck/voice/speak", json={"text": "Привет.", "lang": "ru"})
         assert resp.status == 502
     assert tried and all(v.startswith("ru-RU-") for v in tried)
+
+
+# ── Speech as text: for a linked computer, whose relay carries text only ─────
+
+
+async def test_catalog_says_speech_can_travel_as_text(engine):
+    async with await _client() as c:
+        data = (await (await c.get("/api/deck/voice/catalog")).json())["data"]
+    assert data["text_transport"] is True
+
+
+async def test_speak_as_base64_returns_the_same_clip_in_json(engine):
+    import base64
+
+    async with await _client() as c:
+        resp = await c.post("/api/deck/voice/speak", json={"text": "Hello.", "lang": "en", "as": "base64"})
+        assert resp.status == 200, await resp.text()
+        assert resp.headers["Content-Type"].startswith("application/json")
+        data = (await resp.json())["data"]
+    assert base64.b64decode(data["audio_b64"]) == b"ID3fake-mp3"
+    assert data["content_type"] == "audio/mpeg" and data["provider"] == "edge"
+
+
+async def test_dictation_accepts_the_recording_as_json(stt_env):
+    import base64
+
+    body = {
+        "audio_b64": base64.b64encode(b"RIFFfake-wav").decode("ascii"),
+        "content_type": "audio/wav",
+        "mode": "verbatim",
+        "lang": "en",
+    }
+    async with await _client() as c:
+        resp = await c.post("/api/deck/voice/transcribe", json=body)
+        assert resp.status == 200, await resp.text()
+        data = (await resp.json())["data"]
+    assert data["text"] == data["raw"] and data["on_device"] is True
+    call = stt_env["seen"][0]
+    assert call["path"].suffix == ".wav" and not call["path"].exists()
+    assert call["language"] == "en"
+
+
+async def test_dictation_json_rejects_what_is_not_a_recording(stt_env):
+    async with await _client() as c:
+        for body in ({"audio_b64": "not base64 !!"}, {"audio_b64": ""}, {}, ["x"]):
+            resp = await c.post("/api/deck/voice/transcribe", json=body)
+            assert resp.status == 400, (body, await resp.text())
+    assert stt_env["seen"] == []
+

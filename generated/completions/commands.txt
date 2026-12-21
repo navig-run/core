@@ -720,6 +720,7 @@ navig distribution broadcast card
 navig distribution broadcast due
 navig distribution broadcast edit
 navig distribution broadcast freeze
+navig distribution broadcast pin
 navig distribution broadcast plan
 navig distribution broadcast regenerate
 navig distribution broadcast send
@@ -1065,6 +1066,7 @@ navig generate
 navig generate analyse
 navig generate analyze
 navig generate animate
+navig generate app-icons
 navig generate bg-swap
 navig generate browse
 navig generate character
@@ -1103,9 +1105,13 @@ navig generate rembg
 navig generate remove
 navig generate restore
 navig generate sizes
+navig generate spend
 navig generate stamp
 navig generate statement
+navig generate style diff
+navig generate style export
 navig generate style list
+navig generate style render
 navig generate style show
 navig generate tiktok analyse
 navig generate tiktok batch
@@ -1198,7 +1204,9 @@ navig glass status
 navig glass where
 navig gmail compose
 navig goal add
+navig goal answer
 navig goal build
+navig goal done
 navig goal edit
 navig goal files
 navig goal grant
@@ -1323,6 +1331,7 @@ navig host add
 navig host all
 navig host deploy
 navig host discover-local
+navig host edit
 navig host firewall
 navig host list
 navig host lock
@@ -1332,6 +1341,7 @@ navig host lock status
 navig host maintenance
 navig host maintenance clean
 navig host maintenance install
+navig host maintenance restart
 navig host maintenance run
 navig host maintenance show
 navig host maintenance update
@@ -1388,7 +1398,6 @@ navig insights time
 navig install
 navig install add
 navig install browse
-navig install freeze
 navig install list
 navig install remove
 navig install search
@@ -1696,6 +1705,7 @@ navig mstore auth
 navig mstore configure
 navig mstore creds
 navig mstore doctor
+navig mstore funnel
 navig mstore info
 navig mstore open
 navig mstore package
@@ -1840,6 +1850,7 @@ navig obs mic voice
 navig obs profiles current
 navig obs profiles list
 navig obs profiles use
+navig obs publish
 navig obs record directory
 navig obs record pause
 navig obs record resume
@@ -2124,6 +2135,9 @@ navig quick list
 navig quick remove
 navig quick run
 navig quickstart
+navig r2 head
+navig r2 put
+navig r2 verify
 navig radar add
 navig radar list
 navig recall ask
@@ -2195,6 +2209,26 @@ navig run
 navig scaffold
 navig scaffold apply
 navig scaffold validate
+navig schema citizens search
+navig schema citizens stats
+navig schema config history
+navig schema config list
+navig schema health
+navig schema launch check
+navig schema login
+navig schema logout
+navig schema logs
+navig schema missions list
+navig schema moderation queue
+navig schema ops list
+navig schema ops run
+navig schema perf
+navig schema proofs queue
+navig schema queues
+navig schema status
+navig schema whoami
+navig schema zones inspect
+navig schema zones list
 navig script edit
 navig script list
 navig script new
@@ -2233,6 +2267,18 @@ navig service uninstall
 navig sessions finish
 navig sessions list
 navig settings
+navig setup
+navig setup apply
+navig setup finish
+navig setup first-task
+navig setup language
+navig setup plan
+navig setup profile
+navig setup purpose
+navig setup reopen
+navig setup start
+navig setup status
+navig setup templates
 navig signals add
 navig signals connect
 navig signals edit
@@ -2590,6 +2636,21 @@ navig tv status
 navig tv text
 navig tv volume
 navig undo
+navig unity assets
+navig unity build
+navig unity devices
+navig unity diagnose
+navig unity doctor
+navig unity editors
+navig unity install
+navig unity metas
+navig unity pair
+navig unity run
+navig unity smoke
+navig unity status
+navig unity test
+navig unity verify
+navig unity watch
 navig unpack doctor
 navig unpack game
 navig unpack ingest

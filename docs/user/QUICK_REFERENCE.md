@@ -53,7 +53,7 @@ navig db dump myapp_db -o backup.sql
 navig db dump myapp_db -o backup.sql.gz   # Auto-compressed by extension
 
 # Restore
-navig db restore backup.sql -d myapp_db
+navig db restore backup.sql
 
 # Laravel: prefer Tinker over raw SQL
 $cmd = "cd /var/www/myapp && php artisan tinker --execute='App\Models\User::count()'"
@@ -93,7 +93,7 @@ navig docker logs nginx -n 100            # Last 100 log lines
 navig docker exec app "ls -la /app"       # Exec in container
 navig docker restart nginx
 navig docker stats                        # Resource usage
-navig docker compose up -d -f docker-compose.yml
+navig docker compose up --path /app
 ```
 
 ---
@@ -103,7 +103,7 @@ navig docker compose up -d -f docker-compose.yml
 ```bash
 navig tunnel show                         # Active tunnel status
 navig tunnel run                          # Start tunnel
-navig tunnel stop                         # Stop tunnel
+navig tunnel remove                       # Stop tunnel
 ```
 
 ---

@@ -1052,24 +1052,6 @@ def write_chat_onboarding_handoff_state(
         pass  # best-effort: handoff state file unwritable; non-critical
 
 
-def consume_chat_onboarding_handoff_state(
-    navig_dir: Path | None = None,
-) -> dict[str, Any] | None:
-    path = _chat_onboarding_handoff_file(navig_dir)
-    if not path.exists():
-        return None
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8") or "{}")
-        if not bool(payload.get("pending")):
-            return None
-        payload["pending"] = False
-        payload["consumed_at"] = datetime.now().isoformat() + "Z"  # utcnow() deprecated in Py3.12+
-        atomic_write_text(path, json.dumps(payload, indent=2))
-        return payload
-    except Exception:
-        return None
-
-
 def _persist_telegram_bootstrap_token(token: str, navig_dir: Path | None = None) -> bool:
     token = (token or "").strip()
     if not token:
