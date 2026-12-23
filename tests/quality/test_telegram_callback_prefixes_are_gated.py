@@ -212,13 +212,23 @@ def test_every_emitted_prefix_belongs_to_an_extension(collected) -> None:
     _, emitting, _ = collected
     unclaimed = _unclaimed(emitting)
     assert not unclaimed, (
-        "these callback prefixes are EMITTED but nothing routes them, so every "
-        "tap falls through to the callback store and answers Button expired:"
+        "these callback prefixes are EMITTED but belong to no extension, so "
+        "filter_keyboard cannot strip their buttons when the feature is switched off:"
         + "\n  "
         + "\n  ".join(f"{lit}  (emitted from {', '.join(w)})" for lit, w in unclaimed)
-        + "\n\nAdd a branch in CallbackHandler.handle "
-        "(telegram_keyboards.py), or stop emitting the button."
+        + "\n\nFix: add the prefix to the owning TelegramExtension.callback_prefixes in "
+        "core/navig/gateway/channels/telegram_extensions.py, or to UNGATED_PREFIXES "
+        "with a written reason if it must always answer."
     )
+
+
+def test_an_unclaimed_emitted_prefix_fails_with_its_diagnostic() -> None:
+    """The failure message must render, not raise NameError over the finding."""
+    probe = "zz_not_a_real_prefix_probe:"
+    assert tx.extension_for_callback(probe) is None
+    with pytest.raises(AssertionError) as info:
+        test_every_emitted_prefix_belongs_to_an_extension(({}, {probe: {"probe.py"}}, {}))
+    assert probe in str(info.value) and "probe.py" in str(info.value)
 
 
 def test_prose_does_not_count_as_wiring(tmp_path) -> None:

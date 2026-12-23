@@ -61,10 +61,14 @@ async def test_a_rejected_middle_part_is_not_reported_as_delivered(navig_log_cap
     res = await ch.send_message(12345, _long_html(), parse_mode="HTML")
 
     assert len(calls) >= 2, "premise: it really did split and try more than one part"
-    assert res is None, (
+    assert not res, (
         "a partially delivered reply reported success — the caller cannot tell the "
         "reader got a message with a hole in it"
     )
+    # ...but it is not None either: a prefix went out, and a caller that retries on None
+    # would resend (duplicate) it. The result says how far it got.
+    assert res is not None and res.partial
+    assert (res["delivered"], res["message_id"]) == (1, 1)
     assert any("TRUNCATED" in m for m in navig_log_capture)
 
 

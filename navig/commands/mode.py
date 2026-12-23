@@ -480,11 +480,17 @@ def mode_doctor(
             hint = (f" Repoint with [cyan]navig mode set {dead[0]} --provider <p> --model <m>[/cyan]"
                     if dead else "")
             console.print(f"[yellow]{len(bad)}/{len(rows)} route(s) need fixing.[/yellow]{hint}")
+        elif weak:
+            # Not "All N usable": N counts the dead fallbacks reported just above.
+            console.print(
+                f"[green]{len(rows) - len(weak)}/{len(rows)} routes usable[/green]"
+                f"[yellow] · {len(weak)} fallback(s) broken.[/yellow]"
+            )
         else:
             console.print(f"[green]All {len(rows)} routes usable.[/green]")
         if busy:
             console.print(
-                f"[dim]{len(busy)} provider(s) busy or rate-limited after a retry "
+                f"[dim]{len(busy)} route(s) whose provider is busy or rate-limited after a retry "
                 f"({', '.join(busy)}) — transient, re-run to confirm.[/dim]"
             )
 

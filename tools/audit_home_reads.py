@@ -51,6 +51,7 @@ from __future__ import annotations
 
 import builtins
 import os
+import sqlite3
 from collections import Counter
 from pathlib import Path
 
@@ -68,6 +69,10 @@ _log = {"path": ""}
 _real_open = builtins.open
 _real_read_text = Path.read_text
 _real_read_bytes = Path.read_bytes
+# Path.open delegates to io.open, not builtins.open, so patching builtins alone misses it;
+# and sqlite3.connect opens vault.db / memory databases without any Python-level open.
+_real_path_open = Path.open
+_real_sqlite_connect = sqlite3.connect
 
 
 def _note(path: object) -> None:
@@ -75,7 +80,10 @@ def _note(path: object) -> None:
         resolved = str(path).lower()
     except Exception:  # noqa: BLE001 — a diagnostic must never break the run
         return
-    if not resolved.startswith(_REAL_HOME):
+    # A component boundary, not a bare prefix: ~/.navig-backup is a sibling, not inside.
+    if resolved != _REAL_HOME and not (
+        resolved.startswith(_REAL_HOME) and resolved[len(_REAL_HOME)] in ("\\", "/")
+    ):
         return
     tail = resolved[len(_REAL_HOME):]
     tail = tail[1:] if tail[:1] in ("\\", "/") else tail
@@ -94,8 +102,17 @@ def _note(path: object) -> None:
         pass
 
 
+def _reads(args: tuple, kwargs: dict) -> bool:
+    """Whether an ``open`` mode can read: write-only ``w``/``a``/``x`` opens are not reads."""
+    mode = args[0] if args else kwargs.get("mode", "r")
+    if not isinstance(mode, str):
+        return True  # unknown shape: over-report rather than hide a read
+    return "r" in mode or "+" in mode
+
+
 def _open(file, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
-    _note(file)
+    if _reads(args, kwargs):
+        _note(file)
     return _real_open(file, *args, **kwargs)
 
 
@@ -109,9 +126,38 @@ def _read_bytes(self, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
     return _real_read_bytes(self, *args, **kwargs)
 
 
+def _path_open(self, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
+    if _reads(args, kwargs):
+        _note(self)
+    return _real_path_open(self, *args, **kwargs)
+
+
+def _sqlite_target(database: object, uri: bool) -> object:
+    """The filesystem path a ``sqlite3.connect`` target names (``file:`` URIs included)."""
+    text = os.fsdecode(database) if isinstance(database, (bytes, os.PathLike)) else database
+    if not isinstance(text, str) or not (uri and text.startswith("file:")):
+        return text
+    from urllib.parse import unquote, urlsplit
+
+    local = unquote(urlsplit(text).path)
+    if len(local) > 2 and local[0] == "/" and local[2] == ":":  # file:///C:/x on Windows
+        local = local[1:]
+    return str(Path(local))
+
+
+def _sqlite_connect(database, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003
+    try:
+        _note(_sqlite_target(database, bool(kwargs.get("uri", False))))
+    except Exception:  # noqa: BLE001 — a diagnostic must never break the run
+        pass
+    return _real_sqlite_connect(database, *args, **kwargs)
+
+
 builtins.open = _open
 Path.read_text = _read_text
 Path.read_bytes = _read_bytes
+Path.open = _path_open
+sqlite3.connect = _sqlite_connect
 
 
 def pytest_configure(config) -> None:  # noqa: ANN001

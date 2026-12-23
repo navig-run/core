@@ -90,3 +90,16 @@ def test_a_garbage_string_falls_back_to_the_default_not_a_crash():
 
     assert deck_auth._deck_config["auth_max_age"] == 86400
     assert validate_init_data(_init_data(0), BOT_TOKEN, deck_auth._deck_config["auth_max_age"])
+
+
+def test_an_oversized_max_age_is_capped_at_the_24h_schema_maximum():
+    """Config is loaded RAW, so `deck.auth_max_age 999999999` reaches here unvalidated —
+    it must not make signed initData replayable beyond the schema's `le=86400`."""
+    configure_deck_auth(bot_token=BOT_TOKEN, allowed_users=[], auth_max_age="999999999")
+
+    assert deck_auth._deck_config["auth_max_age"] == 86400
+    assert deck_auth_max_age() == 86400
+    two_days = _init_data(2 * 86400)
+    assert not validate_init_data(two_days, BOT_TOKEN, deck_auth._deck_config["auth_max_age"])
+    # The defensive coercion inside the validator caps a caller-supplied value too.
+    assert not validate_init_data(two_days, BOT_TOKEN, 999999999)

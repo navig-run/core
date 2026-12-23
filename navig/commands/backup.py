@@ -459,7 +459,8 @@ def backup_hestia(name: str | None, options: dict[str, Any]):
     # Multi-agent safety: claim the host before mutating it (navig.core.host_lock).
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, server_name, "navig backup hestia")
+    if not options.get("dry_run"):  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, server_name, "navig backup hestia")
 
     server_config = config_manager.load_server_config(server_name)
     remote_ops = RemoteOperations(config_manager)

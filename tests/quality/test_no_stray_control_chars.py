@@ -49,21 +49,34 @@ _TEXT_SUFFIXES = {
     ".json", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".cfg",
     ".md", ".txt", ".rst", ".css", ".scss", ".html", ".sh", ".bash",
     ".ps1", ".bat", ".cmd", ".sql", ".lock",
+    # XML family: an icon or schema is textual source too, and a C0 byte makes it
+    # invalid XML. Measured at 1,686 .svg + 41 .xml/.xsd tracked files: zero offenders.
+    ".svg", ".xml", ".xsd", ".xaml", ".plist",
 }
 
 # Never legitimate in text: every C0 except tab/LF/CR, plus DEL.
 _BANNED = ({bytes([c]) for c in range(32)} - {b"\t", b"\n", b"\r"}) | {bytes([127])}
 
 # Two files where the byte IS the point. Each entry states why, because an allowlist
-# without a reason is where a real defect eventually hides.
-_ALLOWED: dict[str, str] = {
+# without a reason is where a real defect eventually hides -- and exactly which bytes,
+# how many times, so a NEW stray byte in an exempt file is still reported.
+_ALLOWED: dict[str, tuple[str, dict[bytes, int]]] = {
     # `l.sequence === "<ETX>"` -- ETX is literally the byte a terminal sends for Ctrl+C,
     # so comparing a keypress sequence against it is the correct thing to write.
-    "scripts/debugCommand/copilotDebugCommand.js": "ETX is what Ctrl+C sends",
+    "scripts/debugCommand/copilotDebugCommand.js": ("ETX is what Ctrl+C sends", {b"\x03": 1}),
     # Click's documented no-rewrap marker: a lone \b in a command's help text tells Click
     # not to reflow the paragraph that follows. It has to be the literal byte.
-    "plugins/navig-contacts/navig_contacts/commands/contacts.py": "Click \\b no-rewrap marker",
+    "plugins/navig-contacts/navig_contacts/commands/contacts.py": (
+        "Click \\b no-rewrap marker",
+        {b"\x08": 1},
+    ),
 }
+
+
+def _unexpected(found: dict[bytes, int], expected: dict[bytes, int]) -> dict[bytes, int]:
+    """Banned-byte counts left over once a file's documented exemption is subtracted."""
+    left = {c: n - expected.get(c, 0) for c, n in found.items()}
+    return {c: n for c, n in left.items() if n > 0}
 
 # Tab is NOT in _BANNED -- it is legitimate in plenty of files. But a `\t` typed into PROSE
 # and interpreted has a signature a real tab never does: it sits right after a space or an
@@ -103,9 +116,9 @@ def _scan() -> tuple[tuple[tuple[str, str], ...], int]:
             blob = path.read_bytes()
         except OSError:
             continue  # tracked but absent (a sparse checkout)
-        if rel in _ALLOWED:
-            continue
         found = {c: blob.count(c) for c in _BANNED if c in blob}
+        if rel in _ALLOWED:
+            found = _unexpected(found, _ALLOWED[rel][1])
         parts = [f"0x{c[0]:02x} x{n}" for c, n in sorted(found.items())]
         if path.suffix.lower() in _PROSE_SUFFIXES:
             mangled = len(_MANGLED_TAB.findall(blob))
@@ -130,14 +143,26 @@ def test_the_scan_actually_reads_the_tree() -> None:
 
 def test_every_allowlisted_file_still_needs_its_exemption() -> None:
     """An exemption outlives its subject in silence unless something checks."""
-    for rel, why in _ALLOWED.items():
+    for rel, (why, expected) in _ALLOWED.items():
         path = REPO / rel
         assert path.is_file(), f"{rel} is allowlisted ({why}) but no longer exists -- drop the entry"
         blob = path.read_bytes()
-        assert any(c in blob for c in _BANNED), (
+        found = {c: blob.count(c) for c in _BANNED if c in blob}
+        assert found, (
             f"{rel} is allowlisted ({why}) but carries no control character any more -- "
             f"the exemption is stale and should be removed."
         )
+        missing = {c: n for c, n in expected.items() if found.get(c, 0) < n}
+        assert not missing, (
+            f"{rel} is allowlisted ({why}) for {expected!r} but now carries only "
+            f"{found!r} -- shrink the exemption to what the file still needs."
+        )
+
+
+def test_an_exemption_covers_only_its_documented_bytes() -> None:
+    """A new BEL in an exempt file is still a finding; the known byte is not."""
+    assert _unexpected({b"\x08": 1}, {b"\x08": 1}) == {}
+    assert _unexpected({b"\x08": 2, b"\x07": 1}, {b"\x08": 1}) == {b"\x08": 1, b"\x07": 1}
 
 
 def test_no_stray_control_characters() -> None:
@@ -146,11 +171,25 @@ def test_no_stray_control_characters() -> None:
         "these text files contain control bytes where an escape sequence was almost "
         "certainly meant:\n"
         + "\n".join(f"    {path}  ({detail})" for path, detail in offenders)
-        + "\n\nThe usual cause is text processed one layer too eagerly, turning `\b` into "
-        "a backspace, `\a` into a bell and `\n` into a real newline. Nothing else here "
-        "can see it: the file stays valid UTF-8 and parses fine, because the byte sits "
-        "inside a string or a comment. In a REGEX it is worse than cosmetic -- the "
-        "pattern still compiles, still runs, and quietly matches nothing.\n\n"
-        "Write the escape (`\b`, `\a`), or add the file to _ALLOWED with the reason the "
-        "literal byte is required."
+        + _HOW_TO_FIX
     )
+
+
+# Raw strings: the escapes named here must print as `\b`, not BE a backspace -- a
+# diagnostic carrying the very bytes it bans would erase text or ring the bell.
+_HOW_TO_FIX = (
+    "\n\n"
+    r"The usual cause is text processed one layer too eagerly, turning `\b` into "
+    r"a backspace, `\a` into a bell and `\n` into a real newline. Nothing else here "
+    "can see it: the file stays valid UTF-8 and parses fine, because the byte sits "
+    "inside a string or a comment. In a REGEX it is worse than cosmetic -- the "
+    "pattern still compiles, still runs, and quietly matches nothing.\n\n"
+    r"Write the escape (`\b`, `\a`), or add the file to _ALLOWED with the reason the "
+    "literal byte is required."
+)
+
+
+def test_the_failure_message_carries_no_banned_byte() -> None:
+    raw = _HOW_TO_FIX.encode("utf-8")
+    assert not [c for c in _BANNED if c in raw], "the diagnostic contains a control byte"
+    assert r"`\b`" in _HOW_TO_FIX and r"`\a`" in _HOW_TO_FIX

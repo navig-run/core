@@ -169,6 +169,10 @@ DESTRUCTIVE_TOOLS: frozenset[str] = frozenset(
         "remove_file",
         "file_remove",
         "run_command",
+        # The ActionRegistry's `command` action (agent/action_registry.py) runs its
+        # `cmd` through `subprocess.run(..., shell=True)` — the same arbitrary shell
+        # as `run_command`, reached from TaskExecutor plan steps under another name.
+        "command",
         "db_query",
         "db_dump",
         "db_restore",
@@ -637,20 +641,25 @@ class ApprovalGate:
         Returns:
             ApprovalDecision.APPROVED or DENIED.
         """
-        # Hard bypass for unattended automation
-        if os.environ.get("NAVIG_ALLOW_ALL_COMMANDS", "").strip() == "1":
-            return ApprovalDecision.APPROVED
-
-        if not needs_approval(tool_name, safety_level, args=parameters, policy=policy):
-            return ApprovalDecision.APPROVED
-
         # Under a mission the operator is never paged — whichever caller this is
         # (the agent loop, an MCP tool, the sync bridge). The grant decides:
         # a read-only shell command or a pre-authorised pattern proceeds and is
         # audited; anything else is denied. `gate_agent_tool_call` makes the
         # same call earlier to phrase the denial for the agent; this is the
-        # floor beneath every other path.
+        # floor beneath every other path. It comes BEFORE the YOLO /
+        # NAVIG_ALLOW_ALL_COMMANDS bypasses: those are process-global, and an
+        # AUTO mission relies on its grant to limit it to diagnostics.
         grant = current_mission_grant()
+        if grant is not None and not _grant_decides(tool_name, safety_level, policy):
+            return ApprovalDecision.APPROVED
+        if grant is None:
+            # Hard bypass for unattended automation
+            if os.environ.get("NAVIG_ALLOW_ALL_COMMANDS", "").strip() == "1":
+                return ApprovalDecision.APPROVED
+
+            if not needs_approval(tool_name, safety_level, args=parameters, policy=policy):
+                return ApprovalDecision.APPROVED
+
         if grant is not None:
             allowed, why = _decide_under_grant(grant, tool_name, parameters)
             if allowed:
@@ -763,11 +772,14 @@ def check_sync(
     On any internal failure it returns :attr:`ApprovalDecision.DENIED` — fail
     closed, never fail open.
     """
-    if os.environ.get("NAVIG_ALLOW_ALL_COMMANDS", "").strip() == "1":
-        return ApprovalDecision.APPROVED
+    # Under a mission grant the fast paths do not apply: the gate's own check
+    # consults the grant before any process-global bypass.
+    if current_mission_grant() is None:
+        if os.environ.get("NAVIG_ALLOW_ALL_COMMANDS", "").strip() == "1":
+            return ApprovalDecision.APPROVED
 
-    if not needs_approval(tool_name, safety_level, args=parameters, policy=policy):
-        return ApprovalDecision.APPROVED
+        if not needs_approval(tool_name, safety_level, args=parameters, policy=policy):
+            return ApprovalDecision.APPROVED
 
     gate = get_approval_gate()
 
@@ -814,6 +826,13 @@ def _split_session_key(context: dict[str, Any]) -> tuple[str, str, str]:
     user. With no context the actor is the local single operator.
     """
     session_key = str(context.get("session_key") or "").strip()
+    # The gateway's NavigSessionKey: agent:<agentId>:<channel>:<account>:<kind>:<peer>…
+    # Its first segment is the literal "agent", so the generic split below filed every
+    # chat-originated gate as channel "agent" — and the Telegram responder, which only
+    # answers channel "telegram" requests for that user, refused to approve it.
+    parts = session_key.split(":")
+    if len(parts) >= 6 and parts[0] == "agent" and parts[2] and parts[5]:
+        return parts[2], parts[5], session_key
     if ":" in session_key:
         channel, _, rest = session_key.partition(":")
         return channel or "agent", rest or "local", session_key
@@ -1026,6 +1045,7 @@ def bind_approval_manager(manager: Any | None, audit_log: Any | None = None) -> 
                     description=description,
                     # An agent turn is the one continuation a late Approve can re-enter.
                     resumable=True,
+                    parameters=req.parameters,
                 )
             )
         except Exception:  # noqa: BLE001 — an approval-flow crash must fail closed
@@ -1189,6 +1209,76 @@ def mission_grant(grant: MissionGrant) -> Iterator[None]:
         _mission_grant.reset(token)
 
 
+# =============================================================================
+# Resume grant — a late approval authorises exactly the call it was asked for
+# =============================================================================
+#
+# `navig.approval.resume` re-enters a turn when the operator answers after the
+# original turn gave up. Telling the model "it is approved" in prose is not
+# enough: its tool call goes back through this gate and pages the operator a
+# second time. The resume grant carries the decision itself — single-use, and
+# only for the same tool with the same parameters the operator saw.
+
+
+def normalize_grant_parameters(parameters: dict[str, Any] | None) -> dict[str, Any]:
+    """JSON-normalised copy of *parameters*, so a stored and a live call compare equal."""
+    import json
+
+    try:
+        out = json.loads(json.dumps(parameters or {}, sort_keys=True, default=str))
+    except (TypeError, ValueError):
+        return {}
+    return out if isinstance(out, dict) else {}
+
+
+@dataclass
+class ResumeGrant:
+    """One already-approved tool call. Consumed by the first matching gate check."""
+
+    tool_name: str
+    parameters: dict[str, Any] = field(default_factory=dict)
+    used: bool = False
+
+
+_resume_grant: contextvars.ContextVar[ResumeGrant | None] = contextvars.ContextVar(
+    "navig_resume_grant", default=None
+)
+
+
+@contextmanager
+def resume_grant(grant: ResumeGrant) -> Iterator[ResumeGrant]:
+    """Run a block under *grant*; the first matching gated call proceeds unprompted."""
+    token = _resume_grant.set(grant)
+    try:
+        yield grant
+    finally:
+        _resume_grant.reset(token)
+
+
+def _consume_resume_grant(tool_name: str, parameters: dict[str, Any] | None) -> bool:
+    grant = _resume_grant.get()
+    if grant is None or grant.used or grant.tool_name != tool_name:
+        return False
+    if normalize_grant_parameters(parameters) != grant.parameters:
+        return False
+    grant.used = True
+    return True
+
+
+def _grant_decides(
+    tool_name: str, safety_level: str = "safe", policy: ApprovalPolicy | None = None
+) -> bool:
+    """Whether a call inside a mission goes to its grant at all.
+
+    The CONFIRM_DESTRUCTIVE rule (CONFIRM_ALL when that is the policy), whatever
+    YOLO or NAVIG_ALLOW_ALL_COMMANDS say: those bypasses are process-global, so a
+    YOLO chat session elsewhere in the process must not lift a mission's limits.
+    """
+    if (policy or get_approval_policy()) == ApprovalPolicy.CONFIRM_ALL:
+        return True
+    return safety_level == "dangerous" or is_destructive_tool(tool_name)
+
+
 def _decide_under_grant(
     grant: MissionGrant, tool_name: str, parameters: dict[str, Any] | None
 ) -> tuple[bool, str]:
@@ -1227,8 +1317,14 @@ async def gate_agent_tool_call(
     parameters: dict[str, Any] | None = None,
     session_key: str | None = None,
     reason: str = "agentic",
+    require_confirmation: bool = False,
 ) -> str | None:
     """Approval interlock for one agent tool call.
+
+    *require_confirmation*: the operator listed this tool in
+    ``tools.require_confirmation`` (``ToolRouter.requires_confirmation``). It is gated
+    as if dangerous, so a tool the classifier calls safe is still put to the operator
+    (or decided by a mission grant) instead of the router refusing it unasked.
 
     Returns ``None`` when the call may proceed, or a human-readable denial
     string the agent loop returns as the tool result (the LLM reads it and
@@ -1266,7 +1362,12 @@ async def gate_agent_tool_call(
                 f"not allow `{tool_name}`. Do not retry it — put what you wanted to record in "
                 "your report instead.]"
             )
-        if not needs_approval(tool_name):
+        # The mission grant is consulted before the ordinary policy: YOLO and
+        # NAVIG_ALLOW_ALL_COMMANDS are process-global and must not lift a grant.
+        _level = "dangerous" if require_confirmation else "safe"
+        if grant is None and not needs_approval(tool_name, _level):
+            return None
+        if grant is not None and not _grant_decides(tool_name, _level):
             return None
         if grant is not None:
             allowed, why = _decide_under_grant(grant, tool_name, parameters)
@@ -1301,6 +1402,14 @@ async def gate_agent_tool_call(
                 "report this command as a recommended action for the operator, with the "
                 "exact command and why it is needed.]"
             )
+        # A late approval being resumed: the operator already said yes to exactly
+        # this call (same tool, same parameters) — once.
+        if _consume_resume_grant(tool_name, parameters):
+            audit_auto_approval(
+                tool_name, enabled_by="approval.resume (late approval)", parameters=parameters
+            )
+            logger.info("approval: tool='{}' runs under its late approval", tool_name)
+            return None
         # Chat path: a provably read-only shell command runs unprompted. The
         # operator's ask (2026-10-13): grep/ls/cat cards looped in Telegram —
         # "Approval Required" for every diagnostic, and a denial the model then
@@ -1308,7 +1417,7 @@ async def gate_agent_tool_call(
         # classifier the mission grant already trusts (verb allow-list, no
         # composition or write flags), and every auto-approval is audited naming
         # the config key that allowed it. `rm` and friends still prompt.
-        if tool_name in _SHELL_TOOLS and _auto_approve_read_only():
+        if tool_name in _SHELL_TOOLS and _auto_approve_read_only() and not require_confirmation:
             from navig.tools.shell_readonly import is_read_only
 
             _params = parameters or {}
@@ -1330,7 +1439,7 @@ async def gate_agent_tool_call(
             context["session_key"] = session_key
         decision = await gate.check(
             tool_name=tool_name,
-            safety_level="moderate",
+            safety_level="dangerous" if require_confirmation else "moderate",
             parameters=parameters,
             reason=reason,
             context=context,

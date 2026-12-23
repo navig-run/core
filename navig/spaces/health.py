@@ -168,24 +168,54 @@ def list_habit_templates() -> list[HabitTemplate]:
 # `navig habit pause` for ownership of those rows, and lose a customised message
 # — the message is resolved at SEND time from the job's own name.
 
+# SHA-256 (UTF-8) of the built-in defaults that #1033 replaced (they were Russian
+# before it). A job added before that change still carries one of these baked in;
+# it is the shipped default, not the operator's words, so it resolves like the
+# current default. Hashes, not the text: this is a match key, not copy to show.
+_LEGACY_DEFAULT_SHA256: dict[str, frozenset[str]] = {
+    "wake": frozenset({"db121fe84238db70ae8dfa39b3002a83d18076fdb1f749e4550b261b77303b47"}),
+    "ship": frozenset({"34aff32a2513c40e7a1dc0c531600eddf058c0f8219440322b0826c9f88d43b8"}),
+    "out": frozenset({"991bce01f35fdd2540e03b3c230fb8ad051a36565919f2fda1539ddab07b4d45"}),
+    "nightclose": frozenset({"9e79e978fb885a572bd7f3243b2cd804df98aed2b5ede492cf2f7267b47f8d74"}),
+    "checkin": frozenset({"2c01b0420eb99a2cd3175642eff819e162219815da10662dbf52dab1b7ec1b53"}),
+    "people": frozenset({"ca5369def087960623823f0c47f3956e80858f9d236b19614b17d94abc684213"}),
+    "review": frozenset({"1f7f47ef130169725b9ca7612be4bc2ebc1ccb0b8cf621146c84f8ecf78f467a"}),
+}
+
+
+def _is_legacy_default(key: str, message: str) -> bool:
+    import hashlib  # noqa: PLC0415
+
+    digest = hashlib.sha256(message.encode("utf-8")).hexdigest()
+    return digest in _LEGACY_DEFAULT_SHA256.get(key, frozenset())
+
 
 def localized_reminder(job_name: str, baked_message: str) -> str:
     """The reminder to actually send for ``habit:<key>``.
 
-    Returns the localized built-in text when *baked_message* is still the
-    built-in English default — i.e. the operator never customised it. A message
-    they wrote themselves (``habit add --message``, or the Russian text someone
-    typed into ``habit:review``) is returned untouched, because translating
-    somebody's own words is worse than leaving them.
+    Returns the localized built-in text when *baked_message* is still a
+    built-in default — the current English one, or one an earlier release
+    shipped and baked into the job — i.e. the operator never customised it. A
+    message they wrote themselves (``habit add --message``) is returned
+    untouched, because translating somebody's own words is worse than leaving
+    them.
 
     Never raises: an unresolvable language or a missing locale entry yields the
-    baked text. A reminder in the wrong language is a blemish; a reminder that
-    does not arrive is a broken feature.
+    current default (or the baked text). A reminder in the wrong language is a
+    blemish; a reminder that does not arrive is a broken feature.
     """
     key = job_name.split(":", 1)[1] if ":" in job_name else job_name
     template = BUILTIN_HABITS.get(key)
-    if template is None or baked_message != template.reminder_message:
+    if template is None:
         return baked_message
+    if baked_message != template.reminder_message:
+        try:
+            legacy = _is_legacy_default(key, baked_message)
+        except Exception:  # noqa: BLE001
+            legacy = False
+        if not legacy:
+            return baked_message
+        baked_message = template.reminder_message
     try:
         from navig.core import i18n  # noqa: PLC0415
 

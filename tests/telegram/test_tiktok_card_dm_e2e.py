@@ -68,7 +68,6 @@ def harness(monkeypatch):
 
     for target in (
         "navig.gateway.channel_router.ChannelRouter.route_message",
-        "navig.gateway.channel_router.ChannelRouter.process_message",
     ):
         try:
             monkeypatch.setattr(target, _record_agent, raising=False)

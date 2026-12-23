@@ -10,8 +10,9 @@ non-failure states: missing default ledger, empty, legacy pre-chain files),
 `navig ledger show` is the chain-status-aware view of recent operations:
 per-entry chain state (verified / legacy / broken line), the green/yellow/red
 reversibility label (navig.reversibility), and whether an operation was
-already undone. A view, not a gate — it always exits 0; `verify` carries the
-exit-code contract.
+already undone. Exits 1 when the hash chain is broken (the full view is still
+printed first), else 0; `--json` reports the chain state in its payload and exits 0.
+`verify` carries the full exit-code contract.
 
 Honesty: the chain is tamper-EVIDENT, not tamper-proof — a local attacker
 who can rewrite the file can recompute the chain. All output words it that
@@ -220,8 +221,9 @@ def ledger_show(
 
     Per entry: hash-chain state (✓ verified · ○ legacy pre-chain · ✗ broken
     line), the green/yellow/red reversibility label, status, and whether it
-    was already undone. A view, not a gate — always exits 0; use
-    `navig ledger verify` for the exit-code contract.
+    was already undone. Exits 1 when the hash chain is broken (after the
+    full view), else 0; `--json` reports the chain state in its payload and
+    exits 0. Use `navig ledger verify` for the full exit-code contract.
 
     Examples:
         navig ledger show

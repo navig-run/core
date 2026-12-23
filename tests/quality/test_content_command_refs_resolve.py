@@ -29,6 +29,7 @@ build. Every one of the eleven fixed above was that shape.
 
 from __future__ import annotations
 
+import functools
 import re
 import shlex
 import sys
@@ -123,18 +124,31 @@ def _tokens(raw: str) -> list[str]:
         return text.split()
 
 
+_END_OF_COMMAND = frozenset({"|", "||", "&&", ";", ">", ">>", "--"})
+
+
 def _parse(raw: str) -> tuple[list[str], list[str]]:
+    """Subcommand words, then every flag of the invocation.
+
+    A positional argument ends the WORDS, not the scan: `cabinet add x.pdf --category y`
+    must still yield `--category`, or a dead flag after any argument goes unchecked.
+    Quoted text is an argument's payload (`run "docker system prune -f"` — that `-f` is
+    the remote command's), and a pipe, chain or `--` ends NAVIG's options.
+    """
     words: list[str] = []
     flags: list[str] = []
     seen_flag = False
+    positional = False
     for token in _tokens(raw):
+        if token in _END_OF_COMMAND:
+            break
         if token.startswith("-"):
             seen_flag = True
             flags.append(token.split("=", 1)[0])
-        elif seen_flag:
-            continue  # a flag's VALUE, not a subcommand
+        elif seen_flag or positional:
+            continue  # a flag's VALUE or an argument, not a subcommand
         elif _NOT_A_VERB.match(token) or not re.fullmatch(r"[a-z][a-z0-9-]*", token):
-            break  # a placeholder/argument — nothing after it is a subcommand
+            positional = True  # a placeholder/argument — nothing after it is a subcommand
         else:
             words.append(token)
     return words, flags
@@ -179,14 +193,19 @@ def _repo_command_file(node) -> str:
     return str(resolved) if str(resolved).startswith(str(core_dir)) else ""
 
 
+def _rejected_flags(root, words: list[str], flags: list[str]) -> list[str]:
+    command, _tail = _resolve(root, words)
+    accepted: set[str] = set()
+    for param in command.get_params(click.Context(command)):
+        accepted.update(getattr(param, "opts", []) or [])
+    return [f for f in flags if f not in accepted]
+
+
 def _check(root, words: list[str], flags: list[str]) -> str | None:
     command, tail = _resolve(root, words)
     if command is None:
         return f"no such command `{tail[0]}`"
-    accepted: set[str] = set()
-    for param in command.get_params(click.Context(command)):
-        accepted.update(getattr(param, "opts", []) or [])
-    rejected = [f for f in flags if f not in accepted]
+    rejected = _rejected_flags(root, words, flags)
     return f"rejects {rejected}" if rejected else None
 
 
@@ -432,6 +451,24 @@ SPACE_PLANNED_VERBS: dict[tuple[str, str], str] = {}
 SPACE_PLANNED_FLAGS = {
     ("skill", "run"): "YAML step-skill parameters (`--mode`, `--target` …) — no step-skill runner",
 }
+# Flags the spaces already use that the named skill does NOT declare (or that name a
+# skill with no YAML at all). Recorded exactly, per skill, so a new typo or a new
+# undeclared flag still fails. Fix the reference or declare the parameter to drop one.
+SPACE_UNDECLARED_FLAGS = {
+    "cable-trace": "--interactive --note",
+    "cert-check": "--alert-days",
+    "create-invoice": "--due-days",
+    "daw-project-scan": "--path",
+    "disk-clean": "--target --dry-run --execute",
+    "gpu-health": "--target",
+    "loudness-check": "--file --standard",
+    "network-scan": "--target --quick",
+    "port-audit": "--preset",
+    "process-investigate": "--target",
+    "ssh-connect": "--host --setup-keys",
+    "sync-configs": "--source --dest --dry-run",
+    "wake-on-lan": "--mac",
+}
 
 
 def _space_refs():
@@ -470,8 +507,47 @@ def _space_planned(root, words: list[str], flags: list[str]) -> str | None:
     if len(words) >= 2 and key in SPACE_PLANNED_VERBS:
         return " ".join(key)
     if key in SPACE_PLANNED_FLAGS and _resolve(root, words[:2])[0] is not None:
-        return " ".join(key) + " --flags"
+        # Only a YAML skill's DECLARED flags (or a recorded one) are "planned" — a typo
+        # or an unknown skill id is an ordinary dead reference.
+        if len(words) > 2:
+            declared = _step_skill_flags().get(words[2])
+            recorded = set(SPACE_UNDECLARED_FLAGS.get(words[2], "").split())
+            if (declared is not None or recorded) and set(
+                _rejected_flags(root, words, flags)
+            ) <= (declared or set()) | recorded:
+                return " ".join(key) + " --flags"
     return None
+
+
+@functools.lru_cache(maxsize=1)
+def _step_skill_flags() -> dict[str, set[str]]:
+    """``<id>`` -> the ``--flags`` each tracked YAML skill declares: step-skill
+    ``parameters:`` names, and the flags written in ``commands[].syntax``."""
+    import yaml
+
+    out: dict[str, set[str]] = {}
+    for rel, text in _space_texts():
+        parts = rel.split("/")
+        if parts[-3:-1] != [".navig", "skills"] or not rel.endswith((".yaml", ".yml")):
+            continue
+        spec = yaml.safe_load(text)
+        if not isinstance(spec, dict):
+            continue
+        flags = {f"--{p['name']}" for p in spec.get("parameters") or []}
+        for command in spec.get("commands") or []:
+            flags.update(re.findall(r"--[A-Za-z][\w-]*", str(command.get("syntax") or "")))
+        stem = parts[-1].rsplit(".", 1)[0]
+        out.setdefault(str(spec.get("id") or stem), set()).update(flags)
+    return out
+
+
+def test_step_skill_flag_exemption_is_limited_to_declared_parameters(root) -> None:
+    def planned(raw: str) -> bool:
+        return bool(_space_planned(root, *_parse(raw)))
+
+    assert planned("skill run adb-connect --mode wifi --host 10.0.0.1")
+    assert not planned("skill run adb-connect --mdoe wifi")
+    assert not planned("skill run no-such-step-skill --mode wifi")
 
 
 def test_space_refs_are_found():
@@ -494,6 +570,22 @@ def test_registry_spaces_name_only_real_or_recorded_commands(root) -> None:
         "for a genuinely planned surface — record the family with its reason):\n  "
         + "\n  ".join(broken)
     )
+
+
+def test_recorded_undeclared_flags_are_not_stale(root) -> None:
+    used = {
+        (words[2], flag)
+        for _rel, _raw, words, flags in _space_refs()
+        if words[:2] == ["skill", "run"] and len(words) > 2 and _check(root, words, flags)
+        for flag in _rejected_flags(root, words, flags)
+    }
+    stale = [
+        f"{skill} {flag}"
+        for skill, recorded in SPACE_UNDECLARED_FLAGS.items()
+        for flag in recorded.split()
+        if (skill, flag) not in used or flag in _step_skill_flags().get(skill, set())
+    ]
+    assert not stale, f"SPACE_UNDECLARED_FLAGS is out of date: {stale}"
 
 
 def test_space_planned_families_are_not_stale(root) -> None:
@@ -633,3 +725,15 @@ def test_every_readme_command_runs(root) -> None:
         if (why := _strict_check(root, raw, pasted=pasted))
     })
     assert not broken, "core/README.md shows commands a newcomer cannot run:\n  " + "\n  ".join(broken)
+
+
+def test_parse_keeps_flags_that_follow_a_positional_argument() -> None:
+    """`cabinet add x.pdf --category y` must still check `--category` — the scan used to
+    stop at the first positional, so every flag after an argument went unvalidated."""
+    assert _parse("cabinet add passport-scan.pdf --category identity --expires 2030") == (
+        ["cabinet", "add"],
+        ["--category", "--expires"],
+    )
+    # a quoted payload's flags belong to the remote command, not to NAVIG
+    assert _parse('run "docker system prune -f" --host h') == (["run"], ["--host"])
+    assert _parse("db list | grep -v x") == (["db", "list"], [])

@@ -178,7 +178,10 @@ class _SystemBackend(_ScreenshotBackend):
             if result.returncode != 0:
                 detail = (result.stderr or result.stdout or b"").decode("utf-8", "replace")
                 raise RuntimeError(f"{backend.name} failed: {detail.strip() or result.returncode}")
-            return Image.open(output).convert("RGB")
+            image = Image.open(output).convert("RGB")
+            if not backend.takes_region:
+                image = image.crop((left, top, right, bottom))
+            return image
         finally:
             output.unlink(missing_ok=True)
 

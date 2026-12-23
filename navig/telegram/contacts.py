@@ -54,6 +54,7 @@ import asyncio
 import json
 import logging
 import re
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -98,6 +99,13 @@ def journal_path() -> Path:
 def _append_journal(record: dict) -> None:
     p = journal_path()
     p.parent.mkdir(parents=True, exist_ok=True)
+    if not p.exists():
+        # A deleted journal is restored from its backup BEFORE anything is added:
+        # appending to a fresh file would shadow the backup, and with it every
+        # earlier filing the never-re-add guard and `undo` read.
+        source = _journal_source()
+        if source is not None:
+            shutil.copy2(source, p)
     with p.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(record, ensure_ascii=False, default=str) + "\n")
         fh.flush()
@@ -138,8 +146,6 @@ def backup_journal() -> Path | None:
     leaves a dated copy, and read_journal() falls back to the newest one. Never
     raises — a failed backup must not fail a run whose writes already happened.
     """
-    import shutil  # noqa: PLC0415
-
     src = journal_path()
     if not src.is_file():
         return None
@@ -330,6 +336,7 @@ def plan_tagging(
     update_existing: bool = False,
     include_bots: bool = False,
     removed_ids: set[int] | None = None,
+    removed_handles: set[str] | None = None,
 ) -> list[dict]:
     """Decide what would happen to each member. Pure; no side effects.
 
@@ -368,7 +375,11 @@ def plan_tagging(
             continue
 
         saved = contacts_by_id.get(uid)
-        if saved is None and removed_ids and uid in removed_ids:
+        if saved is None and (
+            (removed_ids and uid in removed_ids)
+            # A handle-only exclusion carries no id: match the member's username.
+            or (removed_handles and str(m.get("username") or "").lower() in removed_handles)
+        ):
             # Filed once, gone now: never planned as an add again (see
             # removed_after_filing). Reported, so the count is visible.
             plan.append({**row, "action": "previously-removed"})
@@ -657,12 +668,14 @@ async def tag_members(
             already = [m["user_id"] for m in members if m["user_id"] in by_id]
             notes_by_id = await _notes_for(c, already)
 
-        removed_ids = set() if include_removed else removed_after_filing(
-            read_journal(), by_id)[0]
+        removed_ids, removed_handles = (
+            (set(), set()) if include_removed
+            else removed_after_filing(read_journal(), by_id))
         plan = plan_tagging(
             members, by_id, me_id=int(me.id), tag=tag, mark=mark, note=note,
             notes_by_id=notes_by_id, update_existing=update_existing,
             include_bots=include_bots, removed_ids=removed_ids,
+            removed_handles=removed_handles,
         )
         counts = summarize_plan(plan)
         todo = [r for r in plan if r["action"] in ("add", "update")]
@@ -845,6 +858,9 @@ async def tag_handles(
         removed_ids, removed_handles = (
             (set(), set()) if include_removed
             else removed_after_filing(read_journal(), saved))
+        # A released username can now belong to someone already in the list: that
+        # current contact is not the removed person the old handle names.
+        removed_handles -= {str(r.get("username") or "").lower() for r in saved.values()}
 
         todo: list[dict] = []
         lookups = 0
@@ -906,6 +922,8 @@ async def tag_handles(
             first = ((cur or {}).get("first_name") if cur else None) \
                 or getattr(ent, "first_name", None) or e.get("first_name") or handle
             if "last_name" in e and writes_name:
+                # Only a surname-writing mark honours it: mark="note" promises the
+                # real name is left untouched.
                 # An explicit surname base from the file wins over both the saved
                 # and the profile surname. This is how a caller that knows more
                 # than Telegram does — a city, a cohort — puts it in the name,

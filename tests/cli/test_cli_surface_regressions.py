@@ -350,8 +350,9 @@ def test_gateway_start_uses_cli_defaults_when_unspecified(monkeypatch):
     # assertion below fails -- a trailing manual restore ran only on the success path.
     _root = logging.getLogger()
     monkeypatch.setattr(_root, "handlers", list(_root.handlers))
-    # The code under test sets NAVIG_NO_NARRATOR directly, so hand the key to monkeypatch or
-    # it survives teardown into every later test in this xdist worker.
+    # The --debug path sets NAVIG_NO_NARRATOR directly. The call below passes debug=False
+    # (called directly, an omitted typer.Option default is a truthy OptionInfo), but hand the
+    # key to monkeypatch anyway so a regression cannot leak it into later tests.
     monkeypatch.setenv("NAVIG_NO_NARRATOR", "")
     import navig.commands.gateway as gw_mod
 
@@ -412,7 +413,8 @@ def test_gateway_start_uses_cli_defaults_when_unspecified(monkeypatch):
         ),
     )
 
-    gw_mod.gateway_start(port=None, host=None, background=False)
+    gw_mod.gateway_start(port=None, host=None, background=False, logs=False, debug=False)
+    assert os.environ.get("NAVIG_NO_NARRATOR") != "1", "the --debug path ran"
 
     section = captured["raw_config"]["gateway"]
     # The resolved CLI defaults still win over what config says (1234).

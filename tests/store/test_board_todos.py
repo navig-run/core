@@ -369,6 +369,24 @@ def test_a_populated_v2_database_upgrades_without_losing_a_row(tmp_path: Path) -
     assert store.list_todos() == []
 
 
+def test_an_interrupted_v3_migration_still_opens_and_resumes(tmp_path: Path) -> None:
+    """The ALTERs autocommit one at a time: a crash after `kind` but before `category`
+    left a file where the kind-only index guard passed and `(kind, category)` raised
+    `no such column` on every later open — the resumable migration could never resume."""
+    db = tmp_path / "v2.db"
+    _v2_database(db)
+    conn = sqlite3.connect(db)
+    conn.execute("ALTER TABLE board_card ADD COLUMN kind TEXT NOT NULL DEFAULT 'card'")
+    conn.commit()
+    conn.close()
+
+    store = BoardStore(db)
+
+    assert store.get_schema_version() == BoardStore.SCHEMA_VERSION
+    assert [c["title"] for c in store.list_cards()] == ["Pass the driver licence"]
+    assert store.create_todo("After the crash", category="life")["category"] == "life"
+
+
 def test_the_upgraded_database_can_immediately_take_a_todo(tmp_path: Path) -> None:
     """The columns are really there, not just stamped."""
     db = tmp_path / "v2.db"

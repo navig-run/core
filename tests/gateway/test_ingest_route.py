@@ -348,6 +348,34 @@ async def test_stripe_failed_delivery_releases_the_claim_so_retry_delivers(env, 
         assert (await retry.json())["delivered"] == ["telegram"]
 
 
+
+async def test_a_delivered_stripe_event_stays_deduped_past_the_claim_lease(env, monkeypatch):
+    """The claim is PENDING while delivery runs, and expires so a delivery that
+    died with the daemon is retried. A delivery that SUCCEEDED must settle it,
+    or a Stripe retry after the lease would announce the sale twice."""
+    signals, feed = env
+    signals.add_source("grabnite", provider="stripe", secret=_WHSEC)
+
+    async def _ok(*_a, **_k):
+        return {"channels": [{"channel": "telegram", "ok": True}]}
+
+    monkeypatch.setattr("navig.notify.dispatch", _ok)
+    monkeypatch.setattr(signals, "_CLAIM_LEASE_SECONDS", 0)
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from navig.notify import store
+
+    body = _stripe_checkout("evt_settled")
+    async with TestClient(TestServer(_build_app())) as client:
+        first = await client.post("/api/ingest/grabnite", data=body, headers=_stripe_headers(body))
+        assert first.status == 200
+        c = store.conn()
+        with c:  # every claim is now older than the (zero) lease
+            c.execute("UPDATE notify_signal_seen SET seen_at = datetime('now', '-1 hour')")
+        retry = await client.post("/api/ingest/grabnite", data=body, headers=_stripe_headers(body))
+        assert (await retry.json()).get("duplicate") is True
+
 async def test_two_different_stripe_sales_both_ring(env):
     """Stripe results carry no NAVIG signature — a signature-keyed dedupe would
     share one empty key across EVERY Stripe event and swallow all sales after
@@ -498,3 +526,17 @@ async def test_a_failing_action_is_retryable(env):
             assert retry.status == 200  # the failed delivery was not marked as seen
     finally:
         ingest_actions.unregister("voicefail")
+
+
+async def test_two_mails_that_render_alike_are_two_entries(env):
+    signals, feed = env
+    secret = signals.add_source("mailsrc", title_tmpl="{title}", body_tmpl="{body}")["secret"]
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async with TestClient(TestServer(_build_app())) as client:
+        for message_id in ("<a@x>", "<b@x>"):
+            body = json.dumps({"title": "Receipt", "body": "Thanks", "message_id": message_id}).encode()
+            resp = await client.post("/api/ingest/mailsrc", data=body, headers=_headers(secret, body))
+            assert resp.status == 200
+    assert len(feed.list_items()) == 2

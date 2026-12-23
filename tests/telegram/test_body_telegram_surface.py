@@ -142,6 +142,23 @@ async def test_weigh_with_no_argument_opens_the_prompt(metrics):
     assert bm.pending_prompt(CHAT) is not None
 
 
+async def test_inline_weigh_asks_before_recording_an_implausible_jump(metrics):
+    """`/weigh 188` after 88 kg is the typo the reply path and the CLI both catch;
+    the inline shortcut wrote it straight into every later trend."""
+    metrics.write_text(HEADER + "2020-01-01,88,,,,,,,\n", encoding="utf-8")
+    today = date.today().isoformat()
+    ch = _Chan()
+
+    await TelegramCommandsMixin._handle_weigh(ch, CHAT, CHAT, "/weigh 188")
+    assert "confirm" in ch.last.lower(), ch.last
+    assert not [r for r in bm.read_metrics(metrics)[1] if r["date"] == today]
+
+    # Sending the same number once more IS the confirmation.
+    await TelegramCommandsMixin._handle_weigh(ch, CHAT, CHAT, "/weigh 188")
+    row = next(r for r in bm.read_metrics(metrics)[1] if r["date"] == today)
+    assert row["weight_kg"] == "188"
+
+
 # ── /body ─────────────────────────────────────────────────────────────────────
 
 

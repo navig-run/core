@@ -132,6 +132,62 @@ def test_collect_stale_reports_branch_stash_and_worktree(repo: Path) -> None:
     assert lock_state(data["lock"])["state"] == "free"
 
 
+def _backdate_lock(repo: Path, name: str, minutes: float = 60) -> None:
+    """Age git's worktree lock file past the dead-add grace period."""
+    import os
+    import time
+
+    locked = repo / ".git" / "worktrees" / name / "locked"
+    old = time.time() - minutes * 60
+    os.utime(locked, (old, old))
+
+
+def test_stale_does_not_call_a_fresh_initializing_lock_a_dead_add(repo: Path) -> None:
+    """A running `git worktree add` wears the same "initializing" lock for its whole
+    checkout. A fresh one is not evidence the add died, so `stale` must report it as a
+    lock and must not hand another session the --force remove of a live checkout."""
+    from typer.testing import CliRunner
+
+    from navig.commands.repo import collect_stale, repo_app
+
+    adding = repo / ".dev" / "worktrees" / "adding"
+    _git("worktree", "add", str(adding), "-b", "feat/adding", cwd=repo)
+    _git("worktree", "lock", "--reason", "initializing", str(adding), cwd=repo)
+
+    by_name = {Path(w["path"]).name: w for w in collect_stale(repo)["worktrees"]}
+    assert by_name["adding"]["locked"] == "initializing"
+    assert by_name["adding"]["dead_add"] is False
+
+    result = CliRunner().invoke(repo_app, ["stale", "--repo", str(repo)])
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    assert "dead add" not in flat
+    assert "--force" not in flat
+    assert "locked: initializing" in flat
+
+
+def test_stale_names_a_path_based_fix_for_a_dead_add_outside_dev_worktrees(
+    repo: Path,
+) -> None:
+    """`repo remove <slug>` only resolves under .dev/worktrees. A dead add anywhere else
+    (a sibling checkout) must get the path-based git commands, never a basename slug that
+    is refused or removes a same-named managed worktree."""
+    from typer.testing import CliRunner
+
+    from navig.commands.repo import repo_app
+
+    sibling = repo.parent / "sibling-dead"
+    _git("worktree", "add", str(sibling), "-b", "feat/sibling-dead", cwd=repo)
+    _git("worktree", "lock", "--reason", "initializing", str(sibling), cwd=repo)
+    _backdate_lock(repo, "sibling-dead")
+
+    result = CliRunner().invoke(repo_app, ["stale", "--repo", str(repo)])
+    assert result.exit_code == 0, result.output
+    flat = " ".join(result.output.split())
+    assert "navig repo remove sibling-dead" not in flat
+    assert "git worktree unlock" in flat and "git worktree remove --force" in flat
+
+
 def test_stale_flags_a_worktree_whose_add_died_and_names_the_fix(repo: Path) -> None:
     """`git worktree list` shows a partial checkout from a dead add as a normal worktree;
     `stale` must not. The lock reason is carried in the JSON, the table marks the row, and
@@ -144,6 +200,7 @@ def test_stale_flags_a_worktree_whose_add_died_and_names_the_fix(repo: Path) -> 
     dead = repo / ".dev" / "worktrees" / "dead-add"
     _git("worktree", "add", str(dead), "-b", "feat/dead-add", cwd=repo)
     _git("worktree", "lock", "--reason", "initializing", str(dead), cwd=repo)
+    _backdate_lock(repo, "dead-add")
     held = repo / ".dev" / "worktrees" / "held"
     _git("worktree", "add", str(held), "-b", "feat/held", cwd=repo)
     _git("worktree", "lock", "--reason", "reviewing", str(held), cwd=repo)
@@ -244,6 +301,25 @@ def test_remove_runs_the_deletion_on_the_longer_timeout(tmp_path, monkeypatch):
     assert strict_calls and strict_calls[-1] is True, (
         f"the removal must re-list strictly, not trust a partial list (got {strict_calls})"
     )
+
+
+def test_a_squash_merged_branch_fragment_is_not_counted_as_waiting(repo: Path) -> None:
+    """A squash merge copies the branch's fragment onto main, yet the local branch stays
+    `--no-merged` and the three-dot diff still lists the fragment as added. Work already
+    on the base tree is not "user-facing work waiting"."""
+    from navig.commands.repo import branch_fragments
+
+    frag_dir = repo / "core" / "changelog.d"
+    frag_dir.mkdir(parents=True)
+    _git("checkout", "-qb", "feat/landed", cwd=repo)
+    (frag_dir / "landed.fixed.md").write_text("- **Landed.**\n", encoding="utf-8")
+    _git("add", "-A", cwd=repo)
+    _git("commit", "-qm", "feat: landed", cwd=repo)
+    _git("checkout", "-q", "main", cwd=repo)
+    _git("merge", "-q", "--squash", "feat/landed", cwd=repo)
+    _git("commit", "-qm", "feat: landed (#1)", cwd=repo)
+
+    assert branch_fragments(repo, "main", "feat/landed") == 0
 
 
 def test_stale_counts_the_changelog_fragments_an_unmerged_branch_carries(repo: Path) -> None:

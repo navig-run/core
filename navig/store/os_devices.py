@@ -58,6 +58,10 @@ DEVICE_KINDS = ("remote", "brain")
 # or find the Telegram message; short enough that a forgotten one does not linger.
 ACCESS_REQUEST_TTL_S = 600
 MAX_PENDING_REQUESTS = 5
+# A finished request (expired, denied, used) is deleted this long after its deadline.
+# Its ticket nonce must outlive the ticket so the same ticket cannot buy a second
+# request; a ticket lives minutes and a request's deadline is already past it.
+ACCESS_REQUEST_KEEP_S = 3600
 # Outstanding codes at once. The desktop dialog holds one; a few spare cover a user who
 # opens it twice. Minting past this drops the oldest rather than refusing.
 MAX_OPEN_CODES = 5
@@ -219,6 +223,8 @@ class OsDeviceStore(BaseStore):
             "UPDATE access_requests SET status = 'expired' WHERE status IN ('pending', 'approved') AND expires <= ?",
             (now,),
         )
+        # Every sign-in adds a row; without this the table only ever grows.
+        self._write("DELETE FROM access_requests WHERE expires <= ?", (now - ACCESS_REQUEST_KEEP_S,))
         request_id = uuid.uuid4().hex[:12]
         secret = secrets.token_urlsafe(32)
         try:

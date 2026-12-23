@@ -6,6 +6,7 @@ Based on multi-provider architecture.
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -120,9 +121,10 @@ def _shared_transport() -> "httpx.AsyncBaseTransport | None":
 #
 # Scoped to provider "openai": OpenRouter serves `openai/gpt-5` and accepts the
 # ordinary shape, and NVIDIA's OpenAI-compatible endpoint does too.
-# ⚠ `gpt-5-chat*` variants DO accept temperature; dropping it there costs a
-# sampling setting, whereas leaving this unfixed costs the whole model family.
 _OPENAI_REASONING_MODEL_RE = re.compile(r"^(?:o\d|gpt-5)", re.IGNORECASE)
+# `gpt-5-chat*` variants DO accept temperature, so it is kept for them; the
+# max_completion_tokens rename is harmless there (every chat model accepts it).
+_OPENAI_TEMPERATURE_OK_RE = re.compile(r"^gpt-5-chat", re.IGNORECASE)
 
 
 def _sanitize_openai_body(body: dict[str, Any], provider_name: str) -> dict[str, Any]:
@@ -154,7 +156,8 @@ def _sanitize_openai_body(body: dict[str, Any], provider_name: str) -> dict[str,
         if "max_tokens" in out:
             out.setdefault("max_completion_tokens", out.pop("max_tokens"))
         # Only the default temperature is accepted; any explicit value is a 400.
-        out.pop("temperature", None)
+        if not _OPENAI_TEMPERATURE_OK_RE.match(str(out.get("model") or "")):
+            out.pop("temperature", None)
 
     if provider_name == "nvidia":
         # NIM rejects `stream: false` on some deployments; omit when defaulted.
@@ -944,6 +947,40 @@ class AnthropicClient(BaseProviderClient):
             raise self._parse_error(response.status_code, response.text)
         raise self._parse_error(last.status_code, last.text)
 
+    @contextlib.asynccontextmanager
+    async def _stream_with_retry(self, client, body: dict[str, Any]):
+        """Open the /v1/messages SSE stream with ``_post_with_retry``'s semantics.
+
+        Only the OPEN is retried — a 429/529/5xx before any event is read, honoring
+        Retry-After, failing fast on an account rate limit. Once the 200 stream is
+        handed to the caller nothing is replayed, so no chunk can be yielded twice.
+        """
+        from navig.providers.anthropic_oauth import (
+            MAX_RETRIES,
+            compute_backoff,
+            is_retryable_status,
+            parse_retry_after,
+        )
+
+        for attempt in range(MAX_RETRIES + 1):
+            async with client.stream(
+                "POST",
+                f"{self.base_url}/v1/messages",
+                json=body,
+            ) as response:
+                if response.status_code == 200:
+                    yield response
+                    return
+                status = response.status_code
+                error_text = (await response.aread()).decode(errors="replace")
+                retry_after = response.headers.get("retry-after")
+            lowered = error_text.lower()
+            if status == 429 and "account" in lowered and "rate limit" in lowered:
+                raise self._parse_error(status, error_text)
+            if not (is_retryable_status(status) and attempt < MAX_RETRIES):
+                raise self._parse_error(status, error_text)
+            await asyncio.sleep(compute_backoff(attempt, parse_retry_after(retry_after)))
+
     async def complete(self, request: CompletionRequest) -> CompletionResponse:
         """Execute chat completion using Anthropic API."""
         client = await self._get_client()
@@ -1093,15 +1130,7 @@ class AnthropicClient(BaseProviderClient):
             body.update(request.extra_body)
 
         try:
-            async with client.stream(
-                "POST",
-                f"{self.base_url}/v1/messages",
-                json=body,
-            ) as response:
-                if response.status_code != 200:
-                    error_body = await response.aread()
-                    raise self._parse_error(response.status_code, error_body.decode())
-
+            async with self._stream_with_retry(client, body) as response:
                 current_tool_id = ""
                 current_tool_name = ""
                 current_tool_index: int | None = None

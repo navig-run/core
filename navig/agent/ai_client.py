@@ -13,6 +13,7 @@ Provides a unified interface for AI/LLM calls with:
 import asyncio
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -47,14 +48,23 @@ _CONTEXT_OVERFLOW_MARKERS = (
     "prompt is too long",
     "reduce the length of the messages",
     "input is too long",
-    "exceeds the maximum",
+)
+
+# "exceeds the maximum" alone also matches a bad PARAMETER ("max_tokens exceeds the
+# maximum of 4096"), and trimming history cannot fix that. Only count it when the
+# thing exceeding is the context / input / prompt / token count. `\b` keeps
+# `max_tokens` and `max_completion_tokens` out; the lookbehind keeps "max tokens" out.
+_EXCEEDS_MAXIMUM_RE = re.compile(
+    r"\b(?:context|input|prompt|(?<!max )tokens?)\b[^.]{0,40}?exceeds the maximum"
 )
 
 
 def is_context_overflow(exc: BaseException) -> bool:
     """Does this failure mean the prompt was too big to send?"""
     text = f"{exc}".lower()
-    return any(marker in text for marker in _CONTEXT_OVERFLOW_MARKERS)
+    if any(marker in text for marker in _CONTEXT_OVERFLOW_MARKERS):
+        return True
+    return _EXCEEDS_MAXIMUM_RE.search(text) is not None
 
 
 class AIClient:
@@ -420,7 +430,12 @@ class AIClient:
             # is a key inside the credential's data, not a positional argument.
             cred = vault.get("github_models", caller="ai_client")
             if cred is not None:
-                val = str(cred.data.get("token") or "").strip()
+                # The Telegram and deck key flows store every provider as
+                # {"api_key": …}; read the same fields Vault.get_api_key does.
+                data = cred.data
+                val = str(
+                    data.get("token") or data.get("api_key") or data.get("value") or ""
+                ).strip()
                 if val:
                     return val
         except Exception:  # noqa: BLE001
@@ -622,15 +637,23 @@ class AIClient:
             # down is not a size problem, and dropping history there would silently
             # discard context the model needs to answer better.
             if is_context_overflow(exc):
-                trimmed = self._trim_messages_for_retry(messages)
-                logger.warning(
-                    "Routed call exceeded the context window (%s) — retrying with %d of "
-                    "%d messages",
-                    exc,
-                    len(trimmed),
-                    len(messages),
-                )
-                return await self.chat(trimmed, temperature, max_tokens)
+                # The retry goes to the DEFAULT model, not the routed one — its window may
+                # well hold the full conversation. Try it whole first; trim only when the
+                # default model overflows too.
+                try:
+                    return await self.chat(messages, temperature, max_tokens)
+                except Exception as default_exc:
+                    if not is_context_overflow(default_exc):
+                        raise
+                    trimmed = self._trim_messages_for_retry(messages)
+                    logger.warning(
+                        "Routed and default calls exceeded the context window (%s) — "
+                        "retrying with %d of %d messages",
+                        default_exc,
+                        len(trimmed),
+                        len(messages),
+                    )
+                    return await self.chat(trimmed, temperature, max_tokens)
             logger.error("Routed call failed (%s), falling back to default chat", exc)
             return await self.chat(messages, temperature, max_tokens)
 
@@ -696,6 +719,11 @@ class AIClient:
             resp = await router.call(messages, decision)
             return resp.content
         except Exception as e:
+            # An overflow is a property of the payload, not the transport: the direct
+            # paths below would hide it behind their own (e.g. local connection) failure,
+            # and `chat_routed` could then never reach its overflow handling.
+            if is_context_overflow(e):
+                raise
             logger.debug("HybridRouter.call failed (%s), trying direct-provider path", e)
 
         # Direct-provider fallback: route to appropriate provider-specific method
@@ -808,6 +836,10 @@ class AIClient:
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        # gpt-5 / o-series reject `temperature` and `max_tokens` on api.openai.com.
+        from navig.providers.clients import _sanitize_openai_body
+
+        payload = _sanitize_openai_body(payload, provider_name=self.provider)
 
         try:
             async with session.post(

@@ -131,3 +131,36 @@ def test_the_payload_reports_what_it_skipped(repo: Path, monkeypatch: pytest.Mon
     )
     for pair in data["pairs"]:
         assert {"a", "b", "branch_a", "branch_b", "status", "files"} <= set(pair)
+
+
+# ── a failed simulation is not "clean" ───────────────────────────────────────
+
+
+def _errored_radar(monkeypatch, tmp_path, *, conflict: bool = False):
+    import navig.commands.repo as repo_mod
+
+    pairs = [{"a": "main checkout", "b": "x", "branch_a": "main", "branch_b": "feat/x",
+              "status": "error", "files": [], "detail": "unknown option --write-tree"}]
+    if conflict:
+        pairs.append({"a": "main checkout", "b": "y", "branch_a": "main", "branch_b": "feat/y",
+                      "status": "conflict", "files": ["a.py"]})
+    data = {"worktrees": [{"path": "p1"}, {"path": "p2"}], "pairs": pairs}
+    monkeypatch.setattr(repo_mod, "_require_root", lambda _r=None: tmp_path)
+    monkeypatch.setattr(repo_mod, "collect_conflicts", lambda *_a, **_k: data)
+    return repo_mod.repo_app
+
+
+@pytest.mark.parametrize("argv", [["conflicts"], ["conflicts", "--json"]])
+def test_an_errored_pair_is_exit_3_never_clean(monkeypatch, tmp_path, argv):
+    from typer.testing import CliRunner
+
+    result = CliRunner().invoke(_errored_radar(monkeypatch, tmp_path), argv, env={"COLUMNS": "200"})
+    assert result.exit_code == 3, result.output
+    assert "merge cleanly" not in result.output
+
+
+def test_a_conflict_still_wins_over_an_errored_pair(monkeypatch, tmp_path):
+    from typer.testing import CliRunner
+
+    app = _errored_radar(monkeypatch, tmp_path, conflict=True)
+    assert CliRunner().invoke(app, ["conflicts", "--json"]).exit_code == 2

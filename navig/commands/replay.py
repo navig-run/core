@@ -24,5 +24,10 @@ def replay_run(
     """Replay a recorded session."""
     from navig import console_helper as ch
 
-    ch.warning("`replay run` is not implemented — use: navig history replay <id>")
+    # Never point at `history replay`: that RE-EXECUTES an operation's command, it does
+    # not play a recording back. Nothing plays sessions back; `history show` only reads.
+    ch.warning(
+        "`replay run` is not implemented and nothing plays a session back — "
+        "inspect a recorded operation with: navig history show <id>"
+    )
     raise typer.Exit(1)

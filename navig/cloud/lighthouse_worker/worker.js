@@ -3876,6 +3876,12 @@ function isTenantId(segment) {
   return typeof segment === "string" && TENANT_RE.test(segment);
 }
 __name(isTenantId, "isTenantId");
+function isServedTenant(tenant, allowlist) {
+  const raw2 = (allowlist ?? "").trim();
+  if (!raw2) return true;
+  return raw2.split(",").some((entry) => entry.trim().toLowerCase() === tenant);
+}
+__name(isServedTenant, "isServedTenant");
 async function sha256Hex(input) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
   const bytes = new Uint8Array(digest);
@@ -3886,7 +3892,7 @@ async function sha256Hex(input) {
 __name(sha256Hex, "sha256Hex");
 
 // src/index.ts
-var LIGHTHOUSE_VERSION = "1.8.2";
+var LIGHTHOUSE_VERSION = "1.9.0";
 var app = new Hono3();
 app.use(
   "*",
@@ -3907,6 +3913,10 @@ function bearer(c) {
   return m ? m[1].trim() : null;
 }
 __name(bearer, "bearer");
+function unauthorized() {
+  return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
+}
+__name(unauthorized, "unauthorized");
 function brainFor(env2, hashHex) {
   return env2.BRAIN.get(env2.BRAIN.idFromName(hashHex));
 }
@@ -3916,7 +3926,7 @@ function ownershipFor(env2, hashHex) {
 }
 __name(ownershipFor, "ownershipFor");
 function viaTenantPath(c, tenant, internalPath) {
-  if (!isTenantId(tenant)) {
+  if (!isTenantId(tenant) || !isServedTenant(tenant, c.env.ALLOWED_TENANTS)) {
     return new Response(JSON.stringify({ error: "not_found" }), {
       status: 404,
       headers: { "content-type": "application/json" }
@@ -3930,6 +3940,7 @@ async function viaBearer(c, internalPath) {
   const key = bearer(c);
   if (!key) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
   const hash = await sha256Hex(key);
+  if (!isServedTenant(hash, c.env.ALLOWED_TENANTS)) return unauthorized();
   const req = internalPath ? new Request(`https://brain${internalPath}`, c.req.raw) : c.req.raw;
   return brainFor(c.env, hash).fetch(req);
 }
@@ -3938,6 +3949,7 @@ async function viaOwnership(c) {
   const key = bearer(c);
   if (!key) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
   const hash = await sha256Hex(key);
+  if (!isServedTenant(hash, c.env.ALLOWED_TENANTS)) return unauthorized();
   const headers = new Headers(c.req.raw.headers);
   headers.delete("content-length");
   let method = c.req.raw.method;
@@ -3959,6 +3971,7 @@ app.get("/api/events", async (c) => {
   const key = c.req.query("key") || bearer(c);
   if (!key) return new Response(JSON.stringify({ error: "unauthorized" }), { status: 401 });
   const hash = await sha256Hex(key);
+  if (!isServedTenant(hash, c.env.ALLOWED_TENANTS)) return unauthorized();
   return brainFor(c.env, hash).fetch(new Request("https://brain/__events", c.req.raw));
 });
 app.all("/api/ownership", (c) => viaOwnership(c));

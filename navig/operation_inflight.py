@@ -42,6 +42,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -183,11 +184,17 @@ def _read_marker(path: Path) -> InflightMarker | None:
     )
 
 
-def iter_markers(history_dir: Path | str) -> list[InflightMarker]:
+def iter_markers(history_dir: Path | str, *, strict: bool = False) -> list[InflightMarker]:
     """Every parseable in-flight marker. Best-effort; never raises.
 
     Dot-prefixed files (in-progress ``.tmp`` writes and ``.reaping`` claims) are
-    skipped so a scan never trips over a half-written or already-claimed marker.
+    skipped so a scan never trips over a half-written or already-claimed marker —
+    except a ``.reaping`` claim whose reaper process is gone (killed between
+    :func:`claim_marker` and :func:`remove_claimed`): that claim is released back
+    to its original name and scanned, so the operation is still reaped.
+
+    ``strict=True`` re-raises a failure to scan the marker directory instead of
+    returning [] — a health check must tell "nothing in flight" from "could not look".
     """
     d = inflight_dir(history_dir)
     out: list[InflightMarker] = []
@@ -196,14 +203,43 @@ def iter_markers(history_dir: Path | str) -> list[InflightMarker]:
     try:
         paths = sorted(d.glob(f"*{_MARKER_SUFFIX}"))
     except OSError:
+        if strict:
+            raise
         return out
     for p in paths:
         if p.name.startswith("."):
-            continue
+            released = _release_abandoned_claim(p)
+            if released is None:
+                continue
+            p = released
         marker = _read_marker(p)
         if marker is not None:
             out.append(marker)
     return out
+
+
+_CLAIM_RE = re.compile(r"^\.(?P<stem>.+)\.reaping\.(?P<pid>\d+)" + re.escape(_MARKER_SUFFIX) + "$")
+
+
+def _release_abandoned_claim(path: Path) -> Path | None:
+    """Rename a ``.reaping`` claim whose reaper is dead back to its marker name.
+
+    Returns the restored marker path, or ``None`` when *path* is not a claim, its
+    reaper may still be alive, or another scanner released it first.
+    """
+    m = _CLAIM_RE.match(path.name)
+    if m is None:
+        return None
+    if pid_is_alive(int(m.group("pid"))):
+        return None  # the reaper may still be mid-record — leave its claim alone
+    original = path.with_name(f"{m.group('stem')}{_MARKER_SUFFIX}")
+    if original.exists():
+        return None
+    try:
+        path.rename(original)
+    except OSError:
+        return None  # another scanner released (or a reaper removed) it first
+    return original
 
 
 def pid_is_alive(pid: int | None, create_time: float | None = None) -> bool:
@@ -233,8 +269,10 @@ def pid_is_alive(pid: int | None, create_time: float | None = None) -> bool:
             if create_time is not None:
                 try:
                     actual = psutil.Process(int(pid)).create_time()
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                except psutil.NoSuchProcess:
                     return False
+                except psutil.AccessDenied:
+                    return True  # exists but unreadable — indeterminate resolves to alive
                 if abs(actual - float(create_time)) > 1.0:
                     return False  # PID recycled — a different process now
             return True

@@ -389,12 +389,29 @@ function Add-NavigBinToPath { param([string]$BinDir)
 }
 
 # ── Install navig into the managed runtime ────────────────────
-function Install-Navig { param([string]$PinVersion)
+# The extras the CURRENT runtime carries, so a reinstall/repair (which deletes the runtime)
+# rebuilds the same capabilities. Only `interactive` was ever reinstalled, so an enabled
+# Twilio SMS channel came back without its SDK and refused to register. Probed from the old
+# venv BEFORE teardown; returns a comma list for `navig[...]`.
+function Get-NavigInstallExtras { param([string]$PythonExe = $RUNTIME_VENV_PY)
+    $extras = "interactive"
+    if ($PythonExe -and (Test-Path $PythonExe)) {
+        # Main runs under ErrorActionPreference=Stop, where PS 5.1 turns a redirected
+        # native stderr line into a terminating error — a broken old venv must not abort.
+        try {
+            & $PythonExe -c "import twilio" *> $null
+            if ($LASTEXITCODE -eq 0) { $extras = "$extras,sms" }
+        } catch { Write-NavVerbose "extras probe failed: $($_.Exception.Message)" }
+    }
+    return $extras
+}
+
+function Install-Navig { param([string]$PinVersion, [string]$Extras = "interactive")
     # NAVIG_INSTALL_SPEC: install THIS spec instead of the PyPI release — a local wheel
     # (`...\navig-3.27.0-py3-none-any.whl[interactive]`) or a path. The clean-machine CI
     # tier installs the tree under test this way; nothing else sets it.
     $spec = if ($env:NAVIG_INSTALL_SPEC) { $env:NAVIG_INSTALL_SPEC }
-            elseif ($PinVersion) { "navig[interactive]==$PinVersion" } else { "navig[interactive]" }
+            elseif ($PinVersion) { "navig[$Extras]==$PinVersion" } else { "navig[$Extras]" }
     $r = Invoke-NavigUv -UvArgs @("pip", "install", "--python", $RUNTIME_VENV_PY, "--upgrade", $spec)
     if (-not $r.Ok) { $r.Tail | ForEach-Object { Write-NavHint $_ }; return $false }
     return $true
@@ -534,6 +551,8 @@ function Split-PathEntries { param([string]$PathStr)
     return ($PathStr -split ';') | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
 }
 
+function New-NavigTempFile { return [IO.Path]::GetTempFileName() }
+
 function Stop-NavigBackgroundArtifacts {
     # Ask the runtime to stop its OWN daemon first, while the venv still exists —
     # Remove-NavigFiles runs immediately after this and deletes it.
@@ -556,15 +575,21 @@ function Stop-NavigBackgroundArtifacts {
     $venvNavig = Join-Path $RUNTIME_VENV "Scripts\navig.exe"
     if (Test-Path $venvNavig) {
         $stopTimeoutSec = 30
-        $outFile = [IO.Path]::GetTempFileName()
-        $errFile = [IO.Path]::GetTempFileName()
+        # Allocated INSIDE the try: an unwritable or full %TEMP% must fall through to the
+        # fallbacks below, not abort the uninstall (it runs under ErrorAction Stop).
+        $outFile = $null
+        $errFile = $null
         try {
+            $outFile = New-NavigTempFile
+            $errFile = New-NavigTempFile
             $p = Start-Process -FilePath $venvNavig `
                                -ArgumentList @("service", "uninstall", "--method", "task") `
                                -NoNewWindow -PassThru `
                                -RedirectStandardOutput $outFile -RedirectStandardError $errFile
             if (-not $p.WaitForExit($stopTimeoutSec * 1000)) {
-                try { $p.Kill() } catch {}
+                # Kill() only REQUESTS termination: wait (bounded) for the child to be gone,
+                # or Remove-NavigFiles races a process still holding the venv open.
+                try { $p.Kill(); [void]$p.WaitForExit(5000) } catch {}
                 Write-NavVerbose "Daemon stop timed out after ${stopTimeoutSec}s - continuing"
             } elseif ($p.ExitCode -ne 0) {
                 Write-NavVerbose "Daemon stop exited $($p.ExitCode) - continuing"
@@ -574,7 +599,9 @@ function Stop-NavigBackgroundArtifacts {
         } catch {
             Write-NavVerbose "Daemon stop failed: $($_.Exception.Message)"
         } finally {
-            Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue
+            foreach ($f in @($outFile, $errFile)) {
+                if ($f) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
+            }
         }
     }
 
@@ -767,6 +794,7 @@ function Main {
         $script:NavigExitCode = $(if ($result.Success) { 0 } else { 1 }); return
     }
 
+    $extras = Get-NavigInstallExtras
     if ($normalizedAction -eq "reinstall" -and $installState.IsInstalled) {
         Write-NavVerbose "Reinstall: cleaning existing installation"
         Invoke-NavigUninstall -PreserveUserData -ForReinstall | Out-Null
@@ -798,15 +826,15 @@ function Main {
 
     # ── Install ───────────────────────────────────────────────
     Print-Section "Install"
-    $spec = if ($Version) { "navig[interactive]==$Version" } else { "navig[interactive]" }
+    $spec = if ($Version) { "navig[$extras]==$Version" } else { "navig[$extras]" }
     Write-Step "navig" "installing $spec ..."
-    $ok = Install-Navig -PinVersion $Version
+    $ok = Install-Navig -PinVersion $Version -Extras $extras
     if (-not $ok) {
         Print-Failure `
             "navig install failed" `
             "uv exited with a non-zero code while installing navig into the runtime." `
             "Run the command below manually to see the full error output." `
-            "$UV_EXE pip install --python `"$RUNTIME_VENV_PY`" --upgrade navig[interactive]"
+            "$UV_EXE pip install --python `"$RUNTIME_VENV_PY`" --upgrade `"$spec`""
         $script:NavigExitCode = 1; return
     }
     Write-Ok "navig" "installed"

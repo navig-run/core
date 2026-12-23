@@ -740,13 +740,18 @@ class RecallStore(BaseStore):
 
     def apply_links(self, links: Iterable[tuple[str, str, str]]) -> int:
         """Replay links in order: ``(a, b, rel)`` inserts, a tombstone ``(a, b, "-rel")`` removes
-        that link (an unlink). Returns the number of links present afterwards from this replay."""
+        that link (an operator unlink, which derivation must never undo), and a retirement
+        ``(a, b, "~rel")`` removes it WITHOUT a tombstone (a derivation that stopped producing
+        it, which a later derivation may restore). Returns the net change in links."""
         rows = list(links)
 
         def _replay(conn: sqlite3.Connection) -> int:
             n = 0
             for a, b, rel in rows:
-                if rel.startswith("-"):
+                if rel.startswith("~"):
+                    n -= conn.execute("DELETE FROM links WHERE a = ? AND b = ? AND rel = ?",
+                                      (a, b, rel[1:])).rowcount
+                elif rel.startswith("-"):
                     real = rel[1:]
                     n -= conn.execute("DELETE FROM links WHERE a = ? AND b = ? AND rel = ?", (a, b, real)).rowcount
                     conn.execute("INSERT OR IGNORE INTO link_tombstones (a, b, rel) VALUES (?, ?, ?)",
@@ -806,7 +811,11 @@ class RecallStore(BaseStore):
     def replace_derived_links(self, a: str, links: Iterable[tuple[str, str, str]],
                               rels: Iterable[str]) -> list[tuple[str, str, str]]:
         """Make *a*'s links with relations in *rels* exactly *links*. Returns the changes as
-        vault lines: new links, and a tombstone ``-rel`` for each one no longer derived."""
+        vault lines: new links, and a retirement ``~rel`` for each one no longer derived.
+
+        A retirement is not a tombstone: only the operator's ``unlink`` blocks re-derivation.
+        Tombstoning automatic cleanup made a link that an extractor upgrade or a transcript
+        rewrite derived again stay missing for good."""
         want = {(x, b, r) for x, b, r in links if x == a}
         rels = tuple(rels)
         have = {(a, lk["b"], lk["rel"]) for lk in self.links_of(a) if lk["rel"] in rels}
@@ -814,7 +823,7 @@ class RecallStore(BaseStore):
         # again. It stays out of `want`, so a legacy row that predates the tombstone lands in
         # `have - want` and is retired — once, because the row is gone afterwards.
         want = {w for w in want if not self.link_tombstoned(*w)}
-        changes = [(x, b, f"-{r}") for x, b, r in sorted(have - want)] + sorted(want - have)
+        changes = [(x, b, f"~{r}") for x, b, r in sorted(have - want)] + sorted(want - have)
         self.apply_links(changes)
         return changes
 

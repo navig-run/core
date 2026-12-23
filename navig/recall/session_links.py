@@ -13,7 +13,8 @@ Target keys:
 
 Relations: ``touched`` (Edit/Write succeeded), ``planned`` (ExitPlanMode plan file),
 ``committed`` (commit output), ``linked`` (the operator linked it by hand). An unlink is a
-tombstone ``-<rel>`` appended to the vault and replayed in order by ``apply_links``.
+tombstone ``-<rel>`` appended to the vault and replayed in order by ``apply_links``; a link the
+derivation stopped producing is retired with ``~<rel>``, which removes it without a tombstone.
 """
 
 from __future__ import annotations

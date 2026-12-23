@@ -16,6 +16,7 @@ from typing import Any
 import yaml
 
 from navig import console_helper as ch
+from navig.core.coerce import coerce_bool
 
 
 def _enabled_state_file() -> Path:
@@ -49,7 +50,9 @@ def _read_enabled_state() -> dict[str, bool]:
         if not path.exists():
             return {}
         data = json.loads(path.read_text(encoding="utf-8"))
-        return {str(k): bool(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        return (
+            {str(k): coerce_bool(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        )
     except (OSError, ValueError):
         return {}
 
@@ -62,7 +65,21 @@ def _write_enabled_state(name: str, enabled: bool) -> None:
     """
     path = _enabled_state_file()
     path.parent.mkdir(parents=True, exist_ok=True)
-    state = _read_enabled_state()
+    # A strict read: `_read_enabled_state()` folds "unreadable" into {}, and writing that
+    # back would erase every other template's setting while reporting success.
+    state: dict[str, bool] = {}
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(
+                f"Cannot read template state {path}; refusing to overwrite it: {exc}"
+            ) from exc
+        if not isinstance(data, dict):
+            raise RuntimeError(
+                f"Template state {path} is not a JSON object; refusing to overwrite it"
+            )
+        state = {str(k): coerce_bool(v) for k, v in data.items()}
     state[name] = enabled
 
     fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
@@ -205,17 +222,17 @@ class Template:
     def enable(self):
         """Enable the template."""
         if not self.is_enabled():
+            _write_enabled_state(self.name, True)
             self.metadata["enabled"] = True
             self.metadata["last_enabled"] = datetime.now().isoformat()
-            _write_enabled_state(self.name, True)
             self._call_hook("onEnable")
 
     def disable(self):
         """Disable the template."""
         if self.is_enabled():
+            _write_enabled_state(self.name, False)
             self.metadata["enabled"] = False
             self.metadata["last_disabled"] = datetime.now().isoformat()
-            _write_enabled_state(self.name, False)
             self._call_hook("onDisable")
 
     def load(self):

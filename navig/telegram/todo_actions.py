@@ -84,6 +84,26 @@ def _t(key: str, **fields: Any) -> str:
     return "" if text == key else text
 
 
+def owner_refusal(user_id: int | None) -> str:
+    """"" when ``user_id`` is the install's owner, else the refusal to show.
+
+    The todo store is the operator's personal list and carries no owner or chat
+    column, while the gateway admits every member of an allowed group. So the list
+    and its buttons are the owner's alone: anyone else, in any chat, is refused.
+    The owner is the first ``telegram.allowed_users`` entry, the same rule the
+    new-device prompt uses. Fails closed when no owner is configured.
+    """
+    from navig.telegram.os_access_actions import owner_chat_id  # noqa: PLC0415
+
+    owner = owner_chat_id()
+    try:
+        if owner is not None and user_id is not None and int(user_id) == owner:
+            return ""
+    except (TypeError, ValueError):
+        pass
+    return _t("pim.toast.owner_only") or "Only the owner of this NAVIG can use its task list."
+
+
 def extension_is_off() -> bool:
     """True when the Todo extension is switched off. Never raises."""
     try:
@@ -587,6 +607,12 @@ async def handle_callback(
     generic failure and leaves the card showing state that no longer matches the
     database — the operator's only clue being that nothing happened.
     """
+    # Owner only, before anything is read: a group member must neither see nor
+    # change the operator's personal list through a button on a shared card.
+    refusal = owner_refusal(user_id)
+    if refusal:
+        return refusal
+
     now = local_now()
     body = cb_data[len(CALLBACK_PREFIX) :]
     parts = body.split(":")

@@ -59,9 +59,13 @@ REPO = Path(__file__).resolve().parents[3]
 # is what `navig install add` clones, and `plugins/*` skills ship with their plugin. The
 # fence bug was found in the builtin store only -- measured, the other 46 files are clean
 # -- so these roots are a floor placed before something falls through, not a fix.
+# `scaffold-templates` ships in the wheel too: `navig space` copies
+# `space-distillery/skill/SKILL.md` verbatim into a user's `.navig/skills/inbox/`, where
+# the normal loader discovers it.
 _ROOTS = (
     "core/navig/builtin/skills",
     "core/navig/skills",
+    "core/navig/scaffold-templates",
     "registry",
     "plugins",
 )
@@ -84,8 +88,22 @@ _DECLARES_DESCRIPTION = re.compile(r"^description:\s*\S", re.MULTILINE)
 # Measured at 98 skill files across the four roots, 90 of which declare a description
 # (52/51 builtin, 26/19 registry, 18/18 plugins, 2/2 core). The floors sit well below
 # that so churn cannot trip them, and far above the zero a mis-rooted scan produces.
+# Re-measured with the scaffold root added: 109 files, 102 declaring. Aggregate floors
+# cannot see one whole root going missing, so `_empty_roots` checks each root as well.
 _MIN_SKILL_FILES = 70
 _MIN_DECLARING = 60
+
+
+def _root_files(root: str) -> list[Path]:
+    """The skill files under one root (an absent root has none)."""
+    base = REPO / root
+    if not base.is_dir():
+        return []
+    return [
+        path
+        for path in list(base.rglob("SKILL.md")) + list(base.rglob("skill.md"))
+        if not _SKIP_DIRS & set(path.relative_to(REPO).parts)
+    ]
 
 
 def _skill_files() -> list[Path]:
@@ -97,14 +115,18 @@ def _skill_files() -> list[Path]:
     """
     seen: dict[str, Path] = {}
     for root in _ROOTS:
-        base = REPO / root
-        if not base.is_dir():
-            continue
-        for path in list(base.rglob("SKILL.md")) + list(base.rglob("skill.md")):
-            if _SKIP_DIRS & set(path.relative_to(REPO).parts):
-                continue
+        for path in _root_files(root):
             seen[str(path.resolve()).lower()] = path
     return sorted(seen.values(), key=lambda p: str(p).lower())
+
+
+def _empty_roots() -> list[str]:
+    """Declared roots that are missing, or that contribute no skill file at all.
+
+    The aggregate floors cannot see this: drop `registry/` (26 files) and the other roots
+    still clear them, so a renamed or mis-rooted tree would vanish from the scan in silence.
+    """
+    return [root for root in _ROOTS if not _root_files(root)]
 
 
 @lru_cache(maxsize=1)
@@ -131,6 +153,11 @@ def test_the_scan_actually_reads_the_skills() -> None:
     assert (REPO / "core" / "navig" / "builtin" / "skills").is_dir(), (
         f"{REPO} does not look like the repo root; every count below it is meaningless"
     )
+    empty = _empty_roots()
+    assert not empty, (
+        f"these declared skill roots are missing or hold no skill file: {empty} -- the "
+        "scan silently stopped covering them. Fix the root, or drop it with a reason."
+    )
     _, seen, declaring = _scan()
     assert seen >= _MIN_SKILL_FILES, (
         f"only {seen} skill files found across {_ROOTS} (expected >= {_MIN_SKILL_FILES}) -- "
@@ -154,3 +181,19 @@ def test_a_declared_description_reaches_the_loader() -> None:
         "Skills are model-invoked: the description is what the agent matches on, so a "
         "lost one makes the skill ship, list as present, and never be chosen."
     )
+
+
+def test_a_missing_root_is_reported(monkeypatch) -> None:
+    """Teeth for the per-root floor: a root that moved must not pass by aggregate."""
+    import sys
+
+    module = sys.modules[__name__]
+    monkeypatch.setattr(module, "_ROOTS", (*_ROOTS, "no/such/skill-root"))
+    assert _empty_roots() == ["no/such/skill-root"]
+
+
+def test_the_shipped_space_template_skill_is_scanned() -> None:
+    """`navig space` copies this file into a user's skills; it is a shipped skill."""
+    rel = "core/navig/scaffold-templates/space-distillery/skill/skill.md"
+    # lowercased: on a case-insensitive filesystem the dedupe may keep either spelling
+    assert rel in {p.relative_to(REPO).as_posix().lower() for p in _skill_files()}

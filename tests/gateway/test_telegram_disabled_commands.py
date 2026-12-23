@@ -131,3 +131,58 @@ def test_build_command_list_returns_visible_commands(patch_cfg):
     payload = _build_command_list_for_registration()
     expected = {e.command for e in _iter_unique_registry(visible_only=True)}
     assert {c["command"] for c in payload} == expected
+
+
+@pytest.mark.parametrize("text", ["/run\nid", "/run\tid", "/run id", "/RUN@MyBot\nid"])
+def test_switch_gate_parses_the_command_like_the_dispatcher(monkeypatch, tmp_path, text):
+    """`/run\nid` used to reach the gate as `run\nid` (a space-only split), miss both
+    switches, and still dispatch `/run` via the whitespace-splitting registry path."""
+    import asyncio
+
+    from navig.gateway.channels.telegram import TelegramChannel
+
+    seen: list[str] = []
+
+    async def _gate(_chat_id, cmd_bare):
+        seen.append(cmd_bare)
+        return True  # switched off: nothing past the gate may run
+
+    async def _no(**_kwargs):
+        return False
+
+    async def _ran(*_a, **_k):
+        raise AssertionError("a switched-off command was dispatched")
+
+    async def _on_message(*_a, **_k):
+        return "ok"
+
+    monkeypatch.setenv("NAVIG_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("NAVIG_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setattr("navig.gateway.channels.telegram.HAS_SESSIONS", False)
+    ch = TelegramChannel("t", on_message=_on_message, require_auth=False)
+    monkeypatch.setattr(ch, "_reject_switched_off_command", _gate)
+    for name in (
+        "_handle_pending_journal_input",
+        "_handle_pending_body_input",
+        "_handle_pending_checkin_input",
+        "_handle_pending_api_key_input",
+        "_handle_eve_pending_reply",
+        "_handle_nl_pending_reply",
+        "_handle_intake_reply",
+    ):
+        monkeypatch.setattr(ch, name, _no)
+    monkeypatch.setattr(ch, "_handle_run_cmd", _ran, raising=False)
+
+    asyncio.run(
+        ch._process_update(
+            {
+                "message": {
+                    "message_id": 1,
+                    "chat": {"id": 5, "type": "private"},
+                    "from": {"id": 5, "username": "u"},
+                    "text": text,
+                }
+            }
+        )
+    )
+    assert seen == ["run"]

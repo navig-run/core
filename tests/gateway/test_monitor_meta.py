@@ -291,9 +291,13 @@ def test_connectivity_gate_picks_up_a_toggle_without_a_restart(connectivity_conf
     assert _connectivity_enabled() is False
 
     # `navig config set …` from another process, mid-run. No cache reset — the point.
+    import os
+
     from navig.platform.paths import config_dir
 
-    (config_dir() / "config.yaml").write_text(
-        "monitors:\n  connectivity:\n    enabled: 'on'\n", encoding="utf-8"
-    )
+    path = config_dir() / "config.yaml"
+    before = path.stat().st_mtime_ns
+    path.write_text("monitors:\n  connectivity:\n    enabled: 'on'\n", encoding="utf-8")
+    # Same clock tick as the first write: the mtime alone cannot tell them apart.
+    os.utime(path, ns=(before, before))
     assert _connectivity_enabled() is True, "the gate is serving a boot-time snapshot"

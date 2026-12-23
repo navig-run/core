@@ -53,6 +53,8 @@ class CaptureBackend:
     kind: BackendKind
     program: str | None = None
     note: str = ""
+    #: False = the tool only grabs the whole screen; the caller crops a region itself.
+    takes_region: bool = True
 
     def argv(
         self,
@@ -90,21 +92,14 @@ class CaptureBackend:
             cmd.append(output)
             return cmd
         if name == "gnome-screenshot":
-            cmd = [self.program]
-            if region is not None:
-                left, top, right, bottom = region
-                cmd.extend(["-a", f"{left},{top},{right - left},{bottom - top}"])
-            elif monitor > 0:
-                cmd.extend(["-d", str(monitor)])
-            cmd.extend(["-f", output])
+            # Its -a/--area is an interactive selection and takes no geometry, and
+            # -d is a delay in seconds, so neither a region nor a monitor goes here.
+            cmd = [self.program, "-f", output]
             return cmd
         if name == "spectacle":
             # KDE's own tool: -b background, -n no notification, -o output.
-            cmd = [self.program, "-b", "-n", "-o", output]
-            if region is not None:
-                left, top, right, bottom = region
-                cmd.extend(["-r", f"{left},{top},{right - left},{bottom - top}"])
-            return cmd
+            # Its -r is an interactive selection and takes no geometry.
+            return [self.program, "-b", "-n", "-o", output]
         if name == "import":
             # ImageMagick. -window root is the whole X11 root window.
             cmd = [self.program, "-window", "root"]
@@ -127,14 +122,14 @@ _MACOS = (
 #: GNOME session bus; spectacle is KDE's. All three work without XWayland.
 _WAYLAND = (
     CaptureBackend("grim", "argv", program="grim"),
-    CaptureBackend("gnome-screenshot", "argv", program="gnome-screenshot"),
-    CaptureBackend("spectacle", "argv", program="spectacle"),
+    CaptureBackend("gnome-screenshot", "argv", program="gnome-screenshot", takes_region=False),
+    CaptureBackend("spectacle", "argv", program="spectacle", takes_region=False),
 )
 
 _X11 = (
     CaptureBackend("scrot", "argv", program="scrot"),
-    CaptureBackend("gnome-screenshot", "argv", program="gnome-screenshot"),
-    CaptureBackend("spectacle", "argv", program="spectacle"),
+    CaptureBackend("gnome-screenshot", "argv", program="gnome-screenshot", takes_region=False),
+    CaptureBackend("spectacle", "argv", program="spectacle", takes_region=False),
     CaptureBackend("import", "argv", program="import"),
 )
 

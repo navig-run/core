@@ -44,11 +44,13 @@ LOAD_FAILED = "config_load_failed"
 RECOVERED_FROM_CACHE = "config_recovered_from_cache"
 DECK_KEY_RESTORED = "deck_key_restored"
 DECK_KEY_REIDENTIFIED = "deck_key_reidentified"
+DECK_KEY_UNPERSISTED = "deck_key_unpersisted"
 SPACE_MANIFEST_UNREADABLE = "space_manifest_unreadable"
 ACTIVE_SPACE_UNREADABLE = "active_space_unreadable"
 FTS_INDEX_REPAIRED = "fts_index_repaired"
 FTS_INDEX_UNREPAIRABLE = "fts_index_unrepairable"
 WEBHOOK_TENANT_HEALED = "webhook_tenant_healed"
+WEBHOOK_SECRET_MINTED = "webhook_secret_minted"
 STORE_WRITE_REFUSED = "store_write_refused"
 STORE_READ_FAILED = "store_read_failed"
 STORE_WRITE_FAILED = "store_write_failed"
@@ -69,6 +71,7 @@ RETENTION_SWEPT = "retention_swept"
 # Upper-case on purpose: navig-browser recorded it under this literal before it had a
 # constant, and entries already in the log must keep rendering.
 PROFILE_PORT_REALLOCATED = "PROFILE_PORT_REALLOCATED"
+GATEWAY_STORAGE_MIGRATED = "gateway_storage_migrated"
 
 # Human-readable, operator-facing summaries (doctor prints these, not the raw ids).
 DESCRIPTIONS: dict[str, str] = {
@@ -108,6 +111,11 @@ DESCRIPTIONS: dict[str, str] = {
         "a NEW deck.api_key was minted over a used config (no vault mirror to restore) — "
         "the install was RE-IDENTIFIED; check for a config wipe"
     ),
+    DECK_KEY_UNPERSISTED: (
+        "deck.api_key could not be saved to config NOR mirrored in the vault — it lives "
+        "only in the running daemon, and the next start mints a new key (a new "
+        "Lighthouse identity). Make config.yaml writable or unlock the vault, then restart"
+    ),
     SPACE_MANIFEST_UNREADABLE: (
         "a space manifest could not be parsed — that space is running with EMPTY "
         "settings (no name, no pinned apps, and its finance BOOK falls back to personal)"
@@ -124,6 +132,11 @@ DESCRIPTIONS: dict[str, str] = {
     FTS_INDEX_UNREPAIRABLE: (
         "a search index could NOT be rebuilt — full-text search for that store falls "
         "back to a plain LIKE match until it is repaired"
+    ),
+    WEBHOOK_SECRET_MINTED: (
+        "the Telegram webhook was configured with no secret, so nothing proved an update "
+        "came from Telegram — a secret was generated, saved as telegram.webhook_secret "
+        "and registered with Telegram"
     ),
     WEBHOOK_TENANT_HEALED: (
         "the Telegram webhook was pointing at a DEAD lighthouse tenant (deck.api_key "
@@ -193,6 +206,13 @@ DESCRIPTIONS: dict[str, str] = {
         "a browser profile's debug port had been reserved by the OS, so the profile was "
         "moved to a free port — its login is kept; update anything that pinned the old port"
     ),
+    GATEWAY_STORAGE_MIGRATED: (
+        "gateway state (sessions, pending events, queued tasks, mesh peers) was COPIED from "
+        "the old default location into this install's storage_dir — an upgrade that moved "
+        "the default would otherwise have left it behind, invisible. Nothing was moved or "
+        "deleted: both copies still exist, and a `.migrated_from_legacy` marker next to the "
+        "new files records where they came from"
+    ),
 }
 
 
@@ -236,8 +256,13 @@ def _log_path():
     return config_dir() / "perf" / f"{LOG_NAME}.jsonl"
 
 
-def recent(limit: int = 5, *, max_age_days: float | None = 30.0) -> list[dict[str, Any]]:
+def recent(
+    limit: int = 5, *, max_age_days: float | None = 30.0, strict: bool = False
+) -> list[dict[str, Any]]:
     """The most recent incidents, newest first. Empty on any failure (never raises).
+
+    ``strict=True`` re-raises a failure to read the log instead: a health check must be
+    able to tell "no incidents" from "I could not read the incident log".
 
     Older entries are ignored by default: a wipe that was refused two months ago is
     history, not an open problem, and a doctor row that never goes green again is a row
@@ -262,6 +287,8 @@ def recent(limit: int = 5, *, max_age_days: float | None = 30.0) -> list[dict[st
         out.sort(key=lambda e: float(e.get("ts") or 0), reverse=True)
         return out[:limit]
     except Exception:  # noqa: BLE001
+        if strict:
+            raise
         return []
 
 

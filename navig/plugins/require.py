@@ -22,6 +22,7 @@ before the generic handler and prints the install hint instead of filing a crash
 
 from __future__ import annotations
 
+import importlib.util
 from collections.abc import Iterator
 from contextlib import contextmanager
 
@@ -49,6 +50,17 @@ class PluginRequired(ImportError):
         return install_hint(self.plugin)
 
 
+def _plugin_is_absent(plugin: str, exc: ImportError) -> bool:
+    """True when *plugin*'s import package cannot be found — not merely failing inside."""
+    package = plugin.replace("-", "_")
+    if getattr(exc, "name", None) == package:
+        return True
+    try:
+        return importlib.util.find_spec(package) is None
+    except (ImportError, ValueError):
+        return True
+
+
 @contextmanager
 def requires_plugin(plugin: str, capability: str) -> Iterator[None]:
     """Turn an ImportError from a plugin-backed import into an actionable error.
@@ -65,4 +77,6 @@ def requires_plugin(plugin: str, capability: str) -> Iterator[None]:
     except PluginRequired:
         raise  # already actionable — don't re-wrap and lose the original capability
     except ImportError as exc:
+        if not _plugin_is_absent(plugin, exc):
+            raise  # the plugin is installed; its own import failed — keep that error
         raise PluginRequired(plugin, capability) from exc

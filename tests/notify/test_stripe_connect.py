@@ -124,3 +124,23 @@ def test_the_shipped_program_runs_and_prints_one_result_line(tmp_path, sc):
     assert proc.returncode == 0, proc.stderr
     res = sc.parse_output(proc.stdout)
     assert res["status"] == "error" and "is not set" in res["error"]
+
+
+def test_an_existing_endpoint_on_a_later_page_is_still_reused(tmp_path, monkeypatch, sc):
+    calls: list[tuple] = []
+    first = [{"id": f"we_{i}", "url": f"https://other.example/{i}"} for i in range(100)]
+
+    def api(key, method, path, form=None):
+        calls.append((method, path))
+        if path == "account":
+            return {"id": "acct_1"}
+        if path == "webhook_endpoints?limit=100":
+            return {"data": first, "has_more": True}
+        if path == "webhook_endpoints?limit=100&starting_after=we_99":
+            return {"data": [{"id": "we_mine", "url": URL}], "has_more": False}
+        raise AssertionError(f"unexpected call {method} {path}")
+
+    monkeypatch.setattr(sc, "_api", api)
+    res = sc.connect(_env(tmp_path, f"K={LIVE}\n"), "K", URL, EVENTS)
+    assert res["status"] == "exists" and res["endpoint_id"] == "we_mine"
+    assert not [c for c in calls if c[0] == "POST"], "a duplicate endpoint was created"

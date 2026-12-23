@@ -836,7 +836,8 @@ class ResponseKeyboardBuilder:
 
         store = _store()
         row = store.get_reminder(reminder_id) if hasattr(store, "get_reminder") else None
-        if not row or int(row.get("completed") or 0):
+        # The buttons live on a DELIVERED ping, which delivery already marked completed.
+        if not row or (int(row.get("completed") or 0) and not store.is_delivered(row)):
             await self._answer(cb_id, _t("reminder.toast.closed"))
             return
 
@@ -844,13 +845,15 @@ class ResponseKeyboardBuilder:
         header = _t("notify.reminder.header")
 
         if action == "done":
-            store.complete_reminder(reminder_id)
+            store.acknowledge_reminder(reminder_id)
             await self._rem_show(chat_id, message_id, header, msg, state=_t("reminder.state.done"))
             await self._answer(cb_id, _t("reminder.toast.done"))
             return
 
         if action == "snooze":
-            stamp = await _asyncio.to_thread(store.snooze_reminder, reminder_id, seconds=3600)
+            stamp = await _asyncio.to_thread(
+                store.snooze_reminder, reminder_id, seconds=3600, reopen_delivered=True
+            )
             due_unix = None
             if stamp:
                 try:
@@ -934,7 +937,7 @@ class ResponseKeyboardBuilder:
                 # must be passed too, or the UPSERT erases the stored persona.
                 user_id=user_id,
                 chat_id=chat_id,
-                mode=state.get("mode") or "active",
+                mode=state.get("mode") or "inactive",
                 persona=state.get("persona"),
                 context=ctx,
             )
@@ -1054,7 +1057,7 @@ class ResponseKeyboardBuilder:
                 # persona. Shape matches the canonical callers in telegram.py.
                 user_id=user_id,
                 chat_id=chat_id,
-                mode=state.get("mode") or "active",
+                mode=state.get("mode") or "inactive",
                 persona=state.get("persona"),  # None keeps the stored persona
                 context=ctx,
             )
@@ -1187,6 +1190,17 @@ async def _read_url_content(url: str, *, max_chars: int = 6000) -> tuple[str, st
     stages are SSRF-guarded. ``text`` is empty only when the page could not be read at
     all; ``method`` is ``"http"`` or the browser method used (e.g. ``"playwright"``).
     """
+    from navig.tools import adaptive_read
+
+    if adaptive_read.adaptive_enabled():
+        # One reader owns every stage: at most one HTTP fetch, one light and one browser attempt.
+        read = await adaptive_read.read_page(
+            adaptive_read.ReadRequest(url=url, allow_browser=True, mode="text", max_chars=max_chars)
+        )
+        if read.status == "partial":
+            return f"[{read.explain()}]\n{read.content}", read.title, f"partial:{read.engine}"
+        return read.content, read.title, "http" if read.engine == "httpx" else read.engine
+
     text, title, method = "", "", "http"
     try:
         from navig.tools.web import web_fetch
@@ -1246,13 +1260,17 @@ def build_read_site_button(
     # url must get distinct callback_data and distinct store keys. Keying on the URL
     # alone let a later search overwrite an earlier button's payload, so tapping the
     # earlier (still-visible) button summarized against the wrong question (and, being
-    # cross-chat, bled one user's query into another's button).
-    key = _short_hash(f"{u}\x00{(query or '').strip()}", 12)
+    # cross-chat, bled one user's query into another's button). The sibling list is
+    # in the key too: the same url and query from a search with DIFFERENT results
+    # otherwise overwrote the earlier button's siblings, so "read another source"
+    # offered the later search's links. The summary cache stays keyed by (url, query).
+    sibs = [s for s in (siblings or []) if s]
+    sib_part = "\x1f".join(sibs)
+    key = _short_hash(f"{u}\x00{(query or '').strip()}\x00{sib_part}", 12)
     cb = _WEBFETCH_CB_PREFIX + key
     if len(cb.encode()) > MAX_CALLBACK_DATA:
         return None
     payload: dict = {"url": u, "query": (query or "").strip()}
-    sibs = [s for s in (siblings or []) if s]
     if sibs:
         payload["siblings"] = sibs
     (store or get_callback_store()).put(_WEBFETCH_STORE_PREFIX + key, payload, ttl=3600)
@@ -1612,10 +1630,43 @@ class CallbackHandler:
         # Telegram issues a NEW callback_query id for every press, so `_answered_callback_ids`
         # cannot see a repeat press as a repeat — see `_single_flight`.
         self._jobs_inflight: set[tuple] = set()
+        # {key: monotonic time the job completed} — see `_JOB_DEBOUNCE_S`.
+        self._jobs_done: dict[tuple, float] = {}
+
+    # How long a COMPLETED job keeps refusing its twin. In polling mode `_poll_updates`
+    # processes updates serially, so the second press of a double-tap is only handled
+    # after the first job has finished and released its key; without this window the
+    # in-flight check never sees it and the job runs twice.
+    _JOB_DEBOUNCE_S = 5.0
+
+    def _claim_job(self, key: tuple) -> bool:
+        """Mark *key* in flight; False when it is running or completed moments ago."""
+        now = time.monotonic()
+        done = getattr(self, "_jobs_done", None)
+        if done is None:  # handlers built via __new__ (tests) skip __init__
+            done = self._jobs_done = {}
+        window = self._JOB_DEBOUNCE_S
+        for stale in [k for k, t in done.items() if now - t >= window]:
+            del done[stale]
+        if key in self._jobs_inflight or key in done:
+            return False
+        self._jobs_inflight.add(key)
+        return True
+
+    def _release_job(self, key: tuple, *, completed: bool) -> None:
+        """Free *key*; a job that completed keeps refusing its twin for the debounce
+        window, a job that raised does not (an immediate retry must work)."""
+        self._jobs_inflight.discard(key)
+        if completed:
+            done = getattr(self, "_jobs_done", None)
+            if done is None:
+                done = self._jobs_done = {}
+            done[key] = time.monotonic()
 
     @asynccontextmanager
     async def _single_flight(self, key: tuple) -> AsyncIterator[bool]:
-        """Yield True if this job may start, False if an identical one is already running.
+        """Yield True if this job may start, False if an identical one is already running
+        or finished within the last `_JOB_DEBOUNCE_S` seconds.
 
         For a callback that costs real money or posts a message, a double-tap is not a
         harmless repeat: it runs the LLM twice and puts two answers in the chat. Callback-id
@@ -1624,14 +1675,50 @@ class CallbackHandler:
 
         Always releases: a raising job must not wedge the button forever.
         """
-        if key in self._jobs_inflight:
+        if not self._claim_job(key):
             yield False
             return
-        self._jobs_inflight.add(key)
+        completed = False
         try:
             yield True
+            completed = True
         finally:
-            self._jobs_inflight.discard(key)
+            self._release_job(key, completed=completed)
+
+    async def _handle_mode_repair(
+        self, cb_id: str, cb_data: str, chat_id: int, message_id: int | None
+    ) -> None:
+        """The body of the heartbeat "🔁 Switch to a working model" callback."""
+        await self._answer(cb_id, _i18n.t("tg.kbd.finding_model"))
+        outcomes: list = []
+        try:
+            import asyncio as _aio
+
+            from navig.llm.mode_repair import outcome_text, repair_modes
+
+            outcomes = await _aio.to_thread(
+                repair_modes, cb_data[len("hbfix:"):].split(",")
+            )
+            reply = outcome_text(outcomes)
+        except Exception as _hb_err:  # noqa: BLE001
+            logger.warning("mode repair callback error: %s", _hb_err)
+            reply = _i18n.t("tg.kb.repair_failed", error=_hb_err)
+        if outcomes and any(o.ok for o in outcomes) and message_id:
+            failed = [o.mode for o in outcomes if not o.ok]
+            if not failed:
+                # Every mode answered; leave no second tap that would
+                # re-point an already-fixed mode.
+                await self.channel.edit_message_reply_markup(chat_id, message_id, None)
+            else:
+                # A partial repair must keep the FAILED modes retryable: the reply
+                # reports them unchanged, and deleting the button would strand them
+                # (mode probing otherwise only runs once a day).
+                from navig.heartbeat.alert_text import repair_keyboard_for_modes
+
+                await self.channel.edit_message_reply_markup(
+                    chat_id, message_id, repair_keyboard_for_modes(failed)
+                )
+        await self.channel.send_message(chat_id, reply, parse_mode="HTML")
 
     async def handle(self, callback_query: dict[str, Any]) -> None:
         cb_id = callback_query.get("id", "")
@@ -1892,26 +1979,16 @@ class CallbackHandler:
             # working model". Prefix mirrors heartbeat.alert_text.REPAIR_CALLBACK_PREFIX
             # (pinned by tests/regression/test_health_alert_repair_button.py).
             if cb_data.startswith("hbfix:"):
-                await self._answer(cb_id, _i18n.t("tg.kbd.finding_model"))
-                any_ok = False
-                try:
-                    import asyncio as _aio
-
-                    from navig.llm.mode_repair import outcome_text, repair_modes
-
-                    outcomes = await _aio.to_thread(
-                        repair_modes, cb_data[len("hbfix:") :].split(",")
-                    )
-                    any_ok = any(o.ok for o in outcomes)
-                    reply = outcome_text(outcomes)
-                except Exception as _hb_err:  # noqa: BLE001
-                    logger.warning("mode repair callback error: %s", _hb_err)
-                    reply = _i18n.t("tg.kb.repair_failed", error=_hb_err)
-                if any_ok and message_id:
-                    # The button did its job; leave no second tap that would
-                    # re-point an already-fixed mode.
-                    await self.channel.edit_message_reply_markup(chat_id, message_id, None)
-                await self.channel.send_message(chat_id, reply, parse_mode="HTML")
+                # A second tap while the probes run (webhook) or just after (polling)
+                # would see the freshly written model as "the current primary", skip
+                # it as a candidate and switch the mode AGAIN — so one run per request.
+                async with self._single_flight(
+                    ("hbfix", chat_id, message_id, cb_data)
+                ) as may_run:
+                    if not may_run:
+                        await self._answer(cb_id, _i18n.t("tg.kbd.already_working"))
+                        return
+                    await self._handle_mode_repair(cb_id, cb_data, chat_id, message_id)
                 return
             # Same alert → "🔑 How to fix": the steps for each failing provider.
             if cb_data.startswith("hbhow:"):
@@ -4238,6 +4315,30 @@ class CallbackHandler:
         else:
             await self._answer(cb_id, "")
 
+    async def _run_audio_conversion(
+        self,
+        key: tuple,
+        chat_id: int,
+        file_id: str,
+        action: str,
+        meta: dict,
+        message_id: int,
+    ) -> None:
+        """The ⏩/🐢 conversion, run off the update consumer; releases *key* when done."""
+        completed = False
+        try:
+            ok, detail = await self.channel._edit_audio_and_reply(
+                chat_id, file_id, action, meta=meta, reply_to_message_id=message_id
+            )
+            completed = True
+        except Exception as exc:  # noqa: BLE001 - detached: nobody else would report it
+            logger.warning("audio %s conversion failed for chat=%s: %s", action, chat_id, exc)
+            ok, detail = False, "Couldn't convert that file — try again."
+        finally:
+            self._release_job(key, completed=completed)
+        if not ok:
+            await self.channel.send_message(chat_id, f"⚠️ {detail}", parse_mode=None)
+
     async def _handle_audio_file_callback(
         self,
         cb_id: str,
@@ -4278,23 +4379,31 @@ class CallbackHandler:
             # this: a double-tap would download the file twice, run ffmpeg twice and send
             # two identical tracks back. The key includes the mode so ⏩ and 🐢 on the same
             # file still run concurrently — they are different requests.
-            async with self._single_flight((chat_id, short_id, action)) as may_run:
-                if not may_run:
-                    await self._answer(cb_id, _i18n.t("tg.kbd.already_working"), show_alert=False)
-                    return
-                # Answer FIRST: Telegram spins the button until the callback is acknowledged,
-                # and re-encoding a long track takes far longer than that spinner tolerates.
+            key = (chat_id, short_id, action)
+            if not self._claim_job(key):
+                await self._answer(cb_id, _i18n.t("tg.kbd.already_working"), show_alert=False)
+                return
+            # Answer FIRST: Telegram spins the button until the callback is acknowledged,
+            # and re-encoding a long track takes far longer than that spinner tolerates.
+            try:
                 await self._answer(
                     cb_id,
                     _i18n.t("tg.kbd.speeding_up")
                     if action == "speed"
                     else _i18n.t("tg.kbd.slowing_down"),
                 )
-                ok, detail = await self.channel._edit_audio_and_reply(
-                    chat_id, file_id, action, meta=meta, reply_to_message_id=message_id
-                )
-            if not ok:
-                await self.channel.send_message(chat_id, f"⚠️ {detail}", parse_mode=None)
+            except BaseException:
+                self._release_job(key, completed=False)
+                raise
+            # Detached: in polling mode updates are processed serially, so awaiting the
+            # download + ffmpeg (up to 300 s) + upload here would stall every chat. The
+            # key stays claimed until the background job finishes.
+            from navig.core.background import spawn
+
+            spawn(
+                self._run_audio_conversion(key, chat_id, file_id, action, meta, message_id),
+                name=f"audio-{action}-{short_id}",
+            )
             return
 
         if action == "dismiss":
@@ -4914,7 +5023,12 @@ class CallbackHandler:
 
         typing_task = asyncio.create_task(self.channel._keep_typing(chat_id))
         try:
-            response = await self._get_ai_response(q + _explore_suffix(), user_id, status_sink=sink)
+            # The suffix tells the model to end with EXPLORE_Q; the conversation
+            # must record only the question the operator actually tapped —
+            # raw_user_message keeps the instruction out of durable history.
+            response = await self._get_ai_response(
+                q + _explore_suffix(), user_id, status_sink=sink, raw_user_message=q
+            )
         finally:
             typing_task.cancel()
             try:
@@ -5036,7 +5150,11 @@ class CallbackHandler:
         # summary offers sibling sources to hop between — returns the prior answer
         # instantly, skipping the web fetch + LLM call. Keyed by (url, query) since
         # the same page answered against a different question is a different summary.
-        sum_key = _WEBFETCH_SUMMARY_PREFIX + _short_hash(f"{url}\x00{query}", 16)
+        # Scoped to (chat, user) too: the body comes from the user-scoped route (their
+        # session, persona, language), so it must never be served to someone else.
+        sum_key = _WEBFETCH_SUMMARY_PREFIX + _short_hash(
+            f"{chat_id}\x00{user_id}\x00{url}\x00{query}", 16
+        )
         _cached = self.store.get(sum_key)
         cached_body = _cached.get("body") if isinstance(_cached, dict) else None
 
@@ -5051,7 +5169,7 @@ class CallbackHandler:
                 # Two-stage: plain HTTP, then a headless browser for JS-rendered
                 # (SPA) pages the HTTP fetch can't read. This is what lets 🔎 Read
                 # work on React/Vue/Next sites instead of "no readable content".
-                text, page_title, _method = await _read_url_content(url, max_chars=6000)
+                text, page_title, method = await _read_url_content(url, max_chars=6000)
                 if not text:
                     await self.channel.send_message(
                         chat_id,
@@ -5071,7 +5189,8 @@ class CallbackHandler:
                 )
                 summary = await self._get_ai_response(prompt, user_id)
                 body = (summary or "").strip() or text[:1500].strip()
-                if body:
+                # A partial read is worth showing once, not worth remembering as the answer.
+                if body and not method.startswith("partial"):
                     self.store.put(sum_key, {"body": body}, ttl=_WEBFETCH_SUMMARY_TTL)
 
             # Link out to the real page (a URL button, not a callback).
@@ -5110,13 +5229,20 @@ class CallbackHandler:
                     logger.debug("Exception suppressed (typing task cancelled): %s", exc)
 
     async def _get_ai_response(
-        self, prompt: str, user_id: int, *, status_sink: Any = None
+        self, prompt: str, user_id: int, *, status_sink: Any = None,
+        raw_user_message: str | None = None,
     ) -> str | None:
         if self.channel.on_message:
             metadata: dict[str, Any] = {"chat_id": 0, "user_id": user_id}
             if status_sink is not None:
                 # channel_router fans the agent's StatusEvents into this sink.
                 metadata["_status_sink"] = status_sink
+            if raw_user_message:
+                # The model-visible prompt may carry enrichment (the explore suffix)
+                # that must NOT be persisted as what the operator typed —
+                # channel_router reads this key into agent._raw_user_message and the
+                # conversation records that instead (incident 2026-10-22).
+                metadata["raw_user_message"] = raw_user_message
             try:
                 return await self.channel.on_message(
                     channel="telegram",

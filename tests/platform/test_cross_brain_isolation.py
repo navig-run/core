@@ -23,6 +23,7 @@ decision instead of the silent default that caused all four incidents.
 from __future__ import annotations
 
 import inspect
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -118,6 +119,9 @@ _NOT_A_BRAIN_PATH: frozenset[str] = frozenset({
     # reassurance is part of why the suite spent months writing test state into the source
     # tree; see tests/platform/test_suite_state_isolation.py.
     "find_app_root",
+    # `project_root()` is `find_app_root()` plus the cwd-inside-NAVIG_CONFIG_DIR's-project
+    # case — still derived from where the process stands, not a brain state root.
+    "project_root",
     # `invocation_cwd()` answers "which directory did the operator type this command in"
     # (NAVIG_INVOCATION_CWD, stashed by main.py before it chdir's into the active space).
     # It is the OPERATOR's position, not a brain state root: two brains run from the same
@@ -189,6 +193,19 @@ def test_annotation_filter_cannot_miss_a_path_function(
     and ``shell_rc_path`` are ``Path | None`` and return None on some platforms.
     """
     monkeypatch.setenv("NAVIG_CONFIG_DIR", str(tmp_path / "probe" / ".navig"))
+    # Calling everything runs `ensure_dirs()` and `check_docker()` too: keep every write
+    # under tmp_path without leaning on the session floor, and never spawn the real
+    # `docker` CLI (up to two 5 s probes while Docker is mid-start).
+    for var, sub in (("NAVIG_DATA_DIR", "data"), ("NAVIG_CACHE_DIR", "cache"),
+                     ("NAVIG_LOG_DIR", "logs")):
+        monkeypatch.setenv(var, str(tmp_path / "probe" / sub))
+    spawned: list[list[str]] = []
+
+    def _no_spawn(cmd, *args, **kwargs):
+        spawned.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", _no_spawn)
 
     predicted: set[str] = set()
     actual: set[str] = set()
@@ -210,6 +227,9 @@ def test_annotation_filter_cannot_miss_a_path_function(
         except Exception:  # noqa: BLE001 — a raising path fn is not our concern here
             continue
 
+    assert spawned and all(c[0] == "docker" for c in spawned), (
+        f"check_docker() must have run against the stub, saw {spawned}"
+    )
     assert not unannotated, (
         "These public paths.py functions have no return annotation, so _brain_paths cannot "
         "tell whether they yield a Path and will SKIP them:\n"

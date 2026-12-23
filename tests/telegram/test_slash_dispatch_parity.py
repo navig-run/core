@@ -82,16 +82,66 @@ def test_the_scan_actually_finds_the_parameterised_commands():
         assert expected in names, f"/{expected} reads text but was not discovered"
 
 
+def _usage_takes_an_argument(usage: str) -> bool:
+    """`/lang <language>`, `/search [query]` — a placeholder means an argument."""
+    return "<" in usage or "[" in usage
+
+
+def _handlers_that_drop_their_argument(registry, mixin) -> list[str]:
+    """Commands whose usage advertises an argument but whose handler has no `text`.
+
+    The candidates come from the registry's usage hints, NOT from the handler
+    signatures — deriving them from signatures that already contain `text` and
+    then asserting `text` is there could never fail.
+    """
+    missing = []
+    for entry in registry:
+        if not entry.handler or not _usage_takes_an_argument(entry.usage or ""):
+            continue
+        method = getattr(mixin, entry.handler, None)
+        if method is None:
+            continue
+        if "text" not in inspect.signature(method).parameters:
+            missing.append(f"{entry.command} -> {entry.handler}")
+    return missing
+
+
 def test_every_parameterised_handler_can_receive_its_argument():
     """Both dispatchers filter kwargs by signature, so a handler that omits the
     parameter is silently called WITHOUT it rather than raising — the argument
     just vanishes and the command behaves as though it were sent bare."""
-    missing = [
-        f"{cmd} -> {handler}"
-        for cmd, handler in _parameterised_commands()
-        if "text" not in inspect.signature(getattr(tc.TelegramCommandsMixin, handler)).parameters
+    advertised = [
+        e for e in tc._SLASH_REGISTRY if e.handler and _usage_takes_an_argument(e.usage or "")
     ]
+    assert len(advertised) >= _MIN_PARAMETERISED, (
+        f"only {len(advertised)} commands advertise an argument in their usage — "
+        "the usage scan is broken, not the registry"
+    )
+    missing = _handlers_that_drop_their_argument(tc._SLASH_REGISTRY, tc.TelegramCommandsMixin)
     assert not missing, f"handlers that cannot receive their argument: {missing}"
+
+
+def test_the_argument_check_would_catch_a_handler_without_text():
+    """Teeth: a usage hint that promises an argument, on a handler that cannot take
+    one, must be reported — and the same handler with `text` must pass."""
+
+    class _Mixin:
+        async def _handle_dropper(self, chat_id, user_id):  # noqa: ANN001
+            return None
+
+        async def _handle_keeper(self, chat_id, user_id, text=""):  # noqa: ANN001
+            return None
+
+    registry = [
+        tc.SlashCommandEntry(command="dropper", description="", handler="_handle_dropper",
+                             usage="/dropper <thing>"),
+        tc.SlashCommandEntry(command="keeper", description="", handler="_handle_keeper",
+                             usage="/keeper [thing]"),
+        tc.SlashCommandEntry(command="bare", description="", handler="_handle_dropper"),
+    ]
+    assert _handlers_that_drop_their_argument(registry, _Mixin) == [
+        "dropper -> _handle_dropper"
+    ]
 
 
 def test_lang_is_registered_and_visible():

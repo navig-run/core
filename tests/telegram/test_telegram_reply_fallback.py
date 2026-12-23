@@ -153,3 +153,33 @@ def test_add_reply_fields_is_a_noop_without_a_reply_target():
     form = MagicMock()
     TelegramChannel._add_reply_fields(form, None)
     form.add_field.assert_not_called()
+
+
+async def test_reply_fallback_still_runs_after_the_429_budget_is_spent(monkeypatch):
+    """The fallback shared `_retry_count` with the 429 branch: three rate-limit retries
+    used it up, and a following 'reply not found' then dropped the message."""
+    import asyncio
+
+    from navig.gateway.channels import telegram as tg
+
+    async def _no_sleep(_s):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+    limited = [
+        _FakeResp({"ok": False, "parameters": {"retry_after": 0}}, status=429)
+        for _ in range(tg._API_CALL_MAX_RETRIES)
+    ]
+    session = _FakeSession([
+        *limited,
+        _FakeResp({"ok": False, "description": "Bad Request: message to be replied not found"}),
+        _FakeResp({"ok": True, "result": {"message_id": 9}}),
+    ])
+    ch = _channel(session)
+
+    result = await ch._api_call(
+        "sendMessage", {"chat_id": 1, "text": "card", "reply_to_message_id": 5}
+    )
+
+    assert result == {"message_id": 9}, "the message was dropped after rate-limit retries"
+    assert "reply_to_message_id" not in session.posts[-1]["json"]

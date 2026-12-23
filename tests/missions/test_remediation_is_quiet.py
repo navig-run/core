@@ -64,6 +64,27 @@ async def test_the_agent_runs_under_a_grant_naming_the_mission(tmp_path, monkeyp
     assert ap.current_mission_grant() is None, "the grant must not leak past the run"
 
 
+async def test_a_standing_goal_never_inherits_the_global_allowlist(tmp_path, monkeypatch):
+    # A goal is promised read-only work; a mutating missions.allowed_commands entry
+    # must not reach its grant.
+    ex = _executor(tmp_path, {"allowed_commands": ["navig service restart"]})
+    mission = Mission(title="Goal: x (cycle 1)", capability="goal", payload={"message": "m"})
+    seen: dict = {}
+
+    class _Agent:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def run_agentic(self, **kw):
+            seen["grant"] = ap.current_mission_grant()
+            return "done"
+
+    monkeypatch.setattr("navig.agent.conv.ConversationalAgent", _Agent)
+
+    await ex._run_agent(mission)
+    assert seen["grant"].allowed_commands == ()
+
+
 async def test_inside_the_run_a_mutating_tool_is_denied_not_prompted(tmp_path, monkeypatch):
     """End to end through the real gate: the agent asks for a write, gets a denial
     string back, and the prompting backend is never reached."""
@@ -87,7 +108,7 @@ async def test_inside_the_run_a_mutating_tool_is_denied_not_prompted(tmp_path, m
 
                 self.built_with = kw
 
-            async def run_agentic(self, **kw):
+            async def run_agentic(self, message=None, **kw):
                 results["read"] = await ap.gate_agent_tool_call(
                     "bash_exec", parameters={"command": "navig service status"}
                 )
@@ -420,3 +441,53 @@ async def test_each_mission_gets_its_own_unsaved_conversation(tmp_path, monkeypa
         assert history.persist is False and history.get_messages() == []
         assert mission.mission_id.replace("-", "_") in history._user_id.replace("-", "_")
         assert history._user_id != "default"
+
+
+# ── a mission cancelled before it runs still reports ─────────────────────────
+
+
+async def test_a_verifier_rejected_remediation_is_still_pushed(tmp_path, monkeypatch):
+    """An AUTO mission the verifier rejects returned before the push — a terminal
+    system mission that told nobody."""
+    ex = _executor(tmp_path)
+    mission = Mission(title="Remediate", capability="remediate", metadata={"autonomy": "auto"})
+    ex.store.create_mission(mission)
+
+    async def _unsafe(m):
+        return SimpleNamespace(safe=False, reason="rewrites routing", to_dict=lambda: {})
+
+    monkeypatch.setattr(ex, "_verify_mission", _unsafe)
+    sent: list = []
+
+    async def fake_dispatch(type_key, title, body, **kw):
+        sent.append((type_key, title))
+
+    monkeypatch.setattr("navig.notify.router.dispatch", fake_dispatch)
+
+    result = await ex._execute(mission)
+
+    assert result.status.value == "cancelled"
+    assert len(sent) == 1
+    assert sent[0][0] == "mission_complete" and "cancelled" in sent[0][1]
+
+
+async def test_a_denied_approval_remediation_is_still_pushed(tmp_path, monkeypatch):
+    ex = _executor(tmp_path)
+    mission = Mission(title="Remediate", capability="remediate", metadata={"autonomy": "approval"})
+    ex.store.create_mission(mission)
+
+    async def _deny(m):
+        return False
+
+    monkeypatch.setattr(ex, "_request_approval", _deny)
+    sent: list = []
+
+    async def fake_dispatch(type_key, title, body, **kw):
+        sent.append((type_key, title))
+
+    monkeypatch.setattr("navig.notify.router.dispatch", fake_dispatch)
+
+    result = await ex._execute(mission)
+
+    assert result.status.value == "cancelled"
+    assert len(sent) == 1 and "cancelled" in sent[0][1]

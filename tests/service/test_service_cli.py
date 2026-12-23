@@ -261,7 +261,8 @@ def test_service_status_json_includes_service_manager_detail(monkeypatch):
     payload = json.loads(result.stdout)
     assert payload["running"] is True
     assert payload["pid"] == 321
-    assert payload["children"] == [{"name": "gateway", "alive": True}]
+    # No pid to verify: `alive` is null (unverified), the snapshot is kept beside it.
+    assert payload["children"] == [{"name": "gateway", "alive": None, "alive_snapshot": True}]
     assert payload["detail"] == "Daemon process: RUNNING"
 
 

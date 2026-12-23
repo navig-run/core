@@ -226,3 +226,73 @@ def test_a_missing_migration_step_fails_loudly(tmp_path: Path) -> None:
     conn = sqlite3.connect(tmp_path / "x.db")
     with pytest.raises(RuntimeError, match="migration path missing"):
         store._migrate(conn, 98, 99)
+
+
+def test_legacy_rows_merge_into_a_table_that_already_has_data(tmp_path: Path) -> None:
+    """A canonical row is not proof the legacy table was migrated.
+
+    The rewritten store opened this v1 database and the operator created one card before
+    the rescue ran. The old guard ("canonical table is non-empty -> skip") then skipped
+    the whole legacy table and the version bump made that permanent.
+    """
+    db = tmp_path / "board.db"
+    store = BoardStore(db)
+    live = store.create_card(title="Written by the rewritten store")
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.executescript(_LEGACY_SQL)
+    conn.execute(
+        "INSERT INTO goals (id, title, created_at, updated_at) VALUES (?,?,?,?)",
+        ("g1", "Legacy goal", _TS, _TS),
+    )
+    for card_id, title in (("c0", "Legacy task 0"), (live["id"], "Older snapshot")):
+        conn.execute(
+            "INSERT INTO cards (id, goal_id, title, created_at, updated_at)"
+            " VALUES (?,?,?,?,?)",
+            (card_id, "g1", title, _TS, _TS),
+        )
+    conn.execute(
+        "INSERT INTO card_history (card_id, to_stage, ts) VALUES (?,?,?)",
+        ("c0", "backlog", _TS),
+    )
+    history_before = conn.execute("SELECT COUNT(*) FROM board_history").fetchone()[0]
+
+    store._adopt_legacy_tables(conn)
+    conn.commit()
+
+    titles = sorted(
+        r[0] for r in conn.execute("SELECT title FROM board_card").fetchall()
+    )
+    assert titles == ["Legacy task 0", "Written by the rewritten store"], titles
+    # A colliding integer history id is a different row: it must arrive, not be ignored.
+    history_after = conn.execute("SELECT COUNT(*) FROM board_history").fetchone()[0]
+    assert history_after == history_before + 1
+    conn.close()
+
+
+def test_a_dangling_reference_does_not_lose_the_valid_rows(tmp_path: Path) -> None:
+    """One legacy card pointing at a deleted goal must not block the other cards.
+
+    The bulk `INSERT ... SELECT` failed on the foreign key as a whole, the handler logged
+    and moved on, and the version bump made every valid card permanently invisible.
+    """
+    db = tmp_path / "board.db"
+    _legacy_db(db, cards=3)
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "INSERT INTO cards (id, goal_id, title, created_at, updated_at) VALUES (?,?,?,?,?)",
+        ("orphan", "deleted-goal", "Card of a deleted goal", _TS, _TS),
+    )
+    conn.commit()
+    conn.close()
+
+    store = BoardStore(db)
+
+    titles = {c["title"] for c in store.list_cards()}
+    assert {"Legacy task 0", "Legacy task 1", "Legacy task 2"} <= titles, titles
+    conn = sqlite3.connect(db)
+    names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    # The rejected row keeps its table's legacy name so it stays findable by hand.
+    assert "cards" in names, names
+    assert conn.execute("SELECT COUNT(*) FROM cards").fetchone()[0] == 4
+    conn.close()

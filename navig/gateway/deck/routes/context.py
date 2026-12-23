@@ -308,9 +308,13 @@ async def handle_deck_spaces(request: "web.Request") -> "web.Response":
         active_name = active_default
         try:
             from navig.commands.space import resolve_active_space  # type: ignore[import]
+            from navig.spaces.contracts import normalize_space_name  # type: ignore[import]
+
             resolved = resolve_active_space()
             if resolved:
-                active_name = resolved
+                # resolve_active_space returns NAVIG_SPACE verbatim ("homelab-space",
+                # "My Space"); discovery keys are normalized, so compare like with like.
+                active_name = normalize_space_name(resolved)
         except Exception:
             pass
 

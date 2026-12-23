@@ -195,6 +195,7 @@ async def handle_deck_skill_distill(request: "web.Request") -> "web.Response":
     from navig.skill_distill import (
         DistillError,
         distill,
+        ledger_undone,
         parse_duration,
         render_skill_md,
         slice_ledger,
@@ -221,7 +222,13 @@ async def handle_deck_skill_distill(request: "web.Request") -> "web.Response":
         # An explicit "last" beside "ops" is the window the ids were previewed
         # from — keep its label so the confirmed draft matches the preview.
         label = f"last {last}" if not op_ids or explicit_last else ""
-        result = distill(records, name=name, window_label=label)
+        result = distill(
+            records,
+            name=name,
+            window_label=label,
+            # An explicit ops slice rarely carries the undo entry itself.
+            undone=ledger_undone(recorder) if op_ids else None,
+        )
         return result, render_skill_md(result), [r.id for r in records]
 
     try:

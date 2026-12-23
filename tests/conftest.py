@@ -937,11 +937,11 @@ navig_log_capture = log_messages
 def _isolate_navig_config_dir(tmp_path_factory):
     """Isolate the independent state roots for the whole session.
 
-    They are genuinely independent — each is resolved by its own code path, and
-    setting one says nothing about the others:
+    Each is resolved by its own code path; only the data dir is derived from another
+    (``config_dir()/"data"``) when its own env var is unset:
 
     * ``NAVIG_CONFIG_DIR`` -> ``global_config_dir``
-    * ``NAVIG_DATA_DIR``   -> ``paths.data_dir()`` (its own env var, else ``home/.navig/data``)
+    * ``NAVIG_DATA_DIR``   -> ``paths.data_dir()`` (its own env var, else ``config_dir()/data``)
     * ``NAVIG_CACHE_DIR``  -> ``paths.cache_dir()`` (its own env var, else the OS cache)
     * ``NAVIG_LOG_DIR``    -> ``paths.log_dir()`` (its own env var, else the OS log dir)
     * app-root detection   -> ``base_dir`` (hosts / apps / cache), from the **CWD**
@@ -1009,10 +1009,11 @@ def _isolate_navig_config_dir(tmp_path_factory):
     old_value = os.environ.get("NAVIG_CONFIG_DIR")
     os.environ["NAVIG_CONFIG_DIR"] = str(isolated)
 
-    # NAVIG_DATA_DIR is NOT derived from NAVIG_CONFIG_DIR. `paths.data_dir()` reads its own
-    # env var and otherwise falls back to `home_dir()/".navig"/"data"`, so isolating the
-    # config dir alone leaves every database pointing at the operator's REAL ~/.navig/data
-    # (690 files here, including live connections.db and contacts.db).
+    # `paths.data_dir()` reads NAVIG_DATA_DIR first and otherwise falls back to
+    # `config_dir()/"data"`, so isolating NAVIG_CONFIG_DIR above already moves the data dir.
+    # Setting NAVIG_DATA_DIR explicitly guards the cases that bypass that derivation: a
+    # NAVIG_DATA_DIR leaked in from the operator's environment (it wins over config_dir),
+    # and the system-service branch, which resolves to /var/lib/navig instead.
     #
     # Nothing depends on that today — verified by redirecting HOME and running
     # tests/store + tests/memory: 804 passed and ZERO files appeared under the fake home.

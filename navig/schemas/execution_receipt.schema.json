@@ -5,7 +5,7 @@
   "description": "Immutable audit record produced by every Mission execution",
   "type": "object",
   "additionalProperties": false,
-  "required": ["receipt_id", "mission_id", "node_id", "outcome", "completed_at"],
+  "required": ["receipt_id", "mission_id", "node_id", "title", "capability", "outcome", "completed_at"],
   "properties": {
     "receipt_id":      { "type": "string", "format": "uuid" },
     "mission_id":      { "type": "string", "format": "uuid" },

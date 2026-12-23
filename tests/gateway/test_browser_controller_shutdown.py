@@ -132,3 +132,43 @@ async def test_every_teardown_between_start_and_the_browser_is_guarded():
         "an earlier teardown raised and the browser was never closed — its window is "
         "still on the operator's screen. Guard the teardown that raised."
     )
+
+
+class _LaunchingController:
+    """Records whether a route tried to drive (and so lazily launch) the browser."""
+
+    def __init__(self) -> None:
+        self.navigated: list[str] = []
+
+    async def navigate(self, url: str) -> None:
+        self.navigated.append(url)
+
+
+class _Request:
+    async def json(self):
+        return {"url": "https://example.com"}
+
+
+async def test_browser_routes_refuse_work_once_shutdown_has_begun(monkeypatch):
+    """`stop()` closes the browser BEFORE the HTTP runner is cleaned up, so a
+    /browser/navigate served in between would relaunch Chromium after its teardown and
+    orphan it. Once `running` is cleared the route must refuse, without touching it."""
+    import json as _json
+    from types import SimpleNamespace
+
+    from navig.gateway.routes import browser as browser_routes
+
+    monkeypatch.setattr(browser_routes, "require_bearer_auth", lambda _r, _g: None)
+    ctrl = _LaunchingController()
+    gw = SimpleNamespace(running=False, browser_controller=ctrl)
+
+    resp = await browser_routes._navigate(gw)(_Request())
+
+    assert resp.status == 503
+    assert _json.loads(resp.text)["error_code"] == "shutting_down"
+    assert ctrl.navigated == [], "a browser was driven after shutdown began"
+
+    gw.running = True
+    resp = await browser_routes._navigate(gw)(_Request())
+    assert resp.status == 200
+    assert ctrl.navigated == ["https://example.com"]

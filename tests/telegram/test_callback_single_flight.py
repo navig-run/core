@@ -97,11 +97,39 @@ def test_single_flight_admits_one_and_refuses_the_twin():
             seen.append(after)
         return seen
 
-    assert asyncio.run(run()) == [True, False, True, True], (
-        "expected: admitted, twin refused, a DIFFERENT key admitted, and the key reusable "
-        "once the first finished"
+    assert asyncio.run(run()) == [True, False, True, False], (
+        "expected: admitted, twin refused, a DIFFERENT key admitted, and the key still "
+        "refused right after the first finished (debounce window)"
     )
     assert not h._jobs_inflight, "the in-flight set leaked an entry"
+
+
+def test_a_queued_twin_after_completion_is_refused_then_the_window_expires(monkeypatch):
+    """Polling processes updates SERIALLY: the second tap of a double-tap is handled only
+    after the first job finished and released its key. The in-flight check alone admits
+    it, so a just-completed key keeps refusing its twin for a short window."""
+    from navig.gateway.channels import telegram_keyboards as tk
+
+    clock = [1000.0]
+    monkeypatch.setattr(tk.time, "monotonic", lambda: clock[0])
+    ch = _Channel()
+    ch.gate.set()
+    h = _handler(ch)
+
+    async def tap(cb_id):
+        await h._handle_dig_deeper_callback(
+            cb_id=cb_id, chat_id=1, user_id=2, cb_key="k", entry=_Entry()
+        )
+
+    async def run():
+        await tap("c1")                  # the first job runs to completion
+        await tap("c2")                  # the queued twin, handled right after
+        clock[0] += CallbackHandler._JOB_DEBOUNCE_S + 0.1
+        await tap("c3")                  # a deliberate press later is honoured
+
+    asyncio.run(run())
+    assert h.ai_calls == 2, f"the model ran {h.ai_calls} times; expected c1 and c3 only"
+    assert any("Already going deeper" in a for a in h.answers)
 
 
 def test_single_flight_releases_when_the_body_raises():

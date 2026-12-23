@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-__all__ = ["coerce_bool", "coerce_int"]
+__all__ = ["coerce_bool", "coerce_fail_closed", "coerce_int"]
 
 # Case-folded token sets. Kept as frozensets for O(1) membership and immutability.
 _TRUE_TOKENS = frozenset({"1", "true", "yes", "on", "t", "y"})
@@ -121,6 +121,20 @@ def coerce_bool(value: Any, default: bool = False) -> bool:
     return default
 
 
+def coerce_fail_closed(value: Any) -> bool:
+    """A security switch that stays ON unless it is explicitly turned off.
+
+    :func:`coerce_bool` maps ``""`` to False, which is right for a feature toggle and
+    wrong for ``require_auth``: an accidentally empty YAML/CLI value would open the bot
+    to everyone. Here ``None``, empty / whitespace-only and unrecognised values all
+    resolve to True; only an explicit false token (``False``, ``0``, "false", "off" …)
+    turns the switch off.
+    """
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return True
+    return coerce_bool(value, default=True)
+
+
 def coerce_id_set(value: Any) -> tuple[set[int], bool]:
     """Parse a config-supplied collection of numeric ids into ``(ids, was_present)``.
 
@@ -153,14 +167,17 @@ def coerce_id_set(value: Any) -> tuple[set[int], bool]:
         text = value.decode() if isinstance(value, bytes) else value
         items: list[Any] = [part for part in re.split(r"[,\s]+", text.strip()) if part]
     elif isinstance(value, bool):
-        # bool is an int subclass; a boolean here is a config mistake, not an id.
-        items = []
+        # bool is an int subclass; a boolean here is a config mistake, not an id. It is
+        # still PRESENT: `allowed_users: true` must deny, never read as "no allowlist".
+        return set(), True
     elif isinstance(value, int):
         items = [value]
     elif isinstance(value, (list, tuple, set, frozenset)):
         items = list(value)
     else:
-        items = []
+        # An unsupported shape (a dict, a float, …) was written by someone meaning to
+        # restrict access: configured, nothing usable — fail closed.
+        return set(), True
 
     ids: set[int] = set()
     for item in items:
@@ -172,18 +189,24 @@ def coerce_id_set(value: Any) -> tuple[set[int], bool]:
 
 
 def coerce_id_rejects(value: Any) -> list[str]:
-    """The entries :func:`coerce_id_set` could not parse, for reporting."""
-    if value is None or isinstance(value, bool):
+    """The entries :func:`coerce_id_set` could not parse, for reporting.
+
+    A value of an unsupported type (a bool, a dict, …) is reported whole: nothing in it
+    could be used, and the caller fails closed on it.
+    """
+    if value is None:
         return []
     if isinstance(value, (str, bytes)):
         text = value.decode() if isinstance(value, bytes) else value
         items: list[Any] = [part for part in re.split(r"[,\s]+", text.strip()) if part]
+    elif isinstance(value, bool):
+        return [repr(value)[:40]]
     elif isinstance(value, int):
         return []
     elif isinstance(value, (list, tuple, set, frozenset)):
         items = list(value)
     else:
-        return []
+        return [repr(value)[:40]]
 
     bad: list[str] = []
     for item in items:

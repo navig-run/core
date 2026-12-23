@@ -221,3 +221,24 @@ def test_no_real_defects_are_parked_in_the_baseline(guard):
     assert block.count("# ── artifact:") >= 2, (
         "the artifact entries lost their written reasons"
     )
+
+
+def test_mypy_cache_lives_where_npm_run_clean_removes_it(guard, monkeypatch):
+    """`npm run clean` (clean:core: `cd core && rm -rf ... .dev/cache/ ...`) deletes
+    core/.dev/cache/ — a cache anywhere else outlives it."""
+    seen: list[list[str]] = []
+
+    class _Proc:
+        stdout = "Success: no issues found in 1 source file\n"
+        stderr = ""
+
+    def _fake_run(args, **_kw):
+        seen.append(list(args))
+        return _Proc()
+
+    monkeypatch.setattr(guard.subprocess, "run", _fake_run)
+    guard._scan_scope("navig", guard.CORE)
+
+    args = seen[0]
+    cache = Path(args[args.index("--cache-dir") + 1]).resolve()
+    assert cache.is_relative_to((REPO / "core" / ".dev" / "cache").resolve()), cache

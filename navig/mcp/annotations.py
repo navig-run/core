@@ -953,9 +953,10 @@ def annotations_for(name: str, level: str | None) -> dict[str, bool]:
     hints: dict[str, bool] = {
         "readOnlyHint": readonly,
         "destructiveHint": not readonly,
+        # Always explicit: MCP reads an OMITTED openWorldHint as true, so leaving it
+        # out advertised every local-only tool as crossing a trust boundary.
+        "openWorldHint": name in OPEN_WORLD_TOOLS,
     }
-    if name in OPEN_WORLD_TOOLS:
-        hints["openWorldHint"] = True
     if readonly:
         # A read can be repeated freely; a write must not be described as idempotent.
         hints["idempotentHint"] = True
@@ -971,7 +972,9 @@ OUTPUT_SCHEMA_KINDS: dict[str, str] = {
     "navig_list_databases": "list",
     "navig_list_wiki_pages": "list",
     "navig_search_wiki": "list",
-    "navig_search_docs": "list",
+    # `navig_search_docs` is an OBJECT: it returns {success, query, results}, never
+    # the {"items": [...]} envelope a "list" schema requires.
+    "navig_search_docs": "object",
     "memory_key_facts_retrieve": "list",
     "navig_host_info": "object",
     "navig_app_info": "object",

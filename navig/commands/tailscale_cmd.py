@@ -23,11 +23,14 @@ tailscale_app = typer.Typer(
 
 @tailscale_app.command("status")
 def ts_status(
+    ctx: typer.Context,
     json_out: bool = typer.Option(False, "--json"),
 ) -> None:
     """Show Tailscale status and peer list."""
     from navig.integrations.tailscale import Tailscale  # noqa: PLC0415
 
+    # The root `navig --json` lands in ctx.obj, not in this subcommand's option.
+    json_out = json_out or bool(ctx.obj and ctx.obj.get("json"))
     status = asyncio.run(Tailscale().status())
     if json_out:
         # NOT console.print(json.dumps(...)) — Rich hard-wraps at the console width once

@@ -36,7 +36,8 @@ def config_file(tmp_path, monkeypatch):
 def test_editor_is_used_when_the_operator_set_one(config_file, monkeypatch):
     monkeypatch.setenv("EDITOR", "vim -u NONE")
     launched: list[list[str]] = []
-    monkeypatch.setattr(subprocess, "Popen", lambda argv, **kw: launched.append(argv))
+    # run, not Popen: the command must not return while the editor holds the terminal.
+    monkeypatch.setattr(subprocess, "run", lambda argv, **kw: launched.append(argv))
 
     config_cmd.edit_config()
 

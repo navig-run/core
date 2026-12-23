@@ -37,6 +37,7 @@ __all__ = [
     "deliver",
     "expire",
     "list_inbox",
+    "count_inbox_states",
     "send",
     "valid_participant",
 ]
@@ -161,6 +162,14 @@ def list_inbox(
     if not valid_participant(recipient):
         raise CoordinationError(f"invalid recipient {recipient!r}")
     return (store or get_coordination_store()).list_inbox(recipient, states=states, limit=limit)
+
+
+def count_inbox_states(
+    recipient: str, *, store: CoordinationStore | None = None
+) -> dict[str, int]:
+    if not valid_participant(recipient):
+        raise CoordinationError(f"invalid recipient {recipient!r}")
+    return (store or get_coordination_store()).count_inbox_states(recipient)
 
 
 def deliver(message_id: str, *, store: CoordinationStore | None = None) -> dict[str, Any]:

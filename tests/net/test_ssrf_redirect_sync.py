@@ -42,10 +42,12 @@ def _mock_resolve_map(mapping: dict[str, str], default: str = "8.8.8.8"):
 
 
 def _patch_requests_get(monkeypatch, handler):
-    def _fake_get(url, **kw):
+    # safe_get walks the chain on ONE requests.Session (cookies survive a hop), so the
+    # seam is Session.get, not the module-level requests.get.
+    def _fake_get(self, url, **kw):
         return handler(str(url), **kw)
 
-    monkeypatch.setattr(requests, "get", _fake_get)
+    monkeypatch.setattr(requests.Session, "get", _fake_get)
 
 
 def test_safe_get_blocks_redirect_to_internal(monkeypatch):
@@ -127,3 +129,65 @@ def test_safe_get_initial_block_never_touches_the_network(monkeypatch):
         with pytest.raises(SsrfBlockedError):
             safe_get("http://start.internal/")
     assert called["n"] == 0  # check_url rejected it before any requests.get call
+
+
+def test_safe_get_cross_origin_redirect_drops_credentials(monkeypatch):
+    seen: dict[str, dict] = {}
+
+    def handler(url, **kw):
+        seen[url] = kw
+        if url == "http://a.example/":
+            return _Resp(302, headers={"location": "https://b.example/land"})
+        return _Resp(200, text="landed")
+
+    _patch_requests_get(monkeypatch, handler)
+    with _mock_resolve_map({}, default="8.8.8.8"):
+        safe_get(
+            "http://a.example/",
+            headers={"Authorization": "Bearer s3cret", "Accept": "x/y"},
+            auth=("user", "pw"),
+            cookies={"sid": "1"},
+        )
+    second = seen["https://b.example/land"]
+    assert "auth" not in second and "cookies" not in second
+    assert second["headers"] == {"Accept": "x/y"}
+    assert seen["http://a.example/"]["headers"]["Authorization"] == "Bearer s3cret"
+
+
+def test_safe_get_keeps_cookies_set_by_an_intermediate_redirect():
+    """A cookie set by hop 1's 302 (consent / LB affinity / anti-bot) must reach hop 2.
+    Each hop used to be a fresh top-level requests.get — a fresh session — so the target
+    saw an unauthenticated request. Real loopback server; the policy admits loopback."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from navig.net.ssrf import SsrfPolicy
+
+    seen: dict[str, str] = {}
+
+    class _H(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802 - http.server API
+            if self.path == "/start":
+                self.send_response(302)
+                self.send_header("Set-Cookie", "consent=yes; Path=/")
+                self.send_header("Location", "/land")
+            else:
+                seen["cookie"] = self.headers.get("Cookie") or ""
+                self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *a):  # keep pytest output clean
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), _H)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_address[1]}/start"
+        resp = safe_get(url, SsrfPolicy(allow_private_network=True), timeout=5)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert resp.status_code == 200
+    assert "consent=yes" in seen["cookie"]

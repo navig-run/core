@@ -33,7 +33,11 @@ class MatrixChannelAdapter:
     def _ensure_bot(self):
         """Lazy-load and configure the NavigMatrixBot."""
         if self._bot is not None:
-            return
+            if self._owns_bot or self._bot.is_running:
+                return
+            # A borrowed singleton that its owner stopped (or replaced) is dead to us, and
+            # start() never restarts a bot we don't own — drop it and resolve again.
+            self._bot = None
         try:
             from navig.comms.matrix import NavigMatrixBot, get_matrix_bot
 
@@ -65,8 +69,13 @@ class MatrixChannelAdapter:
         sync loop, and `NavigMatrixBot.stop()` also clears the module-level
         registration, so every later `get_matrix_bot()` would return None while the
         owner still holds a reference to the now-dead object.
+
+        An owned bot is stopped whether or not it reports running: a start that
+        failed part-way (login raised after the client was created) leaves
+        ``is_running`` False with an open client and store, and
+        ``NavigMatrixBot.stop()`` is safe on a bot that never ran.
         """
-        if self._bot and self._owns_bot and self._bot.is_running:
+        if self._bot and self._owns_bot:
             await self._bot.stop()
 
     async def send(self, target: str, message: str, **kwargs) -> str | None:

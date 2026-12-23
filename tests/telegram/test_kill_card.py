@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -236,8 +238,9 @@ async def test_the_confirm_callback_rewrites_the_card_it_came_from(monkeypatch) 
         },
     )
 
+    channel = SimpleNamespace(_api_call=AsyncMock())
     await commands._handle_kill_confirm_callback(
-        object(), 1, 1, "kill_confirm:node:soft", message_id=88
+        channel, 1, 1, "kill_confirm:node:soft", message_id=88
     )
 
     assert recorder.sends == []

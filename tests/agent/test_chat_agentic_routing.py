@@ -52,6 +52,7 @@ class TestChatAgenticRouting:
             on_partial=None,
             tier_override="",
             effort="",
+            session_key="",
         )
         assert result == "agentic reply"
 

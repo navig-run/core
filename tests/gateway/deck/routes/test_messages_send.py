@@ -151,6 +151,23 @@ async def test_no_route_returns_404(monkeypatch):
         assert r.status == 404
 
 
+async def test_ambiguous_route_returns_400(monkeypatch):
+    pytest.importorskip("aiohttp")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from navig.messaging.routing import AmbiguityError
+
+    def _raise(target, network):
+        raise AmbiguityError("alice", ["sms:+1555", "whatsapp:+1555"])
+
+    _wire(monkeypatch, registry=_Registry(_Adapter(_Receipt())), tracker=_Tracker(), resolve=_raise)
+    async with TestClient(TestServer(_app())) as client:
+        r = await client.post("/messages/send", json={"target": "@alice", "body": "hi"})
+        assert r.status == 400
+        body = await r.json()
+    assert "Specify network" in body["error"]
+
+
 async def test_unavailable_adapter_returns_502(monkeypatch):
     pytest.importorskip("aiohttp")
     from aiohttp.test_utils import TestClient, TestServer

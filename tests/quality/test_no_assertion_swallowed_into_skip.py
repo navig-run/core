@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import ast
 import os
+import textwrap
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -93,6 +94,18 @@ def _swallows_assertion_error(handler: ast.ExceptHandler) -> bool:
     return any(getattr(n, "id", "") in {"Exception", "BaseException"} for n in names)
 
 
+def _reraises_unconditionally(handler: ast.ExceptHandler) -> bool:
+    """True when the handler body has a top-level bare `raise` (or `raise <bound name>`)."""
+    for stmt in handler.body:
+        if not isinstance(stmt, ast.Raise):
+            continue
+        if stmt.exc is None:
+            return True
+        if handler.name and isinstance(stmt.exc, ast.Name) and stmt.exc.id == handler.name:
+            return True
+    return False
+
+
 def _reraises_assertion_first(try_node: ast.Try) -> bool:
     """True when an earlier handler catches AssertionError, making a later broad one safe.
 
@@ -102,7 +115,9 @@ def _reraises_assertion_first(try_node: ast.Try) -> bool:
     """
     for handler in try_node.handlers:
         if getattr(handler.type, "id", "") == "AssertionError":
-            return True
+            # Exempt only when the handler really re-raises. `except AssertionError:
+            # pytest.skip(...)` matches first and swallows the failure just the same.
+            return _reraises_unconditionally(handler)
         if _swallows_assertion_error(handler):
             return False  # the broad one comes first — it wins
     return False
@@ -131,17 +146,43 @@ def _offenders() -> tuple[list[str], int, int]:
         except SyntaxError:  # pragma: no cover - a broken test file is another guard's job
             continue
         scanned += 1
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Try):
-                continue
-            if not any(isinstance(n, ast.Assert) for n in ast.walk(node)):
-                continue
-            if _reraises_assertion_first(node):
-                continue
-            for handler in node.handlers:
-                if _calls_pytest_skip(handler) and _swallows_assertion_error(handler):
-                    offenders.append(f"{rel_path}:{node.lineno}")
+        offenders += [f"{rel_path}:{line}" for line in _offending_try_lines(tree)]
     return offenders, scanned, plugin_files
+
+
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def _protected_body_asserts(try_node: ast.Try) -> bool:
+    """True when an assert runs inside the try BODY, the only part its handlers protect.
+
+    An assert in `else:`, `finally:` or a handler cannot be caught by that try's handlers,
+    and one inside a nested def/class/lambda does not run there at all.
+    """
+    stack: list[ast.AST] = list(try_node.body)
+    while stack:
+        sub = stack.pop()
+        if isinstance(sub, ast.Assert):
+            return True
+        if isinstance(sub, _SCOPES):
+            continue
+        stack.extend(ast.iter_child_nodes(sub))
+    return False
+
+
+def _offending_try_lines(tree: ast.AST) -> list[int]:
+    lines: list[int] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Try):
+            continue
+        if not _protected_body_asserts(node):
+            continue
+        if _reraises_assertion_first(node):
+            continue
+        for handler in node.handlers:
+            if _calls_pytest_skip(handler) and _swallows_assertion_error(handler):
+                lines.append(node.lineno)
+    return lines
 
 
 def test_no_test_swallows_its_own_assertions_into_a_skip():
@@ -172,3 +213,67 @@ def test_no_test_swallows_its_own_assertions_into_a_skip():
         + "\n\nPut `except AssertionError:\\n    raise` ABOVE the broad handler. Order "
         "matters: Python takes the first matching handler."
     )
+
+
+def _flags(src: str) -> bool:
+    return bool(_offending_try_lines(ast.parse(textwrap.dedent(src))))
+
+
+def test_assertion_handler_that_skips_is_not_an_exemption():
+    # Teeth: `except AssertionError:` above the broad handler is only safe when it re-raises.
+    swallowed = """
+        try:
+            assert x
+        except AssertionError:
+            pytest.skip("a")
+        except Exception:
+            pytest.skip("b")
+    """
+    reraised = """
+        try:
+            assert x
+        except AssertionError:
+            raise
+        except Exception:
+            pytest.skip("b")
+    """
+    reraised_named = """
+        try:
+            assert x
+        except AssertionError as e:
+            raise e
+        except Exception:
+            pytest.skip("b")
+    """
+    assert _flags(swallowed)
+    assert not _flags(reraised)
+    assert not _flags(reraised_named)
+
+
+def test_assert_outside_the_protected_body_is_not_flagged():
+    # The handlers only see exceptions from the try body: else/finally asserts propagate.
+    in_else = """
+        try:
+            connect()
+        except Exception:
+            pytest.skip("down")
+        else:
+            assert response.ok
+    """
+    in_nested_def = """
+        try:
+            def check():
+                assert response.ok
+        except Exception:
+            pytest.skip("down")
+    """
+    in_body_branch = """
+        try:
+            if ready:
+                assert response.ok
+        except Exception:
+            pytest.skip("down")
+    """
+    assert not _flags(in_else)
+    assert not _flags(in_nested_def)
+    assert _flags(in_body_branch)

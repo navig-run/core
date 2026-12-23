@@ -131,7 +131,7 @@ def _remote(platform: str, *, probe: dict[str, tuple[int, str]] | None = None) -
     probes = probe or {}
 
     def execute(command: str, _config) -> SimpleNamespace:
-        if command.startswith("command -v "):
+        if command.startswith(("command -v ", "where.exe ")):
             code, out = probes.get(command, (1, ""))
             return SimpleNamespace(returncode=code, stdout=out, stderr="")
         return SimpleNamespace(returncode=0, stdout="", stderr="")
@@ -162,13 +162,13 @@ def test_clean_packages_on_a_mac_sends_brew_commands():
 
 
 def test_clean_packages_on_windows_skips_the_steps_winget_lacks():
-    remote = _remote("windows", probe={"command -v winget": (0, "winget.exe")})
+    remote = _remote("windows", probe={"where.exe winget": (0, "winget.exe")})
     _run(maint.clean_packages, remote, {"dry_run": False, "json": False})
 
     sent = [
         c.args[0]
         for c in remote.execute_command.call_args_list
-        if not str(c.args[0]).startswith("command -v ")
+        if not str(c.args[0]).startswith(("command -v ", "where.exe "))
     ]
     assert not any("apt-get" in command for command in sent)
     assert not any("winget" in command for command in sent), "nothing to clean, nothing sent"
@@ -199,3 +199,28 @@ def test_system_info_asks_the_host_its_own_questions(capsys):
     sent = [c.args[0] for c in remote.execute_command.call_args_list]
     assert any("sysctl" in command for command in sent)
     assert not any("/proc/" in command for command in sent)
+
+
+def test_windows_is_probed_with_a_command_cmd_exe_has():
+    seen: list[str] = []
+
+    def run(command: str) -> tuple[int, str]:
+        seen.append(command)
+        return 0, r"C:\Tools\winget.exe"
+
+    assert packages.detect("windows", run) is packages.WINGET
+    assert seen == ["where.exe winget"]
+
+
+def test_windows_memory_formats_are_single_quoted():
+    table = sysinfo.commands("windows")
+    for field in ("memory_total", "memory_used", "memory_free"):
+        assert "'{0:N1}G' -f" in table[field], table[field]
+        assert '""' not in table[field]
+
+
+def test_macos_memory_reads_the_page_size_from_vm_stat():
+    table = sysinfo.commands("macos")
+    for field in ("memory_used", "memory_free"):
+        assert "page size of" in table[field]
+        assert "4096" not in table[field]

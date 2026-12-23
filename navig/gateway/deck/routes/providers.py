@@ -215,7 +215,10 @@ async def handle_deck_providers_claude_token(request: "web.Request") -> "web.Res
     if denied is not None:
         return denied
     try:
-        lease = await lease_claude_access_token()
+        # ?connection_id= binds the lease to the connection the hand-off returned.
+        lease = await lease_claude_access_token(
+            connection_id=(request.query.get("connection_id") or "").strip() or None
+        )
     except ConnectionValidationError as exc:
         return web.json_response({"error": str(exc), "code": "no_login"}, status=404)
     except Exception as exc:  # noqa: BLE001 — refresh/HTTP errors, never echo secrets

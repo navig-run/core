@@ -36,7 +36,10 @@ class _FakeAgent:
     def set_language_preferences(self, detected_language="", last_detected_language=""):
         self.language_calls.append((detected_language, last_detected_language))
 
-    async def chat(self, message, tier_override="", *, on_partial=None, effort=""):
+    async def chat(
+        self, message, tier_override="", *, on_partial=None, effort="", session_key=""
+    ):
+        self.chat_session_key = session_key
         # Mirror the real ConversationalAgent.chat signature (on_partial/effort).
         return "ok"
 
@@ -71,6 +74,9 @@ async def test_handle_message_applies_runtime_persona_from_metadata(monkeypatch)
     # the persona name — passing the name alone is what left persona souls, tone
     # and banned_phrases unreachable.
     assert set(fake_agent.persona_kwargs[-1]) == {"soul_content", "space", "cwd"}
+    # The channel session key reaches the agent, so per-conversation tool state
+    # (todos) survives the agent being rebuilt after a cache flush.
+    assert fake_agent.chat_session_key == "telegram:dm:42"
 
 
 async def test_handle_message_falls_back_to_the_stored_persona(monkeypatch):
@@ -298,3 +304,31 @@ def test_format_command_success_for_empty_clipboard_is_clear():
 
     text = router._format_command_success("auto clipboard --plain", "\n\n")
     assert text == "📋 Clipboard is empty."
+
+
+async def test_handle_message_falls_back_to_the_active_space(monkeypatch):
+    """Telegram / HTTP / WS metadata carries no ``space``; forwarding ``""`` meant a
+    `navig space switch ops` never reached ``~/.navig/spaces/ops/SOUL.md``. The router
+    must fall back to the canonical active space, and an explicit value must still win."""
+    gateway = SimpleNamespace(
+        config_manager=SimpleNamespace(global_config={}),
+        config=SimpleNamespace(default_agent="default"),
+        run_agent_turn=AsyncMock(return_value="fallback"),
+    )
+    router = ChannelRouter(gateway)
+    fake_agent = _FakeAgent()
+    monkeypatch.setattr(router, "_get_conversational_agent", lambda _key: fake_agent)
+    monkeypatch.setattr(router, "_check_quick_commands", AsyncMock(return_value=None))
+    monkeypatch.setenv("NAVIG_SPACE", "ops")
+
+    await router._handle_message(
+        agent_id="default", session_key="telegram:dm:42", message="hello",
+        metadata={"user_id": 42, "username": "operator"},
+    )
+    assert fake_agent.persona_kwargs[-1]["space"] == "ops"
+
+    await router._handle_message(
+        agent_id="default", session_key="telegram:dm:42", message="hello",
+        metadata={"user_id": 42, "username": "operator", "space": "work"},
+    )
+    assert fake_agent.persona_kwargs[-1]["space"] == "work"

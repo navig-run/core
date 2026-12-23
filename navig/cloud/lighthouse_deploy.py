@@ -44,6 +44,7 @@ class DeployResult:
     subdomain: str
     worker_name: str
     created: bool  # True on first deploy, False on redeploy
+    tenant_gate: bool = False  # the edge now serves only the listed tenants
 
 
 def bundle_path() -> Path:
@@ -188,6 +189,25 @@ def durable_object_classes(token: str, account_id: str, name: str) -> set[str]:
     return classes
 
 
+def allowed_tenants(token: str, account_id: str, name: str) -> set[str]:
+    """The ``ALLOWED_TENANTS`` the deployed script carries (empty when it has none).
+
+    An upload replaces every binding, so a failed read must stop the deploy: going
+    on would silently drop the list, or replace another brain's entry with ours.
+    """
+    resp = requests.get(
+        f"{CF_API}/accounts/{account_id}/workers/scripts/{name}/settings",
+        headers=_headers(token),
+        timeout=_TIMEOUT,
+    )
+    result = _result(resp, "read the edge's current settings") or {}
+    for binding in result.get("bindings") or []:
+        if isinstance(binding, dict) and binding.get("name") == "ALLOWED_TENANTS":
+            text = str(binding.get("text") or "")
+            return {part.strip().lower() for part in text.split(",") if part.strip()}
+    return set()
+
+
 def upload_worker(
     token: str,
     account_id: str,
@@ -196,6 +216,7 @@ def upload_worker(
     *,
     with_migration: bool,
     first_deploy: bool = False,
+    tenants: set[str] | None = None,
 ) -> None:
     metadata: dict[str, Any] = {
         "main_module": "index.js",
@@ -217,6 +238,10 @@ def upload_worker(
             },
         ],
     }
+    if tenants:
+        metadata["bindings"].append(
+            {"type": "plain_text", "name": "ALLOWED_TENANTS", "text": ",".join(sorted(tenants))}
+        )
     if with_migration:
         # v2 adds the OwnershipRecord class. A FIRST deploy declares both
         # SQLite-backed classes in that one migration; an upgrade declares only
@@ -282,12 +307,17 @@ def deploy(
     account_id: str | None = None,
     worker_name: str = WORKER_NAME_DEFAULT,
     fresh: bool = False,
+    tenant: str = "",
 ) -> DeployResult:
     """Deploy (or redeploy) the Lighthouse Worker; returns the workers.dev URL.
 
     Idempotent: on redeploy the DO migration is skipped (it already exists)
     unless ``fresh=True``. The whole thing is one script upload — no Node,
     no wrangler, no custom domain.
+
+    ``tenant`` (``sha256(deck.api_key)`` of the brain) is added to the edge's
+    ``ALLOWED_TENANTS``; entries already listed are kept. With no tenant and no
+    existing list, the edge serves any well-formed tenant, as before.
     """
     path = bundle_path()
     if not path.is_file():
@@ -303,6 +333,9 @@ def deploy(
     exists = script_exists(token, acc, worker_name)
     classes = durable_object_classes(token, acc, worker_name) if exists else set()
     needs_ownership = "OwnershipRecord" not in classes
+    tenants = allowed_tenants(token, acc, worker_name) if exists else set()
+    if tenant:
+        tenants.add(tenant)
     # A migration is only sent when a class it declares is genuinely missing: a
     # repeated tag is rejected by Cloudflare, so an idempotent redeploy (the
     # normal `navig lighthouse redeploy`) must not send one.
@@ -313,6 +346,7 @@ def deploy(
         script,
         with_migration=(fresh or not exists or needs_ownership),
         first_deploy=(not exists),
+        tenants=tenants,
     )
     enable_workers_dev(token, acc, worker_name)
     url = f"https://{worker_name}.{subdomain}.workers.dev"
@@ -323,4 +357,5 @@ def deploy(
         subdomain=subdomain,
         worker_name=worker_name,
         created=not exists,
+        tenant_gate=bool(tenants),
     )

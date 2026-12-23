@@ -53,6 +53,13 @@ def _type_ok(value: Any, expected: str) -> bool:
     return isinstance(value, types)
 
 
+def _nullable(expected: Any) -> bool:
+    """True when the schema type explicitly admits ``null``."""
+    if isinstance(expected, list):
+        return "null" in expected
+    return expected == "null"
+
+
 def _describe(value: Any) -> str:
     """A JSON-ish name for what the caller actually sent."""
     if value is None:
@@ -81,9 +88,16 @@ def validate_arguments(schema: Any, arguments: Any) -> list[Problem]:
     required = schema.get("required") or []
     if isinstance(required, list):
         for name in required:
+            prop = properties.get(name) or {}
+            expected = prop.get("type", "value") if isinstance(prop, dict) else "value"
             if name not in arguments:
-                expected = (properties.get(name) or {}).get("type", "value")
                 problems.append(Problem(field=name, detail=f"missing required argument '{name}' ({expected})"))
+            elif arguments[name] is None and not _nullable(expected):
+                # Null reads as "absent" for an optional argument — and absent is exactly
+                # what a required one may not be.
+                problems.append(
+                    Problem(field=name, detail=f"required argument '{name}' must not be null ({expected})")
+                )
 
     strict = schema.get("additionalProperties") is False
     for name, value in arguments.items():
@@ -105,6 +119,22 @@ def validate_arguments(schema: Any, arguments: Any) -> list[Problem]:
                 Problem(
                     field=name,
                     detail=f"argument '{name}' must be {expected}, got {_describe(value)}",
+                )
+            )
+            continue
+        # A union type (`["boolean", "string"]`) is satisfied by any alternative; it
+        # used to skip validation entirely, so `force: 1` reached the handler.
+        alternatives = (
+            [t for t in expected if isinstance(t, str)] if isinstance(expected, list) else []
+        )
+        if alternatives and not any(_type_ok(value, t) for t in alternatives):
+            problems.append(
+                Problem(
+                    field=name,
+                    detail=(
+                        f"argument '{name}' must be one of {'|'.join(alternatives)}, "
+                        f"got {_describe(value)}"
+                    ),
                 )
             )
             continue

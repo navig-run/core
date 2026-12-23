@@ -27,7 +27,7 @@ def render_next_step(
     try:
         flag = icon("flag")
         console.print(
-            f"\n  [{flag}] [dim]{escape(label)}:[/dim]  "
+            f"\n  \\[{flag}] [dim]{escape(label)}:[/dim]  "
             f"[bold cyan]{escape(command)}[/bold cyan]"
         )
     except Exception:

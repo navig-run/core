@@ -30,7 +30,7 @@ from navig.commands import config as config_cmd
 
 # The two views of ONE file, in the shape observed on the real install.
 _REAL_FILE = {
-    "adapters": {"sms": {"twilio": {"account_sid": "AC-real"}}},
+    "adapters": {"sms": {"twilio": {"account_sid": "AC-real", "auth_token": "twilio-secret"}}},
     "cloud": {"mode": "lighthouse"},
     "user": {"name": "operator"},
     "gateway": {"auth": {"token": "tok"}, "mesh_token": "mesh"},
@@ -57,7 +57,7 @@ def _printed(monkeypatch: pytest.MonkeyPatch) -> list:
 
 
 def test_show_prints_the_operators_own_keys(_printed) -> None:
-    config_cmd.config_show_cmd("global")
+    config_cmd.config_show_cmd("global", include_secrets=True)
 
     assert _printed, "config show printed nothing"
     shown = _printed[0]
@@ -119,3 +119,26 @@ def test_a_yaml_native_date_prints_instead_of_crashing(
     monkeypatch.setattr(config_cmd.ch, "print_code", lambda code, **_k: printed.append(code))
     config_cmd.config_show_cmd("global")
     assert printed and "2026-09-04" in printed[0]
+
+
+@pytest.mark.parametrize("call", [
+    lambda: config_cmd.config_show_cmd("global"),  # direct call: typer OptionInfo default
+    lambda: config_cmd.config_show_cmd("global", include_secrets=False),
+])
+def test_show_redacts_secrets_by_default(_printed, call) -> None:
+    """The real file holds credentials; output that gets pasted into issues must not."""
+    call()
+    shown = _printed[0]
+    twilio = shown["adapters"]["sms"]["twilio"]
+    assert twilio["auth_token"] == "***REDACTED***"
+    assert twilio["account_sid"] == "AC-real", "non-secret keys stay visible"
+    assert shown["gateway"]["auth"]["token"] == "***REDACTED***", (
+        "a token nested under the sensitive `auth` key must still be redacted"
+    )
+    assert shown["gateway"]["mesh_token"] == "***REDACTED***"
+    assert "adapters" in shown and "cloud" in shown, "redaction must not drop subtrees"
+
+
+def test_include_secrets_shows_them_unredacted(_printed) -> None:
+    config_cmd.config_show_cmd("global", include_secrets=True)
+    assert _printed[0]["adapters"]["sms"]["twilio"]["auth_token"] == "twilio-secret"

@@ -327,6 +327,11 @@ def test_log_evidence_is_bounded_to_the_current_boot(tmp_path):
         + chr(10),
         encoding="utf-8",
     )
+    # The stamps are dated from the log's last write, so it must match the last line.
+    last = dt.datetime.now().replace(hour=23, minute=59, second=59, microsecond=0).timestamp()
+    import os
+
+    os.utime(log, (last, last))
     loaded, failed, bounded = gateway_activation(log, since=since)
     assert bounded is True
     assert loaded == {"fresh-plugin"}  # the previous boot's line is not evidence
@@ -408,3 +413,115 @@ def test_an_unknown_daemon_makes_the_repair_name_no_interpreter(tmp_path):
     [rec] = inv["records"]
     assert "pip install -e" in rec["repair"]
     assert "# into" not in rec["repair"]  # never the caller's Python dressed as the daemon's
+def _log_at(path: Path, lines: list[str], last_write) -> Path:  # noqa: ANN001
+    import os
+
+    path.write_text(chr(10).join(lines) + chr(10), encoding="utf-8")
+    os.utime(path, (last_write.timestamp(), last_write.timestamp()))
+    return path
+
+
+def test_a_previous_days_later_line_is_not_current_evidence(tmp_path):
+    """The stamps have no date: yesterday's 15:00 load passed a 10:00-today bound."""
+    import datetime as dt
+
+    today = dt.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0)
+    boot = today.replace(hour=10)
+    log = _log_at(tmp_path / "gateway.log", [
+        "15:00:00  INFO  plugins        navig plugin loaded: stale-plugin",
+        "10:00:05  INFO  plugins        navig plugin loaded: fresh-plugin",
+    ], last_write=today)
+    loaded, _, bounded = gateway_activation(log, since=boot.timestamp())
+    assert bounded is True
+    assert loaded == {"fresh-plugin"}
+
+
+def test_an_overnight_boot_keeps_its_post_midnight_lines(tmp_path):
+    import datetime as dt
+
+    boot = dt.datetime.now().replace(hour=23, minute=0, second=0, microsecond=0) - dt.timedelta(days=1)
+    log = _log_at(tmp_path / "gateway.log", [
+        "22:00:00  INFO  plugins        navig plugin loaded: previous-boot",
+        "23:00:02  INFO  plugins        navig plugin loaded: early",
+        "00:30:00  WARN  plugins        navig plugin 'late' failed to load: boom",
+    ], last_write=boot + dt.timedelta(hours=1, minutes=30))
+    loaded, failed, bounded = gateway_activation(log, since=boot.timestamp())
+    assert bounded is True
+    assert loaded == {"early"}
+    assert failed == {"late": "boom"}
+
+
+def _two_entry_point_source(root: Path) -> Path:
+    source = make_source(root, name="cab")
+    pyproject = source / "pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text(encoding="utf-8") + 'paperwork = "navig_cab.paperwork"' + chr(10),
+        encoding="utf-8",
+    )
+    return source
+
+
+def _two_entry_point_site(tmp_path: Path) -> Path:
+    site = make_site(tmp_path, name="cab", entry_point="cab")
+    (site / "navig_cab-1.4.0.dist-info" / "entry_points.txt").write_text(
+        "[navig.plugins]" + chr(10) + "cab = navig_cab.plugin" + chr(10)
+        + "paperwork = navig_cab.paperwork" + chr(10),
+        encoding="utf-8",
+    )
+    return site
+
+
+def test_every_declared_gateway_entry_point_is_judged(tmp_path):
+    """navig-cabinet declares `cabinet` and `paperwork`; only the first was checked."""
+    root = tmp_path / "repo"
+    _two_entry_point_source(root)
+    site = _two_entry_point_site(tmp_path)
+    inv = run(tmp_path, root=root, site=site, loaded={"cab"}, failed={"paperwork": "boom"})
+    [rec] = inv["records"]
+    assert rec["state"] == "activation_failed"
+    assert "paperwork" in rec["activation_detail"]
+
+    inv = run(tmp_path, root=root, site=site, loaded={"cab"})
+    [rec] = inv["records"]
+    assert rec["state"] == "inactive" and "paperwork" in rec["activation_detail"]
+
+    inv = run(tmp_path, root=root, site=site, loaded={"cab", "paperwork"})
+    [rec] = inv["records"]
+    assert rec["state"] == "healthy" and rec["activation"] == "verified"
+
+
+def test_a_missing_second_entry_point_is_undiscoverable(tmp_path):
+    root = tmp_path / "repo"
+    _two_entry_point_source(root)
+    site = make_site(tmp_path, name="cab", entry_point="cab")
+    inv = run(tmp_path, root=root, site=site, loaded={"cab"})
+    [rec] = inv["records"]
+    assert rec["state"] == "undiscoverable"
+    assert "paperwork" in rec["activation_detail"]
+
+
+def test_the_repair_runs_the_daemons_interpreter(tmp_path):
+    """`python -m pip ... # into <daemon>` ran PATH's python; the daemon was a comment."""
+    root = tmp_path / "repo"
+    make_source(root)
+    inv = run(tmp_path, root=root, site=make_site(tmp_path, entry_point=None))
+    [rec] = inv["records"]
+    exe = daemon_env(Path("."))["exe"]
+    assert rec["repair"].startswith(exe + " -m pip install -e ")
+    assert "#" not in rec["repair"]
+
+
+def test_python_310_reads_the_source_pyproject_through_tomli(tmp_path, monkeypatch):
+    """No stdlib ``tomllib`` (Python 3.10): the inventory imported it alone, so every
+    source read as declaring nothing and having no version."""
+    import sys
+
+    import tomllib as real_tomllib
+
+    from navig.plugins.runtime_inventory import declared_groups, source_version
+
+    source = make_source(tmp_path)
+    monkeypatch.setitem(sys.modules, "tomllib", None)  # import tomllib -> ImportError
+    monkeypatch.setitem(sys.modules, "tomli", real_tomllib)
+    assert declared_groups(source) == ("navig-demo", {"navig.plugins": ["demo"]})
+    assert source_version(source) == "1.4.0"

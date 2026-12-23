@@ -67,8 +67,13 @@ async def authorize_registration(
     args: Any = None,
     url: Any = None,
     transport: str = "stdio",
+    persistent: bool = False,
 ) -> RegistrationRefused | None:
     """Hold an MCP server registration for the operator.
+
+    ``persistent`` is True for a door that saves the server into ``mcp.servers`` — the
+    gateway relaunches those on every start, and the operator must be told so: a
+    one-session process and permanent startup execution are different approvals.
 
     Returns ``None`` when the registration may proceed, or a
     :class:`RegistrationRefused` the caller renders in its own error shape.
@@ -93,6 +98,13 @@ async def authorize_registration(
         "A stdio server runs as a child process of the NAVIG gateway, with the "
         "operator's privileges, and stays running."
     )
+    if persistent:
+        description += (
+            "\n\nIt is saved to mcp.servers in config.yaml and relaunched on every "
+            "gateway start, until it is removed."
+        )
+    else:
+        description += "\n\nIt is not saved: it stops when the gateway stops."
 
     try:
         decision = await get_approval_gate().check(
@@ -103,6 +115,7 @@ async def authorize_registration(
                 "transport": transport,
                 "command": argv,
                 "url": url,
+                "persistent": persistent,
             },
             reason=f"Register MCP server {name!r}",
             context={"description": description},

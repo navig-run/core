@@ -450,8 +450,11 @@ def check_logs() -> list[tuple[str, bool, str]]:
             _check(
                 "daemon log path",
                 False,
+                # No predicted path: navig.log follows the config dir of the directory
+                # the daemon is LAUNCHED from (a project .navig/ wins), which is unknown
+                # here — a guessed global path is the misdirection this row exists to stop.
                 "daemon is not running, so its live log location is unknown "
-                f"(when stopped it would use {paths.config_dir() / 'navig.log'})",
+                "(navig.log follows the directory the daemon is launched from)",
                 warn=True,
             )
         )
@@ -704,7 +707,8 @@ def check_databases() -> list[tuple[str, bool, str]]:
     skipped = 0
 
     for path in databases:
-        if time.monotonic() > deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             skipped = len(databases) - checked - len(unreadable)
             break
         try:
@@ -713,8 +717,10 @@ def check_databases() -> list[tuple[str, bool, str]]:
             # write lock as we look. Without it a momentary lock raises instantly and the
             # store is reported "unreadable" — a health warning about a perfectly healthy
             # database, which is exactly the noise that trains you to skim past this row.
+            # The wait is clamped to what is left of the sweep budget, so several locked
+            # stores cannot each wait the full 5 s and blow past it.
             con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
-            con.execute("PRAGMA busy_timeout=5000")
+            con.execute(f"PRAGMA busy_timeout={int(min(5.0, remaining) * 1000)}")
         except sqlite3.DatabaseError as exc:
             unreadable.append(f"{path.name} ({exc})")
             continue
@@ -792,7 +798,10 @@ def _declared_navig_engines() -> tuple[list[str], str]:
     dropped navig-vault that pyproject still declares.
     """
     try:
-        import tomllib
+        try:
+            import tomllib
+        except ImportError:  # Python 3.10: core declares tomli for exactly this
+            import tomli as tomllib
 
         import navig
 
@@ -821,6 +830,41 @@ def _declared_navig_engines() -> tuple[list[str], str]:
         return sorted(set(names)), "installed metadata"
     except Exception:  # noqa: BLE001
         return [], ""
+
+
+def _engine_install_command(missing: list[str]) -> str | None:
+    """The editable-install command for *missing* engines, from ``[tool.uv.sources]``.
+
+    Each engine's declared local path (navig-sdk is ``registry/sdk/python``, not
+    ``plugins/``), plus the local packages they depend on, in ONE ``pip install`` so none
+    of them is resolved from PyPI. None when any missing engine has no local source.
+    """
+    try:
+        import navig
+        from navig.plugins.sources import (  # noqa: PLC0415
+            _declared_local_plugins,
+            editable_install_command,
+            with_local_dependencies,
+        )
+
+        core_dir = Path(navig.__file__).resolve().parent.parent
+        declared = _declared_local_plugins(core_dir / "pyproject.toml") or {}
+        local = {dist.lower(): rel for dist, rel in declared.items()}
+        repo_root = core_dir.parent
+        paths: list[str] = []
+        for name in missing:
+            rel = local.get(name.lower())
+            if rel is None:
+                return None
+            source = (core_dir / rel).resolve()
+            try:
+                paths.append(source.relative_to(repo_root).as_posix())
+            except ValueError:
+                paths.append(str(source))
+        return editable_install_command(with_local_dependencies(paths, root=repo_root))
+    except Exception:  # noqa: BLE001 — a hint must never break the row
+        logger.debug("could not build the engine install command", exc_info=True)
+        return None
 
 
 def check_hard_dependencies() -> list[tuple[str, bool, str]]:
@@ -853,14 +897,19 @@ def check_hard_dependencies() -> list[tuple[str, bool, str]]:
             missing.append(name)
 
     if missing:
+        command = _engine_install_command(missing)
+        how = (
+            f"Install them from source (from the repo root): {command}"
+            if command
+            else "Install them from their source trees with pip install -e"
+        )
         return [
             _check(
                 "declared engines",
                 False,
                 f"declared but not importable: {', '.join(missing)} — an editable "
                 f"install does not pick up dependencies added after it was made. "
-                f"Install them from plugins/ (see the Plugin Sources row for the exact "
-                f"command); `pip install -e core` would fetch them from PyPI instead",
+                f"{how}; `pip install -e core` would fetch them from PyPI instead",
             )
         ]
     return [
@@ -868,55 +917,94 @@ def check_hard_dependencies() -> list[tuple[str, bool, str]]:
     ]
 
 
-def _editable_mappings() -> list[tuple[str, str]]:
-    """(module, target-path) from every editable finder visible on ``sys.path``.
+def _finder_mapping(txt: str) -> dict | None:
+    """The ``MAPPING`` literal of an editable finder's source, or None.
 
-    The finder files hold a plain ``MAPPING = {'name': 'path'}`` literal; it is
-    read with ``ast.literal_eval`` (never executed) so doubled backslashes in
-    Windows paths decode exactly as the finder would see them.
+    Parsed with ``ast`` rather than by counting braces: a checkout path may itself
+    contain ``{`` or ``}`` (``/work/{archived}/pkg``), which a character scan reads as
+    nesting — the literal then truncates and the finder silently drops out of the check.
     """
     import ast
 
-    out: list[tuple[str, str]] = []
+    try:
+        tree = ast.parse(txt)
+    except (SyntaxError, ValueError):
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        if any(isinstance(t, ast.Name) and t.id == "MAPPING" for t in targets):
+            try:
+                mapping = ast.literal_eval(value)
+            except (ValueError, SyntaxError, TypeError):
+                return None
+            return mapping if isinstance(mapping, dict) else None
+    return None
+
+
+def _active_editable_finders(d: Path) -> list[tuple[Path, str]]:
+    """(finder, distribution) for each finder in site dir *d* that a ``.pth`` activates.
+
+    A finder only affects imports when its ``.pth`` imported it and called
+    ``install()``. An uninstall or an interrupted install can leave the finder file
+    behind with no ``.pth``; that orphan maps nothing, so it must not be reported.
+
+    The distribution is read from the ``.pth`` name (``__editable__.<dist>-<ver>.pth``):
+    a MAPPING key is an import name, and ``pip uninstall bs4`` does not remove
+    ``beautifulsoup4``.
+    """
+    finders: list[tuple[Path, str]] = []
+    for pth in sorted(d.glob("__editable__.*.pth")):
+        try:
+            lines = pth.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        dist = pth.name[len("__editable__.") : -len(".pth")].rsplit("-", 1)[0]
+        for line in lines:
+            m = re.match(r"\s*import\s+(__editable___\w+_finder)\b", line)
+            if m:
+                finder = d / f"{m.group(1)}.py"
+                if finder.is_file() and all(finder != f for f, _ in finders):
+                    finders.append((finder, dist))
+    return finders
+
+
+def _editable_mappings() -> list[tuple[str, str, str]]:
+    """(module, target-path, distribution) from every ACTIVE editable finder visible on ``sys.path``.
+
+    The finder files hold a plain ``MAPPING = {'name': 'path'}`` literal; it is
+    read with ``ast.literal_eval`` (never executed) so doubled backslashes in
+    Windows paths decode exactly as the finder would see them. Only finders a
+    ``.pth`` activates are read (see :func:`_active_editable_finders`).
+    """
+    out: list[tuple[str, str, str]] = []
     seen: set[tuple[str, str]] = set()
     for entry in sys.path:
         d = Path(entry)
         if not d.is_dir():
             continue
         try:
-            finders = sorted(d.glob("__editable___*_finder.py"))
+            finders = _active_editable_finders(d)
         except OSError:  # unreadable sys.path entry — skip, it cannot host imports either
             continue
-        for f in finders:
+        for f, dist in finders:
             try:
                 txt = f.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            at = txt.find("MAPPING")
-            open_at = txt.find("{", at) if at >= 0 else -1
-            if open_at < 0:
-                continue
-            depth, i = 0, open_at
-            while i < len(txt):
-                if txt[i] == "{":
-                    depth += 1
-                elif txt[i] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                i += 1
-            else:
-                continue
-            try:
-                mapping = ast.literal_eval(txt[open_at : i + 1])
-            except (ValueError, SyntaxError):
+            mapping = _finder_mapping(txt)
+            if mapping is None:
                 continue
             for name, path in mapping.items():
                 key = (name, path)
                 if key in seen:
                     continue
                 seen.add(key)
-                out.append(key)
+                out.append((name, path, dist))
     return out
 
 
@@ -930,17 +1018,23 @@ def _editable_findings() -> list[tuple[str, str]]:
     import system (the editable finder registered at site startup) and executes
     nothing, so it answers the real question cheaply.
     """
+    import importlib.machinery
     import importlib.util
 
     findings: list[tuple[str, str]] = []
-    for name, path in _editable_mappings():
+    for name, path, dist in _editable_mappings():
         target = Path(path)
-        if not target.exists():
+        # A top-level py_module maps to its EXTENSIONLESS path (`/checkout/foo`); the
+        # finder resolves it by appending a module suffix (`foo.py`, `foo.pyd`, …).
+        present = target.exists() or any(
+            Path(path + suffix).exists() for suffix in importlib.machinery.all_suffixes()
+        )
+        if not present:
             findings.append(
                 (
                     name,
                     f"target gone (was under {Path(path).parent.name}) — reinstall from "
-                    f"its checkout with pip install -e, or pip uninstall {name}",
+                    f"its checkout with pip install -e, or pip uninstall {dist}",
                 )
             )
             continue
@@ -1205,6 +1299,38 @@ def _plaintext_host_secrets_row() -> CheckResult:
     return _check("Host credentials", True, "no plaintext passwords in host files")
 
 
+_SCHEMA_OBJECT_RE = re.compile(
+    r"CREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX)\s+IF\s+NOT\s+EXISTS\s+(\w+)", re.IGNORECASE
+)
+
+
+def _vault_schema_upgrade_pending(db_path: Path) -> bool:
+    """True when opening *db_path* through ``VaultStore`` would WRITE to it.
+
+    ``VaultStore._connect()`` switches the journal to WAL, creates every missing table
+    and index, and adds ``last_used_at`` to an older ``vault_items``. Doctor promises no
+    mutation, so it reads the schema over a ``mode=ro`` connection first and only opens
+    the store when that connect would change nothing. A file sqlite cannot read at all
+    returns False: the store's own open then fails WITHOUT writing and reports the class.
+    """
+    import contextlib
+    import sqlite3
+
+    from navig.vault.store import _CREATE_SQL
+
+    try:
+        uri = f"file:{db_path.as_posix()}?mode=ro"
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as con:
+            con.execute("PRAGMA busy_timeout=5000")
+            mode = str((con.execute("PRAGMA journal_mode").fetchone() or [""])[0]).lower()
+            present = {row[0] for row in con.execute("SELECT name FROM sqlite_master")}
+            columns = {row[1] for row in con.execute("PRAGMA table_info(vault_items)")}
+    except sqlite3.DatabaseError:
+        return False
+    wanted = set(_SCHEMA_OBJECT_RE.findall(_CREATE_SQL))
+    return mode != "wal" or not wanted <= present or "last_used_at" not in columns
+
+
 def check_vault() -> list[tuple[str, bool, str]]:
     """Local vault health — no daemon required, no secrets, no mutation.
 
@@ -1231,6 +1357,17 @@ def check_vault() -> list[tuple[str, bool, str]]:
         if not db_path.exists():
             results.append(
                 _check("Vault", True, "no vault yet — created on first `navig vault set`")
+            )
+        elif _vault_schema_upgrade_pending(db_path):
+            # Opening the store would migrate it — not a health check's call to make.
+            results.append(
+                _check(
+                    "Vault",
+                    False,
+                    "vault schema predates this version — it upgrades on the next "
+                    "`navig vault` command (doctor does not modify the vault)",
+                    warn=True,
+                )
             )
         else:
             try:
@@ -1574,7 +1711,41 @@ def _brain_data_routing_row() -> CheckResult:
     )
 
 
-def _bindability_row(label: str, port: int) -> CheckResult:
+def _gateway_sockaddr(host: str, port: int) -> tuple[int, tuple]:
+    """Resolve *host* the way the gateway's bind will: family + sockaddr.
+
+    An invalid host raises ``socket.gaierror`` (an ``OSError``), which the callers report
+    as "not bindable" — the real bind would fail on it the same way.
+    """
+    family, _type, _proto, _canon, sockaddr = socket.getaddrinfo(
+        host or "127.0.0.1", port, type=socket.SOCK_STREAM
+    )[0]
+    return family, sockaddr
+
+
+def _global_config_readonly() -> dict:
+    """The global config as on disk (includes and env vars resolved) — never written.
+
+    ``ConfigManager().global_config`` is not a read: with config.yaml absent it CREATES a
+    default file, and with a corrupt one it copies ``config.yaml.corrupt`` and records an
+    incident — doctor would mutate the install it is inspecting. A missing file is ``{}``
+    (nothing configured); an unreadable one RAISES, so the caller reports COULD NOT VERIFY.
+    """
+    from navig.core.config_loader import load_config  # noqa: PLC0415
+    from navig.platform.paths import global_config_path  # noqa: PLC0415
+
+    path = global_config_path()
+    if not path.exists():
+        return {}
+    data = load_config(path, schema_type=None, strict=False)
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path.name} is not a mapping")
+    return data
+
+
+def _bindability_row(label: str, port: int, host: str = "127.0.0.1") -> CheckResult:
     """Answer "could a daemon actually start here?" — only call when nothing is LISTENING.
 
     `connect_ex` answers a different question ("is someone listening"), and the two come
@@ -1585,18 +1756,27 @@ def _bindability_row(label: str, port: int) -> CheckResult:
     sits inside the first, and `navig cdp new` once failed to allocate ANY port because
     its whole 9222+ window was swallowed.
 
-    SO_REUSEADDR is set deliberately: it mirrors what the real binders do, so the probe
-    predicts what a daemon start will actually see rather than raising a false alarm on a
-    POSIX socket sitting in TIME_WAIT. It cannot mask a reservation — those refuse the
-    bind either way — and the "someone is listening" case is handled by the caller before
-    this is reached.
+    SO_REUSEADDR is set on POSIX only: there it mirrors what the real binders do, so the
+    probe predicts what a daemon start will actually see rather than raising a false alarm
+    on a socket sitting in TIME_WAIT. On Windows it means something else — it lets a bind
+    succeed over a socket another process has bound but is not listening on — and
+    asyncio/aiohttp do not set it there, so setting it would answer "bindable" where the
+    daemon's own bind fails. It cannot mask a reservation either way, and the "someone is
+    listening" case is handled by the caller before this is reached.
+
+    *host* is the address the real server binds (``gateway.host``): an IPv6, LAN or invalid
+    host fails or conflicts differently from loopback, so probing 127.0.0.1 regardless
+    would answer for an address the daemon never uses.
     """
     import socket
 
+    where = "" if host in ("", "127.0.0.1") else f" on {host}"
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            probe.bind(("127.0.0.1", port))
+        family, sockaddr = _gateway_sockaddr(host, port)
+        with socket.socket(family, socket.SOCK_STREAM) as probe:
+            if not capabilities.is_windows():
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            probe.bind(sockaddr)
     except OSError as exc:
         hint = (
             " — check `netsh interface ipv4 show excludedportrange protocol=tcp`"
@@ -1610,10 +1790,10 @@ def _bindability_row(label: str, port: int) -> CheckResult:
         return _check(
             label,
             False,
-            f"Port {port} is free but NOT bindable ({exc.strerror or exc}){hint}",
+            f"Port {port}{where} is free but NOT bindable ({exc.strerror or exc}){hint}",
             warn=True,
         )
-    return _check(label, True, f"Port {port} is free and bindable")
+    return _check(label, True, f"Port {port}{where} is free and bindable")
 
 
 # cmd.exe truncates PATH at 8191 characters. Past that EVERY command resolved through a
@@ -1760,22 +1940,34 @@ def check_sockets(target_port: int | None = None) -> list[tuple[str, bool, str]]
     # Bind-side semantics: "could a NEW daemon bind here?" — so resolve the
     # CONFIGURED port (config is canonical for binding, unlike check_gateway
     # which follows the live self-healed port).
-    if target_port is None:
-        try:
-            from navig.gateway_client import gateway_cli_defaults
+    # The HOST too: the server binds `gateway.host`, so probing loopback alone answers for
+    # an address the daemon may never use.
+    try:
+        from navig.gateway_client import gateway_cli_defaults
 
-            target_port = gateway_cli_defaults()[0]
-        except Exception:  # noqa: BLE001
-            target_port = _GATEWAY_PORT
+        cfg_port, target_host = gateway_cli_defaults()
+    except Exception:  # noqa: BLE001
+        cfg_port, target_host = _GATEWAY_PORT, "127.0.0.1"
+    if target_port is None:
+        target_port = cfg_port
 
     # Try binding to see if the port is strictly available for a new daemon.
     # If it's not available, it should be the running gateway.
     import socket
 
+    # A wildcard bind answers on loopback; a specific host answers only on itself.
+    connect_host = "127.0.0.1" if target_host in ("", "0.0.0.0", "localhost") else target_host
+    if connect_host == "::":
+        connect_host = "::1"
     try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        family, connect_addr = _gateway_sockaddr(connect_host, target_port)
+    except OSError:
+        family, connect_addr = socket.AF_INET, ("127.0.0.1", target_port)
+
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as s:
             s.settimeout(0.5)
-            ans = s.connect_ex(("127.0.0.1", target_port))
+            ans = s.connect_ex(connect_addr)
             if ans == 0:
                 # NOT automatically ✓: ask WHO holds it. A bound port answers "is something
                 # listening"; a second NAVIG authority answers "is my thing listening" with a
@@ -1786,7 +1978,7 @@ def check_sockets(target_port: int | None = None) -> list[tuple[str, bool, str]]
                 # here". This row used to stop at connect_ex and disclaim the difference
                 # in prose ("OS-reserved ranges may still block binding"), i.e. a ✓ over
                 # an unknown. It is answerable: attempt the bind.
-                results.append(_bindability_row("Port Occupation", target_port))
+                results.append(_bindability_row("Port Occupation", target_port, target_host))
     except Exception as e:
         results.append(_check("Port Occupation", False, f"Socket error on port {target_port}: {e}"))
 
@@ -1852,7 +2044,9 @@ def check_formations() -> list[tuple[str, bool, str]]:
     try:
         from navig.formations.loader import discover_formations, formation_load_errors
 
-        n = len(discover_formations())
+        # The map is keyed by ids AND aliases, all pointing at one dir per formation —
+        # count the dirs, not the lookup keys.
+        n = len(set(discover_formations().values()))
         errors = formation_load_errors()
     except Exception as e:  # noqa: BLE001
         results.append(_check("Formations", False, f"discovery failed: {e}", warn=True))
@@ -1906,6 +2100,66 @@ def check_skills() -> list[tuple[str, bool, str]]:
         return [
             _check(
                 "Skills", False, "none found — builtin skills missing from this install", warn=True
+            )
+        ]
+
+    # A user, project or plugin skill keeps the aggregate non-empty, so "none found" alone
+    # cannot detect a wheel that shipped without its builtin skills: check that store itself.
+    try:
+        from navig.platform.paths import builtin_store_dir
+
+        builtin_skills = builtin_store_dir() / "skills"
+        has_builtin = builtin_skills.is_dir() and any(builtin_skills.rglob("SKILL.md"))
+    except OSError as exc:
+        return [
+            _check(
+                "Skills",
+                False,
+                f"{len(skills)} found, but the builtin store could not be read ({exc}) — "
+                "COULD NOT VERIFY",
+                warn=True,
+            )
+        ]
+    if not has_builtin:
+        return [
+            _check(
+                "Skills",
+                False,
+                f"{len(skills)} found across {len(dirs)} dir(s), but builtin skills are missing "
+                f"from this install ({builtin_skills})",
+                warn=True,
+            )
+        ]
+
+    # The loader SKIPS a SKILL.md it cannot read or rejects (an unsafe install spec)
+    # without raising, so a non-empty result says nothing about the rest: compare what
+    # was discovered with what loaded, or a broken user/plugin skill hides behind the
+    # always-present builtins.
+    try:
+        loaded = {Path(s.source_path).resolve() for s in skills}
+        rejected = sorted(
+            {f.resolve() for d in dirs for f in d.rglob("SKILL.md")} - loaded, key=str
+        )
+    except OSError as exc:
+        return [
+            _check(
+                "Skills",
+                False,
+                f"{len(skills)} loaded, but the dirs could not be rescanned ({exc}) — "
+                "COULD NOT VERIFY that none were rejected",
+                warn=True,
+            )
+        ]
+    if rejected:
+        shown = ", ".join(str(p) for p in rejected[:3])
+        more = f" (+{len(rejected) - 3} more)" if len(rejected) > 3 else ""
+        return [
+            _check(
+                "Skills",
+                False,
+                f"{len(skills)} found across {len(dirs)} dir(s); {len(rejected)} SKILL.md "
+                f"rejected by the loader (unreadable or unsafe): {shown}{more}",
+                warn=True,
             )
         ]
     return [_check("Skills", True, f"{len(skills)} found across {len(dirs)} dir(s)")]
@@ -1979,8 +2233,16 @@ def _daemon_port_owner_row(port: int, cmdline: str | None) -> CheckResult:
 
 
 def _is_gateway_cmdline(cmdline: str) -> bool:
-    """Is this the gateway itself — ``python[w] -m navig gateway start [--port N]``?"""
-    return "navig gateway start" in " ".join(cmdline.split()).lower()
+    """Is this the gateway itself — ``python[w] -m navig gateway start [--port N]``, or the
+    console-script launcher (``…/Scripts/navig.exe gateway start`` on Windows)?"""
+    names = []
+    for token in cmdline.lower().split():
+        name = token.replace("\\", "/").rsplit("/", 1)[-1]
+        for suffix in (".exe", ".py"):
+            if name.endswith(suffix):
+                name = name[: -len(suffix)]
+        names.append(name)
+    return any(names[i : i + 3] == ["navig", "gateway", "start"] for i in range(len(names)))
 
 
 def check_gateway(port: int | None = None) -> list[tuple[str, bool, str]]:
@@ -2041,9 +2303,7 @@ def check_gateway(port: int | None = None) -> list[tuple[str, bool, str]]:
     # operator to skim past the one row that might have mattered.
     token = ""
     try:
-        from navig.config import ConfigManager
-
-        gw = (ConfigManager().global_config or {}).get("gateway", {}) or {}
+        gw = _global_config_readonly().get("gateway", {}) or {}
         token = str(gw.get("mesh_token", "") or "").strip()
     except Exception:  # noqa: BLE001 — a health check must never crash the doctor
         token = ""
@@ -2101,15 +2361,20 @@ def check_uplink(port: int | None = None) -> list[tuple[str, bool, str]]:
         # hence no raw `gcfg.get("cloud.enabled", …)` default here at all (the guard in
         # tests/quality/test_config_booleans_are_coerced.py fails that read, correctly).
         gcfg = ConfigManager().global_config or {}
-        cloud = gcfg.get("cloud")
-        if not isinstance(cloud, dict):
-            return []  # no cloud section: this install has no public path to report on
+        cloud = gcfg.get("cloud") if isinstance(gcfg, dict) else None
+        cloud = cloud if isinstance(cloud, dict) else {}
         if not coerce_bool(cloud.get("enabled", True), default=True):
             return []  # the operator turned the public path off — nothing to report
+        # Resolve Lighthouse exactly as `NavigGateway._start_cloud_manager` does: a URL from
+        # config or $NAVIG_LIGHTHOUSE_URL, with mode "" or "lighthouse". A URL with an empty
+        # mode IS the uplink; mode "lighthouse" with no URL starts nothing to report on.
+        lighthouse_url = str(
+            cloud.get("lighthouse_url") or os.environ.get("NAVIG_LIGHTHOUSE_URL", "") or ""
+        ).strip()
         mode = str(cloud.get("mode") or "").strip().lower()
     except Exception as exc:  # noqa: BLE001 — doctor must never crash on a check
         return [_check("Uplink", False, f"COULD NOT VERIFY (config: {exc})", warn=True)]
-    if mode != "lighthouse":
+    if not lighthouse_url or mode not in ("", "lighthouse"):
         return []  # no Lighthouse edge in this install — the question does not apply
 
     if not _gateway_reachable("127.0.0.1", port):
@@ -2138,7 +2403,14 @@ def check_uplink(port: int | None = None) -> list[tuple[str, bool, str]]:
             _check("Uplink", False, "COULD NOT VERIFY (status endpoint sent non-JSON)", warn=True)
         ]
 
-    lh = info.get("lighthouse") or {}
+    lh = info.get("lighthouse") if isinstance(info, dict) else None
+    lh = {} if lh is None else lh
+    if not isinstance(info, dict) or not isinstance(lh, dict):
+        # Valid JSON of the wrong shape (null, a list, a string member) is an incompatible
+        # responder, not a crash of the whole doctor run.
+        return [
+            _check("Uplink", False, "COULD NOT VERIFY (status endpoint sent an unexpected shape)", warn=True)
+        ]
     status = str(lh.get("status") or info.get("status") or "").strip().lower()
     if status == "online":
         return [_check("Uplink", True, "online — the edge can reach this brain")]
@@ -2169,7 +2441,8 @@ def check_event_processor(port: int | None = None) -> list[tuple[str, bool, str]
     ``SystemEventQueue.start()`` was never called, so every emitted event
     (board_update, council_update, …) piled up undrained — 2,737 accumulated —
     while ``/api/events`` served heartbeats only and every light stayed green.
-    Reads the additive ``events`` block on ``GET /api/deck/status``; a local
+    Reads the additive ``events`` block on ``GET /api/deck/status`` (``GET /status`` when
+    ``deck.enabled`` is false unmounts the deck routes); a local
     request rides the deck's loopback desktop bypass, so no credential needed.
     """
     if port is None:
@@ -2188,13 +2461,21 @@ def check_event_processor(port: int | None = None) -> list[tuple[str, bool, str]
     try:
         import requests
 
-        from navig.gateway_client import gateway_request_headers
+        from navig.gateway_client import gateway_request_headers, unwrap_envelope
 
+        headers = gateway_request_headers()
         resp = requests.get(
             f"http://127.0.0.1:{port}/api/deck/status",
-            headers=gateway_request_headers(),
+            headers=headers,
             timeout=_STATUS_TIMEOUT,
         )
+        via_status = resp.status_code == 404
+        if via_status:
+            # deck.enabled: false unmounts /api/deck/* while the gateway and its event
+            # queue keep running — read the same block from the always-mounted /status.
+            resp = requests.get(
+                f"http://127.0.0.1:{port}/status", headers=headers, timeout=_STATUS_TIMEOUT
+            )
         if resp.status_code != 200:
             return [
                 _check(
@@ -2204,7 +2485,10 @@ def check_event_processor(port: int | None = None) -> list[tuple[str, bool, str]
                     warn=True,
                 )
             ]
-        events = (resp.json() or {}).get("events")
+        body = resp.json() or {}
+        if via_status:
+            body = unwrap_envelope(body)  # /status answers in the {ok, data, error} envelope
+        events = body.get("events")
     except Exception as exc:  # noqa: BLE001 — a doctor check must never crash doctor
         return [_check("Event processor", False, f"COULD NOT VERIFY ({exc})", warn=True)]
 
@@ -2442,14 +2726,33 @@ def check_plugin_sources() -> list[tuple[str, bool, str]]:
     """
     from navig.plugins.sources import (  # noqa: PLC0415
         audit_plugin_sources,
+        dead_editables,
         editable_install_command,
+        installed_navig_records,
         uninstall_command,
         with_local_dependencies,
     )
 
+    def _dead_row(dead: tuple[tuple[str, str], ...]) -> tuple[str, bool, str]:
+        # Editable from a folder that is gone: it still registers its commands, and
+        # every one of them fails to import. Uninstalling removes only the record —
+        # the code it pointed at no longer exists.
+        return _check(
+            "dead installs",
+            False,
+            "installed from a folder that no longer exists: "
+            + ", ".join(f"{d} ({where})" for d, where in dead)
+            + f" — its commands cannot load. Fix: "
+            f"{uninstall_command([d for d, _ in dead])}",
+        )
+
     audit = audit_plugin_sources()
     if audit is None:
-        return []
+        # No checkout to compare sources against — but a dead editable is judged from
+        # the install records alone, and outside a checkout is exactly where a plugin
+        # left editable from a deleted one is found.
+        dead = dead_editables(installed_navig_records())
+        return [_dead_row(dead)] if dead else []
 
     results: list[tuple[str, bool, str]] = []
     if audit.shadowed:
@@ -2491,30 +2794,26 @@ def check_plugin_sources() -> list[tuple[str, bool, str]]:
                 )
             )
         else:
+            # An extra's floor binds only when that extra is installed, so it is named
+            # with the extra rather than promoted to the hard-floor error above.
+            extra_note = "".join(
+                f" {dist} is below the floor of core[{extra}]: "
+                f"`pip install -e core[{extra}]` would replace it with the PyPI copy."
+                for dist, extra in audit.below_extra_floor
+            )
             results.append(
                 _check(
                     "stale installs",
                     False,
                     f"{len(audit.stale)} carry the version pip recorded at install time "
                     f"({drift}); commands added since may not register, and the next "
-                    f"floor bump in core pulls them from PyPI. Fix, in one call: {fix}",
+                    f"floor bump in core pulls them from PyPI.{extra_note} "
+                    f"Fix, in one call: {fix}",
                     warn=True,
                 )
             )
     if audit.dead:
-        # Editable from a folder that is gone: it still registers its commands, and
-        # every one of them fails to import. Uninstalling removes only the record —
-        # the code it pointed at no longer exists.
-        results.append(
-            _check(
-                "dead installs",
-                False,
-                "installed from a folder that no longer exists: "
-                + ", ".join(f"{d} ({where})" for d, where in audit.dead)
-                + f" — its commands cannot load. Fix: "
-                f"{uninstall_command([d for d, _ in audit.dead])}",
-            )
-        )
+        results.append(_dead_row(audit.dead))
     if audit.unresolved:
         # Not installed is not a failure — an optional extra may simply be absent —
         # but it IS unverified, so it never renders as a tick.
@@ -2657,11 +2956,14 @@ def _judge_release(
     pending_entries: int = 0,
     pending_fragments: int = 0,
     pypi_error: str | None = None,
+    tools: str = "tools",
 ) -> list[CheckResult]:
     """Three rows from the four facts. Pure, so every disagreement shape is pinned.
 
     ``tag`` and ``pypi`` are plain ``X.Y.Z`` (or None); ``pypi_error`` says why PyPI could
-    not be read, which is a WARN — never a tick over an unknown.
+    not be read, which is a WARN — never a tick over an unknown. ``tools`` is the release
+    tools dir relative to the checkout root (``core/tools`` in the monorepo), so the printed
+    fix runs from where the operator stands.
     """
     rows: list[CheckResult] = []
 
@@ -2670,7 +2972,7 @@ def _judge_release(
             _check(
                 "Release · tree",
                 False,
-                f"pyproject {tree} · latest.json missing or unreadable — python tools/_version_sync.py",
+                f"pyproject {tree} · latest.json missing or unreadable — python {tools}/_version_sync.py",
                 warn=True,
             )
         )
@@ -2679,7 +2981,7 @@ def _judge_release(
             _check(
                 "Release · tree",
                 False,
-                f"pyproject {tree} but latest.json says {manifest} — python tools/_version_sync.py",
+                f"pyproject {tree} but latest.json says {manifest} — python {tools}/_version_sync.py",
             )
         )
     else:
@@ -2701,7 +3003,7 @@ def _judge_release(
             _check(
                 "Release · tag",
                 False,
-                f"newest tag is v{tag}, tree is {tree} — not tagged yet: bash tools/release.sh {tree}",
+                f"newest tag is v{tag}, tree is {tree} — not tagged yet: bash {tools}/release.sh {tree}",
                 warn=True,
             )
         )
@@ -2741,7 +3043,7 @@ def _judge_release(
             _check(
                 "Release · PyPI",
                 False,
-                f"PyPI has {pypi}, tree is {tree} — unreleased: bash tools/release.sh {tree} --publish{pending}",
+                f"PyPI has {pypi}, tree is {tree} — unreleased: bash {tools}/release.sh {tree} --publish{pending}",
                 warn=True,
             )
         )
@@ -2784,9 +3086,43 @@ def _pypi_latest(package: str = "navig", timeout: float = 3.0) -> tuple[str | No
             else (None, f"unexpected version {version!r}")
         )
     except urllib.error.HTTPError as exc:
-        return None, _NOT_ON_PYPI if exc.code == 404 else f"HTTP {exc.code}"
+        if exc.code != 404:
+            return None, f"HTTP {exc.code}"
     except Exception as exc:  # noqa: BLE001 - offline, timeout: "not checked"
         return None, type(exc).__name__
+    # The JSON API is cached and lags a publish (measured: scripts/check_wheel_extras.py), so
+    # a JSON 404 right after a same-session upload is not yet a fact: ask the Simple index.
+    return _pypi_simple_latest(package, timeout)
+
+
+_SIMPLE_FILE_VERSION_RE = re.compile(
+    r"[A-Za-z0-9_.\-]+?-(\d[^-]*?)(?:-py3|-any|\.tar\.gz|-cp\d)"
+)
+
+
+def _pypi_simple_latest(package: str, timeout: float) -> tuple[str | None, str | None]:
+    """Newest ``X.Y.Z`` on ``/simple/<package>/``; ``_NOT_ON_PYPI`` only when it is a 404 too."""
+    import urllib.error  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+
+    req = urllib.request.Request(
+        f"https://pypi.org/simple/{package}/", headers={"User-Agent": "navig-doctor"}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - fixed https host
+            body = resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return None, _NOT_ON_PYPI if exc.code == 404 else f"JSON 404, simple index HTTP {exc.code}"
+    except Exception as exc:  # noqa: BLE001 - offline, timeout: "not checked"
+        return None, f"JSON 404, simple index {type(exc).__name__}"
+    versions = {
+        m.group(1)
+        for m in _SIMPLE_FILE_VERSION_RE.finditer(body)
+        if _TAG_VERSION_RE.match(f"v{m.group(1)}")
+    }
+    if not versions:
+        return None, "listed on the simple index, version unreadable"
+    return max(versions, key=_semver_key), None
 
 
 _DEPS_BLOCK_RE = re.compile(r"(?ms)^dependencies\s*=\s*\[(.*?)^\]")
@@ -2834,7 +3170,7 @@ def _judge_hard_deps(
     unknown = [f"{n} ({e})" for n, _f, v, e in deps if v is None and e != _NOT_ON_PYPI]
     if missing or behind:
         parts = [f"{n} not on PyPI" for n in missing] + [f"PyPI has {b}" for b in behind]
-        names = " ".join(n for n in missing) or " ".join(b.split()[0] for b in behind)
+        names = " ".join([*missing, *(b.split()[0] for b in behind)])
         return _check(
             "Release · hard deps",
             False,
@@ -2952,13 +3288,9 @@ def check_release() -> list[tuple[str, bool, str]]:
     try:
         import json  # noqa: PLC0415
 
-        manifest = (
-            str(
-                json.loads((core_dir / "latest.json").read_text(encoding="utf-8")).get("version")
-                or ""
-            )
-            or None
-        )
+        doc = json.loads((core_dir / "latest.json").read_text(encoding="utf-8"))
+        # Valid JSON that is not an object (an accidental `[]`) is an unreadable manifest.
+        manifest = (str(doc.get("version") or "") or None) if isinstance(doc, dict) else None
     except (OSError, ValueError):
         manifest = None
 
@@ -2974,6 +3306,7 @@ def check_release() -> list[tuple[str, bool, str]]:
             pending_entries=entries,
             pending_fragments=fragments,
             pypi_error=pypi_error,
+            tools="core/tools" if core_dir != root else "tools",
         )
     )
     deps = [(n, f, *_pypi_latest(n)) for n, f in _hard_first_party_deps(text)]
@@ -3844,7 +4177,7 @@ def check_config_health() -> list[tuple[str, bool, str]]:
     try:
         from navig.core import incidents
 
-        events = incidents.recent(limit=3)
+        events = incidents.recent(limit=3, strict=True)
         if events:
             results.append(
                 _check(
@@ -3874,21 +4207,33 @@ def check_config_health() -> list[tuple[str, bool, str]]:
     # 3. Is the identity recoverable at all? (deck.api_key IS the Lighthouse tenant.)
     try:
         from navig.cloud import deck_key
-        from navig.config import ConfigManager
 
-        # A fresh ConfigManager, NOT navig.core.Config: that one is a process-wide
+        # A fresh read of the file, NOT navig.core.Config: that one is a process-wide
         # singleton that caches its instance and never re-reads the config dir, so a
         # health check built on it would report on whichever config happened to be
         # loaded first. A check that can silently describe the wrong install is worse
-        # than no check.
-        deck_cfg = (ConfigManager().global_config or {}).get("deck", {}) or {}
-        if str(deck_cfg.get("api_key", "") or "").strip():
-            if deck_key.is_mirrored():
+        # than no check. Not ConfigManager().global_config either: that load can WRITE
+        # (a default config, a .corrupt copy, an incident) — see _global_config_readonly.
+        deck_cfg = _global_config_readonly().get("deck", {}) or {}
+        config_key = str(deck_cfg.get("api_key", "") or "").strip()
+        if config_key:
+            if deck_key.is_mirrored(config_key):
                 results.append(
                     _check(
                         "Key recovery",
                         True,
                         "deck.api_key is mirrored — a config wipe is survivable",
+                    )
+                )
+            elif deck_key.is_mirrored():
+                results.append(
+                    _check(
+                        "Key recovery",
+                        False,
+                        "the vault mirror of deck.api_key is STALE — it holds a different "
+                        "key, so a config wipe would restore a retired identity and move the "
+                        "bot's mailbox. Restart the daemon to re-arm the mirror.",
+                        warn=True,
                     )
                 )
             else:
@@ -3926,9 +4271,15 @@ def check_ledger() -> list[tuple[str, bool, str]]:
     raced the marker delete) is not reported as a missing operation.
     """
     try:
+        from navig import operation_inflight as _inflight
         from navig.operation_recorder import get_operation_recorder
 
-        running, interrupted = get_operation_recorder().in_flight_summary()
+        recorder = get_operation_recorder()
+        # The strict scan, not iter_inflight()/in_flight_summary()'s lenient scan:
+        # those turn an unreadable marker directory into [] — "no interrupted
+        # operations", exactly the hidden-section answer this check exists to stop.
+        _inflight.iter_markers(recorder.history_dir, strict=True)
+        running, interrupted = recorder.in_flight_summary()
     except Exception as exc:  # noqa: BLE001 — a health check must never crash the doctor
         # Hiding the section reads as "no interrupted operations", which is the answer this
         # check exists to stop taking on faith.
@@ -3955,6 +4306,131 @@ def check_ledger() -> list[tuple[str, bool, str]]:
 _ANCHOR_EXE_NAMES = ("NAVIG Anchor.exe", "navig-anchor.exe")
 _ANCHOR_EXE_NAMES_LOWER = frozenset(n.lower() for n in _ANCHOR_EXE_NAMES)
 
+#: What a Store package's Identity Name must contain before this looks at it.
+#:
+#: The MSIX template still ships ``{{STORE_PACKAGE_IDENTITY_NAME}}`` — the name is
+#: chosen when the app is reserved in Partner Center and is NOT in the repository —
+#: so discovery cannot be keyed on the real identity. It matches the two words the
+#: product name is built from, and the candidate is accepted only after its own
+#: ``AppxManifest.xml`` ``DisplayName`` is read and equals ``NAVIG Anchor``: an
+#: unrelated app whose name merely contains "anchor" is rejected rather than
+#: reported as ours.
+_PACKAGED_ANCHOR_NAME_RE = re.compile(r"navig|anchor", re.I)
+
+#: The packaged executable's name, from the manifest's ``Executable=`` attribute.
+#: Spelled differently from the unpackaged ``navig-anchor.exe`` the NSIS installer
+#: writes — which is why the live-process filter has to know BOTH spellings.
+_PACKAGED_ANCHOR_EXE = "NAVIG Anchor.exe"
+
+#: Both names a live Anchor process can have (lowercased). Looking only for the
+#: NSIS spelling made the running row blind to a Store build: psutil reported
+#: nothing and the row said "no", green, while the packaged app was running.
+_ANCHOR_PROCESS_NAMES = frozenset({"navig-anchor.exe", "navig anchor.exe"})
+
+#: One PowerShell query: every installed package whose Identity Name matches
+#: ``_PACKAGED_ANCHOR_NAME_RE``, each verified against its own manifest's
+#: DisplayName, emitted as JSON. Measured on Windows 11 (196 packages): about
+#: 2.5-2.9 s per call, of which ~2 s is the PowerShell start plus the Appx module
+#: load (the enumeration itself is ~0.35 s, and the manifest parse runs only for
+#: name-matches). Paid ONLY when the unpackaged install is absent — the branch
+#: above never reaches this — and it is the price of not reporting a green
+#: "not installed" over a package-managed install: an enumeration nobody runs
+#: cannot answer the question the row claims to answer.
+_PACKAGED_ANCHOR_QUERY = """
+$ErrorActionPreference = 'SilentlyContinue'
+Get-AppxPackage | Where-Object { $_.Name -match 'navig|anchor' } | ForEach-Object {
+  $m = Join-Path $_.InstallLocation 'AppxManifest.xml'
+  if (-not (Test-Path -LiteralPath $m)) { return }
+  try { $x = [xml](Get-Content -LiteralPath $m -Raw) } catch { return }
+  if ($x.Package.Properties.DisplayName -eq 'NAVIG Anchor') {
+    [pscustomobject]@{
+      family  = $_.PackageFamilyName
+      version = [string]$_.Version
+      exe     = (Join-Path $_.InstallLocation 'NAVIG Anchor.exe')
+    }
+  }
+} | ConvertTo-Json -Compress
+"""
+
+
+def _run_powershell(script: str, *, timeout: float = 8.0) -> tuple[str | None, str | None]:
+    """``(stdout, error)`` — exactly one is set. Seam for tests.
+
+    Failure is an ERROR, never an empty string: a caller that cannot tell "the
+    query ran and found nothing" from "the query did not run" will report a
+    green ``not installed`` over a machine that has the package.
+    """
+    import subprocess  # noqa: PLC0415
+
+    from navig.core.proc_text import decode_console_result  # noqa: PLC0415
+
+    exe = shutil.which("powershell") or shutil.which("pwsh")
+    if not exe:
+        return None, "PowerShell is unavailable, so installed Store packages cannot be listed"
+    try:
+        r = subprocess.run(
+            [
+                exe,
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                script,
+            ],
+            capture_output=True,
+            timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except subprocess.TimeoutExpired:
+        return None, f"the Store package query timed out after {timeout:g}s"
+    except OSError as exc:  # pragma: no cover — only on a broken machine
+        return None, f"the Store package query could not start ({exc})"
+    # PowerShell writes the console code page when redirected, and a package path can
+    # carry non-ASCII text: capture bytes and decode, never trust the locale page.
+    r = decode_console_result(r)
+    if r.returncode != 0:
+        detail = (r.stderr or "").strip().splitlines()
+        return None, f"the Store package query failed ({detail[0][:160] if detail else r.returncode})"
+    return r.stdout, None
+
+
+def discover_packaged_anchor() -> tuple[dict | None, str | None]:
+    """``(package, error)`` for the Microsoft Store (MSIX) build of Anchor.
+
+    ``package`` is ``{"family", "version", "exe"}`` — ``exe`` is the path the
+    running-process and login rows need, since a packaged install writes no HKCU
+    ``Run`` entry at all. ``(None, None)`` means the query ran and no Store build
+    is installed. ``(None, error)`` means the query could NOT run: the caller
+    must report a warn, never a green "not installed" — that green row over a
+    package-managed install is the defect this exists to close.
+    """
+    import json  # noqa: PLC0415
+
+    raw, err = _run_powershell(_PACKAGED_ANCHOR_QUERY)
+    if err:
+        return None, err
+    text = (raw or "").strip()
+    if not text or text in ("null", "[]"):
+        return None, None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None, "the Store package query returned output that could not be read"
+    rows = data if isinstance(data, list) else [data]
+    for row in rows:
+        if isinstance(row, dict) and row.get("family") and row.get("exe"):
+            return (
+                {
+                    "family": str(row["family"]),
+                    "version": str(row.get("version") or "?"),
+                    "exe": str(row["exe"]),
+                },
+                None,
+            )
+    return None, None
+
+
 
 def check_desktop_apps() -> list[tuple[str, bool, str]]:
     """Which Anchor is installed, whether it is running, and whether login starts THAT one.
@@ -3973,6 +4449,15 @@ def check_desktop_apps() -> list[tuple[str, bool, str]]:
       win the race at login). Pointing at a dev binary is the original outage and is a
       warn with the fix named.
     Windows only; elsewhere there is nothing to report and no row is emitted.
+
+    **The Store (MSIX) build is a second install layout, not "not installed".** Its
+    executable lives under ``WindowsApps``, package-managed, and its autostart is a
+    ``uap5:StartupTask`` because the HKCU ``Run`` entry is virtualized inside the
+    package. Assuming the unpackaged layout returned the green ``not installed``
+    row and skipped every check behind it, so a Store install was reported as an
+    absent one. ``discover_packaged_anchor()`` supplies the package's exe path for
+    the running row, and the login row becomes a warn that names where that state
+    actually lives instead of judging a Run key that does not exist.
     """
     if sys.platform != "win32":
         return []
@@ -3988,20 +4473,45 @@ def check_desktop_apps() -> list[tuple[str, bool, str]]:
             for name in _ANCHOR_EXE_NAMES
         ]
         installed = next((p for p in candidates if p.is_file()), None)
+        packaged: dict | None = None
         if installed is None:
-            results.append(
-                _check(
-                    "Anchor",
-                    True,
-                    "not installed (optional) — npm run build:anchor, then run the installer",
+            # No unpackaged install. Ask Windows whether the Store build is there
+            # BEFORE reporting "not installed" — that green row is the defect: the
+            # package-managed exe is under WindowsApps, in neither candidate path.
+            packaged, query_error = discover_packaged_anchor()
+            if query_error:
+                # Could not verify ⇒ warn. A green "not installed" here would be
+                # exactly the honest-✓ rule this section exists to keep.
+                results.append(
+                    _check("Anchor installed", False, f"not checked — {query_error}", warn=True)
                 )
-            )
-            return results
+                return results
+            if packaged is None:
+                results.append(
+                    _check(
+                        "Anchor",
+                        True,
+                        "not installed (optional) — npm run build:anchor, then run the installer",
+                    )
+                )
+                return results
+            installed = Path(packaged["exe"])
 
         import datetime as _dt
 
-        built = _dt.datetime.fromtimestamp(installed.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
-        results.append(_check("Anchor installed", True, f"{installed} · built {built}"))
+        if packaged is not None:
+            # Path + mtime mean nothing for a package-managed build (WindowsApps
+            # files are not ours to stat), so identity is the package itself.
+            results.append(
+                _check(
+                    "Anchor installed",
+                    True,
+                    f"Store/MSIX package {packaged['family']} · v{packaged['version']} · {installed}",
+                )
+            )
+        else:
+            built = _dt.datetime.fromtimestamp(installed.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+            results.append(_check("Anchor installed", True, f"{installed} · built {built}"))
 
         # Running? Look for the process by PATH, not by name: a dev copy is also
         # "navig-anchor.exe", and telling them apart is the whole point.
@@ -4010,6 +4520,7 @@ def check_desktop_apps() -> list[tuple[str, bool, str]]:
 
             exes: list[str | None] = []
             for proc in psutil.process_iter(["name", "exe"]):
+                # BOTH spellings: the Store build runs `NAVIG Anchor.exe`.
                 if (proc.info.get("name") or "").lower() not in _ANCHOR_EXE_NAMES_LOWER:
                     continue
                 exes.append(proc.info.get("exe") or None)
@@ -4018,6 +4529,26 @@ def check_desktop_apps() -> list[tuple[str, bool, str]]:
             results.append(
                 _check("Anchor running", False, "not checked (psutil missing)", warn=True)
             )
+
+        if packaged is not None:
+            # The packaged build CANNOT register a Run entry — it is virtualized
+            # inside the package, which is why the manifest declares a
+            # uap5:StartupTask (TaskId NAVIGAnchorStartup, driven by
+            # src/autostart.rs through the WinRT API). Judging HKCU\Run against it
+            # would read somebody else's value or none at all, and its state is not
+            # readable from a plain registry probe. Say where it lives instead of
+            # ticking or failing on a key this install never writes.
+            results.append(
+                _check(
+                    "Anchor at login",
+                    False,
+                    "not checked — the Store build registers a StartupTask "
+                    "(NAVIGAnchorStartup), not the Run key; read its state in "
+                    "Windows Settings → Apps → Startup",
+                    warn=True,
+                )
+            )
+            return results
 
         # Startup registration: the exact regression check for the original outage.
         import winreg
@@ -4062,6 +4593,12 @@ def _judge_anchor_running(exes: list[str | None], installed: Path) -> CheckResul
         detail = f"pid(s) from the installed binary: {len(same)}"
         if other:
             detail += f" · a different copy is ALSO running: {other[0]}"
+        if unreadable:
+            detail += f" · {unreadable} process(es) whose path could not be read"
+        # A second copy, or one whose identity is unknown, is exactly what this row exists
+        # to expose — a green row collapses into "all OK" and hides the detail.
+        if other or unreadable:
+            return _check("Anchor running", False, detail, warn=True)
         return _check("Anchor running", True, detail)
     if other:
         return _check(
@@ -4370,6 +4907,18 @@ def check_shared_protocol() -> list[tuple[str, bool, str]]:
                 f"identical to {repo_name} origin/main — the twin test agrees",
             )
         ]
+    # The gate's 'behind' verdict: this checkout predates a twin change BOTH mains already
+    # carry. The twin test skips that case, so it is a rebase, not drift.
+    if _twin_protocol_sha(root, files) == theirs:
+        return [
+            _check(
+                "Shared protocol",
+                False,
+                f"this checkout's push-queue files are behind origin/main (it and "
+                f"{repo_name}'s origin/main already agree) — rebase onto origin/main",
+                warn=True,
+            )
+        ]
     return [
         _check(
             "Shared protocol",
@@ -4423,15 +4972,32 @@ def check_repo_guard() -> list[tuple[str, bool, str]]:
             return []  # not inside a git repo — nothing to report
 
         settings_path = root / ".claude" / "settings.json"
+        settings_error: str | None = None
         try:
             settings = _json.loads(settings_path.read_text(encoding="utf-8"))
             if not isinstance(settings, dict):
                 settings = {}
-        except (OSError, ValueError):
+        except FileNotFoundError:
             settings = {}
+        except (OSError, ValueError) as exc:
+            # Unreadable is not absent: `navig repo guard install` refuses to overwrite
+            # an invalid settings.json, so "not installed (optional)" would be a ✓ over
+            # a guard that cannot be installed until the file is fixed.
+            settings = {}
+            settings_error = type(exc).__name__
         wired = [ev for ev in _GUARD_MARKERS if _guard_event_wired(settings, ev)]
 
-        if not wired:
+        if settings_error is not None:
+            results.append(
+                _check(
+                    "Repo Guard",
+                    False,
+                    f".claude/settings.json is unreadable ({settings_error}) — fix it, "
+                    "then run: navig repo guard install",
+                    warn=True,
+                )
+            )
+        elif not wired:
             results.append(
                 _check(
                     "Repo Guard",
@@ -4645,6 +5211,20 @@ def check_daemon_log_location() -> list[tuple[str, bool, str]]:
     unknown_why = state.get("log_file_unknown") if isinstance(state, dict) else None
     if not log_file and unknown_why:
         return [_check("Daemon log", False, f"location unknown — {unknown_why}", warn=True)]
+    if not log_file and isinstance(state, dict) and "log_file" in state:
+        # The key is present but empty: a tracking daemon that could not resolve its own
+        # log path (ConfigManager failed at start). A restart records the same null, so
+        # "restart once" would be the wrong remedy, every time.
+        return [
+            _check(
+                "Daemon log",
+                False,
+                "location unknown — the running daemon could not resolve its log path "
+                "(its config failed to load at start); check the config it was started "
+                "with (navig config validate), then restart",
+                warn=True,
+            )
+        ]
     if not log_file:
         return [
             _check(
@@ -4814,7 +5394,12 @@ def check_daemon_freshness() -> list[tuple[str, bool, str]]:
 
     boot = state.get("boot_code") if isinstance(state, dict) else None
     boot = boot if isinstance(boot, dict) else {}
-    src_dir = Path(__file__).resolve().parents[2]
+    # Compare against the checkout the DAEMON booted from: doctor may run from another
+    # worktree or install sharing this config dir, whose HEAD says nothing about the daemon.
+    boot_src = str(boot.get("src") or "")
+    src_dir = Path(boot_src) if boot_src and Path(boot_src).is_dir() else None
+    if src_dir is None:
+        src_dir = Path(__file__).resolve().parents[2]
     disk = _git_head(src_dir)
 
     # --- git checkout: compare commits — but ONLY when the daemon also runs one ---
@@ -4859,13 +5444,19 @@ def check_daemon_freshness() -> list[tuple[str, bool, str]]:
     except Exception:  # noqa: BLE001
         cur_ver = ""
     if boot_ver and cur_ver and boot_ver != cur_ver:
+        # Rebuild advice only where there is something to rebuild from.
+        if disk is not None or _git_head(Path(__file__).resolve().parents[2]) is not None:
+            advice = (
+                f"v{cur_ver} is what this checkout builds. Rebuild + restart: "
+                "npm run install:core · navig service restart"
+            )
+        else:
+            advice = f"v{cur_ver} is installed. Restart to load it: navig service restart"
         return [
             _check(
                 "Daemon freshness",
                 False,
-                f"STALE — the daemon runs installed build v{boot_ver}, v{cur_ver} is "
-                "what this checkout builds. Rebuild + restart: npm run install:core · "
-                "navig service restart",
+                f"STALE — the daemon runs installed build v{boot_ver}, {advice}",
                 warn=True,
             )
         ]
@@ -4873,7 +5464,21 @@ def check_daemon_freshness() -> list[tuple[str, bool, str]]:
     def _fmt(ts: float) -> str:
         return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
 
-    build_t = _installed_build_time(boot)
+    # The build the daemon LOADED is the one recorded at boot; the files on disk may
+    # have been replaced since (same version, newer mtime). Older daemons record none.
+    on_disk_t = _installed_build_time(boot)
+    loaded_t = boot.get("build_time")
+    if isinstance(loaded_t, (int, float)) and on_disk_t and on_disk_t > loaded_t + 2:
+        return [
+            _check(
+                "Daemon freshness",
+                False,
+                f"STALE — the package was reinstalled {_fmt(on_disk_t)}, after the daemon "
+                "loaded it. Restart to load the new code: navig service restart",
+                warn=True,
+            )
+        ]
+    build_t = loaded_t if isinstance(loaded_t, (int, float)) else on_disk_t
     last_t = _core_last_change(src_dir) if disk is not None else None
     if build_t and last_t:
         # 2s slack: an install that just copied the tree can carry a checkout-time
@@ -5233,6 +5838,16 @@ def check_decider() -> list[tuple[str, bool, str]]:
     ]
 
 
+def _identity_working_dir() -> Path | None:
+    """The working dir a live turn resolves identity with — ``None`` when unavailable."""
+    try:
+        from navig.spaces.active import get_active_working_dir  # noqa: PLC0415
+
+        return Path(get_active_working_dir())
+    except Exception:  # noqa: BLE001 — like the gateway: skip the folder-space step
+        return None
+
+
 def check_identity() -> list[tuple[str, bool, str]]:
     """Which identity actually reaches the model, and can it still be cached.
 
@@ -5250,11 +5865,17 @@ def check_identity() -> list[tuple[str, bool, str]]:
     """
     results: list[tuple[str, bool, str]] = []
 
+    # Resolve with the session context the gateway binds (`channel_router`): the active
+    # space's working dir drives the folder-space SOUL.md and GUARDRAILS.md. With no cwd,
+    # every row described a prompt without the folder-space identity a live turn gets.
+    # The persona is per chat (stored per user), so there is no process-wide one to pass.
+    cwd = _identity_working_dir()
+
     # ── Which source won, and what it shadowed ──────────────────────────────
     try:
         from navig.personas.soul_loader import SOURCE_LABELS, resolve_soul
 
-        resolution = resolve_soul()
+        resolution = resolve_soul(cwd=cwd)
         if not resolution.raw:
             results.append(
                 _check(
@@ -5286,7 +5907,7 @@ def check_identity() -> list[tuple[str, bool, str]]:
         )
 
         floor = guardrail_floor()
-        operator_files = [p for p, _tag in guardrails_paths() if p.exists()]
+        operator_files = [p for p, _tag in guardrails_paths(cwd) if p.exists()]
         detail = f"v{GUARDRAIL_FLOOR_VERSION} · {len(floor):,} chars"
         if operator_files:
             detail += f" · +{len(operator_files)} operator file(s)"
@@ -5299,7 +5920,7 @@ def check_identity() -> list[tuple[str, bool, str]]:
         from navig.agent.conv.soul import get_soul_loader
 
         loader = get_soul_loader()
-        ctx = loader.resolve()
+        ctx = loader.resolve(cwd=cwd)
 
         def _build() -> str:
             return loader.build_system_prompt(
@@ -5954,14 +6575,21 @@ def _remote_dev_config_value(key: str, default: Any) -> Any:
 
     A missing or unreadable config is a default, not an error: this command exists to
     report what it can see, and refusing to run because a key is absent would be the same
-    "could not look therefore broken" mistake in the other direction. A fresh
-    ConfigManager is used — never the process-wide singleton — so a long-lived daemon's
-    cached config cannot leak into a one-shot diagnostic.
+    "could not look therefore broken" mistake in the other direction. The YAML files are
+    read directly (project over global): constructing ConfigManager creates directories
+    and a default config and persists migrations, which this command promises not to do.
     """
     try:
-        from navig.config import ConfigManager
+        from navig.core.yaml_io import safe_load_yaml
+        from navig.platform import paths
 
-        return ConfigManager().get(key, default)
+        for root in (paths.invocation_cwd() / ".navig", paths.config_dir()):
+            value: Any = safe_load_yaml(root / "config.yaml")
+            for part in key.split("."):
+                value = value.get(part) if isinstance(value, dict) else None
+            if value is not None:
+                return value
+        return default
     except Exception:  # noqa: BLE001 - a diagnostic must not die on a config read
         return default
 

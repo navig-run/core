@@ -208,21 +208,30 @@ async def handle_deck_lens_review_get(request: "web.Request") -> "web.Response":
 
 async def handle_deck_lens_review_post(request: "web.Request") -> "web.Response":
     from navig.lenses import LensFetchError, LensFormatError
+    from navig.lenses.store import LensReviewStale
 
     lens_id = request.match_info.get("lens_id", "")
     body = await _body(request)
     action = (body or {}).get("action")
+    revision = (body or {}).get("revision")
     if action not in ("approve", "reject"):
-        return _err('send {"action": "approve"|"reject"}', status=400)
+        return _err('send {"action": "approve"|"reject", "revision": "<from the review>"}', status=400)
+    # The decision is bound to the revision the reviewer was SHOWN (GET .../review): an
+    # agent's revision or check_updates can replace the staged change in between, and
+    # approving "whatever is current" would run code nobody looked at.
+    if not isinstance(revision, str) or not revision:
+        return _err("'revision' is required — send the revision the review returned", status=400)
     try:
         if action == "approve":
-            rec = await asyncio.to_thread(lambda: _store().approve(lens_id))
+            rec = await asyncio.to_thread(lambda: _store().approve(lens_id, revision=revision))
             return web.json_response({"ok": True, "lens": rec.to_dict()})
-        kept = await asyncio.to_thread(lambda: _store().reject(lens_id))
+        kept = await asyncio.to_thread(lambda: _store().reject(lens_id, revision=revision))
         rec = await asyncio.to_thread(lambda: _store().get(lens_id)) if kept else None
         return web.json_response({"ok": True, "lens": rec.to_dict() if rec else None})
     except KeyError:
         return _err(f"{lens_id!r} has nothing waiting for review", status=404)
+    except LensReviewStale as exc:
+        return _err(str(exc), status=409)
     except (ValueError, LensFetchError, LensFormatError) as exc:
         return _err(str(exc), status=400)
     except Exception as exc:  # noqa: BLE001

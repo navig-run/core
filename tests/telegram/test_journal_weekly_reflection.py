@@ -438,3 +438,49 @@ def test_a_new_journal_model_takes_effect_without_a_restart(monkeypatch):
     cm = _StaleSnapshotCM({}, {"journal.model": "ollama:llama3"})
     monkeypatch.setattr("navig.config.get_config_manager", lambda: cm)
     assert journal_reflection.model_override() == "ollama:llama3"
+@pytest.mark.asyncio
+async def test_a_short_sunday_entry_still_closes_the_week(tracker, monkeypatch):
+    """The 40-character floor gates the DAY's read-back. Returning from it skipped
+    the week too, though the week's earlier entries qualified on their own."""
+    _week(tracker)
+    monkeypatch.setattr(journal_reflection, "is_enabled", lambda: True)
+    tools: list[str] = []
+
+    async def _fake(tool, content, **_k):
+        tools.append(tool)
+        return {"ok": True, "result": f"<{tool}>"}
+
+    from navig.telegram import ai_actions
+
+    monkeypatch.setattr(ai_actions, "run_text_action", _fake)
+
+    ch = _Chan()
+    await _hook(ch, "Quiet day.", day="2026-09-13", tracker=tracker)
+
+    assert tools == ["reflect_week"]
+    assert len(ch.sent) == 1 and "<reflect_week>" in ch.sent[0]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_daily_read_back_still_closes_the_week(tracker, monkeypatch):
+    _week(tracker)
+    monkeypatch.setattr(journal_reflection, "is_enabled", lambda: True)
+
+    async def _fake(tool, content, **_k):
+        if tool == "reflect":
+            return {"ok": False, "reason": "model declined"}
+        return {"ok": True, "result": "<reflect_week>"}
+
+    from navig.telegram import ai_actions
+
+    monkeypatch.setattr(ai_actions, "run_text_action", _fake)
+
+    ch = _Chan()
+    await _hook(
+        ch,
+        "Sunday. A long enough entry to be reflected on properly.",
+        day="2026-09-13",
+        tracker=tracker,
+    )
+
+    assert len(ch.sent) == 2 and "<reflect_week>" in ch.sent[1]

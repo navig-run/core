@@ -67,3 +67,18 @@ async def test_workout_invalid_time_is_rejected_not_crashed(monkeypatch):
     store, me = await _run_workout(monkeypatch, "25:99")
     assert store.created == []  # no reminder created
     assert "24h" in _sent_text(me)
+
+
+async def test_workout_time_across_a_dst_change_keeps_the_new_offset(monkeypatch):
+    """At 00:30 EDT on the fall-back day, `/workout 23:00` is 23:00 EST = 04:00Z.
+    A fixed-offset `.astimezone()` kept EDT and stored 03:00Z — an hour early."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    ny = ZoneInfo("America/New_York")
+    monkeypatch.setattr(
+        "navig.pim.clock.local_now", lambda: datetime(2026, 11, 1, 0, 30, tzinfo=ny)
+    )
+    store, _me = await _run_workout(monkeypatch, "23:00")
+    remind_at = store.created[0]["remind_at"]
+    assert remind_at == datetime(2026, 11, 2, 4, 0, tzinfo=timezone.utc), remind_at

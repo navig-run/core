@@ -203,11 +203,11 @@ PROVIDER_DEFAULT_MODELS: dict[str, str] = {
     "openrouter": "openai/gpt-4o",
     "xai": "grok-3-mini",
     "grok": "grok-3-mini",
-    "groq": "llama-3.1-8b-instant",
+    "groq": "openai/gpt-oss-120b",
     "deepseek": "deepseek-chat",
     "google": "gemini-1.5-flash",
     "gemini": "gemini-1.5-flash",
-    "nvidia": "meta/llama-3.1-70b-instruct",
+    "nvidia": "nvidia/nemotron-3.5-lightning-30b-a3b",
     "cerebras": "llama3.1-8b",
     "mistral": "mistral-large-latest",
     "together": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
@@ -465,6 +465,7 @@ def _check_ollama_models(base_url: str | None = None) -> dict[str, bool]:
     if _ollama_model_cache is not None and (now - _ollama_cache_ts) < _OLLAMA_CACHE_TTL:
         return _ollama_model_cache
 
+    base_url = (base_url or ollama_base_url()).rstrip("/")
     try:
         import httpx
 
@@ -1126,7 +1127,7 @@ def suggest_toolsets(
 
 _FAST_CHAT_PROVIDERS: tuple[tuple[str, str], ...] = (
     ("xai", "grok-3-mini"),
-    ("groq", "llama-3.1-8b-instant"),
+    ("groq", "openai/gpt-oss-20b"),
     ("cerebras", "llama3.1-8b"),
 )
 
@@ -1223,10 +1224,19 @@ def resolve_llm(
     else:
         canonical = "big_tasks"
 
+    resolved = router.get_config(canonical, prefer_uncensored=prefer_uncensored)
+
     # Fast-chat override: only for small_talk, only when uncensored isn't
     # being explicitly requested. Picks up the first available fast
-    # provider (xAI grok / Groq / Cerebras).
-    if canonical == "small_talk" and not prefer_uncensored:
+    # provider (xAI grok / Groq / Cerebras). Decided from the EFFECTIVE route —
+    # an ``ai.default_provider`` pin or uncensored routing that lands on a local
+    # model must not be sent to the cloud.
+    if (
+        canonical == "small_talk"
+        and not prefer_uncensored
+        and not resolved.is_uncensored
+        and not _provider_is_local(resolved.provider)
+    ):
         mode_cfg = router.modes.get_mode("small_talk")
         if mode_cfg is not None and not _provider_is_local(mode_cfg.provider):
             fast = _pick_fast_chat_provider(
@@ -1236,7 +1246,7 @@ def resolve_llm(
             if fast is not None:
                 return fast
 
-    return router.get_config(canonical, prefer_uncensored=prefer_uncensored)
+    return resolved
 
 
 def _fallback_reachable(provider: str, model: str) -> bool:

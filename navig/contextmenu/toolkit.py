@@ -474,20 +474,26 @@ def _catalog_remove_edits(tool: Any, backend: RegistryBackend) -> list[Edit]:
             continue
         command = item.child("command")
         if backend.key_exists(command):
-            edits.append(
-                Edit(
-                    EditAction.DELETE_KEY,
-                    command,
-                    rationale=f"remove {tool.id} command ({context.value})",
-                )
+            edits.extend(
+                _delete_key_edits(backend, command, f"remove {tool.id} command ({context.value})")
             )
-        edits.append(
-            Edit(
-                EditAction.DELETE_KEY,
-                item,
-                rationale=f"remove {tool.id} from {context.value}",
-            )
-        )
+        edits.extend(_delete_key_edits(backend, item, f"remove {tool.id} from {context.value}"))
+    return edits
+
+
+def _delete_key_edits(backend: RegistryBackend, ref: RegistryRef, rationale: str) -> list[Edit]:
+    """Delete *ref*, one captured value deletion at a time first.
+
+    The transaction captures only the value an edit names, so a bare key deletion
+    lost ``MUIVerb``, ``Icon`` and the rest: rollback and the recovery script could
+    not put them back.
+    """
+    edits = [
+        Edit(EditAction.DELETE_VALUE, ref, name=name, rationale=rationale)
+        for name in backend.list_values(ref)
+        if name  # the default value is what DELETE_KEY itself captures
+    ]
+    edits.append(Edit(EditAction.DELETE_KEY, ref, rationale=rationale))
     return edits
 
 
@@ -599,21 +605,9 @@ def classic_menu_edits(
     # by one rollback.
     edits: list[Edit] = []
     if backend.key_exists(inproc):
-        edits.append(
-            Edit(
-                EditAction.DELETE_KEY,
-                inproc,
-                rationale="remove the classic-menu override value",
-            )
-        )
+        edits.extend(_delete_key_edits(backend, inproc, "remove the classic-menu override value"))
     if backend.key_exists(root):
-        edits.append(
-            Edit(
-                EditAction.DELETE_KEY,
-                root,
-                rationale="restore the Windows 11 modern context menu",
-            )
-        )
+        edits.extend(_delete_key_edits(backend, root, "restore the Windows 11 modern context menu"))
     return edits
 
 
@@ -741,18 +735,18 @@ def prune_edits(backend: RegistryBackend | None = None, *, profile: str = "devel
             if children - {"command"}:
                 continue  # not our shape — leave it alone
             if "command" in children:
-                edits.append(
-                    Edit(
-                        EditAction.DELETE_KEY,
+                edits.extend(
+                    _delete_key_edits(
+                        backend,
                         item.child("command"),
-                        rationale=f"prune: {root_key}/{context.value}/{key} command (undeclared)",
+                        f"prune: {root_key}/{context.value}/{key} command (undeclared)",
                     )
                 )
-            edits.append(
-                Edit(
-                    EditAction.DELETE_KEY,
+            edits.extend(
+                _delete_key_edits(
+                    backend,
                     item,
-                    rationale=f"prune: {root_key}/{context.value}/{key} (undeclared by {profile})",
+                    f"prune: {root_key}/{context.value}/{key} (undeclared by {profile})",
                 )
             )
     return edits

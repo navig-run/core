@@ -176,3 +176,11 @@ def test_describe_reports_the_session_and_what_is_available(monkeypatch):
 def test_an_unknown_backend_name_raises_instead_of_guessing():
     with pytest.raises(ValueError):
         capture.CaptureBackend("nope", "argv", program="nope").argv("x.png")
+
+
+@pytest.mark.parametrize("name", ["gnome-screenshot", "spectacle"])
+def test_a_tool_without_geometry_arguments_captures_the_whole_screen(name):
+    backend = next(b for b in capture.backends("wayland") if b.name == name)
+    argv = backend.argv("/tmp/e.png", region=(10, 20, 110, 120))
+    assert backend.takes_region is False
+    assert not any("10,20" in arg for arg in argv) and "-a" not in argv and "-r" not in argv

@@ -48,6 +48,9 @@ _EXPECTED_PARAMS = (
     "ssl_handshake_timeout",
     "ssl_shutdown_timeout",
 )
+# Python 3.10 has the same method and the same listener-closing bug, without the
+# ssl_shutdown_timeout parameter (added in 3.11) on it or on _make_ssl_transport.
+_EXPECTED_PARAMS_310 = _EXPECTED_PARAMS[:-1]
 
 _installed = False
 # The standard library's methods, kept so tests (and a future uninstall) can reach them.
@@ -115,11 +118,12 @@ def install() -> bool:
         _installed = True
         return True
     params = tuple(inspect.signature(base._start_serving).parameters)
-    if params != _EXPECTED_PARAMS:
+    if params not in (_EXPECTED_PARAMS, _EXPECTED_PARAMS_310):
         logger.warning(
             "accept guard not installed: this Python's proactor _start_serving has %s", params
         )
         return False
+    has_ssl_shutdown_timeout = params == _EXPECTED_PARAMS
 
     def _start_serving(
         self,
@@ -141,6 +145,9 @@ def install() -> bool:
                         logger.debug("%r got a new connection from %r: %r", server, addr, conn)
                     protocol = protocol_factory()
                     if sslcontext is not None:
+                        ssl_kwargs = {"ssl_handshake_timeout": ssl_handshake_timeout}
+                        if has_ssl_shutdown_timeout:
+                            ssl_kwargs["ssl_shutdown_timeout"] = ssl_shutdown_timeout
                         self._make_ssl_transport(
                             conn,
                             protocol,
@@ -148,8 +155,7 @@ def install() -> bool:
                             server_side=True,
                             extra={"peername": addr},
                             server=server,
-                            ssl_handshake_timeout=ssl_handshake_timeout,
-                            ssl_shutdown_timeout=ssl_shutdown_timeout,
+                            **ssl_kwargs,
                         )
                     else:
                         self._make_socket_transport(

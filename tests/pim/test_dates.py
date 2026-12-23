@@ -327,3 +327,46 @@ def test_a_plain_task_stays_a_plain_task() -> None:
     rest, recur = split_recurrence("Call the accountant")
     title, when = due(rest)
     assert (title, when, recur) == ("Call the accountant", None, None)
+
+
+# ── same-day dates, evening phrases, month-like title words (review fixes) ──────
+
+@pytest.mark.parametrize(
+    "text",
+    ["x 2026-09-04 09:00", "x sep 4 09:00"],
+)
+def test_a_same_day_date_already_past_is_not_moved_a_week(text: str) -> None:
+    """Only a bare weekday rolls to next week; every other same-day date taken at face
+    value is past, so no due date — never 7 days later, never tomorrow's bare time."""
+    assert due(text) == (text, None)
+
+
+@pytest.mark.parametrize("text", ["x today 09:00", "Rdv aujourd'hui", "x aujourd'hui à 10h"])
+def test_a_relative_today_already_past_stays_in_the_past(text: str) -> None:
+    """"today" is handed back in the past so the caller can refuse it, never rolled."""
+    when = due(text)[1]
+    assert when is not None and when.date() == datetime(2026, 9, 4).date()
+
+
+def test_a_bare_weekday_still_rolls_a_week() -> None:
+    assert due("x vendredi 9h")[1] == datetime(2026, 9, 11, 9, 0, tzinfo=TZ)
+
+
+def test_evening_phrases_default_to_the_evening() -> None:
+    assert due("Dîner demain soir") == ("Dîner", datetime(2026, 9, 5, 19, 0, tzinfo=TZ))
+    assert due("Call tonight") == ("Call", datetime(2026, 9, 4, 19, 0, tzinfo=TZ))
+    assert due("Звонок завтра вечером")[1] == datetime(2026, 9, 5, 19, 0, tzinfo=TZ)
+
+
+def test_an_explicit_time_beats_the_evening_default() -> None:
+    assert due("Dîner demain soir 20h30")[1] == datetime(2026, 9, 5, 20, 30, tzinfo=TZ)
+
+
+def test_an_evening_already_past_is_rejected() -> None:
+    late = datetime(2026, 9, 4, 21, 0, tzinfo=TZ)
+    assert due("Rdv ce soir", late) == ("Rdv", datetime(2026, 9, 4, 19, 0, tzinfo=TZ))
+
+
+def test_a_month_like_title_word_does_not_block_the_suffix() -> None:
+    assert due("Call May tomorrow") == ("Call May", datetime(2026, 9, 5, 9, 0, tzinfo=TZ))
+    assert due("Plan 2027 tomorrow") == ("Plan 2027", datetime(2026, 9, 5, 9, 0, tzinfo=TZ))

@@ -102,7 +102,7 @@ class ConfigIncidentReporter:
             # spawn() keeps a strong ref so the push can't be GC'd before it runs —
             # a dropped task here would silently lose the very incident alert this
             # producer exists to deliver.
-            self._loop.call_soon_threadsafe(lambda: spawn(self._deliver(event, title, body)))
+            self._loop.call_soon_threadsafe(lambda: spawn(self._deliver(event, title, body, suppressed=suppressed)))
         except Exception:  # noqa: BLE001 — a push must never break record()
             pass
 
@@ -137,7 +137,7 @@ class ConfigIncidentReporter:
             logger.debug("config-incident replay failed", exc_info=True)
             return 0
 
-    async def _deliver(self, event: str, title: str, body: str) -> None:
+    async def _deliver(self, event: str, title: str, body: str, *, suppressed: int = 0) -> None:
         """Send, then reconcile the throttle reservation with what actually happened.
 
         ``allow()`` is consulted before the send (to avoid a storm), so a push that
@@ -148,6 +148,7 @@ class ConfigIncidentReporter:
         outcome = await self._sink(title, body)
         if all_channels_failed(outcome):
             self._throttle.rollback(event)
+            self._throttle.restore_suppressed(suppressed)  # the retry still reports them
 
     @staticmethod
     def _render(event: str, data: dict | None = None) -> tuple[str, str]:

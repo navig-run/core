@@ -125,6 +125,50 @@ async def test_group_message_bypasses_mention_gate_when_auto_active(monkeypatch)
     assert kwargs["metadata"]["auto_reply_persona"] == "teacher"
 
 
+async def test_an_active_auto_mode_stops_when_autopilot_is_switched_off(monkeypatch):
+    """Switching AI autopilot off must stop auto mode that was already running: no
+    mention-gate bypass for an un-mentioned group message, no auto_reply_active."""
+    channel = TelegramChannel(
+        bot_token="123:FAKE", allowed_users=[42], on_message=lambda *args, **kwargs: None
+    )
+    channel._bot_username = "mybot"
+    channel._dispatch_by_mode = AsyncMock()
+    channel._match_cli_command = lambda _text: None
+
+    monkeypatch.setattr("navig.gateway.channels.telegram.HAS_SESSIONS", True)
+    monkeypatch.setattr(
+        "navig.gateway.channels.telegram.get_session_manager",
+        lambda: _DummySessionManager(),
+    )
+    monkeypatch.setattr(
+        "navig.gateway.channels.telegram.get_mention_gate",
+        lambda username: _DummyMentionGate(should_respond=False),
+    )
+    monkeypatch.setattr(
+        "navig.store.runtime.get_runtime_store",
+        lambda: _AutoStateStore(
+            {"user_id": 42, "chat_id": -1001, "mode": "active", "persona": "teacher"}
+        ),
+    )
+    monkeypatch.setattr(
+        "navig.gateway.channels.telegram_extensions.is_enabled",
+        lambda ext: ext != "autopilot",
+    )
+
+    await channel._process_update(
+        {
+            "message": {
+                "message_id": 1,
+                "text": "hello team",
+                "chat": {"id": -1001, "type": "group"},
+                "from": {"id": 42, "username": "user42"},
+            }
+        }
+    )
+
+    channel._dispatch_by_mode.assert_not_awaited()
+
+
 async def test_telegram_metadata_includes_last_detected_language(monkeypatch):
     channel = TelegramChannel(
         bot_token="123:FAKE", allowed_users=[42], on_message=lambda *args, **kwargs: None

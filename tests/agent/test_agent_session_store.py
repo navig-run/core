@@ -267,6 +267,21 @@ class TestSessionStoreAppendLoad:
         store.append(SessionEntry(role="user", content="hi"))
         assert store.meta_file.exists()
 
+    def test_a_briefly_locked_sidecar_does_not_fail_the_append(self, tmp_path, monkeypatch):
+        real, calls = os.replace, []
+
+        def locked_once(src, dst):
+            calls.append(dst)
+            if len(calls) == 1:
+                raise PermissionError(5, "Access is denied")
+            real(src, dst)
+
+        store = SessionStore("locked", base_dir=tmp_path)
+        monkeypatch.setattr(os, "replace", locked_once)
+        store.append(SessionEntry(role="user", content="hello"))
+        assert len(calls) >= 2
+        assert [e.content for e in SessionStore("locked", base_dir=tmp_path).load()] == ["hello"]
+
     def test_load_roundtrip(self, session_dir: Path):
         store = _make_store(session_dir)
         store.append(SessionEntry(role="user", content="hello"))

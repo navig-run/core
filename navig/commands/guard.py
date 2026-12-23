@@ -1216,16 +1216,34 @@ OLD_SWEEP = "Homelab-ProcCleanup"
 
 
 def _run_pwsh(script: str) -> tuple[int, str]:
-    """Run PowerShell with the script on stdin (no quoting pain)."""
-    cmd = ["powershell", "-NoProfile", "-NonInteractive", "-Command", "-"]
+    """Run PowerShell on the script, written to a UTF-8 (BOM) temp file (no quoting pain).
+
+    Not stdin: `-Command -` decodes its input with the console code page, so a character
+    outside it in `sys.executable` or USERNAME became `?` and `guard install` registered
+    a task pointing at a path that does not exist. PowerShell 5.1 reads a BOM-marked
+    .ps1 as UTF-8 exactly; `-EncodedCommand` would too, but wraps stderr in CLIXML.
+    """
+    import tempfile  # noqa: PLC0415
+
+    fd, tmp = tempfile.mkstemp(prefix="navig-guard-", suffix=".ps1")
     try:
+        with os.fdopen(fd, "w", encoding="utf-8-sig", newline="\r\n") as fh:
+            fh.write(script)
+        cmd = ["powershell", "-NoProfile", "-NonInteractive",
+               "-ExecutionPolicy", "Bypass", "-File", tmp]
         # encoding named: powershell writes the CONSOLE code page (chcp), and a bare
         # text=True decodes with the ANSI one — same bytes, two tables (the two
-        # subprocess-encoding guards in tests/quality catch exactly this line).
-        res = subprocess.run(cmd, input=script, capture_output=True,
+        # subprocess-encoding guards in tests/quality catch exactly this line). It only
+        # decodes OUTPUT now; the script itself never passes through that code page.
+        res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
                              encoding=console_encoding(), errors="replace", timeout=120)
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, str(exc)
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
     return res.returncode, (res.stdout + res.stderr).strip()
 
 

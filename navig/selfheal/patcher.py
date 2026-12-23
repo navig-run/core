@@ -117,7 +117,13 @@ def _apply_finding_to_lines(
         is_dep_instruction = bool(_NEW_DEP_RE.match(fix_stripped)) and "\n" not in fix_stripped
         # If the suggested fix looks like code, use it directly; prose keeps the original line.
         if fix_stripped and not fix_stripped.startswith("#") and not is_dep_instruction:
-            rows = _fix_rows(finding.suggested_fix, indent_str)
+            # A multi-line fix can still carry an install row ("pip install x" + "import x"):
+            # drop it — the requirements.txt hunk carries the dependency, not the source file.
+            rows = [
+                row
+                for row in _fix_rows(finding.suggested_fix, indent_str)
+                if not _NEW_DEP_RE.match(row.strip())
+            ]
         else:
             rows = [stripped]
     if not rows:  # a suggested_fix of pure whitespace must not delete the line
@@ -191,15 +197,22 @@ def _requirements_diff(repo_path: Path, deps: dict[str, str]) -> list[str]:
         patched_lines[-1] += "\n"  # keep the file line-oriented before appending
     patched_lines.extend(additions)
     logger.info("Patch adds {} dependency line(s) to requirements.txt", len(additions))
-    return list(
-        difflib.unified_diff(
-            original_lines,
-            patched_lines,
-            fromfile="a/requirements.txt",
-            tofile="b/requirements.txt",
-            lineterm="\n",
-        )
-    )
+    diff: list[str] = []
+    for line in difflib.unified_diff(
+        original_lines,
+        patched_lines,
+        fromfile="a/requirements.txt",
+        tofile="b/requirements.txt",
+        lineterm="\n",
+    ):
+        if line.endswith("\n"):
+            diff.append(line)
+        else:
+            # The old last line had no EOL. difflib emits it bare, which glued it to the
+            # next record ("-httpx==0.27+httpx==0.27") and `git apply` rejected the patch.
+            diff.append(line + "\n")
+            diff.append("\\ No newline at end of file\n")
+    return diff
 
 
 # ---------------------------------------------------------------------------

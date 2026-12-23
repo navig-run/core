@@ -55,3 +55,39 @@ async def test_normal_draft_run_is_unaffected(tmp_path, monkeypatch):
     result = await ex._execute(mission)
     assert result.status == MissionStatus.SUCCEEDED
     assert len(store.list_receipts()) == 1
+
+
+async def test_runner_raising_timeouterror_is_failed_not_timed_out(tmp_path, monkeypatch):
+    """3.11+: asyncio.TimeoutError IS TimeoutError, so a runner's own socket timeout was
+    recorded as the deadline (TIMED_OUT, generic message) instead of FAILED with its error."""
+    store = RuntimeStore(store_dir=tmp_path)
+    ex = MissionExecutor(gateway=SimpleNamespace(), store=store)
+    mission = Mission(title="t", capability="llm", metadata={"autonomy": "draft"})
+    store.create_mission(mission)
+
+    async def _raises(m):
+        raise TimeoutError("socket read timed out")
+
+    monkeypatch.setattr(ex, "_run_draft", _raises)
+
+    result = await ex._execute(mission)
+    assert result.status == MissionStatus.FAILED
+    assert "socket read timed out" in (result.error or "")
+
+
+async def test_runner_past_the_deadline_is_still_timed_out(tmp_path, monkeypatch):
+    import asyncio
+
+    store = RuntimeStore(store_dir=tmp_path)
+    ex = MissionExecutor(gateway=SimpleNamespace(), store=store)
+    mission = Mission(title="t", capability="llm", metadata={"autonomy": "draft"})
+    mission.timeout_secs = 0.05
+    store.create_mission(mission)
+
+    async def _hang(m):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(ex, "_run_draft", _hang)
+
+    result = await ex._execute(mission)
+    assert result.status == MissionStatus.TIMED_OUT

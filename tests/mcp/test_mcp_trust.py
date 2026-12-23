@@ -185,3 +185,22 @@ def test_catalog_revision_reacts_to_a_new_tool() -> None:
     assert catalog_revision([{"name": "a"}]) != catalog_revision(
         [{"name": "a"}, {"name": "b"}]
     )
+
+
+def test_lossy_sanitization_keeps_distinct_servers_distinct() -> None:
+    """`acme/a` and `acme?a` both sanitize to `acme_a`; one key would let the second
+    server's tool silently replace the first's in the registry."""
+    import re
+
+    a = namespaced_tool_name("acme/a", "x")
+    b = namespaced_tool_name("acme?a", "x")
+    assert a != b
+    for name in (a, b):
+        assert re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", name), name
+    # Deterministic, so a reconnect lands on the same key.
+    assert namespaced_tool_name("acme/a", "x") == a
+
+
+def test_already_clean_names_are_unchanged() -> None:
+    assert namespaced_tool_name("acme_a", "read_file") == "mcp__acme_a__read_file"
+    assert namespaced_tool_name("vscode-copilot", "x") == "mcp__vscode-copilot__x"

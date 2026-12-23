@@ -114,19 +114,16 @@ def should_auto_run_onboarding(argv: Sequence[str] | None = None) -> bool:
     #
     # `setup` IS guided setup (navig.onboarding.journey): running the terminal wizard
     # in front of it would put two setups on screen, one inside the other.
-    skip_cmds = {"config", "help", "mcp", "onboard", "quickstart", "service", "setup", "update", "version"}
+    # `init` runs its own wizard. Bare `navig init` IS the onboarding command: a
+    # pre-dispatch run would send the setup transcript to stderr (so `navig init >log`
+    # lost it) and leave the command itself reporting "already configured". And
+    # `navig init --profile X` is the non-interactive installer pipeline ("Run
+    # installer profile without wizard") — a wizard in front of `install.sh -p
+    # server` would stall every scripted profile install.
+    skip_cmds = {
+        "config", "help", "init", "mcp", "onboard", "quickstart", "service", "setup", "update", "version",
+    }
     if command_tokens[0] in skip_cmds:
-        return False
-
-    # `navig init --profile X` IS the non-interactive installer pipeline — the
-    # option's own help says "Run installer profile without wizard". First-run
-    # onboarding pre-empting it would put an interactive wizard in front of
-    # `install.sh -p server` (and of every scripted profile install) before the
-    # profile itself ever ran. Only this combination skips: `navig init` without
-    # --profile still triggers onboarding exactly as before.
-    if command_tokens[0] == "init" and any(
-        arg in ("--profile", "-p") or arg.startswith("--profile=") for arg in raw_args
-    ):
         return False
 
     # A device that JOINED an existing NAVIG (the LAN join scripts set
@@ -172,6 +169,37 @@ def configured_role(navig_dir) -> str:
         return "node" if role in ("node", "client", "executor") else "brain"
 
 
+def _repair_missing_identity(navig_dir) -> None:
+    """Re-mint the node identity when onboarding.json says ``sigil-genesis`` completed
+    but ``entity.json`` is absent.
+
+    A broken release recorded the step completed without ever writing the entity, and
+    nothing re-runs it: a configured install returns before the steps are built, and
+    the engine skips a step the artifact marks completed before ``verify()`` is asked.
+    ``ensure_sigil`` is idempotent and refuses to mint over a present-but-unreadable
+    file, so this only ever fills a genuine gap.
+    """
+    import json  # noqa: PLC0415
+    import logging  # noqa: PLC0415
+
+    artifact = navig_dir / "onboarding.json"
+    try:
+        raw = json.loads(artifact.read_text(encoding="utf-8"))
+        steps = raw.get("steps") if isinstance(raw, dict) else None
+        recorded = any(
+            isinstance(s, dict) and s.get("id") == "sigil-genesis" and s.get("status") == "completed"
+            for s in (steps or [])
+        )
+        if not recorded:
+            return
+        from navig.identity.sigil_store import ensure_sigil, entity_exists  # noqa: PLC0415
+
+        if not entity_exists():
+            ensure_sigil()
+    except Exception as exc:  # noqa: BLE001 — never block onboarding on the repair
+        logging.getLogger(__name__).debug("identity repair skipped: %s", exc)
+
+
 def run_engine_onboarding(
     *,
     force: bool = False,
@@ -194,6 +222,8 @@ def run_engine_onboarding(
         return None
 
     navig_dir = config_dir()
+    if (navig_dir / "onboarding.json").exists() and not force:
+        _repair_missing_identity(navig_dir)
     # Skip a re-run on an already-configured install unless the caller is forcing a
     # reconfigure or jumping to a specific step. ``skip_if_configured`` lets callers
     # opt out of this no-op; it defaults on, preserving prior behaviour.

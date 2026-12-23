@@ -95,6 +95,30 @@ def test_an_unverifiable_pid_is_not_printed_as_plain_alive(monkeypatch):
     assert "elevated shell" in detail, "say HOW to verify, or unverified reads as a broken child"
 
 
+def test_json_status_reports_the_verified_child_state(monkeypatch, capsys):
+    """`service status --json` emitted the raw snapshot: `alive: true` for a dead pid."""
+    import json
+
+    from navig.commands import service as svc
+
+    dead = _dead_pid()
+    _fake_daemon(
+        monkeypatch,
+        [
+            {"name": "telegram", "alive": True, "pid": dead, "restart_count": 1},
+            {"name": "gateway", "alive": True, "pid": os.getpid(), "restart_count": 0},
+        ],
+    )
+    monkeypatch.setattr(svc, "_process_is_elevated", lambda pid: None)
+
+    svc.service_status(json_output=True)
+
+    children = {c["name"]: c for c in json.loads(capsys.readouterr().out)["children"]}
+    assert children["telegram"]["alive"] is False
+    assert children["telegram"]["alive_snapshot"] is True
+    assert children["gateway"]["alive"] is True
+
+
 def test_status_shows_since_and_a_fresh_heartbeat(monkeypatch):
     now = datetime.now(timezone.utc)
     _fake_daemon(

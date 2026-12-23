@@ -184,6 +184,19 @@ def test_a_message_the_operator_wrote_is_never_overwritten(monkeypatch):
     assert localized_reminder("habit:out", mine) == mine
 
 
+def test_a_legacy_shipped_default_follows_the_current_template(monkeypatch):
+    """A job added before #1033 baked the old (Russian) built-in default. That is the
+    shipped default, not the operator's words: an English operator must stop getting it."""
+    _speak(monkeypatch, "en")
+    from navig.spaces.health import BUILTIN_HABITS, localized_reminder
+
+    legacy = "Выйти из дома на 30 минут. Не за продуктами. Просто выйти. 🚶"
+    out = localized_reminder("habit:out", legacy)
+    assert out != legacy
+    assert not any("Ѐ" <= ch <= "ӿ" for ch in out), "legacy Russian default still sent"
+    assert out == localized_reminder("habit:out", BUILTIN_HABITS["out"].reminder_message)
+
+
 def test_an_unknown_habit_key_keeps_its_text(monkeypatch):
     _speak(monkeypatch, "ru")
     from navig.spaces.health import localized_reminder

@@ -150,17 +150,21 @@ async def test_react_loop_abandons_hung_tool(monkeypatch):
     agent.on_status_update = sink
 
     t0 = time.monotonic()
-    result = await agent.run_agentic(message="run the slow tool", max_iterations=5)
-    elapsed = time.monotonic() - t0
+    try:
+        result = await agent.run_agentic(message="run the slow tool", max_iterations=5)
+        elapsed = time.monotonic() - t0
+        # Read BEFORE releasing: once released the worker finishes and sets the flag, so the
+        # order here is what makes the assertion mean anything.
+        ran_to_completion = completed.is_set()
+    finally:
+        # Always let the abandoned worker exit, even when run_agentic raises -- otherwise it
+        # blocks on released.wait() for the full 30s in teardown and hides the real failure.
+        released.set()
 
-    # Checked BEFORE releasing: once released the worker finishes and sets the flag, so the
-    # order here is what makes the assertion mean anything.
-    assert not completed.is_set(), (
+    assert not ran_to_completion, (
         f"the loop waited for the hung tool ({elapsed:.2f}s) — it ran to completion instead "
         "of being abandoned"
     )
-
-    released.set()  # let the abandoned worker exit instead of draining it in teardown
 
     assert result == "done"
     # The sink also receives streamed content strings; keep only StatusEvent objects.

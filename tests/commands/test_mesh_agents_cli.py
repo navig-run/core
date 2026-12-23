@@ -96,3 +96,41 @@ def test_old_entries_read_as_stale_advisory():
     assert listed["agents"][0]["age_seconds"] > 0
     # Advisory only: a stale claim is still listed and still status=active.
     assert listed["agents"][0]["status"] == "active"
+
+
+def test_concurrent_claims_keep_every_entry(monkeypatch):
+    """Review F2802: load → mutate → save is one transaction across sessions.
+
+    A slow ``load`` widens the window in which two claimers read the same old
+    file; without the registry lock the last replace drops the others' entries.
+    """
+    import threading
+    import time
+
+    monkeypatch.setattr(agent_registry, "_session_process_pid", lambda _sid: None)
+    real_load = agent_registry.load
+
+    def slow_load():
+        data = real_load()
+        time.sleep(0.05)
+        return data
+
+    monkeypatch.setattr(agent_registry, "load", slow_load)
+    sessions = [f"{i:08d}-0000-0000-0000-000000000000" for i in range(4)]
+    errors: list[BaseException] = []
+
+    def worker(sid: str) -> None:
+        try:
+            agent_registry.claim("backend-worker", session_id=sid)
+        except BaseException as exc:  # noqa: BLE001 - surfaced by the assert below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker, args=(sid,)) for sid in sessions]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+
+    assert errors == []
+    stored = {a["session_id"] for a in real_load()["agents"]}
+    assert stored == set(sessions)

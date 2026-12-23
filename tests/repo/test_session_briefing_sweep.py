@@ -205,6 +205,17 @@ def test_a_worktree_held_branch_is_never_counted_as_sweepable(hook, repo: Path):
     assert "provably already on" not in text
 
 
+def test_a_detached_head_is_never_counted_as_a_branch(hook, repo: Path):
+    """`git branch --merged` lists a detached HEAD as "(HEAD detached at <sha>)" -- a
+    pseudo entry the sweep already skips; the briefing must not advertise deleting it."""
+    _git("checkout", "-q", "--detach", "HEAD", cwd=repo)
+
+    text = hook.briefing(repo)
+
+    assert "HEAD detached" not in text
+    assert "provably already on" not in text
+
+
 def test_the_default_branch_is_never_counted(hook, repo: Path):
     """main is trivially its own ancestor; it must never appear as sweepable."""
     text = hook.briefing(repo)

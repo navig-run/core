@@ -52,7 +52,10 @@ ALLOWED_ESCAPES: dict[str, str] = {
     "commands/upgrade.py": "src_dir — same source-checkout detection as commands/update.py.",
     "update/lifecycle.py": "src_dir — same source-checkout detection as commands/update.py.",
     "update/checker.py": "src_dir — same source-checkout detection as commands/update.py.",
-    "commands/migrate.py": "scripts/ — one-off repo migration helpers; source checkout only.",
+    "commands/migrate.py": (
+        "tools/migrate_navig_config.py — maintainer migration helper; source checkout only "
+        "(absent in a wheel, so `navig migrate config` takes its built-in fallback)."
+    ),
     "daemon/supervisor.py": (
         "src_dir — records the editable root and its `git rev-parse HEAD` in the daemon's boot "
         "record. Looking outside the package IS the feature: from a wheel there is no checkout, "

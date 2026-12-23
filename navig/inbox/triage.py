@@ -33,7 +33,7 @@ import re
 import shutil
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -790,7 +790,7 @@ def target_name(ctx: SourceContext, destination: Destination, *, now: float | No
     stem = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-._") or destination.kind
     if _DATE_PREFIX.match(stem):
         return f"{stem}{suffix}"
-    stamp = datetime.fromtimestamp(now if now is not None else time.time(), tz=UTC).strftime("%Y%m%d")
+    stamp = datetime.fromtimestamp(now if now is not None else time.time(), tz=timezone.utc).strftime("%Y%m%d")
     return f"{stamp}_{stem}{suffix}"
 
 
@@ -819,7 +819,7 @@ def build_sidecar(
     return {
         "navig_triage": 1,
         "filed_at": datetime.fromtimestamp(
-            filed_at if filed_at is not None else time.time(), tz=UTC
+            filed_at if filed_at is not None else time.time(), tz=timezone.utc
         ).isoformat(),
         "space": destination.space,
         "kind": destination.kind,

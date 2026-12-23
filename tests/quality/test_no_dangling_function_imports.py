@@ -32,9 +32,12 @@ from pathlib import Path
 CORE = Path(__file__).resolve().parents[2]
 NAVIG = CORE / "navig"
 
-# (relative posix path, target module, imported name) -> short reason.
+# (relative posix path, target module, imported name) -> (site count, short reason).
+# The count is the number of import statements the entry covers: one key can match several
+# sites in a file, so a new identical dangling import -- or fixing only one of several --
+# must change the count and fail, rather than collapse into the existing exemption.
 # See the module docstring for the two categories. Shrinking this list is the goal.
-ALLOWLIST: dict[tuple[str, str, str], str] = {}
+ALLOWLIST: dict[tuple[str, str, str], tuple[int, str]] = {}
 
 _CATCH = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
 _import_cache: dict[str, object] = {}
@@ -132,10 +135,10 @@ class _Context(ast.NodeVisitor):
             self.guarded.append(node)
 
 
-def _dangling_sites() -> dict[tuple[str, str, str], int]:
+def _dangling_sites() -> dict[tuple[str, str, str], list[int]]:
     """Every guarded intra-package `from navig.X import Y` where Y does not resolve.
-    Keyed by (relpath, module, name) → first line seen."""
-    found: dict[tuple[str, str, str], int] = {}
+    Keyed by (relpath, module, name) → every line it occurs on."""
+    found: dict[tuple[str, str, str], list[int]] = {}
     for f in sorted(NAVIG.rglob("*.py")):
         try:
             tree = ast.parse(f.read_text(encoding="utf-8-sig"))
@@ -165,19 +168,37 @@ def _dangling_sites() -> dict[tuple[str, str, str], int]:
                 if name in conditional:
                     continue  # defined under a try/except in the target
                 key = (rel, target, name)
-                found.setdefault(key, node.lineno)
+                found.setdefault(key, []).append(node.lineno)
     return found
 
 
+def _ratchet_violations(
+    sites: dict[tuple[str, str, str], list[int]],
+    allowlist: dict[tuple[str, str, str], tuple[int, str]],
+) -> list[str]:
+    """Sites the baseline does not cover: unlisted keys, or a listed key whose site count
+    changed (a new identical import, or one of several fixed without updating the entry)."""
+    out: list[str] = []
+    for (r, m, n), lines in sorted(sites.items()):
+        entry = allowlist.get((r, m, n))
+        if entry is None:
+            out += [f"{r}:{ln}: from {m} import {n}" for ln in lines]
+        elif len(lines) != entry[0]:
+            out.append(
+                f"{r}:{','.join(map(str, lines))}: from {m} import {n} -- {len(lines)} "
+                f"site(s), baseline expects {entry[0]}; update the count only if intended"
+            )
+    return out
+
+
 def test_no_new_dangling_function_import() -> None:
-    sites = _dangling_sites()
-    unlisted = {k: ln for k, ln in sites.items() if k not in ALLOWLIST}
+    unlisted = _ratchet_violations(_dangling_sites(), ALLOWLIST)
     assert not unlisted, (
         "a function-local / try-wrapped `from navig.X import Y` imports a name that does not "
         "exist — it will fall into its `except` and the feature silently does nothing. Fix "
         "the name (verify the call shape too — these are rarely mechanical), or add a baseline "
         "entry with a reason if it is genuinely intentional:\n  "
-        + "\n  ".join(f"{r}:{ln}: from {m} import {n}" for (r, m, n), ln in sorted(unlisted.items()))
+        + "\n  ".join(unlisted)
     )
 
 
@@ -209,3 +230,14 @@ def test_the_guard_catches_a_synthetic_dangling_import(tmp_path) -> None:
     node = ctx.guarded[0]
     mod = _try_import("navig.config")
     assert mod is not None and not hasattr(mod, "THIS_DOES_NOT_EXIST")
+
+
+def test_the_ratchet_counts_every_site_of_an_allowlisted_key() -> None:
+    """One key can cover several sites in a file: a second identical dangling import, or
+    fixing one of two, must fail instead of collapsing into the existing exemption."""
+    key = ("navig/x.py", "navig.y", "gone")
+    allow = {key: (1, "reason")}
+    assert _ratchet_violations({key: [10]}, allow) == []
+    assert _ratchet_violations({key: [10, 20]}, allow), "a new identical site went unnoticed"
+    assert _ratchet_violations({key: [10]}, {key: (2, "reason")}), "a partial fix went unnoticed"
+    assert _ratchet_violations({("navig/z.py", "navig.y", "gone"): [5]}, allow)

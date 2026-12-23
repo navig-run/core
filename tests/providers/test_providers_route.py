@@ -303,6 +303,26 @@ async def test_catalog_is_cached_refresh_bypasses_and_failures_are_not_cached(mo
     assert cid not in connect_mod._LIVE_CATALOG, "a failure must not be cached"
 
 
+async def test_catalog_drops_retired_ids_the_provider_still_lists(monkeypatch):
+    """A provider's /v1/models can keep listing a retired id (NVIDIA did); the
+    picker must not reintroduce it — selecting it answers 404/410."""
+    import navig.llm.liveness as liveness
+    import navig.providers.connect as connect_mod
+
+    monkeypatch.setattr(liveness, "RETIRED_MODELS", liveness.RETIRED_MODELS | {"ollama:dead-model"})
+    monkeypatch.setattr(
+        connect_mod, "get_driver", lambda t, s: _catalog_fake_driver(live=["dead-model", "claude-sonnet-4-6"])
+    )
+    _, data = _json(await route.handle_deck_providers_connect(
+        FakeRequest(body={"template_id": "ollama", "name": "Local"})
+    ))
+    cid = data["connection"]["connection_id"]
+
+    out = await connect_mod.connection_catalog(cid, refresh=True)
+    assert "dead-model" not in out["models"]
+    assert "claude-sonnet-4-6" in out["models"]
+
+
 async def test_models_route_returns_tags_and_intent(monkeypatch):
     import navig.providers.connect as connect_mod
 

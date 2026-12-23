@@ -309,11 +309,7 @@ def fresh_config(tmp_path):
             # (measured 2026-10-25: get() answered None where the test had set a value,
             # because a fresh copy of a real file replaced the in-memory dict).
             cfg._global_cache_path = cfg.global_config_path
-            cfg._global_cache_mtime_ns = (
-                cfg.global_config_path.stat().st_mtime_ns
-                if cfg.global_config_path.exists()
-                else None
-            )
+            cfg._remember_global_stat()
             # global_config_dir / cache_dir / plugins_dir are now LIVE properties that read
             # config_dir() — already patched to tmp_path above, so no manual assignment needed.
             yield cfg

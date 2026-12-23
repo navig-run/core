@@ -100,3 +100,41 @@ async def test_promote_rejects_out_of_inbox_path(sandbox, tmp_path):
 
     resp = await inbox.handle_deck_inbox_promote(_Req(f"path:{secret}", {"to_tier": "roadmap"}))
     assert resp.status == 403
+
+
+def _store_with(event):
+    class _FakeStore:
+        def get_event(self, eid):
+            return event if eid == 7 else None
+
+        def insert_decision(self, decision):
+            pass
+
+    return _FakeStore
+
+
+async def test_promote_allows_stored_url_event(sandbox, monkeypatch):
+    """A URL event's source_path is the URL itself: promote must not 403 it."""
+    from navig.inbox.store import InboxEvent
+
+    inbox, root = sandbox
+    ev = InboxEvent(id=7, source_path="https://example.com/post", source_type="url")
+    monkeypatch.setattr("navig.inbox.store.InboxStore", _store_with(ev))
+
+    resp = await inbox.handle_deck_inbox_promote(
+        _Req("7", {"to_tier": "roadmap", "summary": "Read the post"})
+    )
+    assert resp.status == 200
+
+
+async def test_promote_rejects_stored_file_event_outside_inbox(sandbox, tmp_path, monkeypatch):
+    from navig.inbox.store import InboxEvent
+
+    inbox, _root = sandbox
+    secret = tmp_path / "secret.txt"
+    secret.write_text("secret", encoding="utf-8")
+    ev = InboxEvent(id=7, source_path=str(secret), source_type="file")
+    monkeypatch.setattr("navig.inbox.store.InboxStore", _store_with(ev))
+
+    resp = await inbox.handle_deck_inbox_promote(_Req("7", {"to_tier": "roadmap"}))
+    assert resp.status == 403

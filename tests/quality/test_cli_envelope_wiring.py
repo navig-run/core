@@ -62,7 +62,11 @@ _ALLOWLIST: dict[str, str] = {
     "os_cmd.py": "probes the OS web server's own /health on :9100, not a gateway route",
 }
 
-_HTTP_CALL = re.compile(r"httpx\.(get|post)|requests\.(get|post|delete)|urllib\.request")
+# The shared `gateway_request` wrapper (and the local `_gw_request` spelling) returns the
+# raw response too — a module using only it was skipped, which hid snapshot's /sessions read.
+_HTTP_CALL = re.compile(
+    r"httpx\.(get|post)|requests\.(get|post|delete)|urllib\.request|\b_?gw_request\(|\bgateway_request\("
+)
 
 
 def _enveloped_route_paths() -> set[str]:
@@ -180,3 +184,9 @@ def test_deck_routes_really_are_unenveloped():
         "deck routes started using json_ok — widen this guard to the deck namespace: "
         f"{using}"
     )
+
+
+def test_http_detector_sees_the_shared_gateway_wrapper():
+    """A module talking only through `gateway_request` was invisible to this guard."""
+    assert _HTTP_CALL.search('resp = gateway_request("GET", "/sessions", timeout=2.0)')
+    assert _HTTP_CALL.search('_gw_request("GET", "/heartbeat")')

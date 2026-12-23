@@ -291,7 +291,9 @@ def list_skills_cmd(options: dict[str, Any]) -> list[SkillInfo]:
             f"other loaders will discard their fields. Run `navig skill lint <dir>` for the fix."
         )
         for s in flagged:
-            ch.dim(f"  ! {s.category}/{s.name}: {s.warning}")
+            # The skill's DIRECTORY — what `skill lint` takes. `category/name` is not a
+            # path whenever the frontmatter name differs from the directory name.
+            ch.dim(f"  ! {s.file_path.parent}: {s.warning}")
     return skills
 
 
@@ -800,6 +802,35 @@ def skills_new(
     ch.info("Edit the description (auto-activation matches it), then: navig skill run " + slug)
 
 
+# Both spellings: `**id:** value` (colon inside the bold) AND `**id**: value` (colon
+# outside). The detector matched only the first, and the one shipped skill written this way
+# -- win-perf-tuner, five pseudo-keys and a Purpose paragraph for a description -- used the
+# second and PASSED lint while the loader derived its name from the H1 ("Skill:
+# win-perf-tuner") and left the description empty.
+_PSEUDO_KEY_RE = re.compile(
+    r"^\*\*(id|name|safety|description|tools|version|os|tool_id|cli)\s*(?::\*\*|\*\*\s*:)",
+    re.IGNORECASE,
+)
+
+
+def _leading_pseudo_keys(raw: str) -> int:
+    """Distinct metadata pseudo-keys in the block that OPENS the file (after an H1).
+
+    One `**CLI**: npm run build` label in the body is ordinary Markdown, not an attempt
+    to declare frontmatter -- counting it failed a plain skill that should only warn.
+    """
+    keys: set[str] = set()
+    for i, line in enumerate(raw.splitlines()):
+        stripped = line.strip()
+        if not stripped or (i == 0 and stripped.startswith("# ")):
+            continue
+        match = _PSEUDO_KEY_RE.match(stripped)
+        if not match:
+            break
+        keys.add(match.group(1).lower())
+    return len(keys)
+
+
 def lint_skill_path(skill_file: Path) -> list[tuple[str, str, str]]:
     """Check one SKILL.md against the authoring standard (docs/authoring-guide.md).
 
@@ -838,15 +869,7 @@ def lint_skill_path(skill_file: Path) -> list[tuple[str, str, str]]:
                        "frontmatter is wrapped in a code fence — the file must START with `---`. "
                        "NAVIG unwraps it, but Claude Code and every other loader discard every "
                        "field. Remove the ``` line above the frontmatter and its closing partner."))
-    elif re.search(
-        # Both spellings: `**id:** value` (colon inside the bold) AND `**id**: value`
-        # (colon outside). The detector matched only the first, and the one shipped skill
-        # written this way -- win-perf-tuner, five pseudo-keys and a Purpose paragraph
-        # for a description -- used the second and PASSED lint while the loader derived
-        # its name from the H1 ("Skill: win-perf-tuner") and left the description empty.
-        r"^\*\*(id|name|safety|description|tools|version|os|tool_id|cli)\s*(?::\*\*|\*\*\s*:)",
-        raw, re.MULTILINE | re.IGNORECASE,
-    ):
+    elif _leading_pseudo_keys(raw) >= 2:
         checks.append(("fail", "frontmatter",
                        "`**key:** value` / `**key**: value` pseudo-keys with no YAML block — every "
                        "field is silently discarded (guide §1). Wrap them in a real `---` frontmatter."))
@@ -1001,6 +1024,7 @@ def skills_distill(
     from navig.skill_distill import (
         DistillError,
         distill,
+        ledger_undone,
         parse_duration,
         render_skill_md,
         slice_ledger,
@@ -1032,6 +1056,8 @@ def skills_distill(
             records,
             name=name,
             window_label="" if op_ids else f"last {last}",
+            # An explicit --ops slice rarely carries the undo entry itself.
+            undone=ledger_undone(recorder) if op_ids else None,
         )
     except DistillError as exc:
         _distill_fail(str(exc), want_json, hint="inspect the slice with: navig ledger show")

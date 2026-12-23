@@ -7,8 +7,11 @@ implements NAV-016 merges into THIS file instead of forking it.
 
 Design constraints, chosen to reuse what already proves itself here:
 
-* **No new lock.** The registry answers "who owns what" for *assignment*
-  decisions; the atomic card claim (``BoardStore.claim_card``) is the lock.
+* **The card claim is the assignment lock.** The registry answers "who owns
+  what" for *assignment* decisions; the atomic card claim
+  (``BoardStore.claim_card``) is the lock for that. The registry's own
+  load-modify-save is serialised by a best-effort ``agents.json.lock`` so two
+  sessions claiming at once cannot drop each other's entry.
 * **Liveness without a daemon.** Entries carry ``last_seen``; staleness
   (> ``STALE_AFTER_MINUTES``) is advisory on read, the same way
   ``.dev/agent.lock``'s TTL is — nobody is killed for going quiet, and an
@@ -22,8 +25,12 @@ Design constraints, chosen to reuse what already proves itself here:
 from __future__ import annotations
 
 import json
+import logging
 import os
+import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -36,6 +43,8 @@ ROLES: tuple[str, ...] = ("orchestrator", "backend-worker", "frontend-worker", "
 STALE_AFTER_MINUTES = 30
 
 _REGISTRY_VERSION = 1
+
+logger = logging.getLogger(__name__)
 
 
 def registry_path() -> Path:
@@ -73,6 +82,54 @@ def _save(data: dict[str, Any]) -> None:
     finally:
         if tmp is not None:
             tmp.unlink(missing_ok=True)
+
+
+@contextmanager
+def _locked() -> Iterator[None]:
+    """Serialise a load-modify-save across processes.
+
+    An atomic replace alone cannot serialise a read-then-write: two sessions that
+    claim at once each read the old file, and the last replace drops the other's
+    entry. The lock degrades to unlocked behaviour when it cannot be taken
+    (read-only dir, timeout) -- the worst case is then the old race, never a
+    failed claim.
+    """
+    path = registry_path()
+    handle = None
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handle = open(path.with_suffix(path.suffix + ".lock"), "a+b")  # noqa: SIM115
+        if sys.platform == "win32":
+            import msvcrt  # noqa: PLC0415
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)  # ~10 s, then OSError
+        else:
+            import fcntl  # noqa: PLC0415
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    except OSError as exc:
+        logger.debug("agent registry lock unavailable, writing unlocked: %s", exc)
+        if handle is not None:
+            handle.close()
+            handle = None
+    try:
+        yield
+    finally:
+        if handle is not None:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt  # noqa: PLC0415
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl  # noqa: PLC0415
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass  # closing the handle releases it anyway
+            handle.close()
 
 
 def current_session_id() -> str:
@@ -177,38 +234,41 @@ def claim(
     if role not in ROLES:
         raise ValueError(f"unknown role {role!r} (roles: {', '.join(ROLES)})")
 
-    now = now_iso()
-    data = load()
-    for entry in data["agents"]:
-        if entry.get("session_id") == sid:
-            entry.update(
-                {
-                    "role": role,
-                    "card": card if card is not None else entry.get("card"),
-                    "worktree": worktree if worktree is not None else entry.get("worktree"),
-                    "branch": branch if branch is not None else entry.get("branch"),
-                    "status": "active",
-                    "last_seen": now,
-                    "pid": _session_process_pid(sid) or entry.get("pid"),
-                }
-            )
-            _save(data)
-            return entry
+    # The process scan is slow; do it before taking the lock.
+    pid = _session_process_pid(sid)
+    with _locked():
+        now = now_iso()
+        data = load()
+        for entry in data["agents"]:
+            if entry.get("session_id") == sid:
+                entry.update(
+                    {
+                        "role": role,
+                        "card": card if card is not None else entry.get("card"),
+                        "worktree": worktree if worktree is not None else entry.get("worktree"),
+                        "branch": branch if branch is not None else entry.get("branch"),
+                        "status": "active",
+                        "last_seen": now,
+                        "pid": pid or entry.get("pid"),
+                    }
+                )
+                _save(data)
+                return entry
 
-    entry = {
-        "session_id": sid,
-        "role": role,
-        "card": card,
-        "worktree": worktree,
-        "branch": branch,
-        "status": "active",
-        "claimed_at": now,
-        "last_seen": now,
-        "pid": _session_process_pid(sid),
-    }
-    data["agents"].append(entry)
-    _save(data)
-    return entry
+        entry = {
+            "session_id": sid,
+            "role": role,
+            "card": card,
+            "worktree": worktree,
+            "branch": branch,
+            "status": "active",
+            "claimed_at": now,
+            "last_seen": now,
+            "pid": pid,
+        }
+        data["agents"].append(entry)
+        _save(data)
+        return entry
 
 
 def release(session_id: str | None = None) -> dict[str, Any] | None:
@@ -221,13 +281,14 @@ def release(session_id: str | None = None) -> dict[str, Any] | None:
         sid = str(mine.get("session_id", "")) if mine else ""
     if not sid:
         return None
-    data = load()
-    for entry in data["agents"]:
-        if entry.get("session_id") == sid:
-            entry["status"] = "released"
-            entry["last_seen"] = now_iso()
-            _save(data)
-            return entry
+    with _locked():
+        data = load()
+        for entry in data["agents"]:
+            if entry.get("session_id") == sid:
+                entry["status"] = "released"
+                entry["last_seen"] = now_iso()
+                _save(data)
+                return entry
     return None
 
 

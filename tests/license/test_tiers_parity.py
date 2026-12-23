@@ -41,6 +41,10 @@ def test_spec_is_internally_consistent() -> None:
     assert set(spec["module_onetime_usd"]) <= modules
     live = spec["live"]
     assert set(live["tier_order"]) == set(live["tiers"])
+    # The parity checks below merge live and legacy tiers into one map; a name in both
+    # would silently compare against whichever section is merged last.
+    overlap = set(live["tiers"]) & set(spec["legacy"]["tiers"])
+    assert not overlap, f"tier names in both live and legacy: {sorted(overlap)}"
     for name, t in live["tiers"].items():
         assert set(t["capabilities"]) <= modules, f"live {name} has unknown capability"
     # legacy_to_harbor maps each retired tier UP to a real live tier.
@@ -268,6 +272,7 @@ def test_billing_ts_tier_values_match_spec() -> None:
     if text is None:
         pytest.skip("services/api/src/lib/billing.ts not present in this checkout")
     spec = _spec()
+    assert not set(spec["live"]["tiers"]) & set(spec["legacy"]["tiers"]), "live/legacy tier overlap"
     expected = {**spec["live"]["tiers"], **spec["legacy"]["tiers"]}
 
     limits = _ts_number_record(text, "TIER_HOST_LIMIT")

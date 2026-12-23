@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
 # ──────────────────────────────────────────────────────────────────────────────
 # memory/taxonomy.py
 # ──────────────────────────────────────────────────────────────────────────────
@@ -230,10 +232,9 @@ class TestRequireFeature:
             def my_cmd():
                 return "executed"
 
-            # Should not return "executed" — exits or raises
-            try:
-                result = my_cmd()
-                # If it returns instead of raising, should not be "executed"
-                assert result != "executed"
-            except (SystemExit, Exception):
-                pass  # Any exit/exception is acceptable
+            import typer
+
+            # A disabled feature aborts the command with exit code 1 before it runs.
+            with pytest.raises(typer.Exit) as exc:
+                my_cmd()
+        assert exc.value.exit_code == 1

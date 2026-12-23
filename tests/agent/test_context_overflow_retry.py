@@ -33,6 +33,8 @@ pytestmark = pytest.mark.integration
         "Please reduce the length of the messages",
         "Requested tokens exceeds the maximum allowed for this model",
         "context window exceeded",
+        "The input exceeds the maximum number of tokens",
+        "Prompt length exceeds the maximum",
     ],
 )
 def test_recognises_a_context_overflow(message):
@@ -48,6 +50,11 @@ def test_recognises_a_context_overflow(message):
         "model not found",
         "The server had an error while processing your request",
         "",
+        # A bad PARAMETER over its bound: trimming history cannot fix these.
+        "max_tokens exceeds the maximum of 4096",
+        "max_completion_tokens exceeds the maximum allowed for this model",
+        "The requested max tokens exceeds the maximum output limit",
+        "temperature exceeds the maximum of 2.0",
     ],
 )
 def test_does_not_mistake_other_failures_for_it(message):
@@ -153,3 +160,94 @@ def test_the_live_retry_path_consults_the_overflow_check():
     src = inspect.getsource(AIClient.chat_routed)
     assert "is_context_overflow" in src, "chat_routed no longer checks for an overflow"
     assert "_trim_messages_for_retry" in src, "chat_routed no longer trims on overflow"
+
+
+class _Decision:
+    tier = "big"
+    reason = "test"
+    provider = "anthropic"
+    model = "routed-model"
+    max_tokens = 512
+    temperature = 0.7
+
+
+class _Router:
+    is_active = True
+
+    class cfg:  # noqa: N801 - mirrors the router's attribute name
+        mode = "rules"
+
+    def __init__(self, call_exc):
+        self._call_exc = call_exc
+
+    def route(self, text, tier_override=None):
+        return _Decision()
+
+    async def call(self, messages, decision):
+        raise self._call_exc
+
+    def should_fallback(self, text, decision):
+        return False
+
+
+def _routed_client(call_exc, chat_fn):
+    client = AIClient.__new__(AIClient)
+    client._model_router = _Router(call_exc)
+    client.provider = "anthropic"
+    client.chat = chat_fn
+
+    async def _local_down(*a, **kw):
+        raise ConnectionError("Cannot connect to Ollama at localhost:11434")
+
+    client._chat_local = _local_down
+    return client
+
+
+def _convo(n=20):
+    return [{"role": "system", "content": "sys"}] + [
+        {"role": "user", "content": f"m{i}"} for i in range(n)
+    ]
+
+
+def test_a_routed_overflow_is_not_masked_by_the_local_fallback():
+    """Anthropic has no direct branch in `_execute_routed`, so it ends in `_chat_local`.
+    The provider's overflow must survive that, or `chat_routed` never sees it."""
+    client = AIClient.__new__(AIClient)
+    client._model_router = _Router(RuntimeError("prompt is too long: 210000 tokens"))
+    client.provider = "anthropic"
+
+    async def _local_down(*a, **kw):
+        raise ConnectionError("Cannot connect to Ollama")
+
+    client._chat_local = _local_down
+    with pytest.raises(RuntimeError, match="prompt is too long"):
+        asyncio.run(client._execute_routed(_convo(), _Decision(), 0.7))
+
+
+def test_routed_overflow_retries_the_default_model_with_the_full_history_first():
+    calls: list[int] = []
+
+    async def _chat(messages, temperature=0.7, max_tokens=2048, **kw):
+        calls.append(len(messages))
+        return "ok"
+
+    client = _routed_client(RuntimeError("prompt is too long: 210000 tokens"), _chat)
+    convo = _convo()
+    assert asyncio.run(client.chat_routed(convo, user_message="hi")) == "ok"
+    assert calls == [len(convo)], "the default model was handed a trimmed history it never refused"
+
+
+def test_routed_overflow_trims_only_when_the_default_model_overflows_too():
+    calls: list[int] = []
+
+    async def _chat(messages, temperature=0.7, max_tokens=2048, **kw):
+        calls.append(len(messages))
+        if len(calls) == 1:
+            raise RuntimeError("This model's maximum context length is 8192 tokens")
+        return "ok"
+
+    client = _routed_client(RuntimeError("prompt is too long: 210000 tokens"), _chat)
+    convo = _convo()
+    assert asyncio.run(client.chat_routed(convo, user_message="hi")) == "ok"
+    assert calls[0] == len(convo)
+    assert len(calls) == 2 and calls[1] < len(convo), "the second overflow was not trimmed"

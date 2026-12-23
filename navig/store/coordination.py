@@ -188,6 +188,15 @@ class CoordinationStore(BaseStore):
         params.append(max(1, min(int(limit), 500)))
         return [self._to_dict(r) for r in self._read_all(sql, tuple(params))]
 
+    def count_inbox_states(self, recipient: str) -> dict[str, int]:
+        """Messages for *recipient* by delivery state — the whole mailbox, not one page."""
+        rows = self._read_all(
+            "SELECT delivery_state, COUNT(*) AS n FROM coordination_message"
+            " WHERE recipient = ? GROUP BY delivery_state",
+            (recipient,),
+        )
+        return {str(r["delivery_state"] or "unknown"): int(r["n"]) for r in rows}
+
     def list_by_state(
         self,
         states: tuple[str, ...],

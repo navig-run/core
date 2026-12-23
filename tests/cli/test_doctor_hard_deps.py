@@ -77,3 +77,30 @@ def test_third_party_deps_are_not_treated_as_engines(tmp_path, monkeypatch):
     _fake_tree(tmp_path, monkeypatch, PYPROJECT_NO_ENGINES)
     names, _ = doc._declared_navig_engines()
     assert names == []
+
+
+def test_python_310_reads_pyproject_through_tomli(tmp_path, monkeypatch):
+    """No `tomllib` before 3.11: falling through to the installed metadata there reads
+    the very artifact this check exists to distrust. core declares tomli for 3.10."""
+    import tomllib as _real
+
+    _fake_tree(tmp_path, monkeypatch, PYPROJECT)
+    monkeypatch.setitem(sys.modules, "tomllib", None)  # `import tomllib` -> ImportError
+    monkeypatch.setitem(sys.modules, "tomli", types.SimpleNamespace(loads=_real.loads))
+    names, source = doc._declared_navig_engines()
+    assert names == ["navig-vault"]
+    assert source.endswith("pyproject.toml"), source
+
+
+def test_a_missing_engine_gets_its_declared_source_path(monkeypatch):
+    """The hint promised "the exact command" from a row that prints none, and pointed
+    every engine at plugins/ — navig-sdk's declared source is registry/sdk/python."""
+    monkeypatch.setattr(doc, "_declared_navig_engines", _decl(["navig-sdk"]))
+
+    def boom(_m):
+        raise ImportError("No module named 'navig_sdk'")
+    monkeypatch.setattr(doc.importlib, "import_module", boom)
+    (row,) = doc.check_hard_dependencies()
+    assert not row[1]
+    assert "-e registry/sdk/python" in row.detail, row.detail
+    assert "Plugin Sources row" not in row.detail

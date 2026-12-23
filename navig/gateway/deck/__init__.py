@@ -449,7 +449,7 @@ logger = logging.getLogger(__name__)
 def register_deck_routes(
     app: "web.Application",
     bot_token: str = "",
-    allowed_users: list[int] | None = None,
+    allowed_users: Any = None,
     require_auth: bool = True,
     deck_cfg: dict[str, Any] | None = None,
 ):
@@ -477,11 +477,13 @@ def register_deck_routes(
     # immediately. Without persistence, every restart minted a fresh key,
     # invalidating every Telegram/Deck binding the user had set up. The cost
     # of a single file write at startup is trivial compared to that breakage.
-    def _persist_api_key(key: str, *, reason: str) -> None:
+    def _persist_api_key(key: str, *, reason: str) -> bool:
         """Mutate the live deck_cfg + persist the key so restarts reuse it.
 
         deck_cfg is a reference into config_manager.global_config -- mutating it
-        propagates to the rest of the boot path (CloudManager, etc.).
+        propagates to the rest of the boot path (CloudManager, etc.). Returns whether
+        the config write succeeded; the caller reports a failure only once it knows
+        whether the vault mirror holds the key (see ``_report_unpersisted``).
         """
         try:
             deck_cfg["api_key"] = key
@@ -499,16 +501,40 @@ def register_deck_routes(
                 "Subsequent restarts will reuse this key; see it with: navig cloud key --reveal",
                 reason, _deck_key.mask(key),
             )
+            return True
         except Exception as _persist_exc:  # noqa: BLE001
-            # Read-only FS in a container? The key still works for this process, and it
-            # is mirrored in the vault (backup() runs right after this), so the next start
-            # restores the same key rather than minting a new tenant.
+            # Read-only FS in a container? The key still works for this process.
+            logger.warning("Could not persist deck.api_key: %s", _persist_exc)
+            return False
+
+    def _report_unpersisted(key: str, *, mirrored: bool) -> None:
+        """Say what actually holds a key the config write could not save.
+
+        The old message claimed the key "is mirrored in the vault" before backup() had
+        run -- and backup() returns False with no vault or a locked one. With neither
+        store holding it, the next start mints a NEW key, which re-identifies the
+        install (new Lighthouse tenant), so that case records an incident for doctor.
+        """
+        if mirrored:
             logger.warning(
-                "Could not persist deck.api_key (%s). Using %s for this session; it is "
-                "mirrored in the vault and will be restored on the next start. "
-                "`navig doctor` shows whether the mirror is armed.",
-                _persist_exc, _deck_key.mask(key),
+                "deck.api_key %s is not in config.yaml, but it is mirrored in the vault "
+                "and will be restored on the next start.",
+                _deck_key.mask(key),
             )
+            return
+        logger.error(
+            "deck.api_key %s could NOT be saved to config.yaml NOR mirrored in the vault. "
+            "It works for this session only; the next start will mint a different key "
+            "and re-identify this install. Make ~/.navig/config.yaml writable or unlock "
+            "the vault, then restart.",
+            _deck_key.mask(key),
+        )
+        try:
+            from navig.core import incidents
+
+            incidents.record(incidents.DECK_KEY_UNPERSISTED, source="gateway")
+        except Exception:  # noqa: BLE001 — never block boot on a health note
+            pass
 
     # The deck's Bearer api_key is the ONLY auth for a publicly-reachable deck
     # (Lighthouse / Direct / tunnel). It must always be present AND strong, so:
@@ -537,11 +563,15 @@ def register_deck_routes(
             "minting a new one, which would have moved the Lighthouse tenant and "
             "silently killed the bot, the Mini App and every ingest URL."
         )
-        _persist_api_key(api_key, reason="restored from the vault mirror")
+        if not _persist_api_key(api_key, reason="restored from the vault mirror"):
+            # It came FROM the mirror, so the mirror holds it.
+            _report_unpersisted(api_key, mirrored=True)
         _deck_key.note_restored("gateway")
     elif _reason == "generated":
-        _persist_api_key(api_key, reason="generated")
-        _deck_key.backup(api_key)
+        _persisted = _persist_api_key(api_key, reason="generated")
+        _mirrored = _deck_key.backup(api_key)
+        if not _persisted:
+            _report_unpersisted(api_key, mirrored=_mirrored)
         # "generated" is ALSO how a wiped config with no vault mirror reaches here — in
         # which case this fresh mint silently re-identified a live install. Record it if
         # config still shows a prior key existed; a genuine first run is a no-op.
@@ -559,10 +589,12 @@ def register_deck_routes(
             "deck you use; print it with: navig cloud key --reveal",
             len(_config_key), _MIN_API_KEY_LEN, _deck_key.mask(_config_key),
         )
-        _persist_api_key(api_key, reason="upgraded (was too weak)")
+        _persisted = _persist_api_key(api_key, reason="upgraded (was too weak)")
         # A deliberate rotation MUST overwrite the mirror, or the next wipe would
         # "recover" the weak key we just retired.
-        _deck_key.backup(api_key)
+        _mirrored = _deck_key.backup(api_key)
+        if not _persisted:
+            _report_unpersisted(api_key, mirrored=_mirrored)
     else:
         # Healthy key. Mirror it opportunistically so installs that predate this
         # safety net become recoverable too (no-op once mirrored).
@@ -576,9 +608,8 @@ def register_deck_routes(
         dev_mode=deck_cfg.get("dev_mode", False),
         auth_max_age=deck_cfg.get("auth_max_age", 86400),
         api_key=api_key,
-        # Pass the raw config value through; configure_deck_auth coerce_bool's it.
-        # A bare bool() here PRE-CORRUPTS the string ("false" → True) before the
-        # coercion can run, defeating the toggle.
+        # Coerce with coerce_bool, never bool(): `navig config set` stores the
+        # string "false", and bool("false") is True — that would defeat the toggle.
         telegram_only=coerce_bool(deck_cfg.get("telegram_only", False), default=False),
     )
 

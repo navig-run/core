@@ -209,6 +209,19 @@ def default_turn_toolsets(
     # RDAP was unreachable (2026-10-16).
     if _MESSAGE_ABOUT_DOMAIN.search(message or "") and "search" not in explicit_toolsets:
         explicit_toolsets.append("search")
+    # The DevNet tools (net_dns / net_ssl / net_whois / net_http / net_crawl /
+    # net_api_discover) register under an isolated `devnet` toolset that no
+    # MODE_TOOLSET_HINTS entry, no tier and no `_ALWAYS_ON_TOOLSETS` entry ever
+    # selects — so `get_openai_schemas()` filtered every one of them out and
+    # "inspect example.com's certificate" reached a model with NO tool able to
+    # read a certificate. Intent-gated like `search` above, on concrete nouns
+    # only (see _MESSAGE_WANTS_DEVNET). Widens capability, not authority: the
+    # per-space module gate drops the toolset again when the devnet module is
+    # off, `net_http` is approval-gated (`safety = "dangerous"`), and private
+    # targets are the operator's `net.ssrf.allow_private_network` switch —
+    # never a model argument.
+    if _MESSAGE_WANTS_DEVNET.search(message or "") and "devnet" not in explicit_toolsets:
+        explicit_toolsets.append("devnet")
     # "Remind me 3 days before my dentist" must reach a model that CAN save it. Without
     # the task tools the only possible answer was a reply that SAID it was noted — the
     # operator got "Rendez-vous noté" and nothing was. A message carrying a date the
@@ -222,6 +235,8 @@ def default_turn_toolsets(
         # task-wanted turns; never always-on.
         if "memory" not in explicit_toolsets:
             explicit_toolsets.append("memory")
+    if "calendar" not in explicit_toolsets and _MESSAGE_ABOUT_SCHEDULING.search(message or ""):
+        explicit_toolsets.append("calendar")
     try:
         from navig.llm.router import suggest_toolsets
 
@@ -316,6 +331,47 @@ def _tool_needs_session(tool_name: str) -> bool:
     except Exception:  # noqa: BLE001 — never break dispatch over a context nicety
         return False
 
+
+def _wall_clock_ms(spans: list[tuple[float, float]]) -> int:
+    """Length of the UNION of ``(start, end)`` monotonic spans, in ms.
+
+    Parallel-safe tool calls wait for approval concurrently; summing their waits
+    reports more approval time than the whole tool stage took.
+    """
+    total = 0.0
+    cur_start = cur_end = None
+    for start, end in sorted(spans):
+        if cur_end is None or start > cur_end:
+            if cur_end is not None:
+                total += cur_end - cur_start
+            cur_start, cur_end = start, end
+        else:
+            cur_end = max(cur_end, end)
+    if cur_end is not None:
+        total += cur_end - cur_start
+    return int(total * 1000)
+
+
+def _raise_client_timeout(client: Any, timeout: float) -> None:
+    """Lift a provider client's HTTP timeout mid-run.
+
+    The asyncio ``wait_for`` budget alone is not enough: the provider client was
+    built with the chat timeout and its first request cached an ``httpx.AsyncClient``
+    carrying ``httpx.Timeout(self.timeout)``, so the HTTP read still times out at the
+    old value. The cached client is retuned in place rather than closed — it may sit
+    on the process-shared transport, which ``aclose()`` would tear down. Never raises.
+    """
+    try:
+        if hasattr(client, "timeout"):
+            client.timeout = timeout
+        http = getattr(client, "_client", None)
+        if http is not None and not getattr(http, "is_closed", True):
+            import httpx  # noqa: PLC0415
+
+            http.timeout = httpx.Timeout(timeout)
+    except Exception as exc:  # noqa: BLE001 — a budget nicety must not break a turn
+        logger.debug("could not raise provider client timeout: %s", exc)
+
 #: A message carrying a link needs a toolset that can actually open it — see the
 #: toolset merge in run_agentic. Deliberately narrow (an explicit scheme): a bare
 #: "example.com" is far more often prose than a request to fetch something.
@@ -324,6 +380,32 @@ _MESSAGE_HAS_URL = re.compile(r"https?://\S+", re.I)
 # Domain-registration vocabulary — English, French, Russian, like the tasks words.
 _MESSAGE_ABOUT_DOMAIN = re.compile(
     r"\b(?:whois|rdap|registrar|domains?|domaines?|nom de domaine|домен\w*|регистратор\w*)\b",
+    re.I,
+)
+
+# Scheduling vocabulary — "find a time", a meeting, someone's availability — English,
+# French, Russian. Only the "calendar" toolset can answer it (calendar_find_slots), and
+# nothing else ever offers that toolset. The tool is read-only, so a false positive costs
+# one schema, never a booking.
+_MESSAGE_ABOUT_SCHEDULING = re.compile(
+    r"\b(?:find (?:a |some )?time|free (?:time|slots?)|time ?slots?|availability|meetings?"
+    r"|calendar|réunion\w*|créneau\w*|disponibilit\w*|встреч\w*|созвон\w*|календар\w*)\b",
+    re.I,
+)
+
+# Vocabulary the `devnet` toolset can actually serve: resolve a name, read a
+# certificate, look up registration, send a request, crawl a site, find an
+# OpenAPI spec. EN/FR/RU, like the two patterns above. Deliberately concrete
+# nouns — NOT "network", "server", "site" or "web", which turn up in messages
+# that want nothing of this kind: every extra toolset widens the schema the
+# model has to scan, so the pattern is paid for out of the message's meaning.
+_MESSAGE_WANTS_DEVNET = re.compile(
+    r"\b(?:dns|nameserver|name\s*server|"
+    r"ssl|tls|certificat\w*|cert\b|сертификат\w*|"
+    r"whois|rdap|"
+    r"openapi|swagger|"
+    r"crawl|spider|"
+    r"port\s*scan)\b",
     re.I,
 )
 
@@ -348,7 +430,6 @@ _SAFE_ARG_KEYS: tuple[str, ...] = (
     "query", "url", "path", "file", "host", "command", "q", "name", "id", "topic",
 )
 _ARG_SUMMARY_MAX: int = 80
-_RESULT_SUMMARY_MAX: int = 120
 
 
 def _summarize_tool_args(args: Any) -> str:
@@ -366,11 +447,15 @@ def _summarize_tool_args(args: Any) -> str:
 
 
 def _summarize_tool_result(result: Any) -> str:
-    """First line of a tool result, truncated — never the whole payload."""
-    text = str(result).strip().replace("\n", " ")
-    if len(text) > _RESULT_SUMMARY_MAX:
-        text = text[: _RESULT_SUMMARY_MAX - 1] + "…"
-    return text
+    """The SHAPE of a tool result (its size), never its content.
+
+    This lands in the /trace debug view under a Telegram reply. A preview, even a
+    truncated one, of a ``read_file`` on a ``.env`` or a response carrying a token
+    hands that secret to the chat: truncation is not redaction.
+    """
+    text = str(result)
+    lines = len(text.strip().splitlines())
+    return f"{len(text):,} chars · {lines} line{'' if lines == 1 else 's'}"
 
 
 class ConversationalAgent:
@@ -659,8 +744,10 @@ class ConversationalAgent:
             return
 
         key = (name.lower(), space or "", str(cwd) if cwd else "")
-        if key == self._soul_key and self._soul_ctx is not None:
-            return
+        # No agent-level early return on an unchanged key: the loader's own LRU
+        # makes a repeat resolve a cache hit, and its file watcher clears that
+        # cache — returning early here kept a session on a stale soul after an
+        # edit to the soul, persona or guardrail files.
         try:
             self._soul_ctx = self._soul_loader.resolve(persona=name, space=space, cwd=cwd)
             self._soul_key = key
@@ -969,10 +1056,13 @@ class ConversationalAgent:
             # round-trip is dramatically faster with less input to read.
             # A compact capability line rides along (~50 tokens) so a short
             # "what can you do?" in ANY language still knows the real breadth.
+            from navig.agent.conv.guardrails import guardrail_additions  # noqa: PLC0415
+
             return self._soul_loader.build_minimal_prompt(
                 lang_instruction=lang_instruction,
                 capabilities=self._capability_summary(compact=True),
                 style=style,
+                guardrail_extra=guardrail_additions(self._soul_context().guardrails),
             )
         # NB: matched SKILL.md skills, recalled facts and the clock are injected
         # into the *user turn* (see run_agentic and _build_turn_context), NOT here
@@ -1069,7 +1159,13 @@ class ConversationalAgent:
         return raw or message
 
     async def chat(
-        self, message: str, tier_override: str = "", *, on_partial=None, effort: str = ""
+        self,
+        message: str,
+        tier_override: str = "",
+        *,
+        on_partial=None,
+        effort: str = "",
+        session_key: str = "",
     ) -> str:
         """Process one user turn end-to-end and return the agent's reply string.
 
@@ -1080,6 +1176,12 @@ class ConversationalAgent:
 
         *tier_override* is forwarded to the routing layer to force a specific
         LLM tier (e.g. ``'large'``).
+
+        *session_key* is the gateway's chat-stable key (``agent:<id>:telegram:…``). It
+        scopes the approval gate: without it a tool gate is filed under this instance's
+        random id, as channel ``agent``, and the chat it came from cannot approve it.
+        It also keys per-conversation tool state (the todo list, the browser) so that
+        state survives this agent being rebuilt.
         """
         # Fresh per turn (covers BOTH the ReAct and single-shot paths, and an
         # early return before run_agentic's own reset) so a caller never reads a
@@ -1099,7 +1201,11 @@ class ConversationalAgent:
         # drives model selection instead of the message-length heuristic.
         if self._agentic_tools_registered:
             return await self.run_agentic(
-                message, on_partial=on_partial, tier_override=tier_override, effort=effort
+                message,
+                on_partial=on_partial,
+                tier_override=tier_override,
+                effort=effort,
+                session_key=session_key,
             )
 
         # Fallback: single-shot path (no tools configured / registration failed).
@@ -1723,8 +1829,9 @@ class ConversationalAgent:
             # X-ray approval stage: only real human-wait time lands here (an
             # auto-allowed call returns in microseconds). Counts on the denied
             # path too — waiting for a verdict that timed out is exactly the
-            # latency an operator is staring at.
-            _stage["approval_ms"] += int((time.monotonic() - _ap_t0) * 1000)
+            # latency an operator is staring at. Recorded as a span, not summed:
+            # parallel calls wait concurrently, so the flush takes the union.
+            _stage["approval_spans"].append((_ap_t0, time.monotonic()))
             if denial is not None:
                 return (tool_call_item.id, denial)
 
@@ -2291,7 +2398,7 @@ class ConversationalAgent:
             "ttft_ms": 0,
             "llm_ms": 0,
             "tools_ms": 0,
-            "approval_ms": 0,
+            "approval_spans": [],
             "prompt_chars": 0,
             "tools": [],
         }
@@ -2302,7 +2409,7 @@ class ConversationalAgent:
             _stage["ttft_ms"] = 0
             _stage["llm_ms"] = 0
             _stage["tools_ms"] = 0
-            _stage["approval_ms"] = 0
+            _stage["approval_spans"] = []
             _stage["prompt_chars"] = 0
             _stage["tools"] = []
 
@@ -2337,7 +2444,7 @@ class ConversationalAgent:
                     ttft_ms=_stage["ttft_ms"],
                     llm_ms=_stage["llm_ms"],
                     tools_ms=_stage["tools_ms"],
-                    approval_ms=_stage["approval_ms"],
+                    approval_ms=_wall_clock_ms(_stage["approval_spans"]),
                     turn_ms=int((time.monotonic() - _turn_t0) * 1000),
                     prompt_chars=_stage["prompt_chars"],
                     tools=list(_stage["tools"]),
@@ -2423,7 +2530,7 @@ class ConversationalAgent:
                             # sent anyone reading the log to the wrong subsystem.
                             try:
                                 _recovered = await asyncio.to_thread(
-                                    recover_context, self._session_id, msg_dicts
+                                    recover_context, _session_key, msg_dicts
                                 )
                                 if _recovered:
                                     working_messages.append(
@@ -2725,6 +2832,22 @@ class ConversationalAgent:
                 )
             except Exception as exc:
                 logger.debug("Exception suppressed: %s", exc)
+            # The per-run tracker above dies with the run; the session tracker is what
+            # `navig cost history` reads. Without this the main agentic usage (navig do,
+            # gateway conversations) never reached it — only side calls did.
+            try:
+                from navig.cost_tracker import get_session_tracker  # noqa: PLC0415
+
+                get_session_tracker().record(
+                    model=model_name,
+                    input_tokens=usage.get("prompt_tokens", 0) or 0,
+                    output_tokens=usage.get("completion_tokens", 0) or 0,
+                    cache_read_tokens=getattr(response, "cache_read_input_tokens", 0)
+                    or usage.get("cache_read_input_tokens", 0)
+                    or 0,
+                )
+            except Exception as exc:  # noqa: BLE001 — cost telemetry never breaks a turn
+                logger.debug("session cost_tracker.record failed (non-fatal): %s", exc)
 
             if not response.tool_calls:
                 final_response = response.content or ""
@@ -2767,6 +2890,7 @@ class ConversationalAgent:
                     max_tokens = _AGENTIC_DEFAULT_MAXTOK
                 if _client_timeout < _AGENTIC_CLIENT_TIMEOUT:
                     _client_timeout = _AGENTIC_CLIENT_TIMEOUT
+                    _raise_client_timeout(client, _client_timeout)
 
             assistant_tool_calls_raw = [
                 {
@@ -2864,7 +2988,10 @@ class ConversationalAgent:
                     if not getattr(self, "incognito", False) and session_index_enabled():
                         await asyncio.to_thread(
                             record_event,
-                            self._session_id,
+                            # The stable chat key, not this instance's random id:
+                            # a rebuilt agent (flush_conv_agents, daemon restart)
+                            # must still reach what the session indexed earlier.
+                            _session_key,
                             event_kind_for_tool(tool_call.name),
                             _tool_result,
                         )

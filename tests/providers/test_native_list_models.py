@@ -97,8 +97,15 @@ def test_oauth_presentation_uses_bearer_token(fake_http):
 
     assert [m.id for m in out] == ["claude-opus-4-8"]
     call = fake_http.calls[0]
-    assert call["headers"]["Authorization"] == "Bearer oauth-token"
+    assert call["headers"]["authorization"] == "Bearer oauth-token"
     assert "x-api-key" not in call["headers"]
+    # Anthropic rejects a subscription bearer without the official-CLI presentation.
+    from navig.providers.anthropic_oauth import ANTHROPIC_OAUTH_BETA
+
+    assert call["headers"]["anthropic-beta"] == ANTHROPIC_OAUTH_BETA
+    assert call["headers"]["user-agent"].startswith("claude-cli/")
+    assert call["headers"]["x-app"] == "cli"
+    assert call["headers"]["anthropic-version"] == "2023-06-01"
     assert call["url"] == "https://api.anthropic.com/v1/models"
 
 

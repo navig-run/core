@@ -176,6 +176,28 @@ def get_driver(template: ConnectionTemplate, store: ConnectionStore) -> Provider
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+def _confirmed(first: Any, second: Any) -> Any:
+    """Reconcile a failed validation with its confirming retry.
+
+    INVALID is the destructive verdict (needs_reauth, INFERENCE dropped, a shared key
+    rolled back), so it stands only when BOTH attempts say INVALID. A first
+    DEGRADED/UNREACHABLE followed by an unclassified-error INVALID is one INVALID, not
+    two: keep the non-destructive verdict.
+    """
+    if second.ok or HealthState(second.health) != HealthState.INVALID:
+        return second
+    if HealthState(first.health) != HealthState.INVALID:
+        return first
+    return second
+
+
+def _models_retired(result: Any) -> bool:
+    """Did the probe find every candidate model retired (credential never judged)?"""
+    from navig.providers.drivers.native import MODELS_RETIRED
+
+    return not result.ok and getattr(result, "error_code", None) == MODELS_RETIRED
+
+
 async def connect_provider(
     template_id: str,
     *,
@@ -257,7 +279,10 @@ async def connect_provider(
             # timeout, on a healthy model). One extra call on an already-failing
             # path is cheap; discarding a valid key is not. Same rule as
             # revalidate() and probe_model(): a destructive verdict is earned twice.
-            result = await drv.validate(secret_ref=secret_ref, endpoint=endpoint, model=model)
+            result = _confirmed(
+                result,
+                await drv.validate(secret_ref=secret_ref, endpoint=endpoint, model=model),
+            )
         health = HealthState(result.health)
     except Exception:
         if shared:
@@ -288,6 +313,13 @@ async def connect_provider(
         auth_state = AuthState.DETECTED_EXTERNAL if result.ok else AuthState.NEEDS_REAUTH
         caps.discard(Capability.INFERENCE)
 
+    # Every model id we know is retired: the key was never judged (keep it, no
+    # re-auth), but nothing is known to answer, so it is not routable until a probe
+    # finds a live model — and the retired manifest must not refill the model list.
+    retired = _models_retired(result)
+    if retired:
+        caps.discard(Capability.INFERENCE)
+
     # Shared-BYOK rollback: a genuinely-bad key (INVALID) just overwrote a
     # possibly-good previous key with no revision history — restore it so a failed
     # `navig connect add` doesn't break the provider for `navig ai` too.
@@ -309,7 +341,7 @@ async def connect_provider(
     # connection resolved live from the shared store (always in sync). Fall back
     # to the template's representative models if validation returned none.
     if shared:
-        if not models:
+        if not models and not retired:
             try:
                 from navig.providers.registry import get_provider
 
@@ -324,6 +356,7 @@ async def connect_provider(
             models,
             health=health,
             auth_state=auth_state,
+            routable=not retired,
         )
 
     conn = Connection(
@@ -522,7 +555,8 @@ async def complete_oauth(
 
 
 async def _save_claude_tokens(
-    tokens: dict[str, Any], *, name: str | None, store: ConnectionStore
+    tokens: dict[str, Any], *, name: str | None, store: ConnectionStore,
+    extra_meta: dict[str, str] | None = None,
 ) -> Connection:
     """Store a Claude token bundle as the ``claude-max`` connection it belongs to.
 
@@ -538,6 +572,7 @@ async def _save_claude_tokens(
         "account_uuid": account_uuid,
         "account_email": account_email,
         "organization": tokens.get("organization"),
+        **(extra_meta or {}),
     }.items() if v}
     # Label by email so multiple Claude subscriptions are distinguishable.
     display = name or (f"Claude — {account_email}" if account_email else None)
@@ -620,6 +655,21 @@ def _normalise_claude_bundle(tokens: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+#: One lock per event loop for hand-offs. Not the refresh lock: saving revalidates,
+#: and a validation that needs a refresh takes that one.
+_import_locks: dict[int, Any] = {}
+
+
+def _import_lock():
+    import asyncio
+
+    loop = asyncio.get_running_loop()
+    lock = _import_locks.get(id(loop))
+    if lock is None:
+        lock = _import_locks[id(loop)] = asyncio.Lock()
+    return lock
+
+
 async def import_claude_oauth(
     tokens: dict[str, Any], *, name: str | None = None, store: ConnectionStore | None = None
 ) -> Connection:
@@ -631,13 +681,41 @@ async def import_claude_oauth(
     it, the brain is the only refresher, and the OS borrows short-lived access
     tokens through :func:`lease_claude_access_token` instead of refreshing its own
     copy.
+
+    Idempotent per refresh token: a caller that lost the response sends the same
+    login again, and must not overwrite the bundle this brain may have rotated
+    since. The token's fingerprint is kept on the connection for that.
     """
+    import hashlib
+
     store = store or get_connection_store()
-    return await _save_claude_tokens(_normalise_claude_bundle(tokens), name=name, store=store)
+    bundle = _normalise_claude_bundle(tokens)
+    fingerprint = hashlib.sha256(bundle["refresh_token"].encode("utf-8")).hexdigest()[:32]
+    async with _import_lock():
+        for conn in store.list():
+            if (conn.template_id == "claude-max" and conn.secret_ref
+                    and (conn.metadata or {}).get("handoff_fp") == fingerprint):
+                return await revalidate(conn.connection_id, store=store)
+        return await _save_claude_tokens(
+            bundle, name=name, store=store, extra_meta={"handoff_fp": fingerprint}
+        )
 
 
-def _claude_connection(store: ConnectionStore) -> Connection | None:
-    """The Claude subscription to lease from: the default if it is one, else the first."""
+def _claude_connection(
+    store: ConnectionStore, connection_id: str | None = None
+) -> Connection | None:
+    """The Claude subscription to lease from.
+
+    With ``connection_id`` (the id the OS hand-off returned) it is exactly that
+    connection, or ``None`` when it is gone or is not a Claude subscription: never
+    another account. Without one, the default if it is one, else the first.
+    """
+    if connection_id:
+        try:
+            conn = store.get(connection_id)
+        except ConnectionNotFound:
+            return None
+        return conn if conn.template_id == "claude-max" and conn.secret_ref else None
     conns = [c for c in store.list() if c.template_id == "claude-max" and c.secret_ref]
     if not conns:
         return None
@@ -647,13 +725,19 @@ def _claude_connection(store: ConnectionStore) -> Connection | None:
     return conns[0]
 
 
-async def lease_claude_access_token(*, store: ConnectionStore | None = None) -> dict[str, Any]:
+async def lease_claude_access_token(
+    *, connection_id: str | None = None, store: ConnectionStore | None = None
+) -> dict[str, Any]:
     """A currently-valid Claude access token for a LOCAL surface (NAVIG OS).
 
     Refreshes under :func:`claude_oauth.refresh_lock` when the token is within
     :data:`claude_oauth.REFRESH_BUFFER_S` of expiry. Returns the access token and
     its expiry, never the refresh token: the refresh token is what makes a login
     durable, and it stays on the brain.
+
+    ``connection_id`` binds the lease to the connection a hand-off returned, so
+    a change of the brain's default never makes the OS authenticate as another
+    Claude account.
 
     Raises :class:`ConnectionValidationError` when there is no Claude login to
     lease, and ``RuntimeError`` when a refresh the token needed failed.
@@ -663,8 +747,12 @@ async def lease_claude_access_token(*, store: ConnectionStore | None = None) -> 
     from navig.providers import claude_oauth
 
     store = store or get_connection_store()
-    conn = _claude_connection(store)
+    conn = _claude_connection(store, connection_id)
     if conn is None:
+        if connection_id:
+            raise ConnectionValidationError(
+                f"Claude connection {connection_id} is not signed in on the brain."
+            )
         raise ConnectionValidationError("No Claude subscription is signed in on the brain.")
 
     def _read() -> dict[str, Any]:
@@ -745,21 +833,30 @@ def _is_shared_byok(template: ConnectionTemplate) -> bool:
 
 def _save_shared_key(provider_id: str, api_key: str) -> None:
     from navig.providers import AuthProfileManager
+    from navig.providers.inference import invalidate_credential_cache
 
-    auth = AuthProfileManager()
-    auth.add_api_key(provider=provider_id, api_key=api_key)
-    auth.save()
+    try:
+        auth = AuthProfileManager()
+        auth.add_api_key(provider=provider_id, api_key=api_key)
+        auth.save()
+    finally:
+        # Dispatch caches a resolved key for a few seconds: an immediate test or
+        # inference after a key change must not be served the old one.
+        invalidate_credential_cache(provider_id)
 
 
 def _remove_shared_key(provider_id: str) -> None:
-    try:
-        from navig.providers import AuthProfileManager
+    """Drop the provider's auth-profile entry. Raises on failure — the rollback
+    path must see it to record an incident; best-effort callers catch it."""
+    from navig.providers import AuthProfileManager
+    from navig.providers.inference import invalidate_credential_cache
 
+    try:
         auth = AuthProfileManager()
         auth.remove_profile(provider_id)
         auth.save()
-    except Exception:  # noqa: BLE001
-        pass
+    finally:
+        invalidate_credential_cache(provider_id)
 
 
 def _restore_shared_key(
@@ -816,11 +913,12 @@ def _virtual_connection(
     health: HealthState = HealthState.HEALTHY,
     auth_state: AuthState = AuthState.CONNECTED,
     source: str = "configured",
+    routable: bool = True,
 ) -> Connection:
     """A connection backed by the SHARED key store (not a stored row). Its key is
     resolved live, so it's always in sync with whatever's configured."""
     caps = {Capability.AUTH, Capability.MODEL_DISCOVERY}
-    if auth_state == AuthState.CONNECTED:
+    if auth_state == AuthState.CONNECTED and routable:
         caps.add(Capability.INFERENCE)
     return Connection(
         connection_id=VIRTUAL_PREFIX + provider_id,
@@ -955,7 +1053,10 @@ def disconnect(connection_id: str, store: ConnectionStore | None = None) -> bool
                 f"an env var.",
                 code="env_backed",
             )
-        _remove_shared_key(provider_id)  # removes an auth-profile / vault entry
+        try:
+            _remove_shared_key(provider_id)  # removes an auth-profile / vault entry
+        except Exception:  # noqa: BLE001 — best-effort, as it always was here
+            logger.debug("disconnect(%s): removing the shared key failed", provider_id, exc_info=True)
         if store.get_setting("default_connection_id") == connection_id:
             store.set_setting("default_connection_id", None)
         invalidate_credential_cache(provider_id)  # dispatch must not reuse it
@@ -1008,10 +1109,13 @@ async def revalidate(connection_id: str, store: ConnectionStore | None = None) -
             # returned record — and one call is not enough evidence for
             # "your credential is invalid". See the note in the stored path below:
             # NVIDIA answered 404 once and 200 five times running for the same id.
-            result = await drv.validate(
-                secret_ref=None,
-                endpoint=(c.metadata or {}).get("endpoint"),
-                model=c.default_model,
+            result = _confirmed(
+                result,
+                await drv.validate(
+                    secret_ref=None,
+                    endpoint=(c.metadata or {}).get("endpoint"),
+                    model=c.default_model,
+                ),
             )
         health = HealthState(result.health)
         if result.ok:
@@ -1031,6 +1135,7 @@ async def revalidate(connection_id: str, store: ConnectionStore | None = None) -
             health=health,
             auth_state=auth_state,
             source=(c.metadata or {}).get("source", "configured"),
+            routable=not _models_retired(result),
         )
 
     conn = store.get(connection_id)  # raises ConnectionNotFound
@@ -1055,8 +1160,11 @@ async def revalidate(connection_id: str, store: ConnectionStore | None = None) -
         #
         # The retry costs one extra call only on an already-failing path, and a
         # genuine failure simply returns the same verdict twice.
-        result = await drv.validate(
-            secret_ref=conn.secret_ref, endpoint=endpoint, model=conn.default_model
+        result = _confirmed(
+            result,
+            await drv.validate(
+                secret_ref=conn.secret_ref, endpoint=endpoint, model=conn.default_model
+            ),
         )
 
     caps = set(getattr(drv, "advertised_capabilities", set()))
@@ -1074,6 +1182,8 @@ async def revalidate(connection_id: str, store: ConnectionStore | None = None) -
         # Transient (429/timeout/unreachable): keep the previously-valid connection
         # CONNECTED + routable rather than falsely demoting it to needs_reauth.
         conn.auth_state = AuthState.CONNECTED
+    if _models_retired(result):
+        caps.discard(Capability.INFERENCE)  # key kept; nothing known to answer
 
     conn.health_state = health
     conn.capabilities = caps
@@ -1155,9 +1265,17 @@ async def connection_catalog(
                 )
                 # Discovered ids only: drop families that cannot hold a chat turn
                 # (TTS, ASR, embeddings, image, realtime …). Stored ids are the
-                # user's/registry's choice and are never filtered.
+                # user's/registry's choice and are never filtered. Retired ids go
+                # too: a provider can keep listing a model that 404/410s.
+                from navig.llm.liveness import is_retired
+
+                pid = template.provider_id or template.template_id
                 live = sorted(
-                    {m.id for m in found if getattr(m, "id", None) and is_chat_model(m.id)},
+                    {
+                        m.id
+                        for m in found
+                        if getattr(m, "id", None) and is_chat_model(m.id) and not is_retired(m.id, pid)
+                    },
                     key=str.lower,
                 )
                 _LIVE_CATALOG[connection_id] = (time.monotonic(), live)

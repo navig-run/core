@@ -124,3 +124,23 @@ def test_a_refused_rich_send_falls_back_to_the_classic_body(monkeypatch):
     # The card's own plain projection, not the caller's text: it carries the title.
     assert "Digest" in sent["message"]
     assert sent["parse_mode"] == "HTML"
+
+
+def test_truncating_html_keeps_tags_balanced_and_fits_utf16():
+    """A raw slice cut inside a generated <b>/<pre> and dropped its closing tag, so
+    Telegram rejected the whole notification instead of delivering a shortened one."""
+    import re
+
+    body = "<b>" + ("bold \U0001F600 " * 300) + "</b>\n<pre><code>" + ("x = 1\n" * 900) + "</code></pre>"
+    out = mod.truncate_for_telegram(body)
+    assert len(out.encode("utf-16-le")) // 2 <= mod.TELEGRAM_TEXT_LIMIT
+    assert out.endswith("…")
+    for tag in ("b", "pre", "code"):
+        opened = len(re.findall(rf"<{tag}>", out))
+        assert opened == len(re.findall(rf"</{tag}>", out)), (tag, out[-200:])
+
+
+def test_truncating_plain_text_counts_utf16_units():
+    out = mod.truncate_for_telegram("\U0001F600" * 3000, html=False)
+    assert len(out.encode("utf-16-le")) // 2 <= mod.TELEGRAM_TEXT_LIMIT
+    assert out.endswith("…")

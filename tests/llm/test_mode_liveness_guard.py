@@ -202,6 +202,31 @@ def test_no_router_fallback_table_names_a_retired_model():
     )
 
 
+def _hard_coded_default_pairs():
+    """Three more hand-written ids, outside the router's fallback tables: the T1 probe
+    hint, the `ai.default_provider` pin default, and the fast-chat precedence. The
+    2026-09-26 Groq sweep repointed the tables above and left these on dead ids."""
+    from navig.agent.llm_probe import _FREE_CLOUD_PROVIDERS
+    from navig.llm.router import _FAST_CHAT_PROVIDERS, PROVIDER_DEFAULT_MODELS
+
+    env_to_provider = {"GROQ_API_KEY": "groq", "GITHUB_TOKEN": "github_models"}
+    out = [
+        (f"_FREE_CLOUD_PROVIDERS[{env!r}]", env_to_provider.get(env), hint)
+        for env, _tier, hint, _name in _FREE_CLOUD_PROVIDERS
+    ]
+    out += [(f"PROVIDER_DEFAULT_MODELS[{p!r}]", p, m) for p, m in PROVIDER_DEFAULT_MODELS.items()]
+    out += [("_FAST_CHAT_PROVIDERS", p, m) for p, m in _FAST_CHAT_PROVIDERS]
+    assert len(out) >= 15, f"default tables look empty ({len(out)}) — this guard would be vacuous"
+    return out
+
+
+def test_no_hard_coded_default_names_a_retired_model():
+    offenders = [
+        f"{where}: {p}:{m}" for where, p, m in _hard_coded_default_pairs() if is_retired(m, p)
+    ]
+    assert not offenders, "a hard-coded default names a RETIRED model: " + ", ".join(offenders)
+
+
 def test_no_builtin_provider_table_lists_a_retired_model():
     offenders = [
         f"{pid}: {m}" for pid, ms in _table_with_models() for m in ms if is_retired(m, pid)

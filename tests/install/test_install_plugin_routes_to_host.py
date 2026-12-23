@@ -1,15 +1,15 @@
-"""`neng install plugin:…` must reach the plugin host, not a retired directory.
+"""`navig install plugin:…` must reach the plugin host, not a retired directory.
 
 Two wrong destinations, one per spelling of the same asset type:
 
-* `neng install plugin:owner/repo` parses to type **`plugin`** (an explicit scheme
+* `navig install plugin:owner/repo` parses to type **`plugin`** (an explicit scheme
   prefix), and `_dest_for` had no branch for it — so it fell through to
   `store_dir()/skills/<id>`, i.e. a plugin installed where a *skill* loader looks.
-* `neng install github:owner/repo/plugins/x` infers type **`package`**, which
-  `_dest_for` mapped to `packages_dir()` = `~/.neng/packs` — retired with the
+* `navig install github:owner/repo/plugins/x` infers type **`package`**, which
+  `_dest_for` mapped to `packages_dir()` = `~/.navig/packs` — retired with the
   handler-pack removal in 2026-07, scanned by nothing.
 
-Both printed a success line and installed nothing usable. `neng store install` was
+Both printed a success line and installed nothing usable. `navig store install` was
 already the canonical verb (`docs/plugin-spec.md` → Naming), so the fix forwards to
 the SAME dispatcher rather than growing a second install path.
 

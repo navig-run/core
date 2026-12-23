@@ -37,6 +37,27 @@ def test_the_real_gateway_stays_green(monkeypatch) -> None:
     assert "gateway up" in row.detail
 
 
+@pytest.mark.parametrize(
+    "cmdline",
+    [
+        GATEWAY_OK,
+        r"C:\py\python.exe C:\py\Scripts\navig.exe gateway start",
+        r"C:\py\Scripts\navig.exe gateway start --port 8789",
+        "pythonw -m navig gateway start --port 8789",
+        "/usr/bin/python3 /home/u/.local/bin/navig gateway start",
+    ],
+)
+def test_every_gateway_launch_form_is_recognised(cmdline) -> None:
+    """The Windows console script runs as `navig.exe gateway start`, which the old substring
+    match missed, so the genuine gateway was reported as a foreign port owner."""
+    assert doctor._is_gateway_cmdline(cmdline) is True
+
+
+def test_a_non_gateway_navig_command_is_not_the_gateway() -> None:
+    assert doctor._is_gateway_cmdline(SQUATTER) is False
+    assert doctor._is_gateway_cmdline(r"C:\py\Scripts\navig.exe gateway status") is False
+
+
 def test_the_telegram_worker_squatting_the_port_is_not_a_green_gateway(monkeypatch) -> None:
     monkeypatch.setattr(doctor, "_gateway_reachable", lambda *a, **k: True)
     monkeypatch.setattr(doctor, "_gateway_owner", lambda _port: SQUATTER)
@@ -89,6 +110,8 @@ def uplink(monkeypatch):
         "reachable": True,
         "mode": "lighthouse",
         "enabled": True,
+        "lighthouse_url": "https://edge.example.workers.dev",
+        "no_cloud": False,
         "payload": {"status": "online", "lighthouse": {"status": "online"}},
         "http": 200,
         "raises": None,
@@ -100,7 +123,12 @@ def uplink(monkeypatch):
 
         @property
         def global_config(self):
-            return {"cloud": {"enabled": state["enabled"], "mode": state["mode"]}}
+            if state["no_cloud"]:
+                return {}
+            cloud = {"enabled": state["enabled"], "mode": state["mode"]}
+            if state["lighthouse_url"]:
+                cloud["lighthouse_url"] = state["lighthouse_url"]
+            return {"cloud": cloud}
 
     class _Resp:
         def __init__(self, status_code, payload):
@@ -113,6 +141,7 @@ def uplink(monkeypatch):
             return self._payload
 
     monkeypatch.setattr("navig.config.ConfigManager", _CM)
+    monkeypatch.delenv("NAVIG_LIGHTHOUSE_URL", raising=False)
     monkeypatch.setattr(doctor, "_gateway_reachable", lambda *a, **k: state["reachable"])
 
     def _get(*_a, **_k):
@@ -153,6 +182,24 @@ def test_no_row_when_there_is_no_public_path_to_report_on(uplink) -> None:
     assert doctor.check_uplink(port=8789) == []
 
 
+def test_lighthouse_mode_resolves_like_the_gateway(uplink, monkeypatch) -> None:
+    """`_start_cloud_manager` runs Lighthouse for a URL with mode "" (config or env); a mode
+    "lighthouse" with no URL starts nothing. The row must follow the same rules."""
+    uplink["mode"] = ""
+    assert [r.label for r in doctor.check_uplink(port=8789)] == ["Uplink"]
+
+    uplink["no_cloud"] = True
+    assert doctor.check_uplink(port=8789) == []
+    monkeypatch.setenv("NAVIG_LIGHTHOUSE_URL", "https://env-edge.example.workers.dev")
+    assert [r.label for r in doctor.check_uplink(port=8789)] == ["Uplink"]
+
+    monkeypatch.delenv("NAVIG_LIGHTHOUSE_URL")
+    uplink["no_cloud"] = False
+    uplink["mode"] = "lighthouse"
+    uplink["lighthouse_url"] = ""
+    assert doctor.check_uplink(port=8789) == []
+
+
 def test_gateway_down_degrades_to_not_checked(uplink) -> None:
     uplink["reachable"] = False
     row = doctor.check_uplink(port=8789)[0]
@@ -174,6 +221,14 @@ def test_a_status_endpoint_that_fails_never_ticks(uplink) -> None:
     uplink["raises"] = ConnectionError("refused")
     row = doctor.check_uplink(port=8789)[0]
     assert row[1] is False and "COULD NOT VERIFY" in row.detail
+
+
+@pytest.mark.parametrize("payload", [None, [], "online", {"lighthouse": "x"}, {"lighthouse": []}])
+def test_valid_json_of_the_wrong_shape_is_unverifiable_not_a_crash(uplink, payload) -> None:
+    uplink["payload"] = payload
+    (row,) = doctor.check_uplink(port=8789)
+    assert row[1] is False and row[0] == doctor._WARN
+    assert "COULD NOT VERIFY" in row.detail
 
 
 def test_the_uplink_row_is_wired_into_the_gateway_section(uplink) -> None:

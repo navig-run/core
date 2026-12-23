@@ -280,9 +280,19 @@ def move_cmd(
         )
         raise typer.Exit(1)
 
-    moved = _store().move_card(card["id"], target, actor="agent")
+    # Compare-and-swap on the stage the role check saw: a concurrent move in between
+    # must not be overwritten by a move that was only allowed from the old stage.
+    store = _store()
+    moved = store.move_card(card["id"], target, actor="agent", expected_stage=current)
     if moved is None:
-        ch.error("That card is gone.")
+        now = store.get_card(card["id"])
+        if now is None:
+            ch.error("That card is gone.")
+        else:
+            ch.error(
+                f"The card moved to {_canon(str(now['stage']))} meanwhile; nothing changed.",
+                "Re-read it and move it again if that is still allowed.",
+            )
         raise typer.Exit(1)
     if as_json:
         ch.emit_json({**moved, "canonical_stage": _canon(moved["stage"]), "moved": True})

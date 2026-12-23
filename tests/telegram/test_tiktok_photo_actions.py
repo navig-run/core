@@ -1066,7 +1066,7 @@ class TestTheFeatureLanguageReachesOcr:
         TestVideoTranscript._as_video(monkeypatch, spoken="said", on_screen=None)
         langs: list[str | None] = []
 
-        async def _analyze(path, language=None, *, max_ocr_frames=1, auto_detect=False):
+        async def _analyze(path, language=None, *, max_ocr_frames=1, auto_detect=False, status=None):
             langs.append(ocr_mod.ocr_language())  # what frame OCR would request
             return "said", "captions", None
 
@@ -1319,7 +1319,7 @@ class TestSilentSttAbsenceIsNamed:
 
 class TestVideoTranscript:
     @staticmethod
-    def _as_video(monkeypatch, *, spoken, on_screen, note=None):
+    def _as_video(monkeypatch, *, spoken, on_screen, note=None, speech_error=None):
         monkeypatch.setattr(engine, "_final_url", lambda url, **kw: _VIDEO)
         engine._resolved.clear()
         # The shared fixture's post is a SLIDESHOW — audio-only formats — so the
@@ -1331,7 +1331,9 @@ class TestVideoTranscript:
             [{"format_id": "h264", "ext": "mp4", "vcodec": "h264", "acodec": "aac"}],
         )
 
-        async def _analyze(path, language=None, *, max_ocr_frames=1, auto_detect=False):
+        async def _analyze(path, language=None, *, max_ocr_frames=1, auto_detect=False, status=None):
+            if speech_error and status is not None:
+                status["speech_error"] = speech_error
             return spoken, on_screen, note
 
         monkeypatch.setitem(
@@ -1394,6 +1396,21 @@ class TestVideoTranscript:
         await tiktok_actions._do_transcript(ch, 1, _VIDEO)
 
         assert "navig-audio" in ch.text, ch.text
+
+    async def test_a_transcription_that_failed_is_not_reported_as_silence(
+            self, real_ytdlp_shape, monkeypatch):
+        """The backend check passes, then transcription raises (navig-audio missing,
+        a provider error): 'no speech' would be a claim nothing ever checked."""
+        self._as_video(monkeypatch, spoken=None, on_screen=None,
+                       speech_error="transcription failed (RuntimeError)")
+        _stt_fine(monkeypatch)
+        monkeypatch.setattr("navig.core.ocr.ocr_unavailable_reason", lambda: None)
+        monkeypatch.setattr("navig.core.ocr.ocr_language_gap", lambda: None)
+        ch = _Channel()
+
+        await tiktok_actions._do_transcript(ch, 1, _VIDEO)
+
+        assert "Speech not read — transcription failed (RuntimeError)" in ch.text, ch.text
 
     async def test_ffmpeg_absence_still_wins_and_says_only_that(
             self, real_ytdlp_shape, monkeypatch):

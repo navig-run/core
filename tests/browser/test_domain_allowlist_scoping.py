@@ -63,6 +63,14 @@ def test_wildcard_prefix_still_understood() -> None:
     assert _stealth(["*.example.com"])._check_domain("https://example.com.evil.net/") is False
 
 
+def test_sole_wildcard_allows_everything() -> None:
+    """`allowed_domains: ["*"]` meant "everywhere" before host scoping; stripping the star
+    to an empty entry silently turned it into "nowhere"."""
+    assert _stealth(["*"])._check_domain("https://example.com/") is True
+    assert _controller(["*"])._check_domain_allowed("https://example.com/") is True
+    assert _stealth(["*"], ["evil"])._check_domain("https://evil.example/") is False
+
+
 def test_empty_allowlist_allows_everything() -> None:
     """Unchanged behaviour: no allow list configured means no restriction."""
     assert _stealth([])._check_domain("https://anything.example/") is True
@@ -80,3 +88,20 @@ def test_public_suffix_hosts_are_not_conflated() -> None:
     """`a.github.io` and `b.github.io` are separate sites — the matcher is suffix-list aware."""
     assert _stealth(["alice.github.io"])._check_domain("https://alice.github.io/x") is True
     assert _stealth(["alice.github.io"])._check_domain("https://bob.github.io/x") is False
+
+
+_HOST_SCOPED = [
+    pytest.param("https://payments.vendor.com/pay", True, id="the-allowed-host"),
+    pytest.param("https://a.payments.vendor.com/", True, id="subdomain-of-allowed-host"),
+    pytest.param("https://attacker.vendor.com/", False, id="sibling-subdomain"),
+    pytest.param("https://vendor.com/", False, id="parent-domain"),
+    pytest.param("https://payments.vendor.com.evil.net/", False, id="suffix-attack"),
+]
+
+
+@pytest.mark.parametrize("url, allowed", _HOST_SCOPED)
+def test_host_allowlist_is_not_widened_to_registrable_domain(url: str, allowed: bool) -> None:
+    """An allowed HOST must not admit its siblings: `same_registrable_domain` reduced
+    `payments.vendor.com` and `attacker.vendor.com` to the same `vendor.com`."""
+    assert _stealth(["payments.vendor.com"])._check_domain(url) is allowed
+    assert _controller(["payments.vendor.com"])._check_domain_allowed(url) is allowed

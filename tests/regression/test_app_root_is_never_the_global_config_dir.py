@@ -110,3 +110,53 @@ def test_reaching_the_global_dir_ends_the_walk(fake_home: Path, tmp_path: Path, 
 
     assert _real_find_app_root()() is None
     assert paths.config_dir() == cfg
+
+
+def test_a_project_whose_navig_is_the_config_dir_keeps_its_local_content(
+    fake_home: Path, monkeypatch
+):
+    """`find_app_root()` is None for `NAVIG_CONFIG_DIR=<project>/.navig` (above), and the
+    project-local discoverers asked only it — so that project's own skills, blocks and
+    prompts silently disappeared. They ask `project_root()`, which keeps the project."""
+    space = fake_home / "space"
+    skills = space / ".navig" / "skills"
+    (space / ".navig" / "blocks").mkdir(parents=True)
+    (space / ".navig" / "prompts").mkdir(parents=True)
+    skills.mkdir(parents=True)
+    monkeypatch.setenv("NAVIG_CONFIG_DIR", str(space / ".navig"))
+    work = space / "src"
+    work.mkdir()
+    monkeypatch.chdir(work)
+
+    assert _real_find_app_root()() is None
+    assert paths.project_root() == space.resolve()
+
+    from navig.blocks.loader import get_block_dirs
+    from navig.prompts.registry import get_prompt_dirs
+    from navig.skills.loader import get_skill_dirs
+
+    assert skills.resolve() in [Path(p).resolve() for p in get_skill_dirs()]
+    assert (space / ".navig" / "blocks").resolve() in [Path(p).resolve() for p in get_block_dirs()]
+    assert (space / ".navig" / "prompts").resolve() in [
+        Path(p).resolve() for p, _ in get_prompt_dirs()
+    ]
+
+
+def test_project_root_never_answers_the_real_home(fake_home: Path, monkeypatch):
+    monkeypatch.setenv("NAVIG_CONFIG_DIR", str(fake_home / ".navig"))
+    work = fake_home / "Documents"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    assert paths.project_root() is None
+
+
+def test_project_root_ignores_a_config_dir_the_cwd_is_not_inside(
+    fake_home: Path, tmp_path: Path, monkeypatch
+):
+    other = tmp_path / "elsewhere" / ".navig"
+    other.mkdir(parents=True)
+    monkeypatch.setenv("NAVIG_CONFIG_DIR", str(other))
+    work = fake_home / "Desktop"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    assert paths.project_root() is None

@@ -17,12 +17,27 @@ from __future__ import annotations
 import pytest
 
 
+def _optional_tiktok_actions():
+    """`navig.telegram.tiktok_actions`, or None when navig-download is not installed.
+
+    Only that one absence is tolerated. A broken `tiktok_actions` — a SyntaxError, a
+    runtime error at import, a missing module of its own — must fail loudly: catching
+    every exception here used to switch the isolation fixtures off silently instead.
+    """
+    try:
+        from navig.telegram import tiktok_actions
+    except ModuleNotFoundError as exc:
+        if (exc.name or "").split(".")[0] == "navig_download":
+            return None
+        raise
+    return tiktok_actions
+
+
 @pytest.fixture(autouse=True)
 def _reset_tiktok_module_state():
     """Clear the in-flight set and the clip cache around every test."""
-    try:
-        from navig.telegram import tiktok_actions
-    except Exception:  # noqa: BLE001 — navig-download absent: nothing to isolate
+    tiktok_actions = _optional_tiktok_actions()
+    if tiktok_actions is None:  # navig-download absent: nothing to isolate
         yield
         return
 
@@ -67,9 +82,8 @@ def _outcomes_do_not_depend_on_machine_load(monkeypatch):
     to exercise the timeout still sets its own (`test_tiktok_card_dm` uses 0.05)
     — that monkeypatch runs inside the test body, after this fixture, so it wins.
     """
-    try:
-        from navig.telegram import tiktok_actions
-    except Exception:  # noqa: BLE001 — navig-download absent: nothing to neutralise
+    tiktok_actions = _optional_tiktok_actions()
+    if tiktok_actions is None:  # navig-download absent: nothing to neutralise
         return
     for name in ("_INFO_TIMEOUT", "_COVER_TIMEOUT"):
         if isinstance(getattr(tiktok_actions, name, None), (int, float)):
@@ -87,10 +101,8 @@ def _isolate_deletion_state_files(tmp_path, monkeypatch):
     `bc1:1`, and a LATER test's genuine deletion of message 1 was skipped as
     "ours". Three business-flow tests failed that way, and only in a full run.
     """
-    try:
-        from navig.telegram import deletions
-    except Exception:  # noqa: BLE001
-        return
+    from navig.telegram import deletions
+
     monkeypatch.setattr(deletions, "_own_deletions_path", lambda: tmp_path / "own_deletions.json")
     monkeypatch.setattr(deletions, "_reveals_path", lambda: tmp_path / "deletion_reveals.json")
 

@@ -74,6 +74,22 @@ def _canonical_run_at(value: Any) -> Any:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _first_cron_run(cron_expr: str) -> str | None:
+    """First canonical UTC ``run_at`` for *cron_expr*, or ``None`` when it cannot be parsed.
+
+    Mirrors ``ScheduledPostService._next_run`` (naive-UTC base) so the first fire and every
+    later one are computed the same way.
+    """
+    try:
+        from navig.scheduler.cron_service import CronParser
+
+        base = datetime.now(timezone.utc).replace(tzinfo=None)
+        return CronParser.calculate_next(cron_expr, from_time=base).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except Exception as exc:  # noqa: BLE001 — any parser failure means "no first run"
+        logger.warning("scheduled post: cannot compute first run for %r: %s", cron_expr, exc)
+        return None
+
+
 class ScheduledPostStore(BaseStore):
     """SQLite store for Studio posts. See module docstring for the lifecycle."""
 
@@ -264,6 +280,10 @@ class ScheduledPostStore(BaseStore):
         passthrough, so SCHEMA manifests keep their pinned hash).
         """
         run_at = _canonical_run_at(run_at)
+        if schedule_kind == "recurring" and cron_expr and not run_at:
+            # The Studio sends a recurring post with no run_at; ``due()`` skips NULL, and the
+            # service only computes the NEXT run after a publish — so it would never fire.
+            run_at = _first_cron_run(cron_expr)
         expires_at = _canonical_run_at(expires_at)
         now = _utcnow()
         content = content or {}
@@ -421,7 +441,21 @@ class ScheduledPostStore(BaseStore):
             raise ValueError(
                 f"immutable: post is {post.get('status')} — content cannot change after publish")
         new_targets = targets if targets is not None else post["targets"]
-        new_hash = str((content or {}).get("content_hash") or of_post(content, new_targets))
+        content = dict(content or {})
+        pinned = content.get("content_hash")
+        if pinned and pinned == post.get("content_hash"):
+            # A caller re-sending the CURRENT pinned hash names no new identity. It
+            # is honoured only while the material content and targets are really
+            # unchanged; an edit under it would keep an approval for bytes or
+            # destinations nobody approved. Otherwise the pin is dropped and the
+            # hash recomputed, so the stale pin cannot come back on a later edit.
+            def _material(c: dict[str, Any] | None) -> dict[str, Any]:
+                return {k: v for k, v in (c or {}).items() if k != "content_hash"}
+
+            if (_material(content) != _material(post.get("content"))
+                    or list(new_targets or []) != list(post.get("targets") or [])):
+                content.pop("content_hash", None)
+        new_hash = str(content.get("content_hash") or of_post(content, new_targets))
         if new_hash != post.get("content_hash"):
             new_version = int(post.get("version") or 1) + 1
             self._write(

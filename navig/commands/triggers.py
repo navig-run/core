@@ -359,6 +359,17 @@ class TriggerManager:
         # Set when a load could not be completed; `_save_triggers` refuses while it
         # stands, so an unreadable file is never replaced by a partial one.
         self._load_failed = False
+        # (mtime_ns, size) of triggers.yaml as last loaded or saved by THIS manager.
+        # Another manager (the Deck routes, the CLI) may rewrite the file while this
+        # one — the proactive engine's — stays alive; a changed stamp reloads it.
+        self._loaded_stamp: tuple[int, int] | None = None
+
+    def _file_stamp(self) -> tuple[int, int] | None:
+        try:
+            st = self.triggers_file.stat()
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
 
     @property
     def load_failed(self) -> bool:
@@ -399,8 +410,8 @@ class TriggerManager:
             pass
 
     def _ensure_loaded(self):
-        """Lazy-load triggers from disk."""
-        if not self._loaded:
+        """Lazy-load triggers from disk; reload when the file changed underneath."""
+        if not self._loaded or self._file_stamp() != self._loaded_stamp:
             self._load_triggers()
             self._loaded = True
 
@@ -424,6 +435,9 @@ class TriggerManager:
 
         self._triggers = {}
         self._load_failed = False
+        # Stamp BEFORE reading: a write landing mid-read changes the file again
+        # afterwards, so the next access still sees a different stamp and reloads.
+        self._loaded_stamp = self._file_stamp()
 
         if not self.triggers_file.exists():
             return
@@ -489,6 +503,7 @@ class TriggerManager:
                     yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
                 os.replace(tmp_path, self.triggers_file)
                 tmp_path = None
+                self._loaded_stamp = self._file_stamp()
             finally:
                 if tmp_path is not None and tmp_path.exists():
                     tmp_path.unlink(missing_ok=True)
@@ -654,7 +669,9 @@ class TriggerManager:
         actions_failed = 0
         messages = []
 
-        # Mark as firing
+        # Mark as firing — remembering the status to return to. A manual fire of a
+        # DISABLED trigger must not re-arm it: the operator paused it on purpose.
+        prior_status = trigger.status
         trigger.status = TriggerStatus.FIRING
 
         for action in trigger.actions:
@@ -675,7 +692,9 @@ class TriggerManager:
 
         # Update trigger state
         now = datetime.now()
-        trigger.status = TriggerStatus.ENABLED
+        trigger.status = (
+            TriggerStatus.DISABLED if prior_status == TriggerStatus.DISABLED else TriggerStatus.ENABLED
+        )
         trigger.last_fired = now.isoformat()
         trigger.fire_count += 1
         trigger.record_fire(now)  # feed the rolling max_fires_per_hour window
@@ -1478,6 +1497,9 @@ def remove_trigger(trigger_id: str, force: bool = False):
 def enable_trigger(trigger_id: str):
     """Enable a trigger."""
     manager = _readable_manager()
+    if not manager.get_trigger(trigger_id):
+        ch.error(f"Trigger '{trigger_id}' not found")
+        raise typer.Exit(2)
     if not manager.enable_trigger(trigger_id):
         ch.error(f"Failed to enable trigger: {trigger_id}")
         raise typer.Exit(1)
@@ -1487,6 +1509,9 @@ def enable_trigger(trigger_id: str):
 def disable_trigger(trigger_id: str):
     """Disable a trigger."""
     manager = _readable_manager()
+    if not manager.get_trigger(trigger_id):
+        ch.error(f"Trigger '{trigger_id}' not found")
+        raise typer.Exit(2)
     if not manager.disable_trigger(trigger_id):
         ch.error(f"Failed to disable trigger: {trigger_id}")
         raise typer.Exit(1)

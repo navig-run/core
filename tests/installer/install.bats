@@ -105,6 +105,23 @@ EOF
     [[ "$fn" == *"_navig_self_chain"* ]]
 }
 
+@test "a failing ps under inherit_errexit degrades the self chain instead of aborting" {
+    # BusyBox ps has no -p; with inherit_errexit (e.g. via an exported BASHOPTS) the failing
+    # lookup inside the command substitution used to abort the whole uninstall silently.
+    load_functions
+    local stub="$BATS_TEST_TMPDIR/stub-bin"
+    mkdir -p "$stub"
+    printf '#!/bin/sh
+exit 1
+' > "$stub/ps"
+    chmod +x "$stub/ps"
+
+    run bash -c 'set -euo pipefail; shopt -s inherit_errexit; source "$1";
+                 PATH="$2:$PATH"; chain=$(_navig_self_chain); echo "after:$chain"'         _ "$REPO_ROOT/install.sh" "$stub"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"after:"* ]]
+}
+
 # ── Which processes an uninstall is allowed to kill ──────────────────────────
 #
 # `pgrep -f` matches the FULL command line, so the original `pgrep -f 'navig'` selected

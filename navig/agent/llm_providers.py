@@ -281,6 +281,11 @@ class OpenAIProvider(LLMProvider):
             "temperature": temperature,
             "max_tokens": max_tokens,
         }
+        # Reasoning models (o-series, gpt-5) reject `temperature` and `max_tokens`;
+        # the shared sanitizer rewrites the body per model, as the provider clients do.
+        from navig.providers.clients import _sanitize_openai_body
+
+        payload = _sanitize_openai_body(payload, provider_name=self.name)
 
         t0 = time.monotonic()
         aio = await _get_aiohttp()
@@ -677,7 +682,12 @@ class GitHubModelsProvider(LLMProvider):
             # is a key inside the credential's data, not a positional argument.
             cred = vault.get("github_models", caller="github_models_provider")
             if cred is not None:
-                val = str(cred.data.get("token") or "").strip()
+                # The Telegram and deck key flows store every provider as
+                # {"api_key": …}; read the same fields Vault.get_api_key does.
+                data = cred.data
+                val = str(
+                    data.get("token") or data.get("api_key") or data.get("value") or ""
+                ).strip()
                 if val:
                     return val
         except Exception:  # noqa: BLE001

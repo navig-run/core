@@ -90,7 +90,8 @@ def test_remove_failure_is_not_silent(monkeypatch, errors):
 
 @pytest.mark.parametrize("handler", ["enable_trigger", "disable_trigger"])
 def test_enable_disable_failure_is_not_silent(monkeypatch, errors, handler):
-    monkeypatch.setattr(trig, "TriggerManager", lambda: _Manager())
+    fake = SimpleNamespace(name="nightly", id="nightly-abc123")
+    monkeypatch.setattr(trig, "TriggerManager", lambda: _Manager(trigger=fake))
 
     with pytest.raises(typer.Exit) as exc:
         getattr(trig, handler)("nightly-abc123")

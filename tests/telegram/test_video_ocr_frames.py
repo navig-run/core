@@ -28,6 +28,13 @@ class TestMergeOcrFrames:
         out = an._merge_ocr_frames(["Hello", "Hello world", "Hello world!"])
         assert out == "Hello world!"
 
+    def test_a_word_growing_into_another_word_is_not_a_repeat(self):
+        """`I can` is not a partial `I cannot`: a raw substring test dropped the first
+        caption and kept only its opposite. Coverage matches whole tokens."""
+        assert an._merge_ocr_frames(["I can", "I cannot"]) == "I can\nI cannot"
+        # punctuation growing on an edge token is still build-up
+        assert an._merge_ocr_frames(["Hello world", "Hello world!"]) == "Hello world!"
+
     def test_distinct_captions_are_all_kept_in_reading_order(self):
         out = an._merge_ocr_frames(["First caption", "Second caption", "Third"])
         assert out == "First caption\nSecond caption\nThird"
@@ -93,10 +100,13 @@ async def test_default_stays_on_one_thumbnail(monkeypatch, tmp_path, _stub_ffmpe
     assert note is None
 
 
-async def test_asking_for_more_frames_samples_scene_changes(
+async def test_asking_for_more_frames_samples_evenly_across_the_clip(
     monkeypatch, tmp_path, _stub_ffmpeg
 ):
+    """Scene mode found one hard cut and OCR'd that frame alone, missing every caption
+    that changed between cuts. Depth samples at even intervals over the duration."""
     seen: dict = {}
+    monkeypatch.setattr("navig.media.frames.probe", lambda _v: {"duration": 20.0})
     frames = [tmp_path / "f_001.jpg", tmp_path / "f_002.jpg"]
     for f in frames:
         f.write_bytes(b"jpg")
@@ -117,7 +127,8 @@ async def test_asking_for_more_frames_samples_scene_changes(
 
     _, ocr, _note = await an.analyze_video_file(tmp_path / "clip.mp4", max_ocr_frames=4)
 
-    assert seen.get("mode") == "scene"
+    assert seen.get("mode") == "interval"
+    assert seen.get("interval") == 5.0, "20 s clip / 4 frames = one frame every 5 s"
     assert seen.get("max_frames") == 4
     # The library default is 600s — a ten-minute wait behind a button tap.
     assert 0 < seen.get("timeout", 0) <= 120
@@ -198,10 +209,18 @@ class TestOcrNoiseInTheMiddle:
 
         assert out == self.RU_NOISY, f"order-dependent:\n{out}"
 
-    def test_a_word_inserted_mid_caption_is_covered(self):
-        out = an._merge_ocr_frames(["the quick fox", "the quick brown fox"])
+    def test_noise_inserted_mid_caption_is_covered(self):
+        out = an._merge_ocr_frames(["the quick fox", "the quick | 7 fox"])
 
-        assert out == "the quick brown fox"
+        assert out == "the quick | 7 fox"
+
+    def test_a_word_inserted_mid_caption_is_a_different_caption(self):
+        """An inserted WORD is content, not a misread — `not` flips the meaning.
+        Treating the positive caption as a fragment printed only the negative one."""
+        out = an._merge_ocr_frames(["we are open today", "we are not open today"])
+
+        assert out is not None
+        assert out.splitlines() == ["we are open today", "we are not open today"]
 
 
 class TestCoverageDoesNotEatRealCaptions:
@@ -228,9 +247,43 @@ class TestCoverageDoesNotEatRealCaptions:
 
         assert out is not None and len(out.splitlines()) == 3
 
+    def test_a_short_caption_is_not_eaten_by_a_word_containing_it(self):
+        """Raw substring containment collapsed `OK` into `Book`: coverage must
+        sit on word boundaries."""
+        out = an._merge_ocr_frames(["OK", "Book"])
+
+        assert out is not None and out.splitlines() == ["OK", "Book"]
+
     def test_a_reordered_sentence_is_not_treated_as_a_fragment(self):
         """Order is part of the test, so a different arrangement of the same
         words is a different caption — not a fragment of one."""
         out = an._merge_ocr_frames(["dogs chase cats", "cats chase dogs"])
 
         assert out is not None and len(out.splitlines()) == 2
+
+
+# ── frame reads stay off the event loop ───────────────────────────────────────
+
+
+async def test_frame_bytes_are_read_off_the_event_loop(monkeypatch, tmp_path):
+    """`to_thread(fn, frame.read_bytes())` read the file ON the loop thread,
+    before the worker started. The read belongs in the worker too."""
+    import threading
+
+    import navig.core.ocr as ocr
+
+    loop_thread = threading.get_ident()
+    read_threads: list[int] = []
+    frame = tmp_path / "f1.jpg"
+    frame.write_bytes(b"jpeg")
+    real_read = type(frame).read_bytes
+
+    def _read(self):
+        read_threads.append(threading.get_ident())
+        return real_read(self)
+
+    monkeypatch.setattr(type(frame), "read_bytes", _read)
+    monkeypatch.setattr(ocr, "extract_ocr_text_from_image_bytes", lambda _b: "text")
+
+    assert await an._ocr_frames([frame]) == "text"
+    assert read_threads and loop_thread not in read_threads

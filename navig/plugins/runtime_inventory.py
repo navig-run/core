@@ -155,9 +155,10 @@ def _dist_map(path: list[str] | None = None) -> dict[str, dict[str, Any]]:
 def declared_groups(source: Path) -> tuple[str, dict[str, list[str]]]:
     """``(dist, {entry-point group: [names]})`` from the source pyproject — read only."""
     try:
-        import tomllib  # noqa: PLC0415 — py3.11+
+        # tomllib, or the tomli backport on Python 3.10 — one reader, shared.
+        from navig.plugins.sources import _toml_loads  # noqa: PLC0415
 
-        data = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))
+        data = _toml_loads((source / "pyproject.toml").read_text(encoding="utf-8"))
     except (ImportError, OSError, ValueError):
         return source.name.replace("_", "-"), {}
     project = data.get("project", {}) or {}
@@ -169,9 +170,10 @@ def declared_groups(source: Path) -> tuple[str, dict[str, list[str]]]:
 def source_version(source: Path) -> str | None:
     """The static ``[project].version`` a plugin's source declares, or None."""
     try:
-        import tomllib  # noqa: PLC0415
+        # tomllib, or the tomli backport on Python 3.10 — one reader, shared.
+        from navig.plugins.sources import _toml_loads  # noqa: PLC0415
 
-        data = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))
+        data = _toml_loads((source / "pyproject.toml").read_text(encoding="utf-8"))
     except (ImportError, OSError, ValueError):
         return None
     version = (data.get("project") or {}).get("version")
@@ -349,18 +351,18 @@ def gateway_activation(
     except OSError:
         return set(), {}, False
 
-    start_hms: str | None = None
+    lines = text.splitlines()
+    bounded = bool(since)
     if since:
-        import datetime as _dt  # noqa: PLC0415
-
-        start_hms = _dt.datetime.fromtimestamp(since).strftime("%H:%M:%S")
+        try:
+            last_write = log_path.stat().st_mtime
+        except OSError:
+            return set(), {}, False
+        lines = _lines_since(lines, since, last_write)
 
     loaded: set[str] = set()
     failed: dict[str, str] = {}
-    for line in text.splitlines():
-        m = STAMP_RE.match(line)
-        if start_hms and (m is None or m.group(1) < start_hms):
-            continue
+    for line in lines:
         hit = LOADED_RE.search(line)
         if hit:
             loaded.add(hit.group(1))
@@ -368,7 +370,43 @@ def gateway_activation(
         hit = FAILED_RE.search(line)
         if hit:
             failed[hit.group(1)] = hit.group(2).strip()[:200]
-    return loaded, failed, start_hms is not None
+    return loaded, failed, bounded
+
+
+def _lines_since(lines: list[str], since: float, last_write: float) -> list[str]:
+    """The stamped lines written at or after ``since``, dated from the log's own mtime.
+
+    The stamps carry no date, so a time-of-day compare took yesterday's 15:00 line as
+    evidence for a boot at 10:00 today, and dropped an overnight boot's post-midnight
+    lines. Walking back from the last write dates every line: the last one is on the
+    mtime's day, and each step back to a LATER time of day crossed a midnight.
+    """
+    import datetime as _dt  # noqa: PLC0415
+
+    bound = _dt.datetime.fromtimestamp(since).replace(microsecond=0)
+    anchor = _dt.datetime.fromtimestamp(last_write)
+    kept: list[str] = []
+    later: _dt.datetime | None = None
+    for line in reversed(lines):
+        m = STAMP_RE.match(line)
+        if m is None:
+            continue
+        try:
+            clock = _dt.time.fromisoformat(m.group(1))
+        except ValueError:
+            continue
+        stamp = _dt.datetime.combine((later or anchor).date(), clock)
+        if later is None:
+            if stamp > anchor + _dt.timedelta(minutes=1):
+                stamp -= _dt.timedelta(days=1)  # written just before a midnight mtime
+        elif stamp > later:
+            stamp -= _dt.timedelta(days=1)
+        if stamp < bound:
+            break  # everything above is an earlier boot
+        later = stamp
+        kept.append(line)
+    kept.reverse()
+    return kept
 
 
 # ── inventory ────────────────────────────────────────────────────────────────────────
@@ -419,7 +457,7 @@ def runtime_inventory(
     if root is None or not (root / "plugins").is_dir():
         return None
 
-    from navig.plugins.sources import _package_dir_name  # noqa: PLC0415
+    from navig.plugins.sources import _package_dir_name, editable_install_command  # noqa: PLC0415
 
     sources = source_plugins(root)
     if not sources:
@@ -455,21 +493,28 @@ def runtime_inventory(
     for dist, source in sources:
         package = _package_dir_name(source)
         declared_name, groups = declared_groups(source)
-        gateway_ep = (groups.get(PLUGIN_GROUP) or [None])[0]
+        gateway_eps = list(groups.get(PLUGIN_GROUP) or [])
+        gateway_ep = gateway_eps[0] if gateway_eps else None
         expected = source_version(source)
         daemon_dist = daemon_map.get(dist.lower())
         here_dist = here_map.get(dist.lower())
-        # The repair command may only name the daemon's interpreter — otherwise it names no
-        # interpreter at all. Falling back to sys.executable claimed the CALLER's Python was
-        # the daemon's, the substitution this module's docstring forbids.
-        fix = f"python -m pip install -e {source}"
+        # Two rules, both this module's own contract: never substitute the CALLER's Python
+        # for the daemon's (docstring), and never dress one up as the other. When the daemon
+        # interpreter is known the repair RUNS it; when it is unknown the command claims no
+        # interpreter at all — a comment cannot stand in for a wrong command.
         if daemon_exe:
-            fix += f"   # into {daemon_exe}"
+            fix = editable_install_command([str(source)], executable=daemon_exe)
+        else:
+            fix = f"python -m pip install -e {source}"
         ep_present = {g: bool((daemon_dist or {}).get("entry_points", {}).get(g)) for g in GROUPS}
-        declares_gateway = bool(gateway_ep)
-        has_declared = bool(
-            daemon_dist and gateway_ep and gateway_ep in ((daemon_dist or {}).get("entry_points", {}).get(PLUGIN_GROUP) or [])
-        )
+        declares_gateway = bool(gateway_eps)
+        # EVERY declared gateway entry point is judged: navig-cabinet declares `cabinet`
+        # and `paperwork`, and a broken second one must not hide behind a healthy first.
+        daemon_eps = set((daemon_dist or {}).get("entry_points", {}).get(PLUGIN_GROUP) or [])
+        missing_eps = [ep for ep in gateway_eps if ep not in daemon_eps]
+        failed_eps = [ep for ep in gateway_eps if ep in failed_map and ep not in loaded_set]
+        unloaded_eps = [ep for ep in gateway_eps if ep not in loaded_set]
+        has_declared = bool(daemon_dist and gateway_eps and not missing_eps)
         files = _package_files_in(package, daemon_dist or {}, daemon_paths if daemon_known else None)
 
         rec = PluginRuntimeRecord(
@@ -520,7 +565,7 @@ def runtime_inventory(
         elif declares_gateway and not has_declared:
             rec.state = "undiscoverable"
             rec.activation_detail = (
-                f"installed, but entry point {gateway_ep!r} is missing in "
+                f"installed, but entry point {', '.join(map(repr, missing_eps))} is missing in "
                 f"{daemon_exe or 'the daemon'}"
             )
             rec.repair = fix
@@ -541,18 +586,23 @@ def runtime_inventory(
             rec.activation_detail = ambiguity or (
                 "no gateway log for the current boot (gateway.pid missing?)"
             )
-        elif gateway_ep in loaded_set:
-            rec.state = "healthy"
-            rec.activation = "verified"
-        elif gateway_ep in failed_map:
+        elif failed_eps:
             rec.state = "activation_failed"
             rec.activation = "failed"
-            rec.activation_detail = failed_map[gateway_ep]
+            rec.activation_detail = "; ".join(
+                failed_map[ep] if len(gateway_eps) == 1 else f"{ep}: {failed_map[ep]}"
+                for ep in failed_eps
+            )
             rec.repair = "fix the load error above, then: navig service restart"
+        elif not unloaded_eps:
+            rec.state = "healthy"
+            rec.activation = "verified"
         else:
             rec.state = "inactive"
             rec.activation = "unknown"
             rec.activation_detail = "installed but not loaded by the running gateway"
+            if len(gateway_eps) > 1:
+                rec.activation_detail += f" ({', '.join(unloaded_eps)})"
             rec.repair = "navig service restart   # entry points load at gateway start"
 
         if rec.state in ("healthy", "inactive") and (rec.stale_editable or rec.version_drift):

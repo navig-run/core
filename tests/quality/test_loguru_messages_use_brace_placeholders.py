@@ -17,7 +17,18 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 ROOTS = [REPO / "core" / "navig", *sorted((REPO / "plugins").glob("navig-*/navig_*"))]
-_PERCENT = re.compile(r"%[sdrif]")
+# The full printf conversion shape — mapping key, flags, width, precision, length — so
+# `%.2f`, `%03d` and `%(name)s` are seen, not only a bare `%s`. `%%` is matched only so it
+# can be skipped. The SPACE flag is deliberately left out: `% d` is legal printf but it is
+# also how prose reads ("50% of {}"), and that is the false positive that would train
+# people to ignore this guard.
+_PERCENT = re.compile(
+    r"%%|%(?:\([^)]*\))?[#0+\-]*(?:\*|\d+)?(?:\.(?:\*|\d+))?[hlL]?[diouxXeEfFgGcrsa]"
+)
+
+
+def _has_percent_placeholder(msg: str) -> bool:
+    return any(m.group() != "%%" for m in _PERCENT.finditer(msg))
 
 
 def _loguru_names(tree: ast.AST) -> set[str]:
@@ -46,7 +57,7 @@ def _offenders(path: Path) -> list[str]:
         if not node.args or not isinstance(node.args[0], ast.Constant):
             continue
         msg = node.args[0].value
-        if isinstance(msg, str) and _PERCENT.search(msg) and len(node.args) > 1:
+        if isinstance(msg, str) and _has_percent_placeholder(msg) and len(node.args) > 1:
             out.append(f"{path.relative_to(REPO)}:{node.lineno}")
     return out
 
@@ -73,7 +84,12 @@ def test_the_detector_sees_the_shape(tmp_path: Path) -> None:
         '_logger.info("Freed port {} (PID {})", 1, 2)\n'       # good
         '_logger.debug("100% done")\n'                          # a literal percent, no args
         "import logging\n"
-        'logging.getLogger("x").info("stdlib %s is fine", 1)\n',  # not loguru
+        'logging.getLogger("x").info("stdlib %s is fine", 1)\n'  # not loguru
+        '_logger.info("latency %.2f ms", 1.0)\n'                 # bad: precision
+        '_logger.info("id %03d", 7)\n'                           # bad: flag + width
+        '_logger.info("host %(h)s", {"h": 1})\n'                 # bad: mapping key
+        '_logger.info("100%% of {}", 1)\n'                       # an escaped percent
+        '_logger.info("50% of {} done", 1)\n',                   # prose, not a spec
         encoding="utf-8",
     )
-    assert [h.rsplit(":", 1)[1] for h in _offenders(p)] == ["2"]
+    assert [h.rsplit(":", 1)[1] for h in _offenders(p)] == ["2", "7", "8", "9"]

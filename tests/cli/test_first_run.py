@@ -288,7 +288,7 @@ class TestFirstRunNonTTY:
 # The option's own help says "Run installer profile without wizard", and
 # `install.sh -p <name>` shells out to exactly that. First-run onboarding
 # pre-empting it would put an interactive wizard in front of a scripted
-# install; `navig init` WITHOUT --profile must keep triggering it as before.</think>
+# install. Bare `navig init` runs its own wizard, so it skips the pre-run too.</think>
 def _should_onboard(tmp_path, argv):
     (tmp_path / ".navig").mkdir(parents=True, exist_ok=True)
     with (
@@ -312,9 +312,10 @@ def test_init_profile_equals_form_skips(tmp_path):
     assert _should_onboard(tmp_path, ["navig", "init", "--profile=full"]) is False
 
 
-def test_init_without_profile_still_triggers_first_run_onboarding(tmp_path):
-    """The skip is scoped to `init` + --profile — nothing else changes."""
-    assert _should_onboard(tmp_path, ["navig", "init"]) is True
+def test_bare_init_runs_its_own_wizard_not_the_pre_dispatch_one(tmp_path):
+    """`navig init` IS the wizard, on stdout. The pre-dispatch run sent its transcript
+    to stderr (lost by `navig init >log`) and left init reporting "already configured"."""
+    assert _should_onboard(tmp_path, ["navig", "init"]) is False
 
 
 def test_another_commands_profile_flag_does_not_skip(tmp_path):

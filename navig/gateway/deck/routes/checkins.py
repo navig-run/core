@@ -104,6 +104,7 @@ def _apply(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
     if not chat:
         raise ValueError("no Telegram chat is configured (telegram.allowed_users)")
 
+    existing = None
     if item_id:
         existing = d.get_item(item_id)
         if existing is None:
@@ -129,8 +130,31 @@ def _apply(body: dict[str, Any]) -> tuple[dict[str, Any], int]:
         item = replace(item, id=d.unique_id(item.id, {i.id for i in d.load_items()}))
         status = 201
     saved = d.save_item(item)
-    jobs.sync_jobs(saved, chat)
+    try:
+        jobs.sync_jobs(saved, chat)
+    except Exception:
+        # The item is already persisted, and sync_jobs removes the old jobs before it
+        # writes the new ones: a scheduler failure here left a new check-in with no
+        # reminders (and a retry made `<id>-2`), or an edited one with no jobs at all.
+        _roll_back(saved.id, existing, chat)
+        raise
     return _entry(saved.id) or saved.as_dict(), status
+
+
+def _roll_back(item_id: str, previous: Any, chat: int) -> None:
+    """Undo a save whose job sync failed: drop a new item, restore an edited one."""
+    from navig.checkins import defs as d
+    from navig.checkins import jobs
+
+    try:
+        if previous is None:
+            d.remove_item(item_id)
+            jobs.remove_jobs(item_id)
+        else:
+            d.save_item(previous)
+            jobs.sync_jobs(previous, chat)
+    except Exception as exc:  # noqa: BLE001 — the original failure is what the caller sees
+        logger.warning("check-in %s: rollback after a failed job sync failed: %s", item_id, exc)
 
 
 async def handle_checkins_save(request: "web.Request") -> "web.Response":

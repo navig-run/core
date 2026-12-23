@@ -394,3 +394,30 @@ def test_land_leases_the_remote_delete_to_the_planned_tip(repo: Path, monkeypatc
     assert payload["failed"].get("remote"), payload
     heads = _git("ls-remote", "--heads", "origin", "done/raced", cwd=repo)
     assert heads.split()[0] == new_tip, "the lease must refuse a tip the plan never saw"
+
+
+
+# -- --json keeps the exit status ----------------------------------------------
+
+
+def test_json_land_of_a_missing_branch_exits_nonzero(repo: Path):
+    result = runner.invoke(
+        repo_app, ["land", "nosuch", "--repo", str(repo), "--no-fetch", "--no-github", "--json"]
+    )
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.output)["exists"] is False
+
+
+def test_json_land_of_an_unmerged_branch_exits_nonzero(repo: Path):
+    _git("checkout", "-q", "-b", "feat/open", cwd=repo)
+    (repo / "open.txt").write_text("wip\n", encoding="utf-8")
+    _git("add", "open.txt", cwd=repo)
+    _git("commit", "-q", "-m", "wip", cwd=repo)
+    _git("checkout", "-q", "main", cwd=repo)
+    result = runner.invoke(
+        repo_app,
+        ["land", "feat/open", "--repo", str(repo), "--no-fetch", "--no-github", "--yes", "--json"],
+    )
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.output)["proof"] is None
+    assert "feat/open" in _local_branches(repo)

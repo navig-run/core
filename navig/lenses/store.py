@@ -115,6 +115,18 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+class LensReviewStale(ValueError):
+    """The change waiting for review is no longer the one the reviewer was shown."""
+
+
+def _check_revision(lens_id: str, proposed: str, revision: str | None) -> None:
+    """Refuse a decision made on another revision than *proposed* (None skips the check)."""
+    if revision is not None and revision != _sha(proposed):
+        raise LensReviewStale(
+            f"{lens_id!r} changed after it was shown for review — open the review again"
+        )
+
+
 def _is_proposed(entry: dict[str, Any]) -> bool:
     """An agent's Lens nobody has approved yet.
 
@@ -464,6 +476,7 @@ class LensStore:
                 "proposed": proposed,
                 "diff": review.unified_diff(rec.source, proposed),
                 "changes": [c.to_dict() for c in review.changes(rec.manifest, new)],
+                "revision": _sha(proposed),
             }
         new = rec.manifest or parse_manifest(rec.source)
         return {
@@ -473,17 +486,28 @@ class LensStore:
             "proposed": rec.source,
             "diff": review.unified_diff("", rec.source),
             "changes": [c.to_dict() for c in review.changes(None, new)],
+            "revision": _sha(rec.source),
         }
 
     def approve(
-        self, lens_id: str, *, fetch: Callable[[str], str] | None = None
+        self,
+        lens_id: str,
+        *,
+        fetch: Callable[[str], str] | None = None,
+        revision: str | None = None,
     ) -> LensRecord:
-        """Apply the staged change (keeping the Lens's on/off state), or turn on a proposal."""
+        """Apply the staged change (keeping the Lens's on/off state), or turn on a proposal.
+
+        *revision* is the ``revision`` :meth:`review_details` returned: when given, a change
+        replaced since (an agent's revision, ``check_updates``) raises :class:`LensReviewStale`
+        instead of approving code the reviewer never saw.
+        """
         rec = self.get(lens_id)
         if rec is None or not rec.needs_review:
             raise KeyError(lens_id)
         if rec.pending:
             source = self._pending_path(lens_id).read_text(encoding="utf-8")
+            _check_revision(lens_id, source, revision)
             url = rec.pending.get("url") if rec.pending.get("kind") == "update" else None
             self.save(
                 source,
@@ -498,19 +522,25 @@ class LensStore:
             if out is None:
                 raise KeyError(lens_id)
             return out
+        _check_revision(lens_id, rec.source, revision)
         return self.set_enabled(lens_id, True)
 
-    def reject(self, lens_id: str) -> bool:
+    def reject(self, lens_id: str, *, revision: str | None = None) -> bool:
         """Discard the staged change, or delete a proposal. Returns whether the Lens remains.
 
         A rejected UPDATE is remembered by hash, so the same version is not staged again.
+        *revision* binds the decision to what was reviewed, as in :meth:`approve`.
         """
         rec = self.get(lens_id)
         if rec is None or not rec.needs_review:
             raise KeyError(lens_id)
         if rec.pending:
+            _check_revision(
+                lens_id, self._pending_path(lens_id).read_text(encoding="utf-8"), revision
+            )
             self._clear_pending(lens_id, rejected=rec.pending.get("kind") == "update")
             return True
+        _check_revision(lens_id, rec.source, revision)
         self.remove(lens_id)
         return False
 

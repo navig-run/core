@@ -12,8 +12,10 @@ different categories of output stay neatly organised.
   /ask, /reason, /code        →  "AI Responses"
   anything else               →  General (no thread)
 
-Topics are created on demand and cached in memory.  The full forum group
-detection result is also cached so we only call ``getChat`` once per group.
+Topics are created on demand, cached in memory, and their ids persisted to
+``<data_dir>/telegram_forum_topics.json`` so a restart reuses them instead of creating
+duplicates (the Bot API has no method that lists a forum's topics). The forum group
+detection result is cached in memory so we only call ``getChat`` once per group.
 
 Configuration:
   ``telegram.forum_routing_enabled: false`` (opt-in — off by default)
@@ -26,6 +28,7 @@ For production use, enable in ``.navig/config.yaml``:
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from navig.core.coerce import coerce_bool
@@ -68,6 +71,55 @@ _TOPIC_EMOJI_IDS: dict[str, str] = {
     "Docker": "5472354042316922083",
     "AI Responses": "5312536423851630001",
 }
+
+
+_TOPICS_FILE = "telegram_forum_topics.json"
+
+
+def _topics_path() -> Path:
+    from navig.platform import paths
+
+    return paths.data_dir() / _TOPICS_FILE
+
+
+def _load_persisted_topic(chat_id: int, topic_name: str) -> int | None:
+    """The thread id this bot created for *topic_name* in *chat_id*, if it recorded one."""
+    from navig.core.json_io import load_json_safe
+
+    data = load_json_safe(_topics_path(), default={})
+    if not isinstance(data, dict):
+        return None
+    chat = data.get(str(chat_id))
+    if not isinstance(chat, dict):
+        return None
+    tid = chat.get(topic_name)
+    try:
+        return int(tid) if tid is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _persist_topic(chat_id: int, topic_name: str, thread_id: int) -> None:
+    """Record a created topic so the next process reuses it. Never wipes the store."""
+    from navig.core.json_io import JsonReadError, atomic_write_json, load_json_for_update
+
+    path = _topics_path()
+    try:
+        data = load_json_for_update(path, default={})
+        if not isinstance(data, dict):
+            logger.warning("forum topic store %s is not a mapping; not overwriting it", path)
+            return
+        chat = data.get(str(chat_id))
+        if not isinstance(chat, dict):
+            chat = {}
+        chat[topic_name] = int(thread_id)
+        data[str(chat_id)] = chat
+        path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(data, path, sort_keys=True)
+    except JsonReadError as exc:
+        logger.warning("forum topic store unreadable, topic id not persisted: %s", exc)
+    except OSError as exc:
+        logger.warning("could not persist forum topic id for chat=%s: %s", chat_id, exc)
 
 
 class TelegramForumMixin:
@@ -156,10 +208,13 @@ class TelegramForumMixin:
         if cached_id is not None:
             return cached_id
 
-        # Try to find an existing topic by listing forum topics
+        # A topic this bot created earlier (possibly in a previous process) is reused;
+        # only a never-seen topic is created, and its id is recorded for next time.
         thread_id = await self._find_existing_topic(chat_id, topic_name)
         if thread_id is None:
             thread_id = await self._create_topic(chat_id, topic_name)
+            if thread_id is not None:
+                _persist_topic(chat_id, topic_name, thread_id)
 
         if thread_id is not None:
             self._forum_topic_cache[cache_key] = thread_id
@@ -171,21 +226,17 @@ class TelegramForumMixin:
     # ------------------------------------------------------------------
 
     async def _find_existing_topic(self, chat_id: int, topic_name: str) -> int | None:
-        """List forum topics and return the thread_id of a matching one."""
+        """Return the persisted thread_id of a topic this bot created, if any.
+
+        The Bot API exposes no method that lists a forum's topics (there is no
+        ``getForumTopics``), so the only reliable record is the one we wrote when the
+        topic was created.
+        """
         try:
-            result = await self._api_call(
-                "getForumTopics",
-                {"chat_id": chat_id, "limit": 100},
-            )
-            if not result:
-                return None
-            topics = result.get("topics") or []
-            for topic in topics:
-                if topic.get("name", "").strip().lower() == topic_name.lower():
-                    return int(topic["message_thread_id"])
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("getForumTopics failed for chat=%s: %s", chat_id, exc)
-        return None
+            return _load_persisted_topic(chat_id, topic_name)
+        except Exception as exc:  # noqa: BLE001 - a lookup miss only means "create"
+            logger.debug("forum topic store lookup failed for chat=%s: %s", chat_id, exc)
+            return None
 
     async def _create_topic(self, chat_id: int, topic_name: str) -> int | None:
         """Create a new forum topic and return its thread_id."""

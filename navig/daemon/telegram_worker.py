@@ -137,6 +137,49 @@ def _mcp_bridge_config() -> dict:
     }
 
 
+def _bind_tool_approvals(gateway: NavigGateway, tg_config: dict) -> None:
+    """Give this process's tool-approval gate a real backend before routes go live.
+
+    The worker serves the full gateway route set (``POST /mcp/tools/{name}/call``
+    among it) but never runs ``NavigGateway._init_autonomous_modules``, so the
+    process-global ApprovalGate kept its single-operator default — approve a
+    dangerous call after logging a warning. Build the ApprovalManager the way the
+    gateway does (prompts reach the operator through Telegram and the deck's
+    approval routes); if that cannot be done, install deny-all. Never fail open,
+    never block the bot.
+    """
+    import logging
+
+    logger = logging.getLogger(__name__)
+    audit_log = getattr(gateway, "audit_log", None)
+    try:
+        from navig.tools.approval import bind_approval_manager
+    except Exception as exc:  # noqa: BLE001 — consumers fail closed on their own then
+        logger.error("Tool approvals unavailable in the worker: %s", exc)
+        return
+
+    try:
+        if getattr(gateway, "approval_manager", None) is None:
+            from navig.approval import ApprovalManager, ApprovalPolicy
+            from navig.approval.handlers import GatewayApprovalHandler
+
+            policy = ApprovalPolicy.from_config(gateway.config_manager.global_config or {})
+            manager = ApprovalManager(gateway=gateway, policy=policy, audit_log=audit_log)
+            manager.register_handler("gateway", GatewayApprovalHandler(manager))
+            gateway.approval_manager = manager
+            channel = (getattr(gateway, "channels", None) or {}).get("telegram")
+            if channel is not None:
+                gateway._wire_telegram_approvals(channel, tg_config.get("allowed_users") or [])
+        bind_approval_manager(gateway.approval_manager, audit_log)
+        logger.info("Worker ApprovalGate bound to ApprovalManager (fail closed)")
+    except Exception as exc:  # noqa: BLE001 — never block boot; never leave it fail-open
+        logger.error("Worker ApprovalGate binding failed — installing deny-all: %s", exc)
+        try:
+            bind_approval_manager(None, audit_log)
+        except Exception as inner:  # noqa: BLE001
+            logger.error("Worker ApprovalGate deny-all fallback also failed: %s", inner)
+
+
 async def _start_gateway_http(gateway: NavigGateway, tg_config: dict, deck_cfg: dict) -> None:
     """
     Start ONLY the HTTP server portion of the gateway (no blocking loop).
@@ -176,6 +219,9 @@ async def _start_gateway_http(gateway: NavigGateway, tg_config: dict, deck_cfg: 
         load_entry_point_plugins()
     except Exception:  # noqa: BLE001
         pass
+
+    # The routes below include MCP tool calls; their approval gate must be bound first.
+    _bind_tool_approvals(gateway, tg_config)
 
     # Register full gateway routes for parity with standard gateway startup
     from navig.gateway.routes import register_all_routes

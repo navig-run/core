@@ -119,7 +119,8 @@ def _save_registry(data: dict[str, Any]) -> None:
     except OSError as exc:
         typer.echo(
             f"✗ Could not write the drives registry ({exc}) — it is held by another "
-            "process (antivirus or backup agent). Nothing was changed; retry in a moment."
+            "process (antivirus or backup agent). The registry was not updated; retry in a "
+            "moment."
         )
         raise typer.Exit(1) from exc
 
@@ -265,7 +266,22 @@ def cmd_add(
         typer.secho(f"✓ Registered (no junction created): {label}", fg=typer.colors.YELLOW)
 
     drives[label] = entry
-    _save_registry(data)
+    try:
+        _save_registry(data)
+    except typer.Exit:
+        # The junction exists already: undo it, or an unregistered junction is left
+        # behind that `mount list`/`remove` cannot see.
+        if entry["alive"]:
+            err = _remove_junction(target_path)
+            if err:
+                typer.secho(
+                    f"  The junction {target_path} was created but is NOT registered, and "
+                    f"could not be rolled back ({err}) — remove it by hand.",
+                    fg=typer.colors.RED,
+                )
+            else:
+                typer.echo(f"  Rolled back the junction {target_path}; nothing was changed.")
+        raise
     typer.echo(f"  Registry: {_registry_path()}")
 
 
@@ -320,15 +336,26 @@ def cmd_remove(
             abort=True,
         )
 
+    removed = False
     if not no_delete:
         err = _remove_junction(target_path)
         if err:
             typer.secho(f"Warning: could not remove junction: {err}", fg=typer.colors.YELLOW)
         else:
+            removed = True
             typer.secho(f"✓ Junction removed: {target_path}", fg=typer.colors.GREEN)
 
     del drives[label]
-    _save_registry(data)
+    try:
+        _save_registry(data)
+    except typer.Exit:
+        if removed:
+            typer.secho(
+                f"  The junction {target_path} WAS removed, but the registry still lists "
+                f"'{label}'. Once the lock clears: navig mount remove {label} --no-delete --yes",
+                fg=typer.colors.YELLOW,
+            )
+        raise
     typer.echo(f"  Removed '{label}' from registry.")
 
 

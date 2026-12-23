@@ -247,6 +247,9 @@ def test_a_seed_category_is_translated_but_an_invented_one_is_not(russian) -> No
     assert category_label("freelance") == "freelance", "an invented category is left alone"
     assert category_label("подработка") == "подработка"
     assert category_label("") == "без категории"
+    # An invented name that happens to match another UI key is still the operator's word.
+    assert category_label("empty") == "empty"
+    assert category_label("uncategorised") == "uncategorised"
 
 
 def test_the_stored_value_is_never_the_translation(store: BoardStore, russian) -> None:

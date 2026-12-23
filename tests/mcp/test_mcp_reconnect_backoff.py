@@ -308,3 +308,63 @@ async def test_connect_failures_of_a_long_absent_client_log_at_debug() -> None:
         f"a client absent for {reg._QUIET_AFTER_FAILURES} rounds still logged levels={long_absent}"
     )
     assert client.attempts == 2, "quieting the log must not stop the retry itself"
+
+
+@pytest.mark.asyncio
+async def test_the_sweep_does_not_undo_an_explicit_disconnect(monkeypatch) -> None:
+    """`disconnect_client()` is the operator's choice, not a drop: the sweep must
+    not reconnect an auto_connect client the operator just disconnected."""
+    monkeypatch.setattr(reg, "_HEALTH_INTERVAL_S", 0.01)
+    mgr = _manager()
+    client = _RegisteredClient()
+    client.is_connected = True
+    mgr._clients[client.id] = client
+
+    scheduled: list[str] = []
+
+    async def _spy(c, delay=30.0):
+        scheduled.append(c.id)
+
+    monkeypatch.setattr(mgr, "_schedule_reconnect", _spy)
+
+    assert await mgr.disconnect_client(client.id) is True
+    await _run_sweep_briefly(mgr)
+
+    assert scheduled == [], "the health sweep reconnected an explicitly disconnected client"
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_connect_resumes_health_reconnects(monkeypatch) -> None:
+    """Connecting again restores the 'keep it connected' contract."""
+    monkeypatch.setattr(reg, "_HEALTH_INTERVAL_S", 0.01)
+    mgr = _manager()
+    client = _RegisteredClient()
+    mgr._clients[client.id] = client
+
+    await mgr.disconnect_client(client.id)
+    await mgr.connect_client(client.id)  # fails (unreachable), but clears the hold
+    mgr._forget_backoff(client.id)
+
+    scheduled: list[str] = []
+
+    async def _spy(c, delay=30.0):
+        scheduled.append(c.id)
+
+    monkeypatch.setattr(mgr, "_schedule_reconnect", _spy)
+    await _run_sweep_briefly(mgr)
+
+    assert scheduled, "an explicit connect did not clear the manual-disconnect hold"
+
+
+def test_the_backoff_exponent_cannot_overflow() -> None:
+    """After ~1,025 failed rounds `2 ** (failures - 1)` no longer fits a float."""
+    import time
+
+    mgr = _manager()
+    client = _Client()
+    mgr._reconnect_failures[client.id] = 2000
+
+    mgr._note_reconnect_result(client)
+
+    remaining = mgr._reconnect_not_before[client.id] - time.monotonic()
+    assert reg._BACKOFF_MAX_S - 5 <= remaining <= reg._BACKOFF_MAX_S + 1

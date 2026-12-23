@@ -189,13 +189,15 @@ def redact_dict(
     _SENSITIVE_SUBSTRINGS = ("password", "secret", "token", "key", "auth")
 
     def _redact_value(key: str, value: Any) -> Any:
-        key_lower = key.lower()
-        if key_lower in sensitive_set or any(s in key_lower for s in _SENSITIVE_SUBSTRINGS):
-            return "***REDACTED***" if isinstance(value, str) and value else value
+        key_lower = str(key).lower()  # YAML allows non-string keys (`1: x`)
+        # Containers recurse FIRST, even under a sensitive key: returning the mapping
+        # under `auth` as-is shipped `gateway.auth.token` in plaintext.
         if isinstance(value, dict):
             return {k: _redact_value(k, v) for k, v in value.items()}
         if isinstance(value, list):
             return [_redact_value(key, item) for item in value]
+        if key_lower in sensitive_set or any(s in key_lower for s in _SENSITIVE_SUBSTRINGS):
+            return "***REDACTED***" if isinstance(value, str) and value else value
         if isinstance(value, str):
             return redact_sensitive_text(value)
         return value

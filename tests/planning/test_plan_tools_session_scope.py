@@ -89,10 +89,15 @@ class TestSessionIsolation:
         pt.release_interceptor("s0")
         assert pt.get_interceptor("s0") is None
 
+        pt.set_interceptor(_active_interceptor(), "planning")
         for i in range(pt._MAX_BOUND_SESSIONS + 10):
-            pt.set_interceptor(_active_interceptor(), f"s{i}")
+            finished = _active_interceptor()
+            finished.cancel()
+            pt.set_interceptor(finished, f"s{i}")
         assert len(pt._interceptors) <= pt._MAX_BOUND_SESSIONS
-        assert pt.get_interceptor("s0") is None, "oldest binding evicted"
+        assert pt.get_interceptor("s0") is None, "oldest finished binding evicted"
+        # A dropped binding lifts the write-gate, so a live plan is never evicted.
+        assert pt.plan_block_reason("write_file", "planning") is not None
 
     def test_ensure_interceptor_is_idempotent(self):
         first = pt.ensure_interceptor("roomy")

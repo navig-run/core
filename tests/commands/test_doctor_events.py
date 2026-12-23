@@ -125,3 +125,36 @@ def test_default_daemon_without_a_gateway_child_reports_off_not_older_core(monke
     assert ok is True
     assert "older core" not in line
     assert "off" in line
+
+
+# ── deck.enabled: false — /api/deck/* is unmounted, /status still answers (F0166) ──
+
+
+def _no_deck_gateway(monkeypatch, events: dict) -> list[str]:
+    """/api/deck/status 404s (deck routes not registered); /status carries `events`."""
+    seen: list[str] = []
+
+    def get(url, *a, **kw):
+        path = "/" + url.split("/", 3)[3]
+        seen.append(path)
+        if path == "/status":
+            return _FakeResponse({"ok": True, "data": {"status": "running", "events": events}, "error": None})
+        return _FakeResponse(None, status_code=404)
+
+    monkeypatch.setattr(requests, "get", get)
+    return seen
+
+
+def test_no_deck_install_still_detects_a_stopped_processor(monkeypatch, reachable):
+    seen = _no_deck_gateway(monkeypatch, {"running": False, "pending": 9, "history": 0})
+    _icon, ok, line = check_event_processor(port=1)[0]
+    assert seen == ["/api/deck/status", "/status"]
+    assert ok is False
+    assert "NOT RUNNING" in line  # verified, not "could not verify"
+
+
+def test_no_deck_install_reports_a_running_processor_green(monkeypatch, reachable):
+    _no_deck_gateway(monkeypatch, {"running": True, "pending": 0, "history": 4})
+    _icon, ok, line = check_event_processor(port=1)[0]
+    assert ok is True
+    assert "running" in line

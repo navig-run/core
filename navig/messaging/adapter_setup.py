@@ -96,7 +96,12 @@ def build(name: str, adapters_cfg: dict[str, Any]) -> tuple[Any | None, str]:
             # surface as one error per send, forever. Refuse it here instead.
             missing = adapter.missing_dependency()
             if missing:
-                return None, f"SMS needs the {missing!r} package: pip install {missing}"
+                # The daemon builds adapters once, at boot: installing the package
+                # into a running daemon changes nothing until it restarts.
+                return None, (
+                    f"SMS needs the {missing!r} package: pip install {missing}, "
+                    "then restart the daemon (`navig service restart`)"
+                )
             return adapter, ""
         if name == "whatsapp":
             from navig.messaging.adapters.whatsapp_cloud import WhatsAppCloudAdapter

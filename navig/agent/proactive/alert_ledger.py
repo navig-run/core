@@ -80,3 +80,22 @@ class AlertLedger:
             except Exception:  # noqa: BLE001 — a lost ledger write costs one repeat alert
                 logger.debug("proactive alert ledger write failed", exc_info=True)
             return True
+
+    def release(self, key: str) -> None:
+        """Forget ``key`` so the next poll claims it again.
+
+        For a claim whose delivery reached no channel: keeping it would suppress the
+        alert on every later poll, so a transient failure became a permanently missed
+        meeting.
+        """
+        with self._lock:
+            seen = self._load()
+            if seen.pop(key, None) is None or self._unreadable:
+                return
+            try:
+                from navig.core.json_io import atomic_write_json
+
+                self._file().parent.mkdir(parents=True, exist_ok=True)
+                atomic_write_json(seen, self._file())
+            except Exception:  # noqa: BLE001 — the in-memory release still retries here
+                logger.debug("proactive alert ledger write failed", exc_info=True)

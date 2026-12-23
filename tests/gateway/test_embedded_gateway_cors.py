@@ -110,3 +110,12 @@ async def test_no_origin_means_no_cors_headers_at_all() -> None:
     resp = await _run(req)
     assert _ACAO not in resp.headers
     assert resp.headers.get(_ACAO) == _delegate_header(req)
+
+
+def test_the_voice_event_stream_gets_the_grant_echo_needs() -> None:
+    """Echo opens `EventSource(<base>/api/voice/events)` from another origin; the SSE
+    handler sets CORS before `prepare()`, so `cors_headers_for` must cover the path."""
+    req = make_mocked_request(
+        "GET", "/api/voice/events", headers={"Origin": "http://localhost:1420"}
+    )
+    assert cors_headers_for(req).get(_ACAO) == "http://localhost:1420"

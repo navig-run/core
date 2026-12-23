@@ -495,7 +495,8 @@ def habit_review(
         import asyncio
 
         try:
-            reflection = asyncio.run(journal_reflection.week(path, end))
+            # The review's own window, not a fixed seven days ending on *end*.
+            reflection = asyncio.run(journal_reflection.week(path, end, start))
         except Exception as exc:  # noqa: BLE001
             ch.warning("Could not read the week back.", str(exc))
             reflection = None
@@ -528,7 +529,15 @@ def habit_today(
     ),
 ) -> None:
     """Show what is logged for today and which non-negotiables are still open."""
-    day = on_date or date.today().isoformat()
+    if on_date:
+        # A typo (2026-13-01) must be an error, not "Nothing logged" at exit 0.
+        try:
+            day = date.fromisoformat(on_date).isoformat()
+        except ValueError:
+            ch.error(f"Bad --date '{on_date}'.", "Expected YYYY-MM-DD.")
+            raise typer.Exit(1) from None
+    else:
+        day = date.today().isoformat()
     path = _tracker_path(space)
     rows = [r for r in _read_tracker(path) if r["date"] == day]
 
@@ -645,7 +654,10 @@ def habit_checkin(
             return
 
     if close:
-        _close_day(path, day, chat_id)
+        # Without --space, close the tracker the card was SENT for: the 23:55 close may
+        # run from another active space, and a verdict built from that space's
+        # habits.csv would be edited onto this chat's card.
+        _close_day(path if space else None, day, chat_id)
         return
 
     if expire_morning:
@@ -844,7 +856,7 @@ def _expire_morning(chat_id: int | None) -> None:
         ch.dim("Morning card was already gone.")
 
 
-def _close_day(path: Path, day: str, chat_id: int | None) -> None:
+def _close_day(path: Path | None, day: str, chat_id: int | None) -> None:
     """Finalise the day: strip the card's buttons and leave the verdict.
 
     Deliberately records nothing. A day the owner never closed is a day with
@@ -859,6 +871,8 @@ def _close_day(path: Path, day: str, chat_id: int | None) -> None:
         ch.error("No Telegram chat id.", "Set telegram.allowed_users or pass --chat-id.")
         raise typer.Exit(1)
     target = int(target)
+    if path is None:
+        path = habit_tracker.resolve_target(target)
 
     if habit_tracker.is_day_closed(target, day):
         ch.dim(f"{day} already closed — nothing to do.")
@@ -1009,8 +1023,11 @@ def habit_spark(
         ch.console.print("[dim]The spark pool is empty.[/dim]")
         return
 
+    # The owner writes these lines; a `[` in one is text, never Rich markup.
+    from rich.markup import escape  # noqa: PLC0415
+
     if not send:
-        ch.console.print(f"\n[dim]{chosen or 'ambient'}[/dim]\n{line}\n")
+        ch.console.print(f"\n[dim]{escape(chosen or 'ambient')}[/dim]\n{escape(line)}\n")
         ch.dim("Send it with: navig habit spark --send")
         return
 
@@ -1046,8 +1063,8 @@ def habit_spark(
         raise typer.Exit(1) from exc
 
     habit_tracker.remember_spark(int(target), sparks.key_of(line))
-    ch.success(f"Sent ({chosen or 'ambient'}).")
-    ch.dim(line)
+    ch.success(f"Sent ({escape(chosen or 'ambient')}).")
+    ch.dim(escape(line))
 
 
 @habit_app.command("streak")

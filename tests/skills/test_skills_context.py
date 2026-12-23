@@ -176,6 +176,23 @@ class TestParseSkillFile:
         result = _parse_skill_file(tmp_path / "nope.md", source="project")
         assert result is None
 
+    def test_fenced_frontmatter_is_unwrapped(self, tmp_path: Path):
+        """A SKILL.md wrapped whole in a ```skill fence: `navig skill list` reads its
+        fields, so the conversational loader must as well."""
+        p = tmp_path / "fenced" / "SKILL.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(
+            "```skill\n---\nname: Fenced\ndescription: Deploys the thing\n"
+            "activation_keywords: [deploy]\n---\nBody text\n```\n",
+            encoding="utf-8",
+        )
+        skill = _parse_skill_file(p, source="project")
+        assert skill is not None
+        assert skill.name == "Fenced"
+        assert skill.description == "Deploys the thing"
+        assert skill.activation_keywords == ["deploy"]
+        assert skill.content == "Body text"
+
     def test_csv_activation_keywords(self, tmp_path: Path):
         p = tmp_path / "test.md"
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -482,6 +499,37 @@ class TestForceOverrides:
         assert ctx.force_activate("Planned") is True
         assert any(s.name == "Planned" for s in ctx.activate(user_message="anything"))
 
+    def test_every_forced_skill_is_included_past_the_cap(self, tmp_path: Path):
+        """The tool tells the model each activation lands next turn — a 4th forced
+        skill must not be truncated away by MAX_ACTIVE_SKILLS."""
+        proj = tmp_path / "proj"
+        names = [f"F{i}" for i in range(MAX_ACTIVE_SKILLS + 1)]
+        for i, name in enumerate(names):
+            _write_skill(proj / ".navig" / "skills" / f"f{i}.md", name=name, priority=10 - i)
+        _write_skill(
+            proj / ".navig" / "skills" / "scored.md", name="Scored", activation_keywords=["x"]
+        )
+
+        ctx = SkillsContext(workspace_dir=str(proj))
+        for name in names:
+            assert ctx.force_activate(name) is True
+        active = [s.name for s in ctx.activate(user_message="x")]
+        assert set(names) <= set(active)
+        assert "Scored" not in active, "scored skills only fill slots the forced ones leave"
+
+    def test_scored_skills_fill_the_slots_forced_ones_leave(self, tmp_path: Path):
+        proj = tmp_path / "proj"
+        _write_skill(proj / ".navig" / "skills" / "f.md", name="Forced")
+        for i in range(MAX_ACTIVE_SKILLS):
+            _write_skill(
+                proj / ".navig" / "skills" / f"s{i}.md", name=f"S{i}", activation_keywords=["x"]
+            )
+        ctx = SkillsContext(workspace_dir=str(proj))
+        ctx.force_activate("Forced")
+        active = [s.name for s in ctx.activate(user_message="x")]
+        assert active[0] == "Forced"
+        assert len(active) == MAX_ACTIVE_SKILLS
+
     def test_force_deactivate(self, tmp_path: Path):
         proj = tmp_path / "proj"
         _write_skill(
@@ -541,6 +589,81 @@ class TestForceOverrides:
 # ═══════════════════════════════════════════════════════════════
 # System prompt formatting
 # ═══════════════════════════════════════════════════════════════
+
+
+class TestPlatformEligibility:
+    def _proj(self, tmp_path: Path, os_line: str) -> Path:
+        proj = tmp_path / "proj"
+        f = proj / ".navig" / "skills" / "nvidia.md"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(
+            "---\nname: nvidia-driver-check\n"
+            "description: Check if a newer NVIDIA driver is available\n"
+            f"{os_line}\n---\nRun TinyNvidiaUpdateChecker.exe\n",
+            encoding="utf-8",
+        )
+        return proj
+
+    def test_a_windows_only_skill_does_not_activate_on_linux(self, tmp_path, monkeypatch):
+        from navig.agent import skills_context as sc
+
+        monkeypatch.setattr(sc.sys, "platform", "linux")
+        ctx = SkillsContext(workspace_dir=str(self._proj(tmp_path, "os: [windows]")))
+        assert ctx.all_skills[0].platforms == ["windows"]
+        assert ctx.activate(user_message="check NVIDIA driver version") == []
+
+    def test_it_still_activates_on_windows(self, tmp_path, monkeypatch):
+        from navig.agent import skills_context as sc
+
+        monkeypatch.setattr(sc.sys, "platform", "win32")
+        ctx = SkillsContext(workspace_dir=str(self._proj(tmp_path, "os: [windows]")))
+        names = [s.name for s in ctx.activate(user_message="check NVIDIA driver version")]
+        assert names == ["nvidia-driver-check"]
+
+    def test_aliases_and_all_mean_what_they_say(self, tmp_path, monkeypatch):
+        from navig.agent import skills_context as sc
+
+        monkeypatch.setattr(sc.sys, "platform", "darwin")
+        ctx = SkillsContext(workspace_dir=str(self._proj(tmp_path, "os: [windows, linux, mac]")))
+        assert ctx.activate(user_message="check NVIDIA driver version")
+        assert sc._normalize_platforms(["all"]) == []
+        assert sc._normalize_platforms([{"os-list": None}]) == []
+
+
+class TestSharedContextFreshness:
+    """The per-workspace context lives for the daemon's lifetime; it must still see
+    skills installed, edited or removed after its first load."""
+
+    def test_a_skill_added_after_the_first_load_is_seen(self, tmp_path: Path, monkeypatch):
+        from navig.agent import skills_context as sc
+
+        monkeypatch.setattr(sc, "_CONTEXTS", {})
+        monkeypatch.setattr(sc, "FRESHNESS_CHECK_INTERVAL_S", 0.0)
+        monkeypatch.setattr(sc, "_global_skills_dir", lambda: tmp_path / "no-global")
+        skills = tmp_path / ".navig" / "skills"
+        _write_skill(skills / "a.md", name="Alpha", activation_keywords=["alpha"])
+
+        ctx = sc.get_skills_context(str(tmp_path), include_installed=False)
+        assert [s.name for s in ctx.activate(user_message="alpha")] == ["Alpha"]
+        ctx.force_activate("Alpha")
+
+        _write_skill(skills / "b.md", name="Bravo", activation_keywords=["bravo"])
+        again = sc.get_skills_context(str(tmp_path), include_installed=False)
+        assert again is ctx, "the cached object (and its force sets) is kept"
+        assert "Bravo" in [s.name for s in again.activate(user_message="bravo")]
+        assert "Alpha" in ctx._force_activated
+
+        (skills / "a.md").unlink()
+        assert "Alpha" not in [s.name for s in sc.get_skills_context(str(tmp_path)).all_skills]
+
+    def test_an_unchanged_tree_is_not_reparsed(self, tmp_path: Path, monkeypatch):
+        from navig.agent import skills_context as sc
+
+        monkeypatch.setattr(sc, "FRESHNESS_CHECK_INTERVAL_S", 0.0)
+        _write_skill(tmp_path / ".navig" / "skills" / "a.md", name="Alpha")
+        ctx = SkillsContext(workspace_dir=str(tmp_path))
+        ctx.load()
+        assert ctx.refresh_if_changed() is False
 
 
 class TestFormatForPrompt:

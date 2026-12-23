@@ -29,6 +29,12 @@ from navig.providers.drivers.native import is_loopback, parse_test_connection_er
         ("Service Unavailable", HealthState.DEGRADED.value),
         ("overloaded_error: Overloaded", HealthState.DEGRADED.value),
         ("Server error '504 Gateway Timeout'", HealthState.UNREACHABLE.value),
+        # Any 5xx status decides before body keywords — unlisted codes included.
+        ("HTTP 501", HealthState.DEGRADED.value),
+        ("Provider error (status=520)", HealthState.DEGRADED.value),
+        ("Gateway Time-out (status=504)", HealthState.DEGRADED.value),
+        ("503 authentication service unavailable (status=503)", HealthState.DEGRADED.value),
+        ("Unauthorized (status=401)", HealthState.INVALID.value),
         ("some weird error", HealthState.INVALID.value),
     ],
 )

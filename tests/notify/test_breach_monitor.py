@@ -125,6 +125,13 @@ def test_cycle_batch_rotates_and_wraps():
     assert m._cycle_batch([], state, 3) == []
 
 
+def test_cycle_batch_never_repeats_an_email():
+    """A batch wider than the list must not wrap into duplicate paid lookups."""
+    assert m._cycle_batch(["a"], {}, 25) == ["a"]
+    assert m._cycle_batch(["a", "b", "c"], {"cursor": 2}, 25) == ["c", "a", "b"]
+    assert m._cycle_batch(["a", "b", "c"], {"cursor": 2}, 2) == ["c", "a"]
+
+
 # ── scan_once ────────────────────────────────────────────────────────────────
 
 
@@ -194,13 +201,16 @@ def wired(monkeypatch):
             lambda: _FakeRegistry(connector),
         )
 
+    # The router's real outcome shape: one {channel, ok, detail} per channel tried.
+    outcome = {"channels": [{"channel": "deck", "ok": True, "detail": ""}]}
+
     async def _dispatch(type_key, title, body="", **kwargs):
         dispatched.append((type_key, title, body, kwargs))
-        return {"type": type_key, "channels": ["deck"]}
+        return {"type": type_key, **outcome}
 
     monkeypatch.setattr("navig.notify.dispatch", _dispatch)
 
-    return {"box": box, "dispatched": dispatched, "use": _use}
+    return {"box": box, "dispatched": dispatched, "use": _use, "outcome": outcome}
 
 
 def _rec(fp_seed: str) -> dict:
@@ -233,6 +243,29 @@ def test_new_records_notify_once_and_are_marked(wired):
     summary2 = asyncio.run(m.scan_once(emails=["a@b.com"], notify=True))
     assert summary2["new_records"] == 0
     assert len(wired["dispatched"]) == 1
+
+
+def test_an_undelivered_alert_is_raised_again_next_cycle(wired):
+    """dispatch never raises for a down channel — it reports {ok: False}. A breach
+    whose alert reached no channel must not be recorded as announced."""
+    import asyncio
+
+    wired["outcome"]["channels"] = [{"channel": "telegram", "ok": False, "detail": "down"}]
+    wired["use"](_FakeConnector(records_by_email={"a@b.com": [_rec("one")]}))
+    asyncio.run(m.scan_once(emails=["a@b.com"], notify=True))
+    assert len(wired["dispatched"]) == 1
+    assert not (wired["box"].get("notified") or {}).get("a@b.com")
+
+    wired["outcome"]["channels"] = [{"channel": "telegram", "ok": True, "detail": ""}]
+    wired["use"](_FakeConnector(records_by_email={"a@b.com": [_rec("one")]}))
+    summary = asyncio.run(m.scan_once(emails=["a@b.com"], notify=True))
+    assert summary["new_records"] == 1
+    assert len(wired["dispatched"]) == 2, "the undelivered breach was never retried"
+    assert wired["box"]["notified"]["a@b.com"]
+
+    wired["use"](_FakeConnector(records_by_email={"a@b.com": [_rec("one")]}))
+    asyncio.run(m.scan_once(emails=["a@b.com"], notify=True))
+    assert len(wired["dispatched"]) == 2, "a delivered breach was announced twice"
 
 
 def test_manual_check_stores_without_announcing(wired):
@@ -403,3 +436,63 @@ def test_type_and_sample_are_registered():
     assert emoji_for_type("breach_alert") != "📢"
     sample = monitor_sample("breach")
     assert sample is not None and sample[0] == "breach_alert"
+
+
+# ── an unreadable state is not an empty one ──────────────────────────────────
+
+
+def test_malformed_state_raises_instead_of_reading_as_empty(monkeypatch):
+    fake = _FakeVault()
+    fake.data[m.STATE_LABEL] = b"{not json"
+    monkeypatch.setattr(m, "_vault", lambda: fake)
+    with pytest.raises(m.BreachStateUnreadable):
+        m.load_state()
+
+
+def test_locked_vault_raises_instead_of_reading_as_empty(monkeypatch):
+    class _Locked(_FakeVault):
+        def get_bytes(self, label):
+            raise RuntimeError("vault is locked")
+
+    monkeypatch.setattr(m, "_vault", lambda: _Locked())
+    with pytest.raises(m.BreachStateUnreadable):
+        m.load_state()
+
+
+def test_scan_never_overwrites_a_state_it_could_not_read(monkeypatch):
+    """A malformed payload read as "first run" let the next scan save over it."""
+    fake = _FakeVault()
+    fake.data[m.STATE_LABEL] = b"{not json"
+    monkeypatch.setattr(m, "_vault", lambda: fake)
+    puts: list = []
+    monkeypatch.setattr(fake, "put", lambda *a, **k: puts.append(a))
+    import asyncio
+
+    summary = asyncio.run(m.scan_once(emails=["a@b.com"], notify=True))
+
+    assert puts == []
+    assert "unreadable" in (summary["error"] or "")
+    assert fake.data[m.STATE_LABEL] == b"{not json"
+
+
+def test_a_new_record_survives_a_full_per_email_cap():
+    """Appended after 100 stored records, a new leak was sliced off by the cap — announced
+    once, then absent from `breach list` forever."""
+    existing = [_rec(f"old{i}") for i in range(m._MAX_RECORDS_PER_EMAIL)]
+    merged = m._merge_records(existing, [_rec("new")], "a@b.com")
+    assert len(merged) == m._MAX_RECORDS_PER_EMAIL
+    assert merged[0]["databaseName"] == "Dump-new"
+
+
+def test_breach_list_reports_unreadable_state_instead_of_no_findings(monkeypatch):
+    vault_cli = pytest.importorskip("navig_vault.commands.vault")
+    from typer.testing import CliRunner
+
+    def _unreadable():
+        raise m.BreachStateUnreadable("breach state unreadable: ValueError")
+
+    monkeypatch.setattr(m, "load_state", _unreadable)
+    result = CliRunner().invoke(vault_cli.breach_app, ["list"])
+
+    assert result.exit_code == 1
+    assert "No stored findings" not in result.output

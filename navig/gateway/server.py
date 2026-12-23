@@ -260,6 +260,10 @@ class GatewayConfig:
 
         storage = gateway_cfg.get("storage_dir") or str(config_dir())
         self.storage_dir = Path(storage).expanduser()
+        #: Whether the DEFAULT above was taken rather than the operator naming a
+        #: directory. The legacy migration only ever runs on this path: an explicit
+        #: ``gateway.storage_dir`` is a deliberate choice and is never second-guessed.
+        self.storage_dir_defaulted = not bool(gateway_cfg.get("storage_dir"))
 
         # Heartbeat defaults
         heartbeat_cfg = raw_config.get("heartbeat", {})
@@ -270,6 +274,160 @@ class GatewayConfig:
         agents_cfg = raw_config.get("agents", {})
         self.default_agent = agents_cfg.get("default", "navig")
         self.agents = agents_cfg.get("list", [])
+
+
+#: Exactly the gateway state whose LOCATION changed when ``storage_dir`` stopped
+#: defaulting to a literal ``~/.navig`` and started defaulting to ``config_dir()``
+#: — the set the review named, no more. Deliberately NOT ``memory.db`` / the
+#: ``workspace``: those carry the operator's private memory, and copying them
+#: would ship that into every second instance that ever migrates.
+_LEGACY_GATEWAY_STATE: tuple[str, ...] = (
+    "events.json",
+    "task_queue.json",
+    "sessions",
+    "mesh_peers.json",
+)
+
+#: Written once beside the migrated state so the next boot skips it — and so the
+#: operator can see where the files came from.
+_LEGACY_MIGRATION_MARKER = ".migrated_from_legacy"
+
+
+def _legacy_gateway_storage() -> Path:
+    """The directory ``storage_dir`` used to default to. A seam for tests."""
+    return Path.home() / ".navig"
+
+
+def _migration_target_is_real(target: Path) -> bool:
+    """Whether *target* is plausibly an INSTALL's config dir rather than scratch.
+
+    This is the guard that keeps the migration from becoming the very thing the
+    ``storage_dir`` default was changed to stop doing: reading the operator's real
+    ``~/.navig`` out of a constructor. Every throwaway config dir a test, a
+    worktree dev daemon or a second instance creates fails here — a temp directory
+    (``PYTEST_DEBUG_TEMPROOT`` included), or anything inside a git checkout
+    (``.dev/worktrees/<slug>``, where ``.git`` is a file). Checked BEFORE the
+    legacy path is even resolved, so a refused target never reads the home dir.
+    """
+    import tempfile  # noqa: PLC0415
+
+    try:
+        resolved = target.expanduser().resolve()
+        temp_root = Path(tempfile.gettempdir()).expanduser().resolve()
+    except OSError:
+        return False
+    if resolved == temp_root or temp_root in resolved.parents:
+        return False
+    for parent in (resolved, *resolved.parents):
+        if (parent / ".git").exists():
+            return False
+    return True
+
+
+def _gateway_state_present(root: Path) -> list[str]:
+    """Which of ``_LEGACY_GATEWAY_STATE`` *root* actually holds, by CONTENT.
+
+    Directory existence is not evidence: ``NavigGateway.__init__`` mkdir's
+    ``storage_dir`` and ``SessionManager`` mkdir's ``sessions/`` before this runs,
+    so an empty target would look like it already had state and would refuse the
+    migration forever.
+    """
+    found = [n for n in _LEGACY_GATEWAY_STATE if n != "sessions" and (root / n).is_file()]
+    sessions = root / "sessions"
+    if sessions.is_dir() and any(sessions.glob("*.json")):
+        found.append("sessions")
+    return found
+
+
+def _migrate_legacy_gateway_storage(config: GatewayConfig) -> dict[str, Any] | None:
+    """One-time COPY of the old default location's gateway state into ``storage_dir``.
+
+    Why it exists: an install that sets ``NAVIG_CONFIG_DIR`` but no explicit
+    ``gateway.storage_dir`` used to keep sessions, pending ``events.json``,
+    ``task_queue.json`` and mesh peers in ``~/.nigr``. When the default switched
+    to the config dir, the resolved location moved with no copy and no fallback —
+    the files are still there, the gateway simply cannot see them any more.
+
+    Why it is this narrow (every condition below is load-bearing):
+
+    * only from ``NavigGateway.__init__``, and only BEFORE the SessionManager and
+      the event queue are built — ``SystemEventQueue`` loads ``events.json`` in
+      its constructor, so a later copy would be overwritten by the empty queue's
+      first save. The constructor already mkdir's ``storage_dir``, so this is not
+      a new class of side effect; the READ of the operator's home is, which is
+      what the guards below exist to prevent;
+    * only when ``storage_dir`` was DEFAULTED (an explicit setting is the
+      operator's own call);
+    * only when the target is a real install dir — not a temp directory, not
+      inside a git checkout, and holding a ``config.yaml``;
+    * only when the legacy location HAS this state and the target has NONE of it.
+      Two histories are never merged: a target that already holds any of it keeps
+      its own, untouched;
+    * COPY, never move or delete, entries that do not exist yet, then a marker and
+      one incident. Runs once, and a failure never blocks boot.
+
+    Returns the summary that was recorded, or ``None`` when nothing happened.
+    """
+    try:
+        if not getattr(config, "storage_dir_defaulted", False):
+            return None
+        target = Path(config.storage_dir)
+        # Guards first: a refused target must not even resolve the home directory.
+        if not _migration_target_is_real(target):
+            return None
+        if not (target / "config.yaml").is_file():
+            return None
+        if (target / _LEGACY_MIGRATION_MARKER).exists():
+            return None
+        legacy = _legacy_gateway_storage()
+        if legacy == target or not legacy.is_dir():
+            return None
+        if _gateway_state_present(target):
+            return None
+        present = _gateway_state_present(legacy)
+        if not present:
+            return None
+
+        import shutil  # noqa: PLC0415
+
+        copied: list[str] = []
+        for name in present:
+            src = legacy / name
+            dst = target / name
+            if src.is_dir():
+                for item in src.rglob("*"):
+                    if not item.is_file():
+                        continue
+                    out = dst / item.relative_to(src)
+                    if out.exists():
+                        continue
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(item, out)
+                copied.append(f"{name}/")
+            else:
+                shutil.copy2(src, dst)
+                copied.append(name)
+
+        (target / _LEGACY_MIGRATION_MARKER).write_text(
+            f"copied from {legacy}\n", encoding="utf-8"
+        )
+
+        summary: dict[str, Any] = {
+            "legacy": str(legacy),
+            "path": str(target),  # `summarize()` appends [path] — the address to check
+            "copied": copied,
+        }
+        try:
+            from navig.core import incidents  # noqa: PLC0415
+
+            incidents.record(incidents.GATEWAY_STORAGE_MIGRATED, **summary)
+        except Exception:  # noqa: BLE001 — a record must never block boot
+            logger.debug("gateway storage migration incident not recorded", exc_info=True)
+        logger.warning("gateway: migrated legacy state %s", summary)
+        return summary
+    except Exception as exc:  # noqa: BLE001 — a migration must never block boot
+        logger.warning("gateway: legacy storage migration skipped (%s)", exc)
+        return None
 
 
 #: The set of values that count as "on" for a monitor toggle. Identical to the deck
@@ -423,6 +581,13 @@ class NavigGateway:
         # Core components
         self.storage_dir = self.config.storage_dir
         self.storage_dir.mkdir(parents=True, exist_ok=True)
+
+        # BEFORE anything reads this directory: migrate the state the old default
+        # location may still hold (guarded — see _migrate_legacy_gateway_storage).
+        # It must precede SessionManager / SystemEventQueue: the event queue loads
+        # events.json in its constructor, so a copy arriving later would be
+        # replaced by the empty queue's first save.
+        _migrate_legacy_gateway_storage(self.config)
 
         # Session manager
         self.sessions = SessionManager(self.storage_dir)
@@ -695,10 +860,11 @@ class NavigGateway:
         # (board_update, council_update, requests_update, …) piles up in an
         # undrained queue and /api/events serves heartbeats only — live
         # refresh across deck/OS was silently dead for as long as this call
-        # was missing. replay_pending=False: the persisted backlog predates
-        # the processor ever running, so it is stale by definition.
+        # was missing. replay_pending=None: a backlog that predates the processor
+        # ever running is stale and discarded once; after that the queue file is
+        # marked, and what a crash or a cancelled handler left pending is replayed.
         try:
-            await self.system_events.start(replay_pending=False)
+            await self.system_events.start(replay_pending=None)
         except Exception as exc:  # noqa: BLE001 — event delivery must never block boot
             logger.error("System event processor failed to start: %s", exc)
         # The Planner writes from deck routes (executor threads) AND Telegram handlers;
@@ -1542,7 +1708,10 @@ class NavigGateway:
         if executor is None:
             return None
         try:
-            missions = executor.store.list_missions(limit=200)
+            # Filtered by capability in the store, before its limit: on a busy install
+            # 200 newer board/proactive missions would otherwise hide the earlier
+            # remediation and reset the persisted backoff to its base interval.
+            missions = executor.store.list_missions(limit=200, capability="remediate")
         except Exception as e:  # noqa: BLE001
             # Never let a store read block the heartbeat — but do not claim the
             # issues are new either; say plainly that we could not check.
@@ -2572,8 +2741,11 @@ class NavigGateway:
         @self.task_worker.handler("run_command")
         async def handle_run_command(params):
             """Run a shell command (restricted to navig commands for safety)."""
+            import locale
             import shlex
             import subprocess
+
+            from navig.core.aio_subprocess import communicate_or_kill, kill_process_tree
 
             command = params["command"].strip()
             # Security: only allow navig-prefixed commands or explicitly approved ones
@@ -2584,22 +2756,32 @@ class NavigGateway:
                     "stderr": f"Blocked: only navig commands are allowed. Got: {command[:80]}",
                     "returncode": 1,
                 }
-            # OFF the loop. This runs a whole CLI subprocess with a default
-            # 300s timeout — inline it froze the entire gateway (deck, OS,
-            # webhook, uplink) for as long as the command took, up to five
-            # minutes for one queued task.
-            result = await asyncio.to_thread(
-                subprocess.run,
-                shlex.split(command),
-                shell=False,
-                capture_output=True,
-                text=True,
-                timeout=params.get("timeout", 300),
+            # OFF the loop, and CANCELLABLE. This runs a whole CLI subprocess with
+            # a default 300s timeout — inline it froze the entire gateway for as
+            # long as the command took. It used to run in a thread, but the
+            # TaskWorker bounds a task with wait_for: cancelling a to_thread await
+            # stops neither the thread nor the child, so a timed-out command kept
+            # running outside the worker's timeout and concurrency slot. The child
+            # tree is now killed when the task is cancelled or its own timeout hits.
+            argv = shlex.split(command)
+            timeout = params.get("timeout", 300)
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
+            try:
+                out, err = await communicate_or_kill(proc, timeout)
+            except asyncio.TimeoutError:
+                raise subprocess.TimeoutExpired(argv, timeout) from None
+            except asyncio.CancelledError:
+                await kill_process_tree(proc)
+                raise
+            encoding = locale.getpreferredencoding(False)
             return {
-                "stdout": result.stdout,
-                "stderr": result.stderr,
-                "returncode": result.returncode,
+                "stdout": out.decode(encoding, errors="replace"),
+                "stderr": err.decode(encoding, errors="replace"),
+                "returncode": proc.returncode,
             }
 
         @self.task_worker.handler("send_alert")
@@ -2637,11 +2819,10 @@ class NavigGateway:
         async def _respond(user_id: int, approved: bool, request_id: str | None):
             if not request_id:
                 return False, "⚠️ This button has lost its request id."
-            try:
-                ok = await manager.respond(request_id=request_id, approved=approved)
-            except TypeError:
-                # Older doubles take positional args.
-                ok = await manager.respond(request_id, approved)
+            # Positional, no TypeError retry: ApprovalManager.respond(request_id,
+            # approved, reason=None) takes both, and catching TypeError masked real
+            # errors raised inside respond() and ran it a second time.
+            ok = await manager.respond(request_id, approved)
             if not ok:
                 return False, "⚠️ Approval request expired or not found."
             return True, ("✅ Approved" if approved else "❌ Denied")
@@ -2713,15 +2894,16 @@ class NavigGateway:
             return
 
         try:
+            import re
+
             from navig.gateway.channels.telegram import TelegramChannel
 
-            allowed_users: list[int] = [
-                int(u) for u in tg_cfg.get("allowed_users", []) if u
-            ]
-            allowed_groups: list[int] = [
-                int(g) for g in tg_cfg.get("allowed_groups", []) if g
-            ]
-
+            # RAW, not pre-coerced: TelegramChannel parses these with coerce_id_set.
+            # Iterating the value here turned `navig config set telegram.allowed_users
+            # 12345` (a STRING) into [1, 2, 3, 4, 5], and a bare negative group id
+            # raised on "-" — so the channel never started.
+            allowed_users = tg_cfg.get("allowed_users")
+            allowed_groups = tg_cfg.get("allowed_groups")
             require_auth: bool = require_auth_enabled(tg_cfg.get("require_auth", True))
             enable_notifications: bool = tg_cfg.get("enable_notifications", True)
             webhook_url: str | None = tg_cfg.get("webhook_url") or None
@@ -2746,7 +2928,18 @@ class NavigGateway:
             self.channels["telegram"] = channel
             # The REQUEST half: something has to ASK. Runs after the channel
             # exists and after _init_autonomous_modules() built the manager.
-            self._wire_telegram_approvals(channel, allowed_users)
+            # The owner is the FIRST listed id, so keep the operator's order (the
+            # channel's parsed allowlist is a set).
+            if isinstance(allowed_users, (str, bytes)):
+                _text = allowed_users.decode() if isinstance(allowed_users, bytes) else allowed_users
+                _owner_order = [p for p in re.split(r"[,\s]+", _text.strip()) if p]
+            elif isinstance(allowed_users, (list, tuple)):
+                _owner_order = list(allowed_users)
+            elif isinstance(allowed_users, int) and not isinstance(allowed_users, bool):
+                _owner_order = [allowed_users]
+            else:
+                _owner_order = []
+            self._wire_telegram_approvals(channel, _owner_order)
             await channel.start()
             logger.info("Telegram channel started")
         except Exception as exc:
@@ -2766,14 +2959,18 @@ class NavigGateway:
                 # There is no second place to look. This used to "fall back" to
                 # `ChannelRegistry.instance()`, a classmethod that does not exist, so the
                 # branch was unreachable and the comment described a recovery that never
-                # happened. The notifier is absent for exactly two reasons and neither is
-                # fixable from a registry: the telegram channel is not running, or it has
-                # no `allowed_users` (the notifier needs a default chat id — see
-                # TelegramChannel._start_notifier). Say which, instead of pretending.
+                # happened. None of the causes is fixable from a registry: the telegram
+                # channel is not running, `enable_notifications` is off, it has no
+                # `allowed_users` (the notifier needs a default chat id — see
+                # TelegramChannel._start_notifier), or _start_notifier() itself failed
+                # (logged where it happened). Log the inputs so the cause is readable.
                 logger.warning(
-                    "Comms dispatcher has NO Telegram notifier (channel running: %s) — "
+                    "Comms dispatcher has NO Telegram notifier (channel running: %s, "
+                    "enable_notifications: %s, allowed_users set: %s) — "
                     "Telegram-routed comms will not be delivered.",
                     tg_channel is not None,
+                    getattr(tg_channel, "enable_notifications", None),
+                    bool(getattr(tg_channel, "allowed_users", None)),
                 )
 
             # Optional Matrix bot
@@ -3037,11 +3234,22 @@ class NavigGateway:
 
         # Identity resolves through the SAME chain as the chat path, so a persona,
         # a space SOUL.md or IDENTITY.md applies here too. This path used to probe
-        # a bare "SOUL.md" filename and therefore ignored all three.
+        # a bare "SOUL.md" filename and therefore ignored all three. Heartbeat,
+        # scheduled and direct turns carry no channel metadata, so the space and
+        # working dir come from the operator's selection (`navig space switch`);
+        # resolving with no arguments skipped the space and folder-space SOUL.md.
         try:
+            from navig.gateway.channel_router import _session_working_dir
             from navig.personas.soul_loader import resolve_soul
 
-            resolution = resolve_soul()
+            try:
+                from navig.commands.space import resolve_active_space
+
+                active_space = resolve_active_space()
+            except Exception as exc:  # noqa: BLE001 — a missing space is not fatal
+                logger.debug("active space unavailable on deep path: %s", exc)
+                active_space = None
+            resolution = resolve_soul(active_space=active_space, cwd=_session_working_dir())
             if resolution.raw:
                 context["files"]["SOUL.md"] = resolution.raw
             context["identity_source"] = resolution.source
@@ -3335,7 +3543,7 @@ class NavigGateway:
         (`daemon/telegram_worker.py`), and on an install where the worker owns the port
         that copy IS the listener the Deck talks to. It used to answer every route with
         ``Access-Control-Allow-Origin: *`` — harmless-looking while every route carried
-        a Bearer, but the routes that carry NONE (`/api/memory/facts/*`,
+        a Bearer, but the routes a local page calls with NONE (`/api/memory/facts/*`,
         ``/install/config``, ``/llm/providers``, ``/router/*``) then handed their bodies
         to any page open in any browser on the machine, because loopback plus a wildcard
         grant is readable cross-origin.

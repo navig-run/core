@@ -35,6 +35,10 @@ _EXCLUDE_DIRS = {"tests", "test", ".venv", "node_modules", ".dev", "build", "dis
 
 # The ONLY places `(x / ".git").exists()` is correct. Keyed "navig/<relpath>" -> reason.
 # Every entry is proven still-live by test_allowlist_has_no_stale_entries.
+#
+# A FILE is too coarse a unit on its own: a second trap call added next to a legitimate
+# walk-up would hide behind the file's entry. `_ALLOWED_CALLS` pins each file's calls to
+# their enclosing function and count, so any added, moved or removed call fails the guard.
 _ALLOWLIST: dict[str, str] = {
     # Walk-UP loops: iterate [dir, *dir.parents] and stop at the first `.git`, so they
     # correctly find the repo root from ANY depth — the right pattern, not the trap.
@@ -42,6 +46,11 @@ _ALLOWLIST: dict[str, str] = {
     "navig/recall/projects.py": (
         "_nearest_marked_root walks up the parents of a transcript's cwd (which may no longer "
         "exist, so git cannot be asked); in-repo worktrees are folded to their repo first"
+    ),
+    "navig/gateway/server.py": (
+        "_migration_target_is_real walks up the parents and refuses any checkout, a linked "
+        "worktree's `.git` file included; it runs inside the gateway constructor, so it "
+        "spawns no git"
     ),
     "navig/core/code_source.py": (
         "_enclosing_checkout walks up the parents; it is the NO-GIT fallback for when git "
@@ -79,6 +88,22 @@ _ALLOWLIST: dict[str, str] = {
     ),
 }
 
+#: "navig/<relpath>" -> {enclosing qualname: number of trap calls the reason above covers}.
+_ALLOWED_CALLS: dict[str, dict[str, int]] = {
+    "navig/gateway/server.py": {"_migration_target_is_real": 1},
+    "navig/agent/tools/git_tools.py": {"_find_git_root": 1},
+    "navig/recall/projects.py": {"_nearest_marked_root": 1},
+    "navig/core/code_source.py": {"_enclosing_checkout": 1},
+    "navig/commands/contribute.py": {"status_cmd": 1},
+    "navig/commands/repo.py": {"orphan_worktree_dirs": 1},
+    "navig/commands/doctor.py": {"_twin_checkout": 2},
+    "navig/commands/project_inspect.py": {"_detect_stack": 1},
+    "navig/projects/gitinfo.py": {"has_own_repo": 1},
+    "navig/spaces/registry.py": {"_claim_id": 2, "canonical_row_for_id": 1},
+    "navig/selfheal/git_manager.py": {"clone_or_update": 1},
+    "navig/inbox/destinations.py": {"_looks_like_repo": 1},
+}
+
 
 # ── detection ───────────────────────────────────────────────────────────────
 
@@ -107,9 +132,37 @@ def _git_exists_calls(tree: ast.AST) -> list[int]:
     return out
 
 
-def _scan() -> dict[str, list[int]]:
-    """{ 'navig/<rel>': [linenos] } for every core file with a `(X/".git").exists()` call."""
-    found: dict[str, list[int]] = {}
+def _calls_by_function(tree: ast.AST) -> dict[str, list[int]]:
+    """{enclosing qualname: [linenos]} of the trap calls in *tree* (``<module>`` at top)."""
+    lines = set(_git_exists_calls(tree))
+    out: dict[str, list[int]] = {}
+
+    def visit(node: ast.AST, stack: tuple[str, ...]) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            stack = (*stack, node.name)
+        if isinstance(node, ast.Call) and node.lineno in lines:
+            if _git_exists_calls(ast.Module(body=[ast.Expr(node)], type_ignores=[])):
+                out.setdefault(".".join(stack) or "<module>", []).append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            visit(child, stack)
+
+    visit(tree, ())
+    return out
+
+
+def _unlisted(found: dict[str, dict[str, list[int]]]) -> list[str]:
+    """`file:line (function)` for every trap call the allowlist does not cover by count."""
+    out: list[str] = []
+    for rel, by_fn in found.items():
+        allowed = _ALLOWED_CALLS.get(rel, {}) if rel in _ALLOWLIST else {}
+        for fn, lines in by_fn.items():
+            if len(lines) > allowed.get(fn, 0):
+                out.extend(f"{rel}:{ln} ({fn})" for ln in sorted(lines))
+    return out
+
+
+def _scan_by_function() -> dict[str, dict[str, list[int]]]:
+    found: dict[str, dict[str, list[int]]] = {}
     for py in _CORE_ROOT.rglob("*.py"):
         rel = py.relative_to(_CORE_ROOT)
         if set(rel.parts) & _EXCLUDE_DIRS:
@@ -118,10 +171,18 @@ def _scan() -> dict[str, list[int]]:
             tree = ast.parse(py.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
             continue
-        lines = _git_exists_calls(tree)
-        if lines:
-            found[f"navig/{rel.as_posix()}"] = lines
+        by_fn = _calls_by_function(tree)
+        if by_fn:
+            found[f"navig/{rel.as_posix()}"] = by_fn
     return found
+
+
+def _scan() -> dict[str, list[int]]:
+    """{ 'navig/<rel>': [linenos] } for every core file with a `(X/".git").exists()` call."""
+    return {
+        rel: sorted(ln for lines in by_fn.values() for ln in lines)
+        for rel, by_fn in _scan_by_function().items()
+    }
 
 
 # ── the guard ───────────────────────────────────────────────────────────────
@@ -129,13 +190,9 @@ def _scan() -> dict[str, list[int]]:
 
 def test_no_unlisted_dotgit_exists_detection():
     """No NEW `(x / ".git").exists()` git detection — it is False from a subdir and when
-    `.git` is at the repo root. Everything remaining is an allowlisted walk-up / known-root."""
-    offenders = [
-        f"{rel}:{ln}"
-        for rel, lines in _scan().items()
-        if rel not in _ALLOWLIST
-        for ln in lines
-    ]
+    `.git` is at the repo root. Everything remaining is an allowlisted walk-up / known-root,
+    matched per enclosing function and count, so a new call in a listed file still fails."""
+    offenders = _unlisted(_scan_by_function())
     assert not offenders, (
         "git-checkout detection via `(x/'.git').exists()` reintroduced — it is False from a "
         "repo subdirectory and when `.git` is at the repo root (this monorepo). Use "
@@ -148,12 +205,42 @@ def test_no_unlisted_dotgit_exists_detection():
 def test_allowlist_has_no_stale_entries():
     """Every ALLOWLIST file must still exist AND still contain a `(x/".git").exists()` call —
     a stale entry rots the guard into a blind spot."""
-    found = _scan()
+    found = _scan_by_function()
     stale = [rel for rel in _ALLOWLIST if rel not in found]
     assert not stale, (
         "stale ALLOWLIST entries (file gone or no longer uses `(x/'.git').exists()`) — "
         f"remove them: {stale}"
     )
+    assert set(_ALLOWED_CALLS) == set(_ALLOWLIST), "every file needs a reason AND its calls"
+    drift = {
+        f"{rel}::{fn}": (n, len(found[rel].get(fn, [])))
+        for rel, by_fn in _ALLOWED_CALLS.items()
+        for fn, n in by_fn.items()
+        if len(found[rel].get(fn, [])) < n
+    }
+    assert not drift, f"_ALLOWED_CALLS overstates these (allowed, found) — lower them: {drift}"
+
+
+def test_a_second_trap_call_in_an_allowlisted_file_is_flagged():
+    """Teeth: the allowlist covers the CALLS it names, not the whole file."""
+    src = (
+        "def _find_git_root(p):\n"
+        "    for d in [p, *p.parents]:\n"
+        "        if (d / '.git').exists():\n"
+        "            return d\n"
+        "def is_repo(src_dir):\n"
+        "    return (src_dir / '.git').exists()\n"
+    )
+    by_fn = _calls_by_function(ast.parse(src))
+    assert by_fn == {"_find_git_root": [3], "is_repo": [6]}
+    found = {"navig/agent/tools/git_tools.py": by_fn}
+    assert _unlisted(found) == ["navig/agent/tools/git_tools.py:6 (is_repo)"]
+    # A second call inside the SAME allowlisted function is over its count, too.
+    twice = {"navig/agent/tools/git_tools.py": {"_find_git_root": [3, 4]}}
+    assert _unlisted(twice) == [
+        "navig/agent/tools/git_tools.py:3 (_find_git_root)",
+        "navig/agent/tools/git_tools.py:4 (_find_git_root)",
+    ]
 
 
 # ── the detector must keep its teeth (a blind guard is worse than none) ───────

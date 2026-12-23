@@ -33,6 +33,23 @@ def confine_under(base: Path, rel: str | None) -> Path | None:
     return target if target.is_relative_to(root) else None
 
 
+def _normalize_ssh_config(host_config: dict) -> dict:
+    """Map a loaded host config onto the keys ``ServerDiscovery`` reads.
+
+    A host file valid against the ``HostConfig`` schema comes back from
+    ``load_host_config`` as its ``model_dump()`` — ``hostname`` / ``username`` /
+    ``password`` — while ``ServerDiscovery`` reads only ``host`` / ``user`` /
+    ``ssh_password``. Passed straight through, every canonical host raised
+    "must include non-empty 'host' and 'user'". Legacy keys win when both are set.
+    """
+    cfg = dict(host_config or {})
+    cfg["host"] = cfg.get("host") or cfg.get("hostname")
+    cfg["user"] = cfg.get("user") or cfg.get("username")
+    cfg["ssh_password"] = cfg.get("ssh_password") or cfg.get("password")
+    cfg["port"] = cfg.get("port") or 22
+    return cfg
+
+
 async def run_on_host(
     host: str, command: str, timeout: float = 30.0, stdin: str | None = None
 ) -> tuple[bool, str, str]:
@@ -71,7 +88,7 @@ async def run_on_host(
     except Exception as exc:  # noqa: BLE001
         return False, "", f"could not load host '{host}': {exc}"
     try:
-        disco = ServerDiscovery(ssh_config)
+        disco = ServerDiscovery(_normalize_ssh_config(ssh_config))
     except Exception as exc:  # noqa: BLE001
         return False, "", f"host '{host}' invalid config: {exc}"
     loop = asyncio.get_event_loop()

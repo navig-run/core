@@ -273,14 +273,21 @@ class TestChannelLevelUpdateDedupe:
     triple vision/OCR loop (2026-10-13).
     """
 
+    SECRET = "s3cret-for-dedupe-tests"
+
     def _make_channel(self, store_path):
         from navig.gateway.channels.telegram import TelegramChannel
         from navig.gateway.dedupe import UpdateDedupe
 
-        ch = TelegramChannel("test-token", require_auth=False)
+        ch = TelegramChannel("test-token", require_auth=False, webhook_secret=self.SECRET)
         ch._update_dedupe = UpdateDedupe(store_path=store_path)
         ch._running = True
         ch._process_update = AsyncMock()
+        # These tests are about dedup, not origin: every delivery carries the secret.
+        deliver = ch.handle_webhook_update
+        ch.handle_webhook_update = lambda update, secret_header=self.SECRET: deliver(
+            update, secret_header
+        )
         return ch
 
     def test_duplicate_update_id_processes_once(self, tmp_path):
@@ -311,6 +318,20 @@ class TestChannelLevelUpdateDedupe:
         ch2 = self._make_channel(store)
         _run(ch2.handle_webhook_update({"update_id": 9}))
         assert ch2._process_update.await_count == 0
+
+    def test_a_replacement_bot_does_not_inherit_the_old_bots_ids(self, tmp_path):
+        """update_ids are per bot: after a bot swap over the same store, the new
+        bot's id 100 must not be treated as the old bot's already-seen 100."""
+        store = tmp_path / "dedupe.json"
+        old = self._make_channel(store)
+        old.bot_token = "111:AAA"
+        _run(old.handle_webhook_update({"update_id": 100}))
+        assert old._process_update.await_count == 1
+
+        new = self._make_channel(store)
+        new.bot_token = "222:BBB"
+        _run(new.handle_webhook_update({"update_id": 100}))
+        assert new._process_update.await_count == 1
 
     def test_missing_update_id_never_dedups(self, tmp_path):
         ch = self._make_channel(tmp_path / "dedupe.json")

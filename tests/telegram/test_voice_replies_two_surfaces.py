@@ -101,3 +101,35 @@ def test_explicitly_off_is_not_confused_with_never_set():
         "these two must differ; with a False default they are the same value and the "
         "per-user preference can never be reached"
     )
+
+
+def test_the_voice_extension_switch_stops_spoken_replies(monkeypatch):
+    """Voice notes off must stop TTS too, not only hide /voiceon and the audio buttons."""
+    monkeypatch.setattr(
+        "navig.gateway.channels.telegram_extensions.is_enabled", lambda ext: ext != "voice"
+    )
+    assert _run(_channel(), session_value=True, audio_value=True) is False
+
+
+def test_the_voice_extension_switch_stops_transcription(monkeypatch):
+    """With Voice notes off, an incoming voice note is not downloaded or sent to STT."""
+    monkeypatch.setattr(
+        "navig.gateway.channels.telegram_extensions.is_enabled", lambda ext: ext != "voice"
+    )
+    ch = _channel()
+    api: list[str] = []
+    sent: list[str] = []
+
+    async def _api_call(method, data=None):
+        api.append(method)
+        return None
+
+    async def _send(chat_id, text, **kw):
+        sent.append(text)
+
+    ch._api_call = _api_call
+    ch.send_message = _send
+    text, _lang = asyncio.run(ch._transcribe_voice_message(1, False, {"file_id": "F"}))
+    assert text is None
+    assert api == [], f"the voice note was fetched for STT: {api}"
+    assert sent == ["🎙️ Voice notes are switched off."]

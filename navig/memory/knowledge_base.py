@@ -373,7 +373,9 @@ class KnowledgeBase:
         now = datetime.now().isoformat()
 
         if tags:
-            tag_conditions = " AND ".join(f"tags LIKE '%\"{tag}\"%'" for tag in tags)
+            # Bind each tag, as text_search() does — interpolating it let a tag
+            # carrying a quote rewrite the predicate.
+            tag_conditions = " AND ".join("tags LIKE ?" for _ in tags)
             cursor = conn.execute(
                 f"""
                 SELECT * FROM knowledge
@@ -381,7 +383,7 @@ class KnowledgeBase:
                 AND (expires_at IS NULL OR expires_at > ?)
                 AND {tag_conditions}
             """,
-                (now,),
+                (now, *(f'%"{tag}"%' for tag in tags)),
             )
         else:
             cursor = conn.execute(

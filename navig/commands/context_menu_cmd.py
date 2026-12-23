@@ -150,9 +150,34 @@ def _catalog_tool(selector: str):
     return hits[0] if hits else None
 
 
+def _substitute_target(command: str, target: str) -> str:
+    """Put *target* where a registered command has ``%1`` / ``%V``, quoted exactly once.
+
+    A registration usually quotes its placeholder already (``"%1"``); a second pair
+    of quotes cancels the first, and a path with a space became several arguments.
+    """
+    import re  # noqa: PLC0415
+
+    def _fill(match: re.Match[str]) -> str:
+        inside = command.count('"', 0, match.start()) % 2 == 1
+        return target if inside or not target else f'"{target}"'
+
+    return re.sub(r"%[1V]", _fill, command)
+
+
 def _apply_tool_edits(tool, edits, *, action: str, yes: bool, json_out: bool) -> None:
-    """Journal one catalogue tool's on/off change, or say it was already in place."""
+    """Journal one catalogue tool's on/off change, or say it was already in place.
+
+    The preference in ``tools.json`` is written last: a refused or failed request
+    must not change what the next ``apply`` resolves.
+    """
+    if not yes:
+        raise typer.BadParameter(
+            f"{action} of {tool.id} requires explicit confirmation: re-run with --yes "
+            "[confirmation_required]"
+        )
     if not edits:
+        Store().set_tool_enabled(tool.id, enabled=action == "unhide")
         payload = {
             "tool": tool.id,
             "action": action,
@@ -177,6 +202,7 @@ def _apply_tool_edits(tool, edits, *, action: str, yes: bool, json_out: bool) ->
         backend=default_backend(),
     )
     _apply_one(plan, yes=yes, json_out=json_out)
+    Store().set_tool_enabled(tool.id, enabled=action == "unhide")
 
 
 def _adhoc(action: str, entry: Entry, label: str = "") -> Profile:
@@ -838,8 +864,6 @@ def cmd_hide(
         raise typer.BadParameter(f"no context-menu entry or catalogue tool matches '{selector}'")
     from navig.contextmenu import toolkit  # noqa: PLC0415
 
-    store = Store()
-    store.set_tool_enabled(tool.id, enabled=False)
     _apply_tool_edits(
         tool,
         toolkit.catalog_edit(tool.id, enabled=False),
@@ -870,8 +894,6 @@ def cmd_unhide(
         raise typer.BadParameter(f"no context-menu entry or catalogue tool matches '{selector}'")
     from navig.contextmenu import toolkit  # noqa: PLC0415
 
-    store = Store()
-    store.set_tool_enabled(tool.id, enabled=True)
     try:
         edits = toolkit.catalog_edit(tool.id, enabled=True)
     except ValueError as exc:
@@ -1170,8 +1192,7 @@ def cmd_exec(
             raise typer.BadParameter(
                 f"no existing registration to reuse for {row.label} ({row.reuse})"
             )
-        quoted = f'"{resolved}"' if resolved is not None else ""
-        command = source.command.replace("%1", quoted).replace("%V", quoted)
+        command = _substitute_target(source.command, "" if resolved is None else str(resolved))
     if "{NAVIG}" in command:
         command = command.replace("{NAVIG}", toolkit.navig_launcher())
     command = expand_env(command)

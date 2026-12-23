@@ -40,7 +40,6 @@ import json
 import logging
 import os
 import secrets
-import tempfile
 import threading
 import time
 from collections.abc import Iterable
@@ -48,6 +47,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from navig.core.yaml_io import atomic_write_text
 from navig.platform.paths import config_dir
 
 logger = logging.getLogger(__name__)
@@ -480,19 +480,10 @@ class SessionStore:
             # The counters in memory are a fresh zero baseline, not the real ones —
             # writing them would replace the session's accounting with near-zero.
             return
-        self.meta_file.parent.mkdir(parents=True, exist_ok=True)
-        _content = json.dumps(meta.to_dict(), ensure_ascii=False, indent=2) + "\n"
-        _tmp_path: Path | None = None
-        try:
-            _fd, _tmp = tempfile.mkstemp(dir=self.meta_file.parent, suffix=".tmp")
-            _tmp_path = Path(_tmp)
-            with os.fdopen(_fd, "w", encoding="utf-8") as _fh:
-                _fh.write(_content)
-            os.replace(_tmp_path, self.meta_file)
-            _tmp_path = None
-        finally:
-            if _tmp_path is not None:
-                _tmp_path.unlink(missing_ok=True)
+        # Retries a transient Windows lock (antivirus, indexer): one must not lose a turn.
+        atomic_write_text(
+            self.meta_file, json.dumps(meta.to_dict(), ensure_ascii=False, indent=2) + "\n"
+        )
 
 
 # ─────────────────────────────────────────────────────────────

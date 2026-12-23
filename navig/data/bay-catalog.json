@@ -1,7 +1,7 @@
 {
-  "navigVersion": "3.35.0",
-  "sourceCommit": "33a26f84d",
-  "generatedAt": "2026-12-20",
+  "navigVersion": "3.36.0",
+  "sourceCommit": "5c82dcc83",
+  "generatedAt": "2026-12-23",
   "source": "local",
   "items": [
     {
@@ -248,7 +248,7 @@
       "author": "navig-run",
       "status": "active",
       "install": "navig space install github:navig-run/registry/spaces/freelance-space",
-      "readme": "# Freelance Space\r\n\r\n> Full client-to-cash operations for independent operators. Track every hour, bill every cent, and never let an invoice go overdue unnoticed.\r\n\r\n## What This Space Does\r\n\r\n| Domain | What it covers |\r\n|--------|---------------|\r\n| **Clients** | Client registry, tiers, rates, relationship status |\r\n| **Projects** | Deliverables, milestones, budget caps, scope health |\r\n| **Time** | Billable and non-billable time log per project and client |\r\n| **Invoices** | Draft → sent → paid lifecycle with overdue alerting |\r\n| **Strategy** | Effective rate, revenue P&L, pipeline projection |\r\n\r\n## Quick Start\r\n\r\n```bash\r\n# Log time\r\nnavig skill run log-time --project my-project --client my-client --task \"Design sprint\" --hours 3 --billable true\r\n\r\n# Create an invoice\r\nnavig skill run create-invoice --client my-client --period 2026-03 --currency USD --due-days 30\r\n\r\n# Check overdue invoices\r\nnavig skill run track-overdue\r\n\r\n# Calculate effective rate\r\nnavig skill run calculate-rate --client all --period 2026-03\r\n\r\n# Run weekly review\r\nnavig flow run weekly-freelance-review\r\n```\r\n\r\n## Agents\r\n\r\n| Agent | Role |\r\n|-------|------|\r\n| `account-manager` | Client + project management |\r\n| `timekeeper` | Time log management |\r\n| `billing-officer` | Invoice lifecycle + overdue |\r\n| `strategist` | Rate analysis + revenue reporting |\r\n\r\n## Skills\r\n\r\n| Skill | Purpose |\r\n|-------|---------|\r\n| `log-time` | Record a time entry |\r\n| `create-invoice` | Generate invoice from unbilled time |\r\n| `calculate-rate` | Effective vs target rate analysis |\r\n| `track-overdue` | Overdue invoice scan |\r\n\r\n## Workflows\r\n\r\n| Workflow | Schedule | Purpose |\r\n|----------|---------|---------|\r\n| `weekly-freelance-review` | Mon 09:00 | Client health, unbilled time, overdue invoices |\r\n| `monthly-billing-run` | 28th of month | Create draft invoices for all active clients |\r\n| `monthly-strategy-review` | 1st of month | Rate analysis, P&L, pipeline |\r\n\r\n---\r\n\r\n## First run\r\n\r\nMemory ships as examples: copy `.navig/memory/*.example.json` to `*.json` (set your\r\n`target_rate` in `rates.json`) and `.navig/inbox/routes.example.yaml` to `routes.yaml`\r\n(see the README in each folder).\r\n\r\n---\r\n\r\n_Part of the [NAVIG registry](https://github.com/navig-run/registry) — `navig-space-2` runtime._"
+      "readme": "# Freelance Space\r\n\r\n> Full client-to-cash operations for independent operators. Track every hour, bill every cent, and never let an invoice go overdue unnoticed.\r\n\r\n## What This Space Does\r\n\r\n| Domain | What it covers |\r\n|--------|---------------|\r\n| **Clients** | Client registry, tiers, rates, relationship status |\r\n| **Projects** | Deliverables, milestones, budget caps, scope health |\r\n| **Time** | Billable and non-billable time log per project and client |\r\n| **Invoices** | Draft → sent → paid lifecycle with overdue alerting |\r\n| **Strategy** | Effective rate, revenue P&L, pipeline projection |\r\n\r\n## Quick Start\r\n\r\n```bash\r\n# Log time\r\nnavig skill run log-time --project my-project --client my-client --task \"Design sprint\" --hours 3 --billable true\r\n\r\n# Create an invoice\r\nnavig skill run create-invoice --client my-client --period 2026-03 --currency USD --due-days 30\r\n\r\n# Check overdue invoices\r\nnavig skill run track-overdue\r\n\r\n# Calculate effective rate\r\nnavig skill run calculate-rate --client all --period 2026-03\r\n\r\n# Run weekly review\r\nnavig ask \"run the weekly-freelance-review workflow\"\r\n```\r\n\r\n## Agents\r\n\r\n| Agent | Role |\r\n|-------|------|\r\n| `account-manager` | Client + project management |\r\n| `timekeeper` | Time log management |\r\n| `billing-officer` | Invoice lifecycle + overdue |\r\n| `strategist` | Rate analysis + revenue reporting |\r\n\r\n## Skills\r\n\r\n| Skill | Purpose |\r\n|-------|---------|\r\n| `log-time` | Record a time entry |\r\n| `create-invoice` | Generate invoice from unbilled time |\r\n| `calculate-rate` | Effective vs target rate analysis |\r\n| `track-overdue` | Overdue invoice scan |\r\n\r\n## Workflows\r\n\r\n| Workflow | Schedule | Purpose |\r\n|----------|---------|---------|\r\n| `weekly-freelance-review` | Mon 09:00 | Client health, unbilled time, overdue invoices |\r\n| `monthly-billing-run` | 28th of month | Create draft invoices for all active clients |\r\n| `monthly-strategy-review` | 1st of month | Rate analysis, P&L, pipeline |\r\n\r\n---\r\n\r\n## First run\r\n\r\nMemory ships as examples: copy `.navig/memory/*.example.json` to `*.json` (set your\r\n`target_rate` in `rates.json`) and `.navig/inbox/routes.example.yaml` to `routes.yaml`\r\n(see the README in each folder).\r\n\r\n---\r\n\r\n_Part of the [NAVIG registry](https://github.com/navig-run/registry) — `navig-space-2` runtime._"
     },
     {
       "slug": "dev-space",
@@ -547,7 +547,7 @@
       "author": "navig-run",
       "status": "active",
       "install": "navig space install github:navig-run/registry/spaces/project-space",
-      "readme": "# Project Space\r\n\r\nOwn every project from idea to done.\r\nPlan clearly. Track visibly. Unblock fast.\r\n\r\n## Quick Start\r\n\r\n```bash\r\n# Kick off a new project\r\nnavig flow run new-project\r\n\r\n# Weekly standup (update all active projects)\r\nnavig flow run weekly-standup\r\n\r\n# Close a finished project\r\nnavig flow run project-close --var project=my-project\r\n```\r\n\r\n## Structure\r\n\r\n```\r\nprojects/\r\n  {slug}/\r\n    project.json     Metadata: status, owner, done-state, dates\r\n    milestones.md    Milestone list with status\r\n    tasks/           Active task files\r\n    blockers.md      Current blockers and next actions\r\n    decisions.md     Key decisions and rationale\r\n    notes/           Research, context, reference\r\n    close.md         Final outcomes (written at close)\r\n```\r\n\r\n## Agents\r\n\r\n| Agent | What It Does |\r\n|-------|-------------|\r\n| project-planner | Scopes new projects, defines milestones, tracks status |\r\n| task-tracker | Manages individual tasks: priority, status, blockers |\r\n| milestone-keeper | Tracks milestone progress and flags slippage |\r\n| blocker-resolver | Surfaces all open blockers, facilitates resolution |\r\n\r\n## Workflows\r\n\r\n| Workflow | When |\r\n|----------|------|\r\n| new-project | Starting any new project |\r\n| weekly-standup | Weekly — review all active projects |\r\n| project-close | When a project reaches done-state |\r\n\r\n## Inbox Routes\r\n\r\n- `#projects` — new project ideas or updates\r\n- `#blockers` — anything blocking progress\r\n- `#tasks` — task updates, completions\r\n\r\nRouting rules ship as `.navig/inbox/routes.example.yaml` and memory as\r\n`.navig/memory/*.example.json` — copy them to `routes.yaml` / `*.json` on first run\r\n(see the README in each folder)."
+      "readme": "# Project Space\r\n\r\nOwn every project from idea to done.\r\nPlan clearly. Track visibly. Unblock fast.\r\n\r\n## Quick Start\r\n\r\n```bash\r\n# Kick off a new project\r\nnavig ask \"run the new-project workflow\"\r\n\r\n# Weekly standup (update all active projects)\r\nnavig ask \"run the weekly-standup workflow\"\r\n\r\n# Close a finished project\r\nnavig ask \"run the project-close workflow with project=my-project\"\r\n```\r\n\r\n## Structure\r\n\r\n```\r\nprojects/\r\n  {slug}/\r\n    project.json     Metadata: status, owner, done-state, dates\r\n    milestones.md    Milestone list with status\r\n    tasks/           Active task files\r\n    blockers.md      Current blockers and next actions\r\n    decisions.md     Key decisions and rationale\r\n    notes/           Research, context, reference\r\n    close.md         Final outcomes (written at close)\r\n```\r\n\r\n## Agents\r\n\r\n| Agent | What It Does |\r\n|-------|-------------|\r\n| project-planner | Scopes new projects, defines milestones, tracks status |\r\n| task-tracker | Manages individual tasks: priority, status, blockers |\r\n| milestone-keeper | Tracks milestone progress and flags slippage |\r\n| blocker-resolver | Surfaces all open blockers, facilitates resolution |\r\n\r\n## Workflows\r\n\r\n| Workflow | When |\r\n|----------|------|\r\n| new-project | Starting any new project |\r\n| weekly-standup | Weekly — review all active projects |\r\n| project-close | When a project reaches done-state |\r\n\r\n## Inbox Routes\r\n\r\n- `#projects` — new project ideas or updates\r\n- `#blockers` — anything blocking progress\r\n- `#tasks` — task updates, completions\r\n\r\nRouting rules ship as `.navig/inbox/routes.example.yaml` and memory as\r\n`.navig/memory/*.example.json` — copy them to `routes.yaml` / `*.json` on first run\r\n(see the README in each folder)."
     },
     {
       "slug": "research-space",
@@ -1739,7 +1739,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-ahk",
       "install": "pip install navig-ahk",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "readme": "## Install\n\n```\npip install navig-ahk\n```"
     },
     {
@@ -1790,7 +1790,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-audio",
       "install": "pip install navig-audio",
-      "version": "0.6.2",
+      "version": "0.6.4",
       "commands": [
         "navig audio"
       ],
@@ -1872,7 +1872,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-browser",
       "install": "pip install navig-browser",
-      "version": "0.3.4",
+      "version": "0.4.0",
       "readme": "## Install\n\n```\npip install navig-browser\n```"
     },
     {
@@ -1897,7 +1897,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-cabinet",
       "install": "pip install navig-cabinet",
-      "version": "0.3.3",
+      "version": "0.3.4",
       "commands": [
         "navig cabinet",
         "navig paperwork"
@@ -2196,7 +2196,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-email",
       "status": "active",
       "install": "navig store install pip:navig-email",
-      "version": "0.4.6",
+      "version": "0.4.8",
       "commands": [
         "navig email",
         "navig mailroom"
@@ -2225,7 +2225,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-explore",
       "install": "pip install navig-explore",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "commands": [
         "navig explore",
         "navig telegram-exports"
@@ -2286,7 +2286,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-generate",
       "status": "active",
       "install": "navig store install pip:navig-generate",
-      "version": "0.5.3",
+      "version": "0.5.4",
       "readme": "Generate images, video and audio with your own provider keys, keep the variants you like, and edit them: cut, fx, beats, tonality, sprites. Runs on its own as `navig-generate`; the shared media engine lives in `navig-media-core`\n\n## Install\n\n```\npip install navig-generate\n```"
     },
     {
@@ -2319,7 +2319,7 @@
         "dev-space"
       ],
       "install": "navig store install pip:navig-github",
-      "version": "0.4.0",
+      "version": "0.5.0",
       "commands": [
         "navig github"
       ],
@@ -2345,7 +2345,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-matrix",
       "install": "pip install navig-matrix",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "readme": "## Install\n\n```\npip install navig-matrix\n```"
     },
     {
@@ -2513,7 +2513,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-msstore",
       "install": "pip install navig-msstore",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "commands": [
         "navig mstore"
       ],
@@ -2577,11 +2577,46 @@
       "repository": "https://github.com/navig-run/plugins",
       "status": "active",
       "install": "pip install navig-obs",
-      "version": "0.8.1",
+      "version": "0.9.0",
       "commands": [
         "navig obs"
       ],
       "readme": "Control OBS Studio from navig — scenes, sources, streams, recording, studio mode, whole obs-websocket v5 surface — its own navig-obs command, and `navig obs` inside navig\n\n## Commands\n\n- `navig obs`\n\n## Install\n\n```\npip install navig-obs\n```"
+    },
+    {
+      "slug": "pentest",
+      "name": "Pentest",
+      "kind": "plugin",
+      "discoveryMode": "marketplace",
+      "acquisitionType": "installable",
+      "surfaces": [
+        "cli"
+      ],
+      "tagline": "Authorized-only offensive security — passive recon plus gated active recon behind a written-authorization engagement gate.",
+      "description": "Authorized-only offensive security — passive recon plus gated active recon behind a written-authorization engagement gate.",
+      "tags": [
+        "pentest",
+        "recon",
+        "osint",
+        "security",
+        "dns",
+        "whois",
+        "ports",
+        "subdomains"
+      ],
+      "icon": "🛡️",
+      "color": "#DC2626",
+      "pricing": {
+        "model": "free"
+      },
+      "repository": "https://github.com/navig-run/plugins",
+      "status": "active",
+      "install": "pip install navig-pentest",
+      "version": "0.1.1",
+      "commands": [
+        "navig pentest"
+      ],
+      "readme": "The authorized-only offensive-security toolkit: passive recon (RDAP/whois, DNS, crt.sh subdomains, HTTP fingerprint), gated active recon (port scan, subdomain probe, template checks) behind a written-authorization engagement gate, plus direct active Wi-Fi verbs (monitor, capture, bounded deauth, cracking) with practical guardrails. Wired into `navig pentest` (+ `navig-warroom` / `warroom-osint` conveniences)\n\n## Commands\n\n- `navig pentest`\n\n## Install\n\n```\npip install navig-pentest\n```"
     },
     {
       "slug": "navig-pipeline",
@@ -2644,7 +2679,7 @@
         "social-media"
       ],
       "install": "navig store install pip:navig-social",
-      "version": "0.3.1",
+      "version": "0.3.3",
       "commands": [
         "navig facebook",
         "navig fb",
@@ -2684,7 +2719,7 @@
         "social-media"
       ],
       "install": "pip install navig-telegram",
-      "version": "0.1.5",
+      "version": "0.1.7",
       "readme": "Telegram surface for navig — bot management, sessions, status and the MTProto user-account verbs, as its own plugin\n\n## Install\n\n```\npip install navig-telegram\n```"
     },
     {
@@ -2709,7 +2744,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-text",
       "install": "pip install navig-text",
-      "version": "0.5.2",
+      "version": "0.6.1",
       "commands": [
         "navig design",
         "navig text"
@@ -2743,7 +2778,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-vault",
       "status": "active",
       "install": "pip install navig-vault   # also bundled with navig: navig vault --help",
-      "version": "0.14.1",
+      "version": "0.14.4",
       "readme": "A free, standalone, encrypted developer secrets manager (Doppler / 1Password-CLI / Infisical class). Installs without navig; shares one vault\n\n## Install\n\n```\npip install navig-vault\n```"
     },
     {
@@ -2767,7 +2802,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-video",
       "install": "pip install navig-video",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "commands": [
         "navig video"
       ],
@@ -2799,36 +2834,6 @@
         "navig vm"
       ],
       "readme": "## Commands\n\n- `navig vm`\n\n## Install\n\n```\npip install navig-vm\n```"
-    },
-    {
-      "slug": "pentest",
-      "name": "Pentest",
-      "kind": "plugin",
-      "discoveryMode": "marketplace",
-      "acquisitionType": "installable",
-      "surfaces": [
-        "cli"
-      ],
-      "tagline": "Authorized-only offensive security — passive recon plus gated active recon behind a written-authorization engagement gate.",
-      "description": "Authorized-only offensive security — passive recon plus gated active recon behind a written-authorization engagement gate.",
-      "tags": [
-        "pentest",
-        "recon",
-        "osint",
-        "security",
-        "dns",
-        "whois",
-        "ports",
-        "subdomains"
-      ],
-      "icon": "🛡️",
-      "color": "#DC2626",
-      "pricing": {
-        "model": "free"
-      },
-      "repository": "https://github.com/navig-run/plugins",
-      "status": "active",
-      "install": "pip install navig-pentest"
     },
     {
       "slug": "visual-editor",
@@ -3390,7 +3395,7 @@
           "author": "navig-run",
           "status": "active",
           "install": "navig space install github:navig-run/registry/spaces/freelance-space",
-          "readme": "# Freelance Space\r\n\r\n> Full client-to-cash operations for independent operators. Track every hour, bill every cent, and never let an invoice go overdue unnoticed.\r\n\r\n## What This Space Does\r\n\r\n| Domain | What it covers |\r\n|--------|---------------|\r\n| **Clients** | Client registry, tiers, rates, relationship status |\r\n| **Projects** | Deliverables, milestones, budget caps, scope health |\r\n| **Time** | Billable and non-billable time log per project and client |\r\n| **Invoices** | Draft → sent → paid lifecycle with overdue alerting |\r\n| **Strategy** | Effective rate, revenue P&L, pipeline projection |\r\n\r\n## Quick Start\r\n\r\n```bash\r\n# Log time\r\nnavig skill run log-time --project my-project --client my-client --task \"Design sprint\" --hours 3 --billable true\r\n\r\n# Create an invoice\r\nnavig skill run create-invoice --client my-client --period 2026-03 --currency USD --due-days 30\r\n\r\n# Check overdue invoices\r\nnavig skill run track-overdue\r\n\r\n# Calculate effective rate\r\nnavig skill run calculate-rate --client all --period 2026-03\r\n\r\n# Run weekly review\r\nnavig flow run weekly-freelance-review\r\n```\r\n\r\n## Agents\r\n\r\n| Agent | Role |\r\n|-------|------|\r\n| `account-manager` | Client + project management |\r\n| `timekeeper` | Time log management |\r\n| `billing-officer` | Invoice lifecycle + overdue |\r\n| `strategist` | Rate analysis + revenue reporting |\r\n\r\n## Skills\r\n\r\n| Skill | Purpose |\r\n|-------|---------|\r\n| `log-time` | Record a time entry |\r\n| `create-invoice` | Generate invoice from unbilled time |\r\n| `calculate-rate` | Effective vs target rate analysis |\r\n| `track-overdue` | Overdue invoice scan |\r\n\r\n## Workflows\r\n\r\n| Workflow | Schedule | Purpose |\r\n|----------|---------|---------|\r\n| `weekly-freelance-review` | Mon 09:00 | Client health, unbilled time, overdue invoices |\r\n| `monthly-billing-run` | 28th of month | Create draft invoices for all active clients |\r\n| `monthly-strategy-review` | 1st of month | Rate analysis, P&L, pipeline |\r\n\r\n---\r\n\r\n## First run\r\n\r\nMemory ships as examples: copy `.navig/memory/*.example.json` to `*.json` (set your\r\n`target_rate` in `rates.json`) and `.navig/inbox/routes.example.yaml` to `routes.yaml`\r\n(see the README in each folder).\r\n\r\n---\r\n\r\n_Part of the [NAVIG registry](https://github.com/navig-run/registry) — `navig-space-2` runtime._"
+          "readme": "# Freelance Space\r\n\r\n> Full client-to-cash operations for independent operators. Track every hour, bill every cent, and never let an invoice go overdue unnoticed.\r\n\r\n## What This Space Does\r\n\r\n| Domain | What it covers |\r\n|--------|---------------|\r\n| **Clients** | Client registry, tiers, rates, relationship status |\r\n| **Projects** | Deliverables, milestones, budget caps, scope health |\r\n| **Time** | Billable and non-billable time log per project and client |\r\n| **Invoices** | Draft → sent → paid lifecycle with overdue alerting |\r\n| **Strategy** | Effective rate, revenue P&L, pipeline projection |\r\n\r\n## Quick Start\r\n\r\n```bash\r\n# Log time\r\nnavig skill run log-time --project my-project --client my-client --task \"Design sprint\" --hours 3 --billable true\r\n\r\n# Create an invoice\r\nnavig skill run create-invoice --client my-client --period 2026-03 --currency USD --due-days 30\r\n\r\n# Check overdue invoices\r\nnavig skill run track-overdue\r\n\r\n# Calculate effective rate\r\nnavig skill run calculate-rate --client all --period 2026-03\r\n\r\n# Run weekly review\r\nnavig ask \"run the weekly-freelance-review workflow\"\r\n```\r\n\r\n## Agents\r\n\r\n| Agent | Role |\r\n|-------|------|\r\n| `account-manager` | Client + project management |\r\n| `timekeeper` | Time log management |\r\n| `billing-officer` | Invoice lifecycle + overdue |\r\n| `strategist` | Rate analysis + revenue reporting |\r\n\r\n## Skills\r\n\r\n| Skill | Purpose |\r\n|-------|---------|\r\n| `log-time` | Record a time entry |\r\n| `create-invoice` | Generate invoice from unbilled time |\r\n| `calculate-rate` | Effective vs target rate analysis |\r\n| `track-overdue` | Overdue invoice scan |\r\n\r\n## Workflows\r\n\r\n| Workflow | Schedule | Purpose |\r\n|----------|---------|---------|\r\n| `weekly-freelance-review` | Mon 09:00 | Client health, unbilled time, overdue invoices |\r\n| `monthly-billing-run` | 28th of month | Create draft invoices for all active clients |\r\n| `monthly-strategy-review` | 1st of month | Rate analysis, P&L, pipeline |\r\n\r\n---\r\n\r\n## First run\r\n\r\nMemory ships as examples: copy `.navig/memory/*.example.json` to `*.json` (set your\r\n`target_rate` in `rates.json`) and `.navig/inbox/routes.example.yaml` to `routes.yaml`\r\n(see the README in each folder).\r\n\r\n---\r\n\r\n_Part of the [NAVIG registry](https://github.com/navig-run/registry) — `navig-space-2` runtime._"
         },
         {
           "slug": "dev-space",
@@ -3689,7 +3694,7 @@
           "author": "navig-run",
           "status": "active",
           "install": "navig space install github:navig-run/registry/spaces/project-space",
-          "readme": "# Project Space\r\n\r\nOwn every project from idea to done.\r\nPlan clearly. Track visibly. Unblock fast.\r\n\r\n## Quick Start\r\n\r\n```bash\r\n# Kick off a new project\r\nnavig flow run new-project\r\n\r\n# Weekly standup (update all active projects)\r\nnavig flow run weekly-standup\r\n\r\n# Close a finished project\r\nnavig flow run project-close --var project=my-project\r\n```\r\n\r\n## Structure\r\n\r\n```\r\nprojects/\r\n  {slug}/\r\n    project.json     Metadata: status, owner, done-state, dates\r\n    milestones.md    Milestone list with status\r\n    tasks/           Active task files\r\n    blockers.md      Current blockers and next actions\r\n    decisions.md     Key decisions and rationale\r\n    notes/           Research, context, reference\r\n    close.md         Final outcomes (written at close)\r\n```\r\n\r\n## Agents\r\n\r\n| Agent | What It Does |\r\n|-------|-------------|\r\n| project-planner | Scopes new projects, defines milestones, tracks status |\r\n| task-tracker | Manages individual tasks: priority, status, blockers |\r\n| milestone-keeper | Tracks milestone progress and flags slippage |\r\n| blocker-resolver | Surfaces all open blockers, facilitates resolution |\r\n\r\n## Workflows\r\n\r\n| Workflow | When |\r\n|----------|------|\r\n| new-project | Starting any new project |\r\n| weekly-standup | Weekly — review all active projects |\r\n| project-close | When a project reaches done-state |\r\n\r\n## Inbox Routes\r\n\r\n- `#projects` — new project ideas or updates\r\n- `#blockers` — anything blocking progress\r\n- `#tasks` — task updates, completions\r\n\r\nRouting rules ship as `.navig/inbox/routes.example.yaml` and memory as\r\n`.navig/memory/*.example.json` — copy them to `routes.yaml` / `*.json` on first run\r\n(see the README in each folder)."
+          "readme": "# Project Space\r\n\r\nOwn every project from idea to done.\r\nPlan clearly. Track visibly. Unblock fast.\r\n\r\n## Quick Start\r\n\r\n```bash\r\n# Kick off a new project\r\nnavig ask \"run the new-project workflow\"\r\n\r\n# Weekly standup (update all active projects)\r\nnavig ask \"run the weekly-standup workflow\"\r\n\r\n# Close a finished project\r\nnavig ask \"run the project-close workflow with project=my-project\"\r\n```\r\n\r\n## Structure\r\n\r\n```\r\nprojects/\r\n  {slug}/\r\n    project.json     Metadata: status, owner, done-state, dates\r\n    milestones.md    Milestone list with status\r\n    tasks/           Active task files\r\n    blockers.md      Current blockers and next actions\r\n    decisions.md     Key decisions and rationale\r\n    notes/           Research, context, reference\r\n    close.md         Final outcomes (written at close)\r\n```\r\n\r\n## Agents\r\n\r\n| Agent | What It Does |\r\n|-------|-------------|\r\n| project-planner | Scopes new projects, defines milestones, tracks status |\r\n| task-tracker | Manages individual tasks: priority, status, blockers |\r\n| milestone-keeper | Tracks milestone progress and flags slippage |\r\n| blocker-resolver | Surfaces all open blockers, facilitates resolution |\r\n\r\n## Workflows\r\n\r\n| Workflow | When |\r\n|----------|------|\r\n| new-project | Starting any new project |\r\n| weekly-standup | Weekly — review all active projects |\r\n| project-close | When a project reaches done-state |\r\n\r\n## Inbox Routes\r\n\r\n- `#projects` — new project ideas or updates\r\n- `#blockers` — anything blocking progress\r\n- `#tasks` — task updates, completions\r\n\r\nRouting rules ship as `.navig/inbox/routes.example.yaml` and memory as\r\n`.navig/memory/*.example.json` — copy them to `routes.yaml` / `*.json` on first run\r\n(see the README in each folder)."
         },
         {
           "slug": "research-space",
@@ -4717,7 +4722,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-ahk",
           "install": "pip install navig-ahk",
-          "version": "0.1.1",
+          "version": "0.1.2",
           "readme": "## Install\n\n```\npip install navig-ahk\n```"
         },
         {
@@ -4768,7 +4773,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-audio",
           "install": "pip install navig-audio",
-          "version": "0.6.2",
+          "version": "0.6.4",
           "commands": [
             "navig audio"
           ],
@@ -4850,7 +4855,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-browser",
           "install": "pip install navig-browser",
-          "version": "0.3.4",
+          "version": "0.4.0",
           "readme": "## Install\n\n```\npip install navig-browser\n```"
         },
         {
@@ -4875,7 +4880,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-cabinet",
           "install": "pip install navig-cabinet",
-          "version": "0.3.3",
+          "version": "0.3.4",
           "commands": [
             "navig cabinet",
             "navig paperwork"
@@ -5174,7 +5179,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-email",
           "status": "active",
           "install": "navig store install pip:navig-email",
-          "version": "0.4.6",
+          "version": "0.4.8",
           "commands": [
             "navig email",
             "navig mailroom"
@@ -5203,7 +5208,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-explore",
           "install": "pip install navig-explore",
-          "version": "0.2.2",
+          "version": "0.2.3",
           "commands": [
             "navig explore",
             "navig telegram-exports"
@@ -5264,7 +5269,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-generate",
           "status": "active",
           "install": "navig store install pip:navig-generate",
-          "version": "0.5.3",
+          "version": "0.5.4",
           "readme": "Generate images, video and audio with your own provider keys, keep the variants you like, and edit them: cut, fx, beats, tonality, sprites. Runs on its own as `navig-generate`; the shared media engine lives in `navig-media-core`\n\n## Install\n\n```\npip install navig-generate\n```"
         },
         {
@@ -5297,7 +5302,7 @@
             "dev-space"
           ],
           "install": "navig store install pip:navig-github",
-          "version": "0.4.0",
+          "version": "0.5.0",
           "commands": [
             "navig github"
           ],
@@ -5323,7 +5328,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-matrix",
           "install": "pip install navig-matrix",
-          "version": "0.1.1",
+          "version": "0.1.2",
           "readme": "## Install\n\n```\npip install navig-matrix\n```"
         },
         {
@@ -5491,7 +5496,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-msstore",
           "install": "pip install navig-msstore",
-          "version": "0.8.0",
+          "version": "0.9.0",
           "commands": [
             "navig mstore"
           ],
@@ -5555,11 +5560,46 @@
           "repository": "https://github.com/navig-run/plugins",
           "status": "active",
           "install": "pip install navig-obs",
-          "version": "0.8.1",
+          "version": "0.9.0",
           "commands": [
             "navig obs"
           ],
           "readme": "Control OBS Studio from navig — scenes, sources, streams, recording, studio mode, whole obs-websocket v5 surface — its own navig-obs command, and `navig obs` inside navig\n\n## Commands\n\n- `navig obs`\n\n## Install\n\n```\npip install navig-obs\n```"
+        },
+        {
+          "slug": "pentest",
+          "name": "Pentest",
+          "kind": "plugin",
+          "discoveryMode": "marketplace",
+          "acquisitionType": "installable",
+          "surfaces": [
+            "cli"
+          ],
+          "tagline": "Authorized-only offensive security — passive recon plus gated active recon behind a written-authorization engagement gate.",
+          "description": "Authorized-only offensive security — passive recon plus gated active recon behind a written-authorization engagement gate.",
+          "tags": [
+            "pentest",
+            "recon",
+            "osint",
+            "security",
+            "dns",
+            "whois",
+            "ports",
+            "subdomains"
+          ],
+          "icon": "🛡️",
+          "color": "#DC2626",
+          "pricing": {
+            "model": "free"
+          },
+          "repository": "https://github.com/navig-run/plugins",
+          "status": "active",
+          "install": "pip install navig-pentest",
+          "version": "0.1.1",
+          "commands": [
+            "navig pentest"
+          ],
+          "readme": "The authorized-only offensive-security toolkit: passive recon (RDAP/whois, DNS, crt.sh subdomains, HTTP fingerprint), gated active recon (port scan, subdomain probe, template checks) behind a written-authorization engagement gate, plus direct active Wi-Fi verbs (monitor, capture, bounded deauth, cracking) with practical guardrails. Wired into `navig pentest` (+ `navig-warroom` / `warroom-osint` conveniences)\n\n## Commands\n\n- `navig pentest`\n\n## Install\n\n```\npip install navig-pentest\n```"
         },
         {
           "slug": "navig-pipeline",
@@ -5622,7 +5662,7 @@
             "social-media"
           ],
           "install": "navig store install pip:navig-social",
-          "version": "0.3.1",
+          "version": "0.3.3",
           "commands": [
             "navig facebook",
             "navig fb",
@@ -5662,7 +5702,7 @@
             "social-media"
           ],
           "install": "pip install navig-telegram",
-          "version": "0.1.5",
+          "version": "0.1.7",
           "readme": "Telegram surface for navig — bot management, sessions, status and the MTProto user-account verbs, as its own plugin\n\n## Install\n\n```\npip install navig-telegram\n```"
         },
         {
@@ -5687,7 +5727,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-text",
           "install": "pip install navig-text",
-          "version": "0.5.2",
+          "version": "0.6.1",
           "commands": [
             "navig design",
             "navig text"
@@ -5721,7 +5761,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-vault",
           "status": "active",
           "install": "pip install navig-vault   # also bundled with navig: navig vault --help",
-          "version": "0.14.1",
+          "version": "0.14.4",
           "readme": "A free, standalone, encrypted developer secrets manager (Doppler / 1Password-CLI / Infisical class). Installs without navig; shares one vault\n\n## Install\n\n```\npip install navig-vault\n```"
         },
         {
@@ -5745,7 +5785,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-video",
           "install": "pip install navig-video",
-          "version": "0.4.0",
+          "version": "0.4.1",
           "commands": [
             "navig video"
           ],
@@ -5777,36 +5817,6 @@
             "navig vm"
           ],
           "readme": "## Commands\n\n- `navig vm`\n\n## Install\n\n```\npip install navig-vm\n```"
-        },
-        {
-          "slug": "pentest",
-          "name": "Pentest",
-          "kind": "plugin",
-          "discoveryMode": "marketplace",
-          "acquisitionType": "installable",
-          "surfaces": [
-            "cli"
-          ],
-          "tagline": "Authorized-only offensive security — passive recon plus gated active recon behind a written-authorization engagement gate.",
-          "description": "Authorized-only offensive security — passive recon plus gated active recon behind a written-authorization engagement gate.",
-          "tags": [
-            "pentest",
-            "recon",
-            "osint",
-            "security",
-            "dns",
-            "whois",
-            "ports",
-            "subdomains"
-          ],
-          "icon": "🛡️",
-          "color": "#DC2626",
-          "pricing": {
-            "model": "free"
-          },
-          "repository": "https://github.com/navig-run/plugins",
-          "status": "active",
-          "install": "pip install navig-pentest"
         }
       ]
     },

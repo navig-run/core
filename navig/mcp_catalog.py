@@ -10,7 +10,7 @@ re-check the registry before adding an entry.
 ``env`` maps an environment variable the server reads to a ``vault://`` reference.
 The value is resolved from the vault when the server starts — it is never written
 to ``mcp_servers.json`` and never printed. Store it with
-``navig vault set <provider> --key <key>`` first.
+``navig vault set <that vault:// reference>`` first.
 """
 
 from __future__ import annotations

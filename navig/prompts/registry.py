@@ -128,9 +128,9 @@ def get_prompt_dirs() -> list[tuple[Path, str]]:
 
     # active workshop (space-local)
     try:
-        from navig.platform.paths import find_app_root
+        from navig.platform.paths import project_root
 
-        root = find_app_root()
+        root = project_root()
         if root is not None:
             roots.append((root / ".navig" / "brain" / "prompts", "space"))
             roots.append((root / ".navig" / "prompts", "space"))

@@ -283,11 +283,19 @@ class OperationRecorder:
         Returns:
             The operation ID
         """
-        # Reset per call. The completion path below reads this to decide whether the
-        # in-flight marker may be cleared: clearing it for a line that was never
-        # written removes the LAST trace of the operation — the marker is exactly what
-        # `navig ledger reap` turns into an honest `interrupted` entry.
-        self._last_record_failed = False
+        return self._record_with_outcome(record)[0]
+
+    def _record_with_outcome(self, record: OperationRecord) -> tuple[str, bool]:
+        """:meth:`record`, also returning whether the ledger line was written.
+
+        The completion path reads THIS call's outcome to decide whether the in-flight
+        marker may be cleared: clearing it for a line that was never written removes
+        the LAST trace of the operation — the marker is exactly what `navig ledger
+        reap` turns into an honest `interrupted` entry. It must not read recorder-wide
+        state: on the singleton a concurrent successful append would reset it.
+        """
+        written = False
+        self._last_record_failed = False  # kept for callers that inspect it
 
         # Generate ID if not set
         if not record.id:
@@ -351,6 +359,7 @@ class OperationRecorder:
                     # Check for rotation
                     if len(self._operation_ids) > self.max_entries:
                         self._rotate()
+            written = True
 
         except OSError as e:
             from navig import console_helper as ch
@@ -378,7 +387,7 @@ class OperationRecorder:
             except Exception:  # noqa: BLE001 - a health note must never break recording
                 pass
 
-        return record.id
+        return record.id, written
 
     def start_operation(
         self,
@@ -470,7 +479,7 @@ class OperationRecorder:
         # the ledger — the only authoritative record of the command — was touched
         # at all, and under load the operation vanished from `navig ledger show`
         # entirely. Keep every best-effort write after this point.
-        recorded_id = self.record(record)
+        recorded_id, written = self._record_with_outcome(record)
         # The op reached a terminal status → drop its in-flight marker (if any).
         # A marker outliving its process is what the reaper turns into an honest
         # `interrupted` line; clearing it here is the normal, non-interrupted path.
@@ -479,7 +488,7 @@ class OperationRecorder:
         # the only remaining evidence the operation ever ran — clearing it would erase
         # the last trace of a command that really executed. Keeping it lets
         # `navig ledger reap` record it honestly instead.
-        if not getattr(self, "_last_record_failed", False):
+        if written:
             self.clear_inflight(record.id)
 
         # Dual-write: also log to audit.db. Best-effort, and therefore LAST —
@@ -910,7 +919,8 @@ class OperationRecorder:
         Returns:
             Number of operations exported
         """
-        operations = list(self.iter_operations(limit=_UNBOUNDED_SCAN_LIMIT, **filters))
+        limit = filters.pop("limit", None) or _UNBOUNDED_SCAN_LIMIT
+        operations = list(self.iter_operations(limit=limit, **filters))
 
         with open(output_file, "w", encoding="utf-8") as f:
             json.dump([op.to_dict() for op in operations], f, indent=2)
@@ -926,7 +936,8 @@ class OperationRecorder:
         """
         import csv
 
-        operations = list(self.iter_operations(limit=_UNBOUNDED_SCAN_LIMIT, **filters))
+        limit = filters.pop("limit", None) or _UNBOUNDED_SCAN_LIMIT
+        operations = list(self.iter_operations(limit=limit, **filters))
 
         if not operations:
             return 0
@@ -1127,12 +1138,22 @@ class RecordedOperation:
         )
         if claimed is not None:
             # One ledger line per invocation: enrich the middleware's record rather than
-            # writing a sibling. The middleware already classified a `--dry-run` as
-            # read_query; keep that over the caller's (execution-time) type.
+            # writing a sibling. The caller's type wins: the middleware's READ_QUERY is
+            # only proof of a dry run when the invocation carried `--dry-run` — a block
+            # whose id is a read verb (`navig apply status`) lands on the action token
+            # and is classified read-only even though it executed writes.
             self._record = claimed
-            if claimed.operation_type != OperationType.READ_QUERY:
+            dry_run_seen = (
+                claimed.operation_type == OperationType.READ_QUERY
+                and "--dry-run" in (claimed.command or "").split()
+            )
+            if not dry_run_seen:
                 claimed.operation_type = self.op_type
-            claimed.command = self.command
+            # Keep the middleware's full invocation: it is the replay/audit command
+            # (`history replay` runs it), and the caller's string is a summary that
+            # drops --input/--workdir/--yes and the global flags.
+            if not claimed.command:
+                claimed.command = self.command
             if self.host:
                 claimed.host = self.host
             if self.app:

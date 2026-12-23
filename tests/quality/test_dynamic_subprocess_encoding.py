@@ -37,6 +37,13 @@ that touched nothing about the call. A line key also exempts whatever unrelated 
 drifts INTO that line. The function survives both. The count is what makes the key honest:
 a second offending call added to an already-allowlisted function is a NEW offence, which
 a membership check would wave through.
+
+⚠ The function alone is still too coarse: fix one listed call and add a DIFFERENT
+offending call in the same function and the count is unchanged, so the exemption silently
+moves to a child with another encoding contract. Each entry therefore also carries a
+per-call FINGERPRINT — the callee, its unparsed command argument and the sorted keyword
+names (``subprocess.run(cmd; capture_output,text)``). Keyword VALUES are left out so a
+timeout tweak does not churn the register; a new callee, command or decoding keyword does.
 """
 
 from __future__ import annotations
@@ -114,8 +121,14 @@ def _offending(call: ast.Call) -> bool:
     return not any(k.arg == "encoding" for k in call.keywords)
 
 
+def _fingerprint(call: ast.Call) -> str:
+    """The call's identity within its function, stable across unrelated edits."""
+    kws = ",".join(sorted(k.arg for k in call.keywords if k.arg))
+    return f"{ast.unparse(call.func)}({ast.unparse(call.args[0])}; {kws})"
+
+
 def _offending_keys(tree: ast.AST, rel: str) -> Counter[str]:
-    """``path::qualname`` for every offending call, counted per enclosing function.
+    """``path::qualname | fingerprint`` for every offending call, counted.
 
     A stack walk rather than ``ast.walk``, because the key IS the enclosing scope:
     ``outer.inner`` for a nested def, ``Class.method`` for a method, ``<module>`` at top
@@ -127,7 +140,7 @@ def _offending_keys(tree: ast.AST, rel: str) -> Counter[str]:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             stack = (*stack, node.name)
         if isinstance(node, ast.Call) and _offending(node):
-            found[f"{rel}::{'.'.join(stack) or '<module>'}"] += 1
+            found[f"{rel}::{'.'.join(stack) or '<module>'} | {_fingerprint(node)}"] += 1
         for child in ast.iter_child_nodes(node):
             visit(child, stack)
 
@@ -152,14 +165,14 @@ def _offenders() -> Counter[str]:
     return found
 
 
-_ENTRY = re.compile(r"^(?P<key>\S+::\S+)(?:\s+x(?P<n>\d+))?$")
+_ENTRY = re.compile(r"^(?P<key>\S+::\S+)\s+\|\s+(?P<fp>.+?)(?:\s+x(?P<n>\d+))?$")
 
 
 def _load_allowlist() -> Counter[str]:
     """Pre-existing sites, kept as data next to this file so the diff of a fix is one line.
 
-    One entry per line: ``path::qualname``, with ``x<N>`` when that function holds more
-    than one allowlisted call. A line that does not parse is an error, not a silent skip —
+    One entry per line: ``path::qualname | fingerprint``, with ``x<N>`` when that function
+    holds more than one allowlisted call with that fingerprint. A line that does not parse is an error, not a silent skip —
     a malformed entry that vanished would read as "fixed".
     """
     path = Path(__file__).with_name("dynamic_subprocess_allowlist.txt")
@@ -171,8 +184,10 @@ def _load_allowlist() -> Counter[str]:
         if not line:
             continue
         m = _ENTRY.match(line)
-        assert m, f"unparseable allowlist entry: {raw!r} (expected `path::qualname [xN]`)"
-        out[m["key"]] += int(m["n"] or 1)
+        assert m, (
+            f"unparseable allowlist entry: {raw!r} (expected `path::qualname | fingerprint [xN]`)"
+        )
+        out[f"{m['key']} | {m['fp']}"] += int(m["n"] or 1)
     return out
 
 
@@ -230,7 +245,8 @@ def test_the_key_survives_an_edit_above_the_call() -> None:
     shifted = "# three\n# new\n# lines\n" + body
     before = _offending_keys(ast.parse(body), "x/y.py")
     after = _offending_keys(ast.parse(shifted), "x/y.py")
-    assert before == after == Counter({"x/y.py::helper": 1})
+    key = "x/y.py::helper | subprocess.run(cmd; capture_output,text)"
+    assert before == after == Counter({key: 1})
 
 
 def test_a_second_call_in_an_allowlisted_function_is_a_new_offence() -> None:
@@ -240,13 +256,36 @@ def test_a_second_call_in_an_allowlisted_function_is_a_new_offence() -> None:
         "class Runner:\n"
         "    def go(self):\n"
         "        subprocess.run(a, capture_output=True, text=True)\n"
-        "        subprocess.run(b, capture_output=True, text=True)\n"
+        "        subprocess.run(a, capture_output=True, text=True)\n"
     )
     keys = _offending_keys(ast.parse(two), "x/y.py")
-    assert keys == Counter({"x/y.py::Runner.go": 2})
+    key = "x/y.py::Runner.go | subprocess.run(a; capture_output,text)"
+    assert keys == Counter({key: 2})
     # One allowlisted, two found: the guard must see the second one.
-    allowed = Counter({"x/y.py::Runner.go": 1})
-    assert {k for k, n in keys.items() if n > allowed[k]} == {"x/y.py::Runner.go"}
+    allowed = Counter({key: 1})
+    assert {k for k, n in keys.items() if n > allowed[k]} == {key}
+
+
+def test_swapping_one_call_for_another_in_the_same_function_is_caught() -> None:
+    """The reason for the fingerprint: an equal COUNT must not carry the exemption over to
+    a different call. Fix the listed `run(a, ...)`, add a `check_output(b, ...)`, and the
+    old entry goes stale while the new call is a new offence."""
+    before = (
+        "import subprocess\n"
+        "def go():\n"
+        "    subprocess.run(a, capture_output=True, text=True)\n"
+    )
+    after = (
+        "import subprocess\n"
+        "def go():\n"
+        "    subprocess.run(a, capture_output=True, encoding='utf-8')\n"
+        "    subprocess.check_output(b, stdout=1, text=True)\n"
+    )
+    allowed = _offending_keys(ast.parse(before), "x/y.py")
+    found = _offending_keys(ast.parse(after), "x/y.py")
+    assert sum(allowed.values()) == sum(found.values()) == 1
+    assert {k for k, n in found.items() if n > allowed[k]}, "the new call must be reported"
+    assert {k for k, a in allowed.items() if a > found[k]}, "the old entry must go stale"
 
 
 def test_the_detector_matches_the_shapes_it_claims_to() -> None:

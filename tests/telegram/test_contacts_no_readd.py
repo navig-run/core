@@ -234,3 +234,49 @@ def test_no_journal_and_no_backup_reads_empty(monkeypatch, tmp_path):
     monkeypatch.setattr(tgc, "journal_path", lambda: tmp_path / "absent.jsonl")
     assert tgc.read_journal() == []
     assert tgc.backup_journal() is None
+
+
+def test_a_write_after_a_lost_journal_keeps_the_history(monkeypatch, tmp_path):
+    """Appending to a fresh file would shadow the backup and forget everyone before."""
+    p = _journal_at(monkeypatch, tmp_path)
+    p.write_text(json.dumps(_w(1, "gone")) + "\n", encoding="utf-8")
+    tgc.backup_journal()
+    p.unlink()
+    tgc.exclude_contacts([{"user_id": 2}])
+    assert tgc.removed_after_filing(tgc.read_journal(), set())[0] == {1, 2}
+
+
+def test_a_group_plan_skips_a_handle_only_exclusion():
+    plan = tgc.plan_tagging([_member(1, "ByHand"), _member(2, "other")], {}, me_id=0,
+                            tag="MTP", removed_handles={"byhand"})
+    assert {r["user_id"]: r["action"] for r in plan} == {1: "previously-removed", 2: "add"}
+
+
+def test_tag_members_passes_excluded_handles_to_the_planner(monkeypatch, tmp_path):
+    _journal_at(monkeypatch, tmp_path)
+    tgc.exclude_contacts([{"handle": "byhand"}])
+
+    class _Me(_Client):
+        async def get_me(self):
+            return SimpleNamespace(id=0)
+
+    async def _members(client, chat):
+        return [_member(1, "byhand")]
+
+    async def _notes(client, ids):
+        return {}
+
+    monkeypatch.setattr(tgc, "UserClient", lambda: _Me())
+    monkeypatch.setattr(tgc, "_members", _members)
+    monkeypatch.setattr(tgc, "_notes_for", _notes)
+    res = asyncio.run(tgc.tag_members("t", tag="MTP"))
+    assert res["plan"][0]["action"] == "previously-removed"
+
+
+def test_a_reused_username_does_not_hide_a_current_contact(monkeypatch, tmp_path):
+    """The removed person's old handle now belongs to someone still in the list."""
+    present = User(id=5, first_name="New", last_name=None, username="gone")
+    client = _Client(present=[present], entities={"gone": present})
+    res = _run(monkeypatch, tmp_path, [_w(1, "gone")], client, [{"handle": "gone"}])
+    assert res["previously_removed"] == []
+    assert client.lookups == ["gone"]

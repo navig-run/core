@@ -144,3 +144,33 @@ def test_first_message_at_returns_the_oldest_record_time(store):
     assert first and first.endswith("Z")
     rows = store._read_all("SELECT created_at FROM tg_messages WHERE chat_id = 1 ORDER BY id")
     assert first == rows[0]["created_at"]
+
+
+# ── tombstones: deletions of messages NAVIG never cataloged ───────────────────
+
+
+def test_an_uncached_deletion_leaves_a_tombstone_the_digest_counts(store):
+    """With no row to mark, a deletion of a never-seen message used to update zero
+    rows — and the digest, which reads only catalog rows, never announced it."""
+    assert store.mark_message_deleted(1, 77, tombstone_kind="business") is True
+
+    assert store.count_deleted_since("1970-01-01", kind="business")["messages"] == 1
+    rows = store.list_deleted(kind="business")
+    assert [r["message_id"] for r in rows] == [77]
+    assert rows[0]["tombstone"] is True and rows[0]["text"] is None
+    # A re-delivered deletion must not add a second row.
+    assert store.mark_message_deleted(1, 77, tombstone_kind="business") is True
+    assert store.count_deleted_since("1970-01-01")["messages"] == 1
+
+
+def test_without_a_tombstone_kind_an_uncached_deletion_still_writes_nothing(store):
+    assert store.mark_message_deleted(1, 77) is False
+    assert store.list_deleted() == []
+
+
+def test_a_tombstone_does_not_count_as_watching_the_chat(store):
+    store.mark_message_deleted(5, 1, tombstone_kind="business")
+    assert store.first_message_at(5) is None
+    _seed(store, 1, 1, text="hi")
+    store.mark_message_deleted(1, 1, tombstone_kind="business")
+    assert store.get_message_by_ref(1, 1)["tombstone"] is False

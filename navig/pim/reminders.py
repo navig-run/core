@@ -104,8 +104,8 @@ def cancel_for(store: Any, card_id: str, *, user_id: int) -> int:
     Best-effort per row: one reminder that will not cancel must not strand the others,
     because the alternative is that a single bad row keeps the whole set alive.
 
-    The links are read first and dropped LAST, and not at all when the reminder table
-    could not be opened. A link is the only record that a reminder row belongs to a
+    The links are read first and dropped LAST — only for rows that were cancelled or are
+    already gone, and not at all when the reminder table could not be opened. A link is the only record that a reminder row belongs to a
     todo, so deleting it before the row is gone turns a retryable failure into a ping
     nobody can trace back to anything. `board_todo_reminder.card_id` cascades on
     delete, so links kept here still disappear with the card itself.
@@ -131,11 +131,29 @@ def cancel_for(store: Any, card_id: str, *, user_id: int) -> int:
         return 0
 
     cancelled = 0
+    gone: list[int] = []
     survivors: list[int] = []
     for rid in ids:
         try:
             if runtime.cancel_reminder(int(rid), int(user_id)):
                 cancelled += 1
+                gone.append(int(rid))
+                continue
+            # `cancel_reminder` is scoped by user_id, so a False means either "no such
+            # row" or "that row has another owner" (a `/todo` captured in a group
+            # schedules under the group's id). The row itself says which.
+            state, owner = _row_owner(runtime, int(rid))
+            if state == "absent":
+                gone.append(int(rid))  # already gone — only the link is left
+            elif (
+                state == "present"
+                and owner is not None
+                and owner != int(user_id)
+                and runtime.cancel_reminder(int(rid), owner)
+            ):
+                # The link is this todo's own record that the row belongs to it.
+                cancelled += 1
+                gone.append(int(rid))
             else:
                 survivors.append(int(rid))
         except Exception:  # noqa: BLE001
@@ -143,9 +161,8 @@ def cancel_for(store: Any, card_id: str, *, user_id: int) -> int:
             survivors.append(int(rid))
 
     if survivors:
-        # `cancel_reminder` is scoped by user_id, so "no such row" and "that row is
-        # someone else's" look identical from here. Either way these will fire for a
-        # task that has moved or gone, and a silent 0 is how that becomes unfindable.
+        # These will fire for a task that has moved or gone. Their links are KEPT so a
+        # later edit or delete can retry them; a silent 0 is how that becomes unfindable.
         logger.warning(
             "todo reminders: %d of %d row(s) for %s did not cancel under user %s "
             "(ids: %s) — they may still fire",
@@ -156,10 +173,11 @@ def cancel_for(store: Any, card_id: str, *, user_id: int) -> int:
             ", ".join(str(r) for r in survivors),
         )
 
-    try:
-        store.unlink_reminders(card_id)
-    except Exception:  # noqa: BLE001
-        logger.exception("todo reminders: could not drop links for %s", card_id)
+    if gone:
+        try:
+            store.unlink_reminder_ids(card_id, gone)
+        except Exception:  # noqa: BLE001
+            logger.exception("todo reminders: could not drop links for %s", card_id)
     return cancelled
 
 
@@ -329,6 +347,38 @@ def delivery_suppressed(reminder_id: int) -> bool:
         return False
 
 
+def held_by_reminders_switch(reminder: dict) -> bool:
+    """Should this due reminder wait because the Reminders extension is off?
+
+    The extension promises "reminders already due are not delivered while it is
+    off". It covers the chat's own reminders — the rows a person scheduled
+    (``/remindme``, the planner), which carry their Telegram ``user_id``. NOT:
+
+    * a todo's reminder — that follows the Todo switch (:func:`delivery_suppressed`);
+    * a system row written with ``user_id=0`` — a habit ping or a deck app, each
+      gated by its own surface when the row is written.
+
+    Held, not discarded, exactly like the todo gate. Fails OPEN.
+    """
+    try:
+        if not int(reminder.get("user_id") or 0):
+            return False
+        from navig.gateway.channels.telegram_extensions import is_enabled  # noqa: PLC0415
+
+        if is_enabled("reminders"):
+            return False
+        reminder_id = int(reminder.get("id") or 0)
+        if reminder_id:
+            from navig.store.board import get_board_store  # noqa: PLC0415
+
+            if get_board_store().reminder_is_todo(reminder_id):
+                return False
+        return True
+    except Exception:  # noqa: BLE001
+        logger.debug("reminders switch: could not classify %s", reminder.get("id"), exc_info=True)
+        return False
+
+
 def is_advance_warning(reminder_id: int) -> bool:
     """True for a todo's "3 days / 1 day before" ping — the deadline is still ahead.
 
@@ -391,6 +441,28 @@ def _extension_is_off() -> bool:
     except Exception:  # noqa: BLE001
         logger.debug("todo reminders: extension gate unreadable — scheduling anyway", exc_info=True)
         return False
+
+
+def _row_owner(runtime: Any, reminder_id: int) -> tuple[str, int | None]:
+    """``("absent", None)``, ``("present", user_id)`` or ``("unknown", None)``.
+
+    "unknown" — no `get_reminder`, or it failed — keeps the link: only a row that is
+    definitely gone may lose the record that it belongs to a todo.
+    """
+    getter = getattr(runtime, "get_reminder", None)
+    if not callable(getter):
+        return "unknown", None
+    try:
+        row = getter(int(reminder_id))
+    except Exception:  # noqa: BLE001
+        logger.debug("todo reminders: could not read reminder %s", reminder_id, exc_info=True)
+        return "unknown", None
+    if row is None:
+        return "absent", None
+    try:
+        return "present", int(row["user_id"])
+    except (KeyError, TypeError, ValueError):
+        return "present", None
 
 
 def _runtime_store() -> Any | None:

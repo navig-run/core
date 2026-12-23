@@ -139,10 +139,12 @@ def _handler(channel, reply):
     h.channel = channel
     h.store = _Store()
     h.prompts = []
+    h.raws = []  # the raw_user_message each call declared (None → not declared)
     h.events = []  # StatusEvents the agent "emits" while answering
 
-    async def _get_ai_response(prompt, user_id, *, status_sink=None):
+    async def _get_ai_response(prompt, user_id, *, status_sink=None, raw_user_message=None):
         h.prompts.append(prompt)
+        h.raws.append(raw_user_message)
         for event in h.events:
             await status_sink(event)
         return reply
@@ -169,6 +171,44 @@ def test_the_bubble_is_finalized_like_a_typed_reply():
     (fin,) = ch.finalized
     assert fin["id"] == 101 and fin["original_text"] == "Объясни финальный твист"
     assert "EXPLORE_Q" in h.prompts[0], "a tapped suggestion must ask for its own follow-ups"
+
+
+def test_the_explore_suffix_never_becomes_the_persisted_user_turn():
+    """The model sees `q + EXPLORE_Q-instruction`; history must record only `q`.
+
+    Without raw_user_message, channel_router falls back to the full enriched
+    message, so every tap stored the synthetic rendering instruction as if the
+    operator had typed it (and later turns replayed it back).
+    """
+    ch = _FinalizingChannel()
+    h = _handler(ch, REPLY)
+    asyncio.run(h._ask_followup(1, 2, "Объясни финальный твист"))
+    assert h.prompts and "EXPLORE_Q" in h.prompts[0], "precondition: the model sees the suffix"
+    assert h.raws == ["Объясни финальный твист"], (
+        "the conversation turn must be the tapped question alone, not the instruction"
+    )
+
+
+def test_the_real_get_ai_response_puts_the_user_turn_into_metadata():
+    """End-to-end plumbing: raw_user_message lands where channel_router reads it."""
+    h = CallbackHandler.__new__(CallbackHandler)
+    seen: dict = {}
+
+    async def on_message(**kw):
+        seen.update(kw)
+        return "answer"
+
+    h.channel = type("C", (), {"on_message": staticmethod(on_message)})()
+
+    resp = asyncio.run(
+        h._get_ai_response(
+            "What changed? " + kb._explore_suffix(), 5, raw_user_message="What changed?"
+        )
+    )
+
+    assert resp == "answer"
+    assert seen["message"].startswith("What changed?"), "the model-visible prompt is enriched"
+    assert seen["metadata"]["raw_user_message"] == "What changed?"
 
 
 def test_without_the_streaming_helpers_the_marker_still_becomes_buttons():
@@ -326,3 +366,24 @@ def test_agent_history_never_stores_the_raw_marker(tmp_path, monkeypatch):
     stored = [json.loads(ln)["content"] for ln in lines]
     assert stored == ["Тайлер — это рассказчик.", "EXPLORE_Q: typed by the user stays as typed"]
     assert h.get_messages()[0]["content"] == "Тайлер — это рассказчик."
+
+
+def test_agent_history_keeps_a_reply_that_only_mentions_the_marker(tmp_path, monkeypatch):
+    """Only the generated trailing marker is stripped from stored history — a reply
+    explaining the protocol, or quoting it in code, must not be truncated."""
+    from navig.agent.conv import history as hist
+
+    monkeypatch.setattr(hist, "config_dir", lambda: tmp_path)
+    h = hist.ConversationHistory("u2")
+    mid = "The marker is written as EXPLORE_Q: a | b at the end. More explanation here."
+    fenced = "Example:\n```\nanswer text\nEXPLORE_Q: a | b\n```\nThat is the format."
+    own_line_prose = (
+        "Explanation:\nEXPLORE_Q: is the marker. "
+        + "It is followed by the questions the surface turns into buttons, " * 4
+        + "\nand nothing may follow it."
+    )
+    real = "Here is the answer.\n\nEXPLORE_Q: Who directed it? | Other films?"
+    for msg in (mid, fenced, own_line_prose, real):
+        h.add("assistant", msg)
+    stored = [m["content"] for m in h.get_messages()]
+    assert stored == [mid, fenced, own_line_prose, "Here is the answer."]

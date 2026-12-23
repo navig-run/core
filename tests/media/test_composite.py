@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from navig_media_core.media.ffmpeg import ffprobe_available
 
 from navig.media.video_edit import (
     BLEND_MODES,
@@ -22,7 +23,10 @@ from navig.media.video_edit import (
     probe,
 )
 
-requires_ffmpeg = pytest.mark.skipif(not ffmpeg_available(), reason="ffmpeg not on PATH")
+# composite() probes its inputs, so ffprobe is required as much as ffmpeg.
+requires_ffmpeg = pytest.mark.skipif(
+    not (ffmpeg_available() and ffprobe_available()), reason="ffmpeg/ffprobe not on PATH"
+)
 
 
 def _clip(path: Path, seconds: float, *, colour: str = "black", size: str = "320x568") -> Path:

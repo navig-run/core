@@ -40,10 +40,12 @@ def _persist_bookmarks(results: dict[str, list]) -> tuple[int, int, int]:
             # Dedupe-on-url means a re-import can never repair a bad title, so a bookmark
             # stored by the pre-fix Safari parser (which labelled every leaf with its own
             # URL) would stay broken forever. Repair exactly that signature — a stored
-            # title identical to the stored url — when we now have a real one. Anything
-            # else is still just a duplicate.
+            # title identical to the stored url — when we now have a real one, and only on a
+            # row that carries the Safari import provenance; a user's own title==url bookmark
+            # from any other source is left alone. Anything else is still just a duplicate.
             new_title = str(item.get("label") or "").strip()
-            if new_title and new_title != url and existing.title == url:
+            safari_import = {"imported", "safari"} <= set(getattr(existing, "tags", None) or [])
+            if new_title and new_title != url and existing.title == url and safari_import:
                 db.update(existing.id, title=new_title)
                 repaired += 1
             else:

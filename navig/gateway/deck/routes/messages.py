@@ -231,13 +231,16 @@ async def handle_deck_messages_send(request: "web.Request") -> "web.Response":
         # Shared with the CLI (`navig dispatch send`) via one seam so routing and
         # delivery tracking behave identically; here we just map its exceptions
         # to HTTP status codes.
-        from navig.messaging.routing import NoRouteError
+        from navig.messaging.routing import AmbiguityError, NoRouteError
         from navig.messaging.send import AdapterUnavailableError, route_and_send
 
         try:
             decision, receipt = await route_and_send(target, msg, network=network)
         except NoRouteError as exc:
             return _err(str(exc), status=404)
+        except AmbiguityError as exc:
+            # Several routes and no `network`: the user picks one — a client error.
+            return _err(str(exc), status=400)
         except AdapterUnavailableError as exc:
             return _err(str(exc), status=502)
 

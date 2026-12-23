@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -363,19 +364,19 @@ class TestRouteIdentifiers:
         store = self._store(tmp_path)
         store.add_contact(alias="alice", routes=["sms:+33612345678",
                                                  "email:alice@example.com"])
-        conn = sqlite3.connect(tmp_path / "contacts.db")
-        got = sorted(conn.execute(
-            "SELECT kind, value_norm FROM contact_identifiers").fetchall())
-        assert got == [("email", "alice@example.com"), ("phone", "+33612345678")]
+        with closing(sqlite3.connect(tmp_path / "contacts.db")) as conn:
+            got = sorted(conn.execute(
+                "SELECT kind, value_norm FROM contact_identifiers").fetchall())
+            assert got == [("email", "alice@example.com"), ("phone", "+33612345678")]
 
     def test_add_route_records_one_too(self, tmp_path):
         store = self._store(tmp_path)
         store.add_contact(alias="alice")
         store.add_route("alice", "telegram:alice_tg")
-        conn = sqlite3.connect(tmp_path / "contacts.db")
-        assert conn.execute(
-            "SELECT kind, value_norm FROM contact_identifiers").fetchall() == [
-                ("telegram", "alice_tg")]
+        with closing(sqlite3.connect(tmp_path / "contacts.db")) as conn:
+            assert conn.execute(
+                "SELECT kind, value_norm FROM contact_identifiers").fetchall() == [
+                    ("telegram", "alice_tg")]
 
     def test_a_telegram_handle_with_or_without_at_is_one_identifier(self, tmp_path):
         """"@Alice" and "alice" are the same handle, so one merge key."""
@@ -392,22 +393,22 @@ class TestRouteIdentifiers:
         store.add_contact(alias="alice", routes=[
             "sms:+33 6 12 34 56 78", "whatsapp:+33612345678",
             "signal:+33612345678"])
-        conn = sqlite3.connect(tmp_path / "contacts.db")
-        assert conn.execute(
-            "SELECT COUNT(*) FROM contact_routes").fetchone()[0] == 3
-        assert conn.execute(
-            "SELECT kind, value_norm FROM contact_identifiers").fetchall() == [
-                ("phone", "+33612345678")], "one address, however many transports"
+        with closing(sqlite3.connect(tmp_path / "contacts.db")) as conn:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM contact_routes").fetchone()[0] == 3
+            assert conn.execute(
+                "SELECT kind, value_norm FROM contact_identifiers").fetchall() == [
+                    ("phone", "+33612345678")], "one address, however many transports"
 
     def test_a_network_that_is_not_an_address_kind_makes_no_identifier(self, tmp_path):
         """A discord tag identifies someone on discord, not an address we model."""
         store = self._store(tmp_path)
         store.add_contact(alias="alice", routes=["discord:alice#1234"])
-        conn = sqlite3.connect(tmp_path / "contacts.db")
-        assert conn.execute(
-            "SELECT COUNT(*) FROM contact_identifiers").fetchone()[0] == 0
-        assert conn.execute(
-            "SELECT COUNT(*) FROM contact_routes").fetchone()[0] == 1
+        with closing(sqlite3.connect(tmp_path / "contacts.db")) as conn:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM contact_identifiers").fetchone()[0] == 0
+            assert conn.execute(
+                "SELECT COUNT(*) FROM contact_routes").fetchone()[0] == 1
 
     def test_two_contacts_may_share_a_number_and_both_keep_their_route(self, tmp_path):
         """
@@ -421,16 +422,16 @@ class TestRouteIdentifiers:
 
         assert [(r.network, r.address) for r in store.resolve_alias("bob").routes] == [
             ("sms", "+33612345678")]
-        conn = sqlite3.connect(tmp_path / "contacts.db")
-        owners = conn.execute(
-            "SELECT c.alias FROM contact_identifiers i JOIN contacts c "
-            "ON c.id = i.contact_id WHERE i.value_norm = '+33612345678'").fetchall()
-        assert owners == [("alice",)], "the first to claim it keeps it"
+        with closing(sqlite3.connect(tmp_path / "contacts.db")) as conn:
+            owners = conn.execute(
+                "SELECT c.alias FROM contact_identifiers i JOIN contacts c "
+                "ON c.id = i.contact_id WHERE i.value_norm = '+33612345678'").fetchall()
+            assert owners == [("alice",)], "the first to claim it keeps it"
 
     def test_an_unusable_phone_makes_no_identifier(self, tmp_path):
         store = self._store(tmp_path)
         store.add_contact(alias="alice")
         store.add_route("alice", "sms:notaphone")
-        conn = sqlite3.connect(tmp_path / "contacts.db")
-        assert conn.execute(
-            "SELECT COUNT(*) FROM contact_identifiers").fetchone()[0] == 0
+        with closing(sqlite3.connect(tmp_path / "contacts.db")) as conn:
+            assert conn.execute(
+                "SELECT COUNT(*) FROM contact_identifiers").fetchone()[0] == 0

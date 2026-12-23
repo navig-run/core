@@ -158,3 +158,31 @@ class TestFloorAnchoredInShippedSoul:
             f"guardrail floor asserts {concept!r} but SOUL.default.md no longer says it — "
             "update both, or the shipped identity and the enforced floor have drifted"
         )
+
+
+class TestMinimalPromptKeepsOperatorRules:
+    """A short actionable turn ("deploy production now") takes the slim prompt but still
+    has tools — the operator's GUARDRAILS.md must not drop out on exactly that turn."""
+
+    def test_additions_round_trip_out_of_the_block(self):
+        assert gr.guardrail_additions(guardrail_block("No prod deploys on Friday.")) == (
+            "No prod deploys on Friday."
+        )
+        assert gr.guardrail_additions(guardrail_block("")) == ""
+        assert gr.guardrail_additions("") == ""
+
+    def test_short_turn_prompt_carries_the_operator_rules(self):
+        from unittest.mock import MagicMock
+
+        from navig.agent.conv.agent import ConversationalAgent
+        from navig.agent.conv.soul import SoulContext
+
+        history = MagicMock()
+        history.get_messages.return_value = []
+        agent = ConversationalAgent(soul_content="test soul", history=history)
+        agent._soul_ctx = SoulContext(
+            condensed="soul", source="test", guardrails=guardrail_block("No prod deploys on Friday.")
+        )
+        prompt = agent._build_system_prompt("deploy production now", minimal=True)
+        assert guardrail_floor_minimal() in prompt
+        assert "No prod deploys on Friday." in prompt

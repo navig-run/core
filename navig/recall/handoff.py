@@ -138,8 +138,15 @@ def extract_changed(before: dict[str, int], *, budget: float = 1.0, settle: floa
         from navig.config import get_config_manager  # noqa: PLC0415
         from navig.recall.extract import ExtractOptions, run_extraction  # noqa: PLC0415
 
-        day_cap = float(get_config_manager().get("recall.extract.budget_usd_day") or 20.0)
-        opts = ExtractOptions(budget_usd=max(0.05, float(budget)), day_cap_usd=day_cap,
+        def setting(key: str, default: Any) -> Any:
+            # Missing or empty falls back; a configured zero is a cap, not an absence.
+            value = get_config_manager().get(f"recall.extract.{key}")
+            return default if value in (None, "") else value
+
+        opts = ExtractOptions(provider=str(setting("provider", "mimo")),
+                              model=str(setting("model", "mimo-v2.6-flash")),
+                              budget_usd=max(0.0, float(budget)),
+                              day_cap_usd=float(setting("budget_usd_day", 20.0)),
                               focus=("all",), include_live=include_live,
                               source_ids=tuple(out["source_ids"]))
         rep = run_extraction(Ingestor(), opts)

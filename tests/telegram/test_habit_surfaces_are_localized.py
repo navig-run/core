@@ -244,8 +244,38 @@ def test_every_key_this_module_reads_exists_in_all_three_locales() -> None:
 
     assert len(keys) >= 25, f"only {len(keys)} locale keys found — did the scan break?"
 
+    # The scan above sees only literal keys. These families are built with f-strings
+    # (`_month_name`, `_weekday_name`, `word`), so name them explicitly.
+    keys.update(f"month.{m}" for m in range(1, len(habit_actions._MONTHS) + 1))
+    keys.update(f"weekday.{i}" for i in range(len(habit_actions._WEEKDAY_NAMES)))
+    keys.update(f"habit.label.{label}" for label in habit_actions.LABEL_WORDS)
+
     locales = Path(i18n.__file__).parent.parent / "locales"
     for lang in ("en", "ru", "fr"):
         data = json.loads((locales / f"{lang}.json").read_text(encoding="utf-8"))
         missing = sorted(k for k in keys if k not in data)
         assert not missing, f"{lang}.json is missing keys habit_actions reads: {missing}"
+
+
+async def test_habits_command_sends_the_localized_empty_state(russian, monkeypatch) -> None:
+    """Regression: with no habit jobs `/habits` replaced the menu's localized empty
+    state with a hard-coded English line, so the translations were unreachable."""
+    from navig.gateway.channels.telegram_commands import TelegramCommandsMixin
+
+    monkeypatch.setattr(habit_actions, "_habit_jobs", lambda: [])
+
+    class _Bot(TelegramCommandsMixin):  # type: ignore[misc]
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+
+        async def send_message(self, chat_id, text, parse_mode="HTML", **_):
+            self.sent.append(text)
+            return {"ok": True}
+
+    bot = _Bot()
+    await bot._handle_habits(1, 1)
+    assert bot.sent, "nothing was sent"
+    text = bot.sent[-1]
+    assert habit_actions._t("habit.pause.none") in text
+    prose = re.sub(r"<code>.*?</code>", "", text)  # commands the operator types stay English
+    assert english_words(prose) == [], english_words(prose)

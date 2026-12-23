@@ -50,10 +50,21 @@ logger = logging.getLogger("navig.notify")
 
 _TWIML_OK = '<?xml version="1.0" encoding="UTF-8"?><Response></Response>'
 
-#: One reply is at most this many SMS segments' worth of text. Every segment is billed,
-#: and a runaway answer should not cost the operator dozens of messages.
-_REPLY_CHUNK = 1500
-_REPLY_MAX_CHUNKS = 3
+#: One reply is at most this many BILLED SMS segments. Every segment is billed, and a
+#: runaway answer should not cost the operator dozens of messages. The cap is on
+#: segments, not sends: one 1500-character send is ~10 GSM-7 or ~23 UCS-2 segments.
+_REPLY_MAX_SEGMENTS = 3
+#: Characters per segment of a concatenated (multi-part) SMS.
+_GSM7_SEGMENT = 153
+_UCS2_SEGMENT = 67
+#: ASCII on purpose: "…" is not GSM-7 and would flip the whole reply to UCS-2.
+_TRUNCATED_SUFFIX = " ...(full answer on the deck)"
+# GSM 03.38 default alphabet; the extension table's characters take two septets.
+_GSM7_BASIC = frozenset(
+    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?"
+    "¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"
+)
+_GSM7_EXTENDED = frozenset("^{}\\[~]|€\f")
 
 
 def register(app: "web.Application", gateway: "NavigGateway") -> None:
@@ -92,7 +103,11 @@ def _signature_ok(request: "web.Request", form: dict) -> bool:
 
         # coerce_bool tolerates the string `navig config set sms.verify_signature true`
         # stores; default off so intake never breaks before the operator opts in.
-        enabled = coerce_bool(get_config_manager().get("sms.verify_signature"), default=False)
+        # get_live, not get: the daemon's snapshot is process-lifetime, so switching
+        # verification ON from a terminal did nothing until a restart.
+        enabled = coerce_bool(
+            get_config_manager().get_live("sms.verify_signature"), default=False
+        )
     except Exception:  # noqa: BLE001
         enabled = False
     if not enabled:
@@ -146,7 +161,15 @@ def _lighthouse_sms_url() -> str | None:
 
         cm = get_config_manager()
         cm.refresh_global_config()
-        edge = str(cm.get("cloud.lighthouse_url") or "").strip().rstrip("/")
+        # Config, then NAVIG_LIGHTHOUSE_URL — the same resolution the uplink is built
+        # from (server.py:_start_cloud_manager); an env-only setup otherwise fell back to
+        # the loopback URL and every relayed signature failed.
+        import os
+
+        edge = (
+            str(cm.get("cloud.lighthouse_url") or "").strip()
+            or os.environ.get("NAVIG_LIGHTHOUSE_URL", "").strip()
+        ).rstrip("/")
         key = str(cm.get("deck.api_key") or "").strip()
     except Exception:  # noqa: BLE001
         return None
@@ -190,26 +213,80 @@ def _allowed_numbers() -> set[str]:
     try:
         from navig.config import get_config_manager
 
-        raw = get_config_manager().get("sms.allowed_numbers")
+        # get_live: the daemon's snapshot is process-lifetime, so a number added or
+        # revoked with `navig config set` must not wait for a restart to apply.
+        raw = get_config_manager().get_live("sms.allowed_numbers")
     except Exception:  # noqa: BLE001
         return set()
     items = raw if isinstance(raw, (list, tuple)) else str(raw or "").split(",")
     return {n for n in (_normalize_number(x) for x in items) if len(n) > 1}
 
 
+def _is_gsm7(text: str) -> bool:
+    return all(c in _GSM7_BASIC or c in _GSM7_EXTENDED for c in text)
+
+
+def _sms_units(text: str, gsm7: bool) -> int:
+    """Length in the encoding's billing units: septets (GSM-7) or UTF-16 code units."""
+    if gsm7:
+        return sum(2 if c in _GSM7_EXTENDED else 1 for c in text)
+    return len(text.encode("utf-16-le")) // 2
+
+
 def _reply_chunks(text: str) -> list[str]:
+    """The reply as ONE send, truncated to at most ``_REPLY_MAX_SEGMENTS`` billed segments."""
     text = (text or "").strip()
     if not text:
         return []
-    chunks = [text[i: i + _REPLY_CHUNK] for i in range(0, len(text), _REPLY_CHUNK)]
-    if len(chunks) > _REPLY_MAX_CHUNKS:
-        chunks = chunks[:_REPLY_MAX_CHUNKS]
-        chunks[-1] = chunks[-1][: _REPLY_CHUNK - 30].rstrip() + " …(full answer on the deck)"
-    return chunks
+    gsm7 = _is_gsm7(text)
+    budget = (_GSM7_SEGMENT if gsm7 else _UCS2_SEGMENT) * _REPLY_MAX_SEGMENTS
+    if _sms_units(text, gsm7) <= budget:
+        return [text]
+    room = budget - _sms_units(_TRUNCATED_SUFFIX, gsm7)
+    cut = text[:room]  # every character costs at least one unit
+    while cut and _sms_units(cut, gsm7) > room:
+        cut = cut[:-1]
+    return [cut.rstrip() + _TRUNCATED_SUFFIX]
 
 
-async def _answer(gateway: "NavigGateway", sender: str, body: str) -> None:
-    """Run the assistant on the text and text the answer back. Never raises."""
+def _claim_message(sid: str) -> bool:
+    """Claim the provider message id; False = a redelivery or replay already answered.
+
+    Durable (notify.db), so a Twilio retry or a replayed signed request — Twilio
+    signatures carry no timestamp — after a daemon restart is still recognised.
+    A store failure lets the text through: losing the operator's message is worse
+    than a rare duplicate answer.
+    """
+    try:
+        from navig.notify import signals
+
+        return signals.claim_event("sms", sid)
+    except Exception:  # noqa: BLE001
+        logger.warning("sms message dedupe unavailable; answering anyway", exc_info=True)
+        return True
+
+
+def _settle_message(sid: str, sent: bool) -> None:
+    """Make the claim permanent once a reply went out, else release it. Never raises."""
+    if not sid:
+        return
+    try:
+        from navig.notify import signals
+
+        if sent:
+            signals.mark_delivered("sms", sid)
+        else:
+            signals.release_event("sms", sid)
+    except Exception:  # noqa: BLE001
+        logger.debug("sms message claim settle failed", exc_info=True)
+
+
+async def _answer(gateway: "NavigGateway", sender: str, body: str, sid: str = "") -> None:
+    """Run the assistant on the text and text the answer back. Never raises.
+
+    *sid* is the provider message id claimed by ``_claim_message``: it is settled
+    as delivered once the reply went out, and released when it could not be sent.
+    """
     try:
         reply = await gateway.router.route_message(
             channel="sms",
@@ -222,6 +299,7 @@ async def _answer(gateway: "NavigGateway", sender: str, body: str) -> None:
         logger.warning("sms agent turn failed for %s: %s", sender[-4:], exc)
         reply = "Sorry, I couldn't process that just now. Try again, or check the deck."
 
+    sent = False
     try:
         from navig.messaging.adapter_registry import get_adapter_registry
 
@@ -234,8 +312,15 @@ async def _answer(gateway: "NavigGateway", sender: str, body: str) -> None:
             if not getattr(receipt, "ok", False):
                 logger.warning("sms reply failed: %s", getattr(receipt, "error", "unknown"))
                 return
+            sent = True
     except Exception:  # noqa: BLE001
         logger.warning("sms reply failed", exc_info=True)
+    finally:
+        _settle_message(sid, sent)
+        if not sent:
+            # The durable claim was just released; drop the in-memory record too,
+            # or the retry is acked as a duplicate and never answered.
+            _seen_sids.pop(sid, None)
 
 
 #: How many recent message ids we remember, and for how long. Twilio retries a slow
@@ -247,20 +332,28 @@ _SEEN_TTL_S = 24 * 3600.0
 _seen_sids: "OrderedDict[str, float]" = OrderedDict()
 
 
-def _already_seen(form: dict, now: float | None = None) -> bool:
-    """True when this message id was handled recently; records it otherwise."""
+def _already_seen(form: dict, now: float | None = None, *, authentic: bool = True) -> bool:
+    """True when this message id was handled recently; records it otherwise.
+
+    An id from a request without a valid signature is remembered apart: anyone can
+    post one, so it must never suppress the signed delivery of the same message.
+    """
     sid = str(form.get("MessageSid") or form.get("SmsSid") or form.get("messageId") or "").strip()
     if not sid:
         return False
     now = time.monotonic() if now is None else now
     while _seen_sids:
         oldest, at = next(iter(_seen_sids.items()))
-        if now - at <= _SEEN_TTL_S and len(_seen_sids) < _SEEN_MAX:
+        if now - at <= _SEEN_TTL_S:
             break
         _seen_sids.pop(oldest, None)
-    if sid in _seen_sids:
+    key = sid if authentic else f"?{sid}"
+    if sid in _seen_sids or key in _seen_sids:
         return True
-    _seen_sids[sid] = now
+    # Room is made only for a new id: evicting first forgot the very id being retried.
+    while len(_seen_sids) >= _SEEN_MAX:
+        _seen_sids.popitem(last=False)
+    _seen_sids[key] = now
     return False
 
 
@@ -287,7 +380,7 @@ async def _handle(request: "web.Request", gateway: "NavigGateway | None") -> "we
     if not _account_sid_ok(form):
         logger.warning("inbound sms rejected: AccountSid mismatch")
         return web.Response(text=_TWIML_OK, content_type="application/xml")
-    if _already_seen(form):
+    if _already_seen(form, authentic=_signature_valid(request, form)):
         logger.info("inbound sms ignored: message id already handled (retry or replay)")
         return web.Response(text=_TWIML_OK, content_type="application/xml")
 
@@ -301,6 +394,14 @@ async def _handle(request: "web.Request", gateway: "NavigGateway | None") -> "we
                     "sms from an allowed number NOT answered: no valid Twilio signature "
                     "(store 'twilio_auth_token' in the vault and check the webhook URL)"
                 )
+
+    # A redelivered or replayed text the assistant already took must not start a
+    # second agent turn (more LLM work, more billed SMS, repeated proposals). It was
+    # recorded the first time, so it is acked and dropped here.
+    sid = str(form.get("MessageSid") or form.get("SmsSid") or "").strip()
+    if to_agent and sid and not _claim_message(sid):
+        logger.info("sms %s already answered: duplicate delivery dropped", sid[-6:])
+        return web.Response(text=_TWIML_OK, content_type="application/xml")
 
     # Surface + forward via the notification router (deck + matrix-enabled channels).
     # A text the assistant is answering is the operator talking to NAVIG, not news to
@@ -332,7 +433,7 @@ async def _handle(request: "web.Request", gateway: "NavigGateway | None") -> "we
     if to_agent:
         from navig.core.background import spawn
 
-        spawn(_answer(gateway, sender, body), name="sms-reply")
+        spawn(_answer(gateway, sender, body, sid), name="sms-reply")
 
     # Empty TwiML = accept now; any answer goes out separately via the REST API.
     return web.Response(text=_TWIML_OK, content_type="application/xml")

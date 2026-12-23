@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS notify_signal_seen (
   source TEXT NOT NULL,
   event_id TEXT NOT NULL,
   seen_at TEXT NOT NULL,
+  -- 'pending' while the delivery is in flight, 'delivered' once it landed.
+  status TEXT NOT NULL DEFAULT 'delivered',
   PRIMARY KEY (source, event_id)
 );
 
@@ -172,6 +174,13 @@ def init_db() -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_feed_dedupe ON notify_feed(dedupe) "
             "WHERE dedupe IS NOT NULL"
         )
+        # Claims recorded before `status` existed were all written for deliveries
+        # that were then acked, so the default ('delivered') is their truth.
+        seen_cols = {r[1] for r in c.execute("PRAGMA table_info(notify_signal_seen)").fetchall()}
+        if "status" not in seen_cols:
+            c.execute(
+                "ALTER TABLE notify_signal_seen ADD COLUMN status TEXT NOT NULL DEFAULT 'delivered'"
+            )
         # Seed the matrix: one row per (type, channel), enabled per the type's
         # defaults. INSERT OR IGNORE preserves user toggles across restarts and
         # auto-fills cells for any newly added type/channel.

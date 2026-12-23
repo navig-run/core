@@ -347,6 +347,37 @@ def test_space_init_reports_a_missing_packaged_template(tmp_path, monkeypatch):
     assert "run /inbox to distil" not in result.output
 
 
+def test_doctor_does_not_offer_fix_for_an_incomplete_install(tmp_path, monkeypatch):
+    """With the packaged template absent, the distillery rows defaulted to action 'fix'
+    and the menu offered `--fix` -- which cannot create them until navig is reinstalled."""
+    from navig.commands import space as space_mod
+
+    dest = tmp_path / "proj"
+    assert runner.invoke(space_app, ["init", "proj", "--path", str(dest)]).exit_code == 0
+    # The template vanishes AFTER init and the distillery FILES are gone (their folders
+    # stay, so nothing else is repairable): a broken wheel, and only that.
+    for rel in (".navig/skills/inbox", ".navig/refs/notes"):
+        for f in sorted((dest / rel).rglob("*"), reverse=True):
+            if f.is_file() and f.name != ".gitkeep":  # .gitkeep is the skeleton's
+                f.unlink()
+        # An emptied folder's .gitkeep IS skeleton work `--fix` can do; lay it down so the
+        # only gaps left are the template's.
+        (dest / rel / ".gitkeep").touch()
+    monkeypatch.setattr(space_mod, "_SCAFFOLD_TEMPLATES", tmp_path / "not-installed")
+    monkeypatch.setattr(space_mod, "_link_space_capabilities", lambda p: [])
+    monkeypatch.setattr(space_mod, "_link_space_roots", lambda p: [])
+
+    diag = space_mod._diagnose_space(dest, "proj")
+
+    dist = next(g for g in diag["groups"] if g["name"].startswith("Distillery"))["checks"]
+    assert [c for c in dist if c["status"] != "ok"], "the fixture must leave distillery gaps"
+    assert not [c for c in dist if c.get("action") == "fix"], dist
+    fixable = [c for g in diag["groups"] for c in g["checks"] if c.get("action") == "fix"]
+    assert not fixable, fixable
+    assert diag["missing"], "the incomplete-install row is still reported"
+    assert "fix" not in [key for key, _ in space_mod._doctor_menu_options(diag)]
+
+
 def test_space_init_scaffolds_the_distillery_when_the_template_ships(tmp_path):
     """The happy path the wheel now delivers: the /inbox skill + library land in the space."""
     dest = tmp_path / "proj"

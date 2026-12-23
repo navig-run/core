@@ -54,6 +54,18 @@ def test_uninstalled_guard_is_informational_not_failure(repo: Path, monkeypatch)
     assert "guard install" in line
 
 
+def test_unreadable_settings_is_a_warning_not_optional(repo: Path, monkeypatch) -> None:
+    """Invalid JSON is not "not installed": `guard install` refuses to overwrite it, so a
+    green "optional" row would hide a guard the operator cannot enable until it is fixed."""
+    (repo / ".claude").mkdir()
+    (repo / ".claude" / "settings.json").write_text("{bad", encoding="utf-8")
+    monkeypatch.chdir(repo)
+    _icon, ok, line = check_repo_guard()[0]
+    assert ok is False
+    assert "settings.json is unreadable" in line
+    assert "not installed" not in line
+
+
 def test_installed_guard_reports_active_and_lock_free(repo: Path, monkeypatch) -> None:
     guard_install_cmd(repo=str(repo))
     monkeypatch.chdir(repo)

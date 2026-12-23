@@ -48,7 +48,7 @@ def status() -> None:
         con.print(
             f"  [cyan]{peer.hostname}[/cyan]"
             f"  [dim]{getattr(peer, 'gateway_url', '')}[/dim]"
-            f"  load={load_pct}%  caps=[{caps}]"
+            f"  load={load_pct}%  caps=\\[{caps}]"
         )
 
 

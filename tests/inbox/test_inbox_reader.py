@@ -221,3 +221,40 @@ class TestInboxReaderReadItem:
     def test_inbox_dir_property(self, tmp_path):
         reader = InboxReader(tmp_path)
         assert reader.inbox_dir == (tmp_path / ".navig" / "inbox").resolve()
+
+
+class TestContainment:
+    """The list, detail and approve routes serve what the reader returns, so an entry
+    that resolves outside ``.navig/inbox`` must never come back."""
+
+    @staticmethod
+    def _link(link: Path, target: Path) -> None:
+        import os
+
+        import pytest
+
+        try:
+            os.symlink(target, link)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks need a privilege this runner lacks")
+
+    def test_scan_skips_a_symlink_to_an_outside_file(self, tmp_path):
+        inbox = _make_inbox(tmp_path)
+        secret = tmp_path / "secret.md"
+        secret.write_text("outside", encoding="utf-8")
+        (inbox / "real.md").write_text(_SIMPLE_FILE, encoding="utf-8")
+        self._link(inbox / "leak.md", secret)
+        names = [i.name for i in InboxReader(tmp_path).scan(include_done=True)]
+        assert names == ["real.md"]
+
+    def test_read_item_refuses_a_symlink(self, tmp_path):
+        inbox = _make_inbox(tmp_path)
+        secret = tmp_path / "secret.md"
+        secret.write_text("outside", encoding="utf-8")
+        self._link(inbox / "leak.md", secret)
+        assert InboxReader(tmp_path).read_item("leak.md") is None
+
+    def test_read_item_refuses_a_parent_path(self, tmp_path):
+        _make_inbox(tmp_path)
+        (tmp_path / ".navig" / "outside.md").write_text("outside", encoding="utf-8")
+        assert InboxReader(tmp_path).read_item("../outside.md") is None

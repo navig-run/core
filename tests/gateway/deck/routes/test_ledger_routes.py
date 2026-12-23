@@ -310,6 +310,30 @@ async def test_undo_preview_when_confirm_false_makes_no_change(tmp_path, monkeyp
     assert stub.saves == 0
 
 
+@pytest.mark.parametrize("confirm", ["false", "true", 1, "yes"])
+async def test_undo_non_boolean_confirm_is_a_preview_not_an_undo(tmp_path, monkeypatch, confirm):
+    from aiohttp.test_utils import TestClient, TestServer
+
+    hist = tmp_path / "hist"
+    rec = _make_recorder(hist)
+    target = _record_config_change(rec)
+    stub = _StubConfigManager({"log_level": "DEBUG"})
+    before = len(_entries(_ledger(hist)))
+
+    async with TestClient(TestServer(_app(rec, monkeypatch))) as client:
+        with patch("navig.config.get_config_manager", return_value=stub):
+            r = await client.post(
+                "/api/deck/ledger/undo", json={"id": target.id, "confirm": confirm}
+            )
+            assert r.status == 200
+            assert (await r.json())["data"]["requires_confirm"] is True
+
+    # Only a JSON `true` performs: nothing was undone.
+    assert len(_entries(_ledger(hist))) == before
+    assert stub.cfg["log_level"] == "DEBUG"
+    assert stub.saves == 0
+
+
 # ─────────────────────────── undo — perform (chain-recorded) ──────────────
 
 

@@ -45,7 +45,11 @@ def test_persist_repairs_a_bookmark_whose_title_is_its_url(tmp_path, monkeypatch
     from navig.memory.links_db import LinksDB
 
     db = LinksDB(tmp_path / "links.db")
-    broken = db.add("https://www.anthropic.com/", title="https://www.anthropic.com/")
+    broken = db.add(
+        "https://www.anthropic.com/",
+        title="https://www.anthropic.com/",
+        tags=["imported", "safari"],
+    )
     intact = db.add("https://example.com/", title="Real Title")
     monkeypatch.setattr(import_cmd.links_db_mod, "get_links_db", lambda: db)
 
@@ -66,6 +70,51 @@ def test_persist_repairs_a_bookmark_whose_title_is_its_url(tmp_path, monkeypatch
     assert (added, skipped, repaired) == (0, 1, 1)
     assert db.get(broken).title == "Anthropic"
     assert db.get(intact).title == "Real Title"  # never clobbered
+
+
+def test_persist_leaves_a_non_safari_title_equal_to_its_url_alone(tmp_path, monkeypatch):
+    """title == url is only damage when the row came from the old Safari parser. A user's
+    own bookmark (or one imported from Chrome) whose title happens to be its URL must not
+    be overwritten by a later import of the same URL — it is a plain duplicate."""
+    from navig.commands import import_cmd
+    from navig.importers.models import ImportedItem
+    from navig.memory.links_db import LinksDB
+
+    db = LinksDB(tmp_path / "links.db")
+    url = "https://example.org/"
+    chrome_row = db.add(url, title=url, tags=["imported", "chrome"])
+    monkeypatch.setattr(import_cmd.links_db_mod, "get_links_db", lambda: db)
+
+    results = {"safari": [ImportedItem(source="safari", type="bookmark", label="New", value=url)]}
+
+    assert import_cmd._persist_bookmarks(results) == (0, 1, 0)
+    assert db.get(chrome_row).title == url
+
+
+def test_links_import_leaves_a_non_safari_title_equal_to_its_url_alone(tmp_path, monkeypatch):
+    """The parallel repair in `navig links import` (JSON path) had the same unguarded shape."""
+    import json
+
+    from navig.commands import links as links_mod
+    from navig.memory.links_db import LinksDB
+
+    db = LinksDB(tmp_path / "links.db")
+    url = "https://example.org/"
+    mine = db.add(url, title=url, tags=["work"])
+    safari = db.add("https://safari.example/", title="https://safari.example/",
+                    tags=["imported", "safari"])
+    monkeypatch.setattr(links_mod._links_db_mod, "get_links_db", lambda: db)
+    src = tmp_path / "links.json"
+    src.write_text(json.dumps([
+        {"url": url, "title": "Overwritten"},
+        {"url": "https://safari.example/", "title": "Repaired"},
+    ]), encoding="utf-8")
+
+    result = runner.invoke(links_mod.links_app, ["import", str(src), "--source", "json"])
+
+    assert result.exit_code == 0, result.output
+    assert db.get(mine).title == url
+    assert db.get(safari).title == "Repaired"
 
 
 # ── an unreadable source is a FAILURE, not an empty import ────────────────────
@@ -148,3 +197,22 @@ class TestImportFailureIsNotEmptySuccess:
         )
         assert result.exit_code == 1
         json.loads(result.stdout)  # stdout is still exactly one JSON document
+
+
+def test_links_import_stops_at_the_real_cause_for_an_unreadable_source(tmp_path, monkeypatch):
+    """`navig links import` printed the recorded cause, then fell into the JSON fallback,
+    which json.load()ed the SQLite file and died on an unrelated decode error."""
+    from navig.commands import links as links_mod
+    from navig.memory.links_db import LinksDB
+
+    db = LinksDB(tmp_path / "links.db")
+    monkeypatch.setattr(links_mod._links_db_mod, "get_links_db", lambda: db)
+    src = _unreadable_places(tmp_path)
+
+    result = runner.invoke(links_mod.links_app, ["import", str(src), "--source", "firefox"])
+
+    assert result.exit_code == 1, result.output
+    assert "could not read source" in " ".join(result.output.split())
+    assert not isinstance(result.exception, (UnicodeDecodeError, ValueError)), (
+        f"fell through to the JSON fallback: {result.exception!r}"
+    )

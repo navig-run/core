@@ -67,6 +67,38 @@ def _functions(tree: ast.AST):
             yield node
 
 
+def _function_findings(fn: ast.AST, lazy: set[str]) -> list[tuple[int, str]]:
+    """(lineno, message) for every submodule patch not preceded by its package patch.
+
+    The order is load-bearing: patched after the submodule, the package name resolves
+    through ``__getattr__`` to the FAKE, monkeypatch records that as the original, and
+    teardown restores the fake into the package for good.
+    """
+    targets = _setattr_targets(fn)
+    first_patch: dict[str, int] = {}
+    for target, lineno in targets:
+        first_patch[target] = min(lineno, first_patch.get(target, lineno))
+
+    out: list[tuple[int, str]] = []
+    for target, lineno in targets:
+        parts = target.split(".")
+        # navig.providers.<submodule>.<Name>  — 4+ parts, name is lazy
+        if len(parts) < 4:
+            continue
+        if parts[0] != "navig" or parts[1] != "providers":
+            continue
+        name = parts[-1]
+        if name not in lazy:
+            continue
+        package = f"navig.providers.{name}"
+        if package not in first_patch:
+            out.append((lineno, f"patches {target!r} but not {package!r}"))
+        elif first_patch[package] > lineno:
+            out.append((lineno, f"patches {target!r} BEFORE {package!r}"))
+        # else: the package name is patched first — reversible
+    return out
+
+
 def test_a_lazily_reexported_name_is_never_patched_at_the_submodule_alone() -> None:
     lazy = _lazy_exported_names()
     assert lazy, "navig.providers exposes no lazy names; this guard is inert"
@@ -79,29 +111,10 @@ def test_a_lazily_reexported_name_is_never_patched_at_the_submodule_alone() -> N
         except (OSError, SyntaxError):
             continue
 
+        rel = path.relative_to(CORE_TESTS.parent).as_posix()
         for fn in _functions(tree):
-            targets = _setattr_targets(fn)
-            if not targets:
-                continue
-            patched = {t for t, _ in targets}
-
-            for target, lineno in targets:
-                parts = target.split(".")
-                # navig.providers.<submodule>.<Name>  — 4+ parts, name is lazy
-                if len(parts) < 4:
-                    continue
-                if parts[0] != "navig" or parts[1] != "providers":
-                    continue
-                name = parts[-1]
-                if name not in lazy:
-                    continue
-                if f"navig.providers.{name}" in patched:
-                    continue  # the package name is patched too — reversible
-                rel = path.relative_to(CORE_TESTS.parent).as_posix()
-                findings.append(
-                    f"{rel}:{lineno}: patches {target!r} but not "
-                    f"'navig.providers.{name}'"
-                )
+            for lineno, message in _function_findings(fn, lazy):
+                findings.append(f"{rel}:{lineno}: {message}")
 
     assert not findings, (
         "`navig.providers.__getattr__` caches a resolved lazy export into the package's "
@@ -112,6 +125,28 @@ def test_a_lazily_reexported_name_is_never_patched_at_the_submodule_alone() -> N
         "    monkeypatch.setattr('navig.providers.<submodule>.<Name>', fake)\n\n"
         + "\n".join(f"  {f}" for f in findings)
     )
+
+
+def test_the_package_patch_must_come_first() -> None:
+    """Patching both names is not enough — the submodule-first order still poisons."""
+    lazy = {"AuthProfileManager"}
+    sub = "monkeypatch.setattr('navig.providers.auth.AuthProfileManager', F)"
+    pkg = "monkeypatch.setattr('navig.providers.AuthProfileManager', F)"
+
+    def findings(*lines: str) -> list[tuple[int, str]]:
+        body = "".join(f"    {line}\n" for line in lines)
+        fn = ast.parse(f"def test_x(monkeypatch):\n{body}").body[0]
+        return _function_findings(fn, lazy)
+
+    assert findings(pkg, sub) == []
+    assert [m for _, m in findings(sub, pkg)] == [
+        "patches 'navig.providers.auth.AuthProfileManager' BEFORE "
+        "'navig.providers.AuthProfileManager'"
+    ]
+    assert [m for _, m in findings(sub)] == [
+        "patches 'navig.providers.auth.AuthProfileManager' but not "
+        "'navig.providers.AuthProfileManager'"
+    ]
 
 
 def test_the_caching_that_makes_this_dangerous_still_exists() -> None:

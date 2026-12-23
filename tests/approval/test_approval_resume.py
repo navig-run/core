@@ -353,3 +353,96 @@ async def test_the_result_is_routed_to_the_channel_that_asked(monkeypatch):
     assert sent and sent[0]["type"] == "approval_resume"
     assert sent[0]["only_channels"] == ["deck", "telegram"]
     assert sent[0]["data"]["user_id"] == "42"
+
+
+# ── The re-entered turn carries the grant, not just the prose ─────────────────────
+
+
+@pytest.fixture
+def _fresh_gate(monkeypatch):
+    from navig.tools.approval import (
+        ApprovalPolicy,
+        reset_approval_gate,
+        set_approval_policy,
+    )
+
+    monkeypatch.delenv("NAVIG_ALLOW_ALL_COMMANDS", raising=False)
+    reset_approval_gate()
+    set_approval_policy(ApprovalPolicy.CONFIRM_DESTRUCTIVE)
+    yield
+    reset_approval_gate()
+    set_approval_policy(ApprovalPolicy.CONFIRM_DESTRUCTIVE)
+
+
+async def test_the_resumed_call_is_not_asked_again_but_only_once(_fresh_gate, monkeypatch):
+    """The late Approve must complete the action, not page the operator a second time.
+
+    The record is written by the real manager backend (so the parameters the operator saw
+    are what the grant carries); the re-entered turn's first identical call proceeds
+    unprompted, a repeat — or a call with different parameters — is asked again.
+    """
+    from navig.agent.conv import agent as agent_mod
+    from navig.approval import resume
+    from navig.tools.approval import bind_approval_manager, gate_agent_tool_call
+
+    params = {"command": "rm -rf /srv/old-release"}
+    asked: list[dict] = []
+
+    class _Manager:
+        async def request_approval(self, **kwargs):
+            asked.append(kwargs)
+            resume.record(
+                "r9",
+                session_key=kwargs["session_key"],
+                channel=kwargs["channel"],
+                user_id=kwargs["user_id"],
+                tool_name=kwargs["command"],
+                parameters=kwargs.get("parameters"),
+            )
+            return False  # the turn gave up waiting
+
+    bind_approval_manager(_Manager(), None)
+    first = await gate_agent_tool_call("bash_exec", parameters=params, session_key="telegram:42")
+    assert first is not None and len(asked) == 1
+
+    outcomes: list[str | None] = []
+
+    class _StubAgent:
+        def __init__(self, *a, **kw):
+            pass
+
+        async def run_agentic(self, message, *, session_key=""):
+            outcomes.append(await gate_agent_tool_call("bash_exec", parameters=dict(params)))
+            outcomes.append(await gate_agent_tool_call("bash_exec", parameters=params))
+            return "ran"
+
+    monkeypatch.setattr(agent_mod, "ConversationalAgent", _StubAgent)
+    spy = _Spy()
+    assert await resume.resume_after_approval("r9", deliver=spy.deliver) is True
+
+    assert outcomes[0] is None, "the approved call was gated again after a late Approve"
+    assert len(asked) == 2, "the grant is single-use: a repeat must ask the operator again"
+    assert outcomes[1] is not None
+
+
+async def test_a_resume_grant_does_not_cover_other_parameters(_fresh_gate):
+    from navig.tools.approval import (
+        ResumeGrant,
+        bind_approval_manager,
+        gate_agent_tool_call,
+        normalize_grant_parameters,
+        resume_grant,
+    )
+
+    asked: list[dict] = []
+
+    class _Manager:
+        async def request_approval(self, **kwargs):
+            asked.append(kwargs)
+            return False
+
+    bind_approval_manager(_Manager(), None)
+    grant = ResumeGrant("bash_exec", normalize_grant_parameters({"command": "rm a"}))
+    with resume_grant(grant):
+        denied = await gate_agent_tool_call("bash_exec", parameters={"command": "rm b"})
+    assert denied is not None and len(asked) == 1 and grant.used is False

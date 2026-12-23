@@ -36,6 +36,13 @@ def _make_checkout(tmp_path: Path, *, dist: str = "navig-demo", pkg: str = "navi
     return root
 
 
+@pytest.fixture(autouse=True)
+def _no_real_install_records(monkeypatch):
+    """The dead-install check reads this interpreter's REAL records; a dev machine with a
+    leftover editable from a deleted worktree would add a row to every case here."""
+    monkeypatch.setattr("navig.plugins.sources.installed_navig_records", lambda: {})
+
+
 @pytest.fixture
 def _in_checkout(monkeypatch, tmp_path):
     root = _make_checkout(tmp_path)
@@ -65,6 +72,25 @@ def test_reports_nothing_outside_a_development_checkout(monkeypatch):
         "navig.commands.repo.repo_root", lambda cwd=None: None, raising=False
     )
     assert check_plugin_sources() == []
+
+
+def test_a_dead_install_is_reported_outside_a_checkout(monkeypatch, tmp_path):
+    """A PyPI core with a plugin still editable from a deleted checkout: the state the
+    dead-install row exists for, and outside a checkout it used to report nothing."""
+    import json
+
+    gone = tmp_path / "deleted-worktree" / "plugins" / "navig-paperwork"
+    record = ["0.1.0", json.dumps({"url": gone.as_uri(), "dir_info": {"editable": True}})]
+    monkeypatch.delenv("NAVIG_INVOCATION_CWD", raising=False)
+    monkeypatch.setattr(
+        "navig.commands.repo.repo_root", lambda cwd=None: None, raising=False
+    )
+    monkeypatch.setattr(
+        "navig.plugins.sources.installed_navig_records", lambda: {"navig-paperwork": record}
+    )
+    (row,) = check_plugin_sources()
+    assert row.label == "dead installs" and row[0] == _ERR
+    assert "-m pip uninstall -y navig-paperwork" in row.detail
 
 
 def test_reports_nothing_when_the_checkout_has_no_core_pyproject(monkeypatch, tmp_path):
@@ -235,6 +261,18 @@ def test_stale_within_the_floor_is_a_warning(monkeypatch):
     ))
     assert row[0] == _WARN and row[1] is False
     assert "navig-b 1.0.0→1.1.0" in row.detail
+
+
+def test_an_extra_only_floor_breach_warns_and_names_the_extra(monkeypatch):
+    """`pip install -e core` does not install the voice extra; claiming it replaces the
+    plugin was false. The row stays a warning and names core[voice]."""
+    row = _stale_row(monkeypatch, _audit(
+        stale=(("navig-a", "0.1.0", "0.2.0"),),
+        below_extra_floor=(("navig-a", "voice"),),
+        stale_fix_paths=("plugins/navig-a",),
+    ))
+    assert row[0] == _WARN and row[1] is False
+    assert "core[voice]" in row.detail
 
 
 def test_current_installs_render_no_stale_row(monkeypatch):

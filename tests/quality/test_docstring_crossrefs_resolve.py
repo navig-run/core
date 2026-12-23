@@ -55,7 +55,8 @@ import pytest
 pytestmark = [pytest.mark.xdist_group("whole_tree_ast_2"), pytest.mark.timeout(300)]
 
 _ROOT = Path(__file__).resolve().parents[3]
-_REF = re.compile(r":(?:func|meth|class|data|attr|exc):`~?([A-Za-z_][\w.]*)`")
+# `(?:\(\))?` — Sphinx accepts `:func:`name()``, and a typo in that form must not slip past.
+_REF = re.compile(r":(?:func|meth|class|data|attr|exc):`~?([A-Za-z_][\w.]*)(?:\(\))?`")
 
 
 def _roots() -> list[Path]:
@@ -130,3 +131,12 @@ def test_every_bare_docstring_reference_resolves(scan):
         "tree — a reader following these to check the claim finds nothing:\n  "
         + "\n  ".join(f"{f}: {sorted(v)}" for f, v in sorted(bad.items()))
     )
+
+
+def test_a_reference_with_trailing_parentheses_is_checked():
+    """`:func:`missing()`` used to fall outside the regex and pass unchecked."""
+    assert _REF.findall(":func:`foo()` and :class:`~pkg.Bar` and :meth:`baz`") == [
+        "foo",
+        "pkg.Bar",
+        "baz",
+    ]

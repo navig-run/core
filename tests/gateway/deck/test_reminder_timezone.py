@@ -17,11 +17,15 @@ UTC = timezone.utc
 
 
 class _FakeReq:
-    def __init__(self, body):
+    def __init__(self, body, state=None):
         self._body = body
+        self._state = state or {}
 
     async def json(self):
         return self._body
+
+    def get(self, key, default=None):
+        return self._state.get(key, default)
 
 
 class _CapturingStore:
@@ -111,3 +115,31 @@ async def test_add_falls_back_to_deck_only_without_a_telegram_user(monkeypatch):
         _FakeReq({"message": "x", "fire_at": "2030-01-01T12:00:00Z"})
     )
     assert store.chat_id == 0  # chat-less → delivers via the deck feed (#623), not dropped
+
+
+async def test_add_pushes_to_the_authenticated_telegram_caller(monkeypatch):
+    # Two allowed users: the default resolver picks the FIRST (5); the caller is the second.
+    _mock_resolve(monkeypatch, (5, 5))
+    store = _CapturingStore()
+    monkeypatch.setattr(apps, "_get_runtime_store", lambda: store)
+    resp = await apps.handle_deck_apps_reminders_add(
+        _FakeReq(
+            {"message": "private", "fire_at": "2030-01-01T12:00:00Z"},
+            {"deck_user_id": 7, "deck_auth_local": False},
+        )
+    )
+    assert resp.status == 201
+    assert store.chat_id == 7  # the caller's chat, never the first allowed user's
+
+
+async def test_add_from_the_local_desktop_keeps_the_default_chat(monkeypatch):
+    _mock_resolve(monkeypatch, (5, 5))
+    store = _CapturingStore()
+    monkeypatch.setattr(apps, "_get_runtime_store", lambda: store)
+    await apps.handle_deck_apps_reminders_add(
+        _FakeReq(
+            {"message": "x", "fire_at": "2030-01-01T12:00:00Z"},
+            {"deck_user_id": 1, "deck_auth_local": True},
+        )
+    )
+    assert store.chat_id == 5  # local/Bearer identifies no Telegram user -> the default

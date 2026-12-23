@@ -18,7 +18,9 @@ desktop clock is a source of confusion with no upside until they are somewhere e
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import datetime, timedelta, timezone, tzinfo
+
+UTC = timezone.utc  # the stdlib UTC alias is 3.11+; core supports Python 3.10
 
 __all__ = ["LOCAL", "from_utc_iso", "local_now", "to_local", "to_utc_iso"]
 
@@ -51,7 +53,13 @@ class _SystemZone(tzinfo):
             local = utc.astimezone()
         except (OverflowError, OSError, ValueError):  # outside the platform's range
             local = utc.astimezone(datetime.now().astimezone().tzinfo)
-        return local.replace(tzinfo=self)
+        result = local.replace(tzinfo=self)
+        # In the repeated hour after a fall-back change the wall time exists twice; utcoffset()
+        # re-derives from the wall time and picks the FIRST (summer) one. Mark the second with
+        # fold=1, or 01:30Z in Paris reads back as 02:30+02:00 and fires an hour early.
+        if result.utcoffset() != local.utcoffset():
+            result = result.replace(fold=1)
+        return result
 
     def __repr__(self) -> str:
         return "LOCAL"

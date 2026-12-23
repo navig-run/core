@@ -96,3 +96,14 @@ def test_status_output_does_not_contain_the_key(monkeypatch: pytest.MonkeyPatch)
     )
     # ...while still answering the question the command exists to answer.
     assert "deck.example.workers.dev" in result.output, result.output
+
+
+def test_a_key_appended_after_an_existing_query_is_redacted() -> None:
+    """`--url https://d/?x=y` makes `_connect_url` produce `?x=y/connect?key=…`, which
+    parse_qsl reads as one value of `x` — the key must still not survive."""
+    url = f"https://deck.example/?x=y/connect?key={_KEY}&v=1"
+    out = redact_key_in_url(url)
+
+    assert _KEY not in out, out
+    assert "v=1" in out
+    assert "REDACTED" in out

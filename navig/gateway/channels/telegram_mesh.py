@@ -129,7 +129,18 @@ class TelegramMeshMixin:
             if isinstance(me, dict):
                 nodes.insert(0, {**me, "is_self": True})
 
-            leader = next((n for n in nodes if str(n.get("role", "")).lower() == "leader"), None)
+            leader = next(
+                (
+                    n
+                    for n in nodes
+                    if str(n.get("role", "")).lower() == "leader"
+                    # A record stays in the payload until the 900 s eviction, so a
+                    # dead leader still arrives with health=offline; registry.get_leader()
+                    # rejects offline records and this selection must too.
+                    and str(n.get("health", "")).lower() != "offline"
+                ),
+                None,
+            )
             if not leader:
                 await self.send_message(
                     chat_id,
@@ -150,6 +161,23 @@ class TelegramMeshMixin:
             await self.send_message(chat_id, _t("tg.mesh.leader_failed"))
 
     # ── /mesh ─────────────────────────────────────────────────────────────────
+
+    @staticmethod
+    def _mesh_enabled() -> bool:
+        """The configured mesh flag, through the coercion the gateway itself boots with.
+
+        ``/mesh/peers`` serves its locally built registry even when discovery was
+        never created, so ``bool(self)`` in the payload cannot say the mesh is on.
+        """
+        from navig.config import get_config_manager
+        from navig.core.coerce import coerce_bool
+
+        cm = get_config_manager()
+        mesh_cfg = cm.global_config.get("mesh", {}) if cm.global_config else {}
+        if not isinstance(mesh_cfg, dict):
+            return True
+        # Missing key → True, exactly like server.py's _section_enabled(..., True).
+        return coerce_bool(mesh_cfg.get("enabled"), default=True)
 
     async def _handle_mesh_toggle(self, chat_id: int, text: str = "") -> None:
         """
@@ -175,9 +203,11 @@ class TelegramMeshMixin:
                 me = payload.get("self") or {}
                 peer_count = len(payload.get("peers") or [])
                 role = me.get("role", "unknown")
-                # A node that knows its own record is participating; that is the honest
-                # reading of "enabled" from the data actually available here.
-                enabled = bool(me)
+                # The route ALWAYS answers with the registry's self record — even with
+                # mesh.enabled=false and no discovery running — so bool(me) reported the
+                # mesh active for every successful request. The config flag the gateway
+                # boots discovery from is the honest reading.
+                enabled = self._mesh_enabled()
                 icon = "🟢" if enabled else "⚫"
                 await self.send_message(
                     chat_id,

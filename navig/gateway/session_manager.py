@@ -354,8 +354,12 @@ Conversation:
 
 Summary:"""
 
+            # Through the router's summarize mode at low effort. This passed
+            # model="fast", which is a model OVERRIDE: it bypassed the router and
+            # parsed as openrouter:"fast", so on any other setup every summary
+            # failed and compaction stored the placeholder below instead.
             summary = await asyncio.get_running_loop().run_in_executor(
-                None, lambda: ask_ai_with_context(prompt, model="fast")
+                None, lambda: ask_ai_with_context(prompt, mode="summarize", effort="low")
             )
 
             return summary.strip()

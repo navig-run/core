@@ -314,10 +314,25 @@ def collect_safety(config_manager: Any) -> dict[str, Any]:
         pass
     out["locks"] = locks
 
+    # A marker whose owner died (SIGKILL, crash) stays on disk on purpose; classify it the
+    # way the doctor does so an interrupted op is not shown as running forever.
+    running = interrupted = 0
     try:
-        out["inflight"] = len(recorder.iter_inflight())
+        from navig import operation_inflight as _inflight
+
+        for marker in recorder.iter_inflight():
+            try:
+                alive = _inflight.pid_is_alive(marker.pid, marker.create_time)
+            except Exception:  # noqa: BLE001
+                alive = True  # indeterminate → assume alive, never over-report interrupted
+            if alive:
+                running += 1
+            else:
+                interrupted += 1
     except Exception:  # noqa: BLE001
-        out["inflight"] = 0
+        pass
+    out["inflight"] = running
+    out["interrupted"] = interrupted
     return out
 
 
@@ -777,6 +792,13 @@ def make_safety_panel(data: dict[str, Any]) -> Panel:
 
     inflight = s.get("inflight") or 0
     _row(t, "In flight", f"[cyan]● {inflight} running[/cyan]" if inflight else "[dim]○ idle[/dim]")
+    interrupted = s.get("interrupted") or 0
+    if interrupted:
+        _row(
+            t,
+            "Interrupted",
+            f"[yellow]⚠ {interrupted} never completed[/yellow]  [dim]→ navig ledger reap[/dim]",
+        )
 
     store = data.get("store")
     if store:

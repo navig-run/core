@@ -407,7 +407,20 @@ class TaskQueue:
             ]
             for task_id in to_remove:
                 del self._tasks[task_id]
-                self._completed.discard(task_id)
+            # A WAITING task still needs every prerequisite in _completed to ever
+            # become runnable, so a completion stays recorded while anything not
+            # yet finished depends on it — even after the task record itself goes.
+            still_needed = {
+                dep_id
+                for task in self._tasks.values()
+                if task.status not in terminal
+                for dep_id in task.dependencies
+            }
+            self._completed = {
+                task_id
+                for task_id in self._completed
+                if task_id in self._tasks or task_id in still_needed
+            }
             self._persist()
             return len(to_remove)
 

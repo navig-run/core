@@ -159,6 +159,16 @@ class EngagementCoordinator:
             logger.debug("Daily proactive limit reached, skipping tick")
             return None
 
+        # The cooldown check and the send record must be one step across processes,
+        # or two ticking processes both pass the cooldown and both deliver.
+        with self.state.proactive_send_lock():
+            winner = self._select_and_record()
+        if winner is not None:
+            self._deliver(winner)
+        return winner
+
+    def _select_and_record(self) -> EngagementResult | None:
+        """Pick the eligible action and record it; the caller holds the send lock."""
         # Get current state
         operator_state = self.state.get_operator_state()
         time_of_day = self.state.get_time_of_day()
@@ -214,9 +224,8 @@ class EngagementCoordinator:
         candidates.sort(key=lambda c: c.priority, reverse=True)
         winner = candidates[0]
 
-        # Record and deliver
+        # Record (delivery happens once the lock is released)
         self._record_send(winner)
-        self._deliver(winner)
 
         logger.info(
             "Proactive engagement: %s (priority=%s, state=%s)",

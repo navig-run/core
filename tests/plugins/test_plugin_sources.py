@@ -147,7 +147,7 @@ def test_a_declared_path_that_does_not_exist_is_unresolved(tmp_path):
     assert audit.unresolved == ((DIST, "declared path missing"),)
 
 
-def test_fix_paths_are_repo_relative_and_aligned_with_shadowed(tmp_path, monkeypatch):
+def test_fix_paths_are_absolute_and_aligned_with_shadowed(tmp_path, monkeypatch):
     """The row prints these as a `pip install -e` remedy, so order and form matter."""
     root = _checkout(tmp_path)
     monkeypatch.setattr(
@@ -156,7 +156,7 @@ def test_fix_paths_are_repo_relative_and_aligned_with_shadowed(tmp_path, monkeyp
     audit = audit_plugin_sources(root)
     assert audit is not None
     assert len(audit.fix_paths) == len(audit.shadowed)
-    assert audit.fix_paths == (f"plugins/{DIST}",)
+    assert audit.fix_paths == (str((root / "plugins" / DIST).resolve()),)
 
 
 # ── the root-agnostic predicate ──────────────────────────────────────────────
@@ -223,7 +223,7 @@ def test_an_old_version_record_is_stale_even_though_it_resolves_to_source(
     assert audit.verified == (DIST,), "still wired to the source — not shadowed"
     assert audit.stale == ((DIST, "0.1.0", "0.3.0"),)
     assert audit.below_floor == (), "0.1.0 still satisfies >=0.1.0"
-    assert audit.stale_fix_paths == (f"plugins/{DIST}",)
+    assert audit.stale_fix_paths == (str((root / "plugins" / DIST).resolve()),)
 
 
 def test_a_record_below_cores_floor_is_named(tmp_path, monkeypatch):
@@ -235,8 +235,9 @@ def test_a_record_below_cores_floor_is_named(tmp_path, monkeypatch):
     assert audit.below_floor == (DIST,)
 
 
-def test_an_extras_floor_counts_too(tmp_path, monkeypatch):
-    """`pip install -e core[x]` re-resolves an extra exactly like a hard dependency."""
+def test_an_extras_floor_is_named_with_its_extra_not_as_a_hard_floor(tmp_path, monkeypatch):
+    """A plain `pip install -e core` does not activate an extra, so an extra-only floor
+    is not the hard-floor error; only `pip install -e core[demo]` would enforce it."""
     root = _versioned_checkout(tmp_path, source="0.2.0", floor=None)
     body = (root / "core" / "pyproject.toml").read_text(encoding="utf-8")
     body = body.replace(
@@ -246,7 +247,32 @@ def test_an_extras_floor_counts_too(tmp_path, monkeypatch):
     (root / "core" / "pyproject.toml").write_text(body, encoding="utf-8")
     _resolving_to_source(monkeypatch, root, "0.1.0")
     audit = audit_plugin_sources(root)
-    assert audit is not None and audit.below_floor == (DIST,)
+    assert audit is not None and audit.below_floor == ()
+    assert audit.stale == ((DIST, "0.1.0", "0.2.0"),)
+    assert audit.below_extra_floor == ((DIST, "demo"),)
+
+
+def test_the_version_comes_from_the_checkout_the_install_resolves_to(tmp_path, monkeypatch):
+    """Run from checkout B (0.2.0) while the editable points at checkout A (0.1.0): the
+    install matches A's source, so it is current — and any repair names A, not B."""
+    root = _versioned_checkout(tmp_path, source="0.2.0", floor=None)
+    other = tmp_path / "other" / "plugins" / DIST
+    (other / PKG).mkdir(parents=True)
+    origin = other / PKG / "__init__.py"
+    origin.write_text("", encoding="utf-8")
+    (other / "pyproject.toml").write_text(
+        f'[project]\nname = "{DIST}"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name: _spec_at(origin))
+    monkeypatch.setattr(importlib.metadata, "version", lambda dist: "0.1.0")
+    audit = audit_plugin_sources(root)
+    assert audit is not None and audit.verified == (DIST,)
+    assert audit.stale == ()
+
+    monkeypatch.setattr(importlib.metadata, "version", lambda dist: "0.0.9")
+    audit = audit_plugin_sources(root)
+    assert audit is not None and audit.stale == ((DIST, "0.0.9", "0.1.0"),)
+    assert Path(audit.stale_fix_paths[0]) == other.resolve()
 
 
 def test_a_source_without_a_static_version_yields_no_stale_verdict(tmp_path, monkeypatch):
@@ -314,7 +340,7 @@ def test_a_local_dependency_joins_the_remedy(tmp_path):
     root = _graph(tmp_path, {"navig-download": ["navig-browser", "yt-dlp"], "navig-browser": []})
     assert with_local_dependencies(["plugins/navig-download"], root) == (
         "plugins/navig-download",
-        "plugins/navig-browser",
+        str((root / "plugins" / "navig-browser").resolve()),
     ), "a third-party dependency (yt-dlp) is pip's business, not the remedy's"
 
 
@@ -322,8 +348,8 @@ def test_local_dependencies_are_followed_transitively_and_cycles_end(tmp_path):
     root = _graph(tmp_path, {"navig-a": ["navig-b"], "navig-b": ["navig-c"], "navig-c": ["navig-a"]})
     assert with_local_dependencies(["plugins/navig-a"], root) == (
         "plugins/navig-a",
-        "plugins/navig-b",
-        "plugins/navig-c",
+        str((root / "plugins" / "navig-b").resolve()),
+        str((root / "plugins" / "navig-c").resolve()),
     )
 
 
@@ -332,6 +358,51 @@ def test_given_paths_keep_their_order_and_are_not_repeated(tmp_path):
     assert with_local_dependencies(["plugins/navig-b", "plugins/navig-a"], root) == (
         "plugins/navig-b",
         "plugins/navig-a",
+    )
+
+
+def test_remedy_paths_work_from_a_subdirectory(tmp_path, monkeypatch):
+    """doctor run from core/: a root-relative `plugins/navig-x` pasted back into that
+    shell named core/plugins/navig-x. Every remedy path must exist from any cwd."""
+    root = _versioned_checkout(tmp_path, source="0.3.0", floor=None)
+    _resolving_to_source(monkeypatch, root, "0.1.0")
+    monkeypatch.chdir(root / "core")
+    audit = audit_plugin_sources(root)
+    assert audit is not None and audit.stale_fix_paths
+    for path in audit.stale_fix_paths:
+        assert Path(path).is_dir(), path
+    shadow = _checkout(tmp_path / "s")
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name: _spec_at(_installed_copy(tmp_path / "s"))
+    )
+    monkeypatch.chdir(shadow / "core")
+    audit = audit_plugin_sources(shadow)
+    assert audit is not None and audit.fix_paths
+    for path in audit.fix_paths:
+        assert Path(path).is_dir(), path
+
+
+def test_a_remedy_path_with_a_space_is_quoted():
+    cmd = editable_install_command([r"C:\My Repo\plugins\navig-a"])
+    assert cmd.endswith(r'-m pip install -e "C:\My Repo\plugins\navig-a"')
+
+
+def test_python_310_reads_toml_through_the_tomli_backport(tmp_path, monkeypatch):
+    """No stdlib ``tomllib`` (Python 3.10): the ``tomli`` backport core installs must answer.
+
+    Every parser imported ``tomllib`` alone, so on 3.10 the remedy silently omitted local
+    dependencies and the interpreter audit probed nothing.
+    """
+    import sys
+
+    import tomllib as real_tomllib
+
+    root = _graph(tmp_path, {"navig-a": ["navig-b"], "navig-b": []})
+    monkeypatch.setitem(sys.modules, "tomllib", None)  # import tomllib -> ImportError
+    monkeypatch.setitem(sys.modules, "tomli", real_tomllib)
+    assert with_local_dependencies(["plugins/navig-a"], root) == (
+        "plugins/navig-a",
+        str((root / "plugins" / "navig-b").resolve()),
     )
 
 
@@ -383,3 +454,16 @@ def test_a_windows_drive_url_is_read_as_a_drive_path(tmp_path):
 def test_the_uninstall_remedy_names_the_interpreter():
     cmd = uninstall_command(["navig-paperwork"], executable=r"C:\Py 3\python.exe")
     assert cmd == r'"C:\Py 3\python.exe" -m pip uninstall -y navig-paperwork'
+
+
+def test_a_unc_file_url_keeps_its_server(tmp_path):
+    """file://server/share/repo names a network checkout; reading only the path checked a
+    local drive-root folder and called a live install dead."""
+    import json
+
+    from navig.plugins.sources import _editable_dir
+
+    url = json.dumps({"url": "file://server/share/repo", "dir_info": {"editable": True}})
+    assert str(_editable_dir(url)).replace("\\", "/") == "//server/share/repo"
+    local = json.dumps({"url": "file://localhost/E:/x", "dir_info": {"editable": True}})
+    assert str(_editable_dir(local)).replace("\\", "/") == "E:/x"

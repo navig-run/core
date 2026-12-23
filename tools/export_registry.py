@@ -40,6 +40,7 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -139,8 +140,8 @@ def _entry_point_source(ep: object) -> Path | None:
         return None
     try:
         spec = importlib.util.find_spec(module)
-    except (ImportError, AttributeError, ValueError):
-        return None
+    except Exception:  # noqa: BLE001 — find_spec runs the parent package: one broken
+        return None  # plugin must not empty the whole entry-point list
     if spec is None:
         return None
     origin = getattr(spec, "origin", None)
@@ -365,6 +366,23 @@ def _render_artifacts(manifest: dict, fmt: str, deprecations: bool) -> dict[str,
     return out
 
 
+_MD_STAMP = re.compile(r"^_Generated (.*)_$", re.MULTILINE)
+
+
+def _committed_stamp(rel: str, text: str) -> str | None:
+    """The ``generated_at`` a committed artifact carries, or None when it has none."""
+    if rel.endswith(".json"):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return None
+        return data.get("generated_at") if isinstance(data, dict) else None
+    if rel.endswith(".md"):
+        m = _MD_STAMP.search(text)
+        return m.group(1) if m else None
+    return None
+
+
 def _check_artifacts(output_dir: Path, manifest: dict, fmt: str, deprecations: bool) -> int:
     """Compare what a regen WOULD write against ``output_dir``; write nothing.
 
@@ -375,21 +393,23 @@ def _check_artifacts(output_dir: Path, manifest: dict, fmt: str, deprecations: b
     matches, 1 when any is missing or differs — each one named, with the regenerate
     command. Never writes.
     """
-    stamp = None
-    try:
-        stamp = json.loads((output_dir / "commands.json").read_text(encoding="utf-8")).get("generated_at")
-    except (OSError, ValueError):
-        pass
-    if stamp:
-        manifest = dict(manifest, generated_at=stamp)
+    # Each artifact's OWN committed stamp: the regen hook restores timestamp churn per
+    # file, so the three can carry different stamps with identical content — carrying
+    # only commands.json's into every render reported the other two stale on the clock.
+    rendered: dict[str | None, dict[str, str]] = {}
     stale: list[str] = []
-    for rel, want in _render_artifacts(manifest, fmt, deprecations).items():
+    for rel in _render_artifacts(manifest, fmt, deprecations):
         path = output_dir / rel
         try:
             have = path.read_text(encoding="utf-8")
         except OSError:
             stale.append(f"{path}: missing")
             continue
+        stamp = _committed_stamp(rel, have)
+        if stamp not in rendered:
+            stamped = dict(manifest, generated_at=stamp) if stamp else manifest
+            rendered[stamp] = _render_artifacts(stamped, fmt, deprecations)
+        want = rendered[stamp][rel]
         if have.replace("\r\n", "\n") != want.replace("\r\n", "\n"):
             stale.append(f"{path}: differs from a fresh regen")
     if not stale:

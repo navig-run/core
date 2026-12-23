@@ -1,4 +1,4 @@
-> **Exhaustive reference (2026-10-09):** this is the full command reference (it ships with the package). For the friendly human entry point, start at [docs/guides/HANDBOOK.md](../../../docs/guides/HANDBOOK.md).
+> **Exhaustive reference (2026-10-09):** this is the full command reference (it ships with the package). For a friendly daily cheat sheet, start at [QUICK_REFERENCE.md](QUICK_REFERENCE.md).
 
 # NAVIG - AI-Optimized Command Reference Guide
 
@@ -372,7 +372,8 @@ navig host all "uptime" --json -y  # Every host; stdout is exactly one JSON docu
 navig host monitor show            # Health overview
 navig host monitor show --disk     # Disk usage
 navig host security show           # Security scan
-navig host firewall                # Firewall status
+navig host security show --firewall  # Firewall status (UFW on the host)
+navig host firewall                # Hetzner Cloud firewalls
 navig host maintenance update      # Update packages
 navig host maintenance clean       # Cleanup
 
@@ -485,7 +486,7 @@ so `workflow → flow` is a migration to a dead end. The live successor is **Blo
 | `workflow run <name>` | `navig apply <name>` |
 | `workflow run <name> --var k=v` | `navig apply <name> --input k=v` |
 | `workflow validate <name>` | `navig block verify <name>` |
-| `workflow create <name>` | `navig block new` |
+| `workflow create <name>` | `navig block new <id>` |
 
 `navig flow template` is the exception — templates were not retired and that surface is live.
 
@@ -974,20 +975,28 @@ navig host add staging --from production
 
 ### Editing a host
 
-There is no `edit` verb. A host's configuration is a YAML file under
-`~/.navig/hosts/<name>.yaml` — open it directly, or replace the entry:
+There is no `edit` verb. A host's configuration is a YAML file named `<name>.yaml` in the
+resolved hosts directory — `<project>/.navig/hosts/` when you run NAVIG inside a project that
+has a `.navig/` directory, otherwise `~/.navig/hosts/`. Edit that file directly:
 
 ```bash
 # See the current definition first
 navig host show production
 
-# Replace it: remove, then re-add through the wizard
-navig host remove production
-navig host add production
+# Take a backup before changing anything
+navig backup export -o ~/backups/before-edit.tar.gz
 
-# Or start a new host from an existing one and adjust that
+# Then edit production.yaml in the resolved hosts directory
+# (.navig/hosts/ in a project, else ~/.navig/hosts/)
+
+# Or start a new host from an existing one, review it, and adjust that
 navig host add production-next --from production
+navig host show production-next
 ```
+
+⚠ Do not "edit" a host with `host remove` + `host add`: `remove` deletes the whole file, and
+the wizard rebuilds only what it prompts for — nested apps, cloud identity and custom fields
+are lost.
 
 ⚠ `host add --from` CLONES to a new name; it does not modify the source.
 
@@ -998,17 +1007,22 @@ navig host add production-next --from production
 ### `navig host use <name>`
 
 Switch the active host context (global). There is no `default` verb — `use` is what pins
-the host that later commands act on.
+the host that later commands act on, and `use --default` also records it as the configured
+default host (the fallback when no host is active).
 
 **Parameters:**
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `name` | string | No | Host name; omit to be prompted |
+| `--default`, `-d` | flag | No | Also set this host as the default host |
 
 **Examples:**
 ```bash
 # Make production the active host
 navig host use production
+
+# Make production the active host AND the default host (the old `host default` verb)
+navig host use production --default
 
 # Confirm which host is active, and where that came from
 navig host show --current
@@ -2466,8 +2480,9 @@ navig body checkin --weekly --send --space <space>   # e.g. 18:45 Sunday
 
 **How often it asks — `navig body cadence`.** The scheduled weigh-in never asks
 twice in one day (a daemon restart or a timed-out retry used to re-ask), skips a
-day you already weighed, and skips a catch-up run after the latest hour (default
-noon) — a machine that was off at 08:10 does not ask at dinner. Each skip exits 0
+day you already weighed, and skips a catch-up run after the latest hour, when one is set
+(default: no cutoff; e.g. `--latest-hour 12`) — with a cutoff, a machine that was off at 08:10
+does not ask at dinner. Each skip exits 0
 and says why; `--force` sends anyway. `/weigh` in Telegram is never affected.
 
 ```bash
@@ -4553,7 +4568,7 @@ retired"* and points here. Reusable command sequences are **Blocks**.
 | `navig apply <name> --input k=v` | Supply a typed input (repeatable) |
 | `navig block verify <name>` | Lint a manifest — does NOT execute it |
 | `navig block doctor <name>` | Can this block run *here*? Checks tools and `detect` probes |
-| `navig block new` | Scaffold a new `BLOCK.md` |
+| `navig block new <id>` | Scaffold a new `BLOCK.md` |
 
 ⚠ Variables are `--input k=v`, not `--var`. A destructive step needs its own
 `--approve <step>`; a blanket `--yes` covers only moderate confirmations.
@@ -4588,7 +4603,7 @@ edit in place, and `navig install remove <id>` removes an installed one.
 
 The bundled ops workflows are now **Blocks** — run them with `navig apply` (typed
 inputs, machine verify, `--approve`-gated destructive steps, signed receipt). See
-`docs/blocks-vs-workflows.md`. This engine still runs your own workflows below.
+`docs/blocks-vs-workflows.md`. Your own blocks use the format below.
 
 | Block | Run | Description |
 |-------|-----|-------------|
@@ -4597,57 +4612,94 @@ inputs, machine verify, `--approve`-gated destructive steps, signed receipt). Se
 | `emergency-debug` | `navig apply emergency-debug` | Rapid read-only service/container diagnostics |
 | `server-health` | `navig apply server-health` | Read-only server health sweep |
 
-### 20.4 Workflow File Format
+### 20.4 Block File Format
 
-```yaml
-name: My Workflow
-description: What this workflow does
-version: "1.0"
-author: Your Name
+A block is a directory holding one `BLOCK.md`: YAML frontmatter (id, typed `inputs`,
+`steps`, machine `verify`) followed by a human-readable body. `navig block new <id>`
+scaffolds a valid one under `.navig/blocks/<id>/`; the legacy workflow YAML
+(`name`/`variables`/`steps` with `command:`) is not discovered and cannot be applied.
 
-variables:
-  host: production
-  app_path: /var/www/app
+`.navig/blocks/my-block/BLOCK.md`:
+
+```markdown
+---
+id: my-block
+spec_version: 1
+name: My Block
+version: 0.1.0
+category: ops
+license: MIT
+description: Restart nginx on a host and confirm it is active.
+author: you
+tags: [nginx, ops]
+target: local
+
+inputs:
+  - key: host
+    type: string
+    label: Target host (a configured navig host)
+    required: true
+    default: production
 
 steps:
-  - name: Set host
-    command: host use ${host}
-    description: Connect to target server
+  - id: set-host
+    kind: command
+    safety: safe
+    capabilities: [exec:navig]
+    network: required
+    argv: [navig, host, use, "{{inputs.host}}"]
 
-  - name: Restart service
-    command: run "systemctl restart nginx"
-    prompt: "Proceed with restart?"
+  - id: restart
+    kind: command
+    safety: destructive
+    capabilities: [remote, exec:navig]
+    network: required
+    argv: [navig, run, "systemctl restart nginx"]
 
-  - name: Health check
-    command: health
-    continue_on_error: true
+verify:
+  kind: command
+  level: self-check
+  argv: [navig, run, "systemctl is-active nginx"]
+---
+# My Block
+
+Restarts nginx on `host` and confirms the service is active afterwards.
 ```
 
-**Step Options:**
-- `continue_on_error: true` - Continue workflow if step fails
-- `skip_on_error: true` - Skip step if previous failed
-- `prompt: "Question?"` - Ask for confirmation before executing
+**Step options:**
+- `safety: safe | moderate | destructive` — `moderate` asks for confirmation (`--yes` covers
+  it); `destructive` runs only with `--approve <step-id>`
+- `kind: command` runs `argv`; `kind: materialize` writes `content` to `dest`
+- `verify` (`none`, `file_exists`, `command`) is the machine check recorded in the receipt
 
-### 20.5 Variable Substitution
+Lint it before running: `navig block verify .navig/blocks/my-block`.
 
-Variables use `${variable_name}` syntax:
+### 20.5 Input Substitution
+
+Inputs are declared under `inputs:` and referenced as `{{inputs.<key>}}`; `{{workdir}}`
+is the workspace root.
 
 ```yaml
-variables:
-  host: production
-  db_name: main_db
+inputs:
+  - key: db_name
+    type: string
+    required: true
+    default: main_db
 
 steps:
-  - name: Dump database
-    command: db dump ${db_name} -o backup.sql
+  - id: dump
+    kind: command
+    safety: destructive
+    capabilities: [remote, exec:navig]
+    argv: [navig, db, dump, "{{inputs.db_name}}", "-o", "backup.sql"]
 ```
 
 **Override at runtime:**
 ```bash
-navig apply my-block --input host=staging --input db_name=testdb
+navig apply my-block --input host=staging --approve restart
 ```
 
-For complete documentation, see `docs/WORKFLOWS.md`.
+For the migration from the retired workflow engine, see `docs/blocks-vs-workflows.md`.
 
 ### 21.6 Webflows — recorded browser procedures (`navig webflow`)
 
@@ -4755,7 +4807,7 @@ of those bundles (it overrides `--profile default`). For example `navig mcp serv
 **Generate Configuration:**
 ```bash
 navig mcp serve --print-config                              # Print the client config
-navig mcp install-config --client vscode --dry-run          # Show what would be written
+navig mcp install-config --client claude-code --dry-run     # Print the command, change nothing
 navig mcp install-config --client vscode                    # Write .vscode/mcp.json
 navig mcp install-config --client claude-code               # Register with Claude Code
 ```
@@ -5613,11 +5665,11 @@ heartbeat:
   enabled: true
   interval: 30  # minutes
   timeout: 300  # seconds (5 min max per check)
-
-notifications:
-  channel: telegram
-  recipient: "12345678"  # Telegram user ID
 ```
+
+Findings need no notification config: they are delivered as a `system_alert` through the
+notify router, which fans out to the Deck and Telegram (the operator from
+`telegram.allowed_users`).
 
 **What Heartbeat Checks:**
 - Host connectivity (ping each configured host)
@@ -5976,7 +6028,8 @@ navig config set sms.allowed_numbers "+15550100100"   # comma-separate several
 
 - Only numbers on `sms.allowed_numbers` get answers, and only when the request carries a
   valid Twilio signature. Everyone else's texts still just land in the inbox.
-- The answer is texted back (up to three messages; longer answers point you to the deck).
+- The answer is texted back as one message of at most three billed SMS segments (about 459
+  plain characters, or 201 with accents or emoji); longer answers point you to the deck.
 - A text that starts with `navig …` is treated as a question for the assistant, never run
   directly as a command; anything risky still asks for approval on the deck or Telegram.
 - With Lighthouse, point Twilio at the edge URL `navig lighthouse status` prints
@@ -6511,7 +6564,7 @@ navig gateway stop && navig gateway start
 |---------|----------|
 | Heartbeat shows "never" | Trigger manually: `navig heartbeat trigger` |
 | Interval shows "?" | Configure interval: `navig heartbeat configure --interval 30` |
-| Not sending notifications | Check `notifications.channel` in config |
+| Not sending notifications | Alerts go through the notify router to the Deck and Telegram — check the Telegram channel is set up (bot token, `telegram.allowed_users`) and the gateway is running |
 | Hosts not being checked | Verify hosts exist: `navig host list` |
 
 **Debug Steps:**
@@ -8969,6 +9022,20 @@ for d in docs:
     print(f"- {d['title']}: {d['excerpt']}")
 ```
 
+**Pages drawn by JavaScript (opt-in):** with `web.read.adaptive` on, `web_fetch`, `browser_fetch`
+and Telegram's 🔎 Read button share one reader. It fetches the page once; only if the HTML is an empty
+JavaScript shell does it render it, first with an optional light engine and then, where the tool may
+already use a browser, with Playwright. It says so when a page was read only partly, or sits behind a
+sign-in or a bot check, instead of returning the shell as if it were the page.
+
+```bash
+navig config set web.read.adaptive true                  # default: false
+navig config set web.read.engine_path /opt/moli/moli     # optional, Linux with bubblewrap
+navig config set web.read.adaptive false                 # back to the previous behaviour
+```
+
+Setup, limits and measurements: `docs/dev/adaptive-web-reading.md`.
+
 ### 26.8 Documentation Search (navig docs)
 
 Search NAVIG's own documentation from the command line.
@@ -9714,7 +9781,10 @@ navig history export audit.json --limit 5000
 ```
 
 ⚠ `export` has no filters — its only options are `--format` and `--limit`. To narrow by
-time, status or type, use `navig history list --status failed --json` and redirect that.
+time, status or type, use `navig history list` with a filter and an explicit `--limit`
+(it defaults to 20), and redirect that:
+`navig history list --status failed --limit 10000 --json > failed.json`. The result is
+still bounded by `--limit` — raise it if the count of rows equals the limit.
 
 ### 29.8 Statistics
 
@@ -9815,9 +9885,11 @@ navig ledger show --json     # one machine-readable document
 
 Per entry: hash-chain state (`✓` verified · `○` legacy pre-chain · `✗` broken
 line), the green/yellow/red reversibility label (§29.12), status, and whether
-it was already undone. `show` is a view, not a gate — it always exits 0
-(`verify` carries the exit-code contract), it never appends to the ledger it
-displays, and command text passes through secret redaction before display.
+it was already undone. `show` exits 1 when the hash chain is broken (after
+printing the full view), else 0; `--json` reports the chain state in its payload
+and exits 0 (`verify` carries the full exit-code contract). It never appends to
+the ledger it displays, and command text passes through secret redaction before
+display.
 
 ### 29.12 Reversibility & `navig undo`
 
@@ -10367,8 +10439,8 @@ navig doctor migrate-packs
 | `pack run <name>` | `navig apply <name>` |
 | `pack run <name> --dry-run` | `navig apply <name> --dry-run` |
 | `pack run <name> --var k=v` | `navig apply <name> --input k=v` |
-| `pack create <name>` | `navig block new` (an outcome) · `navig plugin new` (a bundle) |
-| `pack search <term>` | `navig install list` · `navig plugin marketplace` |
+| `pack create <name>` | `navig block new <id>` (an outcome) · `navig plugin new` (a bundle) |
+| `pack search <term>` | `navig install search <term>` |
 
 ⚠ Variables are `--input k=v`, not `--var`, and a destructive step in a Block needs its own
 `--approve <step>`.
@@ -10383,7 +10455,7 @@ navig apply db-snapshot --dry-run
 navig apply db-snapshot --input host=production
 
 # Skip moderate confirmations (a destructive step still needs --approve)
-navig apply db-snapshot --yes --approve backup
+navig apply db-snapshot --yes --approve dump --approve cleanup
 ```
 
 A Block's steps carry their own risk level, and `navig block show <id>` prints them before
@@ -10393,8 +10465,8 @@ Block — `navig apply backup-essential` is one.
 ### 33.5 Creating a Block
 
 ```bash
-navig block new
-# Scaffolds a valid, runnable BLOCK.md you can edit
+navig block new <id>
+# Scaffolds a valid, runnable .navig/blocks/<id>/BLOCK.md you can edit
 ```
 
 The retired pack YAML is kept below for reference only — it no longer loads.
@@ -10669,7 +10741,7 @@ Wires an editor or agent to NAVIG's MCP server so its tools show up there:
 navig mcp install-config --client vscode        # write .vscode/mcp.json in the workspace
 navig mcp install-config --client cursor        # the same for Cursor
 navig mcp install-config --client claude-code   # shows the command, asks, then runs it
-navig mcp install-config --client vscode --dry-run   # change nothing, show the result
+navig mcp install-config --client claude-code --dry-run   # change nothing, show the command
 navig mcp tools               # every tool the server exposes
 navig mcp serve               # start the server in the foreground (for dev)
 ```
@@ -10692,15 +10764,31 @@ navig install list                         # what is installed, and where (every
 navig install show <name>                  # one asset: path, size, last change, state
 navig install status                       # does each asset still have the files its loader reads?
 navig install status --json                # the same for scripts; exits 1 when one cannot load
-navig install update <spec>                # reinstall one asset from its source
-navig install remove <name>                # delete an installed skill or space (asks first)
+navig install update <name>                # reinstall one asset from the source it came from
+navig install update --all                 # every asset that has a recorded source
+navig install update <spec>                # or name the source yourself
+navig install upgrade <name>               # capabilities only; memory and state untouched
+navig install freeze > navig.lock          # every asset as a spec pinned to its commit
+navig install freeze --json                # the same, for scripts
+navig install add --from navig.lock        # restore a lock file
+navig install remove <name>                # delete an installed asset of any kind (asks first)
+navig install remove block:<name>          # when two kinds share the name
 navig install remove <name> --force        # without the question
 ```
 
 The catalog ships inside NAVIG, so `browse` and `search` work offline. `status` is a
 structural check (a skill needs its `SKILL.md`, a space its `.navig/` folder); it runs
-nothing. `remove` deletes the folder, and for a space that includes its memory and plans.
-Installs record no version, so there is no lock file to freeze.
+nothing. `remove` deletes the folder, and for a space that includes its memory and plans;
+the space also leaves the spaces registry.
+
+Each install records its source, branch or tag, and the exact commit it fetched, in
+`installed.json` beside the store's folders (`navig install show <name>` prints it). That
+is what `update <name>`, `update --all` and `freeze` read. An asset installed before the
+record existed, or copied in by hand, has no recorded source: `freeze` lists it as a `#`
+comment and `update` asks for its full spec once. A frozen spec names a commit, so an
+asset restored from a lock file stays on that commit until it is installed again from a
+branch (`navig install add <type>:<owner>/<repo>@main --force`). Plugins and lenses keep
+their own stores (`navig store list`, `navig lens list`) and are not in the lock file.
 
 ---
 
@@ -11499,8 +11587,9 @@ This keeps startup flow minimal: pick a space → get next actions instantly.
 
 ## 39. Device Identity (`navig node`)
 
-> ⚠ **Not implemented — verified against the CLI.** These commands are stubs: they print
-> a notice and **exit 1**. The chapter documents the intended design, not shipped behaviour.
+> ⚠ **Not implemented — verified against the CLI.** None of the verbs below is registered:
+> `navig node init|show|fp|edit` fail as an unknown command (usage error, **exit 2**). The
+> chapter documents the intended design, not shipped behaviour.
 > `navig node` currently belongs to the mesh (`navig mesh peers`); the device-identity design below has no shipped equivalent — `navig whoami` is the nearest thing that runs.
 
 
@@ -11516,9 +11605,10 @@ navig node list   # mesh peers known to this node
 
 ## 40. Identity & Persona Management (`navig agent personality`)
 
-> ⚠ There is no `origin` command — it is a group with no subcommands. Identity management
-> already ships under `navig agent personality` and `navig agent soul`; the table below maps
-> the old names.
+> ⚠ There is no `origin` command — bare `navig origin` prints a pointer and exits 1, and it
+> has no subcommands, so every retired `origin <verb>` below is a usage error (exit 2).
+> Identity management already ships under `navig agent personality` and `navig agent soul`;
+> the table below maps the old names.
 
 Manage named personalities used by the autonomous agent and Telegram bot.
 
@@ -11526,7 +11616,7 @@ Manage named personalities used by the autonomous agent and Telegram bot.
 |---------|-------------|
 | `navig agent personality list` | List available personalities |
 | `navig agent personality show <name>` | Show personality details |
-| `navig agent personality set <name>` | Set the active personality |
+| `navig agent personality set <name>` | Set the agent's default personality (`personality.profile` in the agent config) |
 | `navig agent personality create` | Create a custom personality |
 | `navig agent soul show` | Display the current `SOUL.md` |
 | `navig agent soul create` | Create a user `SOUL.md` from the default template |
@@ -11537,7 +11627,7 @@ Manage named personalities used by the autonomous agent and Telegram bot.
 |--------------|-------------|
 | `origin list` | `navig agent personality list` |
 | `origin show` | `navig agent personality show` · `navig agent soul show` |
-| `origin use <name>` | `navig agent personality set <name>` |
+| `origin use <name>` | `navig agent personality set <name>` (CLI/agent default only — Telegram keeps a per-user persona: `/persona <name>` in the bot) |
 | `origin init` | `navig agent soul create` |
 | `origin set-path` | no equivalent — `navig agent soul path` reports where they live |
 | `origin clear` | no equivalent — set a different personality instead |
@@ -11545,7 +11635,7 @@ Manage named personalities used by the autonomous agent and Telegram bot.
 **Examples:**
 ```bash
 navig agent personality list          # See all personalities
-navig agent personality set witty     # Activate one
+navig agent personality set witty     # Make it the agent default
 navig agent soul show                 # Verify the active identity
 ```
 
@@ -11577,7 +11667,7 @@ Manage *spaces* — contextual namespace bundles that group workspace settings, 
 | `navig space use <name>` | Activate a space (`switch` is the canonical name; `use` is its alias) |
 | `navig space current` | Show the active space (`NAVIG_SPACE` override respected) |
 | `navig space rename <space> <new-id>` | Change a space's id everywhere it lives — manifest, registry row, active pointer. The folder stays unless you pass `--move-folder`, which matters under `~/.navig/spaces`: a folder there is addressed BY NAME, so the old name keeps resolving to the space until it is moved too (`--dry-run` previews) |
-| `navig space doctor [path]` | Check a space and report what's present vs missing, then offer the next step (`check` is an alias; `--fix` repairs) |
+| `navig space doctor [path]` | Check a space and report what's present vs missing, then offer the next step (`check` is an alias; `--fix` repairs; `--published` checks a registry space before install) |
 | `navig space audit` | Audit the whole spaces collection for structural drift (`lint` is an alias) |
 | `navig space books [name]` | Show or set the finance BOOK this space keeps its ledger in (`--clear` for the default) |
 | `navig space register <path>` | Register an external `.navig/` folder so it shows in the deck |
@@ -11609,8 +11699,10 @@ navig space doctor              # Is this folder a healthy space? (--fix repairs
 
 ## 43. Agent Loadout Blueprints (`navig blueprint`)
 
-> ⚠ **Not implemented — verified against the CLI.** These commands are stubs: they print
-> a notice and **exit 1**. The chapter documents the intended design, not shipped behaviour.
+> ⚠ **Not implemented — verified against the CLI.** `navig blueprint list` and `apply` are
+> stubs: they print a notice and **exit 1**. `show` and `create` are not registered at all
+> (unknown command, **exit 2**). The chapter documents the intended design, not shipped
+> behaviour.
 > For outcomes that DO run, see Blocks: `navig block list` · `navig apply <id>`.
 
 
@@ -11644,23 +11736,31 @@ snapshots once described here (`save`, `list`, `show`, `apply`, `remove`) were n
 > already ships, split across an existing command and an environment variable, so building a
 > second one would duplicate it.
 
-Carry a self-contained, encrypted NAVIG config on a USB drive or an external path.
+Carry an encrypted NAVIG config on a USB drive or an external path.
+
+⚠ Without `--brain`, an export carries only `hosts/`, `apps/` and `config.yaml` — not the
+agent workspace, memory, databases, sessions or other state. For a full portable copy use
+`--brain` (it implies `--include-secrets` and requires `--encrypt`).
 
 | Want | Use |
 |------|-----|
-| Export config **with secrets**, encrypted | `navig backup export --include-secrets --encrypt -o <dest>` |
-| Inspect what a bundle contains | `navig backup show` |
-| Restore from one | `navig backup import <file>` |
+| Export the **whole install**, encrypted | `navig backup export --brain --encrypt -o <dest>` |
+| Export hosts/apps/config **with secrets** only | `navig backup export --include-secrets --encrypt -o <dest>` |
+| Inspect what a bundle contains | `navig backup show <file>` (bare `backup show` only lists exports) |
+| Restore from one | `navig backup import <file>` (add `--brain` for a `--brain` export) |
 | Run against a config on another drive | `NAVIG_CONFIG_DIR=<path> navig …` |
 | Confirm which config is active | `navig paths` (the `config` row) |
 
-`NAVIG_CONFIG_DIR` is what "mounting" a portable vault actually means — every path NAVIG
-resolves hangs off it, so pointing it at a drive switches the whole install for that process.
-There is no persistent enable/disable: set the variable for the session, or don't.
+`NAVIG_CONFIG_DIR` is what "mounting" a portable vault actually means — config and the data
+that defaults under it follow it for that process. It does **not** move everything: logs and
+cache stay in the host's OS directories unless `NAVIG_LOG_DIR` / `NAVIG_CACHE_DIR` are also
+set, SSH keys stay under `~/.ssh`, and an already-set `NAVIG_DATA_DIR` / `NAVIG_STORE_DIR`
+still wins. For a session that leaves no state on the host, set them all to the drive.
+There is no persistent enable/disable: set the variables for the session, or don't.
 
 | Retired name | Use instead |
 |--------------|-------------|
-| `portable export <dest>` | `navig backup export --include-secrets --encrypt -o <dest>` |
+| `portable export <dest>` | `navig backup export --brain --encrypt -o <dest>` |
 | `portable status` | `navig paths` |
 | `portable enable <path>` | `NAVIG_CONFIG_DIR=<path>` |
 | `portable disable` | unset `NAVIG_CONFIG_DIR` |
@@ -11668,8 +11768,8 @@ There is no persistent enable/disable: set the variable for the session, or don'
 
 **Examples:**
 ```bash
-# Make an encrypted, secret-bearing copy
-navig backup export --include-secrets --encrypt -o /media/usb/navig-config.tar.gz
+# Make an encrypted copy of the whole install
+navig backup export --brain --encrypt -o /media/usb/navig-config.tar.gz
 
 # Work against a config carried on that drive
 NAVIG_CONFIG_DIR=/media/usb/navig navig doctor
@@ -11864,15 +11964,16 @@ surfaces show the same "scheduled but not delivered" banner.
 
 ## 49. Maintainer Release Shortcuts
 
-For maintainers, NAVIG includes a helper to bump package version and publish a git tag quickly.
+For maintainers, NAVIG includes a helper to bump the package version in one release commit;
+`tools/release.sh` then tags and publishes (it refuses a tag that already exists).
 
 Python helper (no npm required):
 
 ```bash
 python tools/version_bump.py show
-python tools/version_bump.py bump patch --commit --tag --push
-python tools/version_bump.py bump minor --commit --tag --push
-python tools/version_bump.py bump major --commit --tag --push
+python tools/version_bump.py bump patch --commit
+python tools/version_bump.py bump minor --commit
+python tools/version_bump.py bump major --commit
 ```
 
 Optional npm-style aliases:

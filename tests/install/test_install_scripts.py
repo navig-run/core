@@ -383,3 +383,43 @@ def test_install_ps1_without_profile_has_no_profile_row(pwsh_cmd):
     assert result.returncode == 0, combined
     assert "installation profile" not in combined.lower(), combined
     assert "Dry run complete" in combined
+
+
+def test_install_sh_reinstall_keeps_the_sms_extra(bash_cmd, tmp_path):
+    """A reinstall deletes the runtime; the rebuilt spec must keep `sms` when the old
+    runtime had twilio, or an enabled Twilio channel comes back without its SDK."""
+    if not bash_cmd:
+        pytest.skip("bash not found")
+
+    with_twilio = tmp_path / "with-python"
+    with_twilio.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8", newline="\n")
+    without_twilio = tmp_path / "without-python"
+    without_twilio.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+    for f in (with_twilio, without_twilio):
+        f.chmod(0o755)
+
+    def posix(p: Path) -> str:
+        return p.as_posix()
+
+    probe = (
+        "set -e\n"
+        "export NAVIG_INSTALL_SH_NO_RUN=1\n"
+        ". ./install.sh\n"
+        f"RUNTIME_VENV_PY='{posix(with_twilio)}'\n"
+        "printf 'WITH=[%s]\n' \"$(_navig_install_extras)\"\n"
+        f"RUNTIME_VENV_PY='{posix(without_twilio)}'\n"
+        "printf 'WITHOUT=[%s]\n' \"$(_navig_install_extras)\"\n"
+        f"RUNTIME_VENV_PY='{posix(tmp_path / 'missing')}'\n"
+        "printf 'MISSING=[%s]\n' \"$(_navig_install_extras)\"\n"
+    )
+    result = run_cmd([bash_cmd, "-c", probe])
+    assert result.returncode == 0, f"probe failed:\n{result.stderr}\n{result.stdout}"
+    assert "WITH=[interactive,sms]" in result.stdout, result.stdout
+    assert "WITHOUT=[interactive]" in result.stdout, result.stdout
+    assert "MISSING=[interactive]" in result.stdout, result.stdout
+
+    # The probe must run BEFORE the reinstall teardown, and feed the install spec.
+    src = INSTALL_SH.read_text(encoding="utf-8")
+    main = src[src.index("\nmain() {"):]
+    assert main.index("_navig_install_extras") < main.index("uninstall_navig 1")
+    assert 'spec="navig[$extras]"' in main

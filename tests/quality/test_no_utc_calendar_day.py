@@ -40,6 +40,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 CORE = REPO / "core" / "navig"
 PLUGINS = REPO / "plugins"
+#: the paid plugin lives outside plugins/ — a checkout without private/ contributes nothing.
+HARBOR = REPO / "private" / "harbor"
 
 #: file -> why a UTC-derived day is safe THERE. Never a compared value.
 ALLOWED = {
@@ -111,10 +113,13 @@ def _scan(path: Path) -> list[int]:
 
 def _sources() -> list[Path]:
     files = [p for p in CORE.rglob("*.py") if "__pycache__" not in p.parts]
-    files += [
-        p for p in PLUGINS.rglob("*.py")
-        if "__pycache__" not in p.parts and "/tests/" not in p.as_posix()
-    ]
+    for root in (PLUGINS, HARBOR):
+        if not root.is_dir():
+            continue
+        files += [
+            p for p in root.rglob("*.py")
+            if "__pycache__" not in p.parts and "/tests/" not in p.as_posix()
+        ]
     return files
 
 
@@ -124,6 +129,8 @@ def test_the_scan_reaches_both_trees():
     files = _sources()
     assert len(files) > 500, f"only {len(files)} files — the walk is not reaching core"
     assert sum(1 for p in files if "plugins" in p.parts) > 50, "plugins are not being scanned"
+    if HARBOR.is_dir():
+        assert sum(1 for p in files if HARBOR in p.parents) > 10, "harbor is not being scanned"
 
 
 def test_no_new_utc_derived_calendar_day():

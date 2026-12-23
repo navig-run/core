@@ -188,6 +188,32 @@ def test_the_same_command_changed_differently_is_a_real_conflict(driver, sides, 
     assert "<<<<<<< ours" in merged and ">>>>>>> theirs" in merged  # …with its usual markers
 
 
+def test_a_record_clash_the_line_merge_resolves_is_not_left_conflicted(driver, tmp_path):
+    """Both sides edit DIFFERENT fields of one command: the record merge clashes, but git's
+    line merge combines them cleanly — exiting 1 there would stop the rebase on a file that
+    carries no conflict markers at all."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not on PATH")
+    base = _manifest([_entry("navig zz alpha"), _entry("navig zz beta")], "2026-09-30T01:00:00+00:00")
+    ours = copy.deepcopy(base)
+    ours["commands"][0]["aliases"] = ["a"]
+    theirs = copy.deepcopy(base)
+    theirs["commands"][0]["summary"] = "Alpha, reworded by theirs."
+    theirs["generated_at"] = "2026-09-30T03:00:00+00:00"
+    rc, merged = _run(
+        driver,
+        tmp_path,
+        "commands.json",
+        _render(base)["commands.json"],
+        _render(ours)["commands.json"],
+        _render(theirs)["commands.json"],
+    )
+    assert "<<<<<<<" not in merged, merged
+    assert rc == 0
+    alpha = json.loads(merged)["commands"][0]
+    assert alpha["aliases"] == ["a"] and alpha["summary"] == "Alpha, reworded by theirs."
+
+
 def test_a_rebase_resolves_by_itself(driver, sides, tmp_path):
     """End to end through git: two branches regenerate the manifest; the rebase is clean."""
     if shutil.which("git") is None:

@@ -25,6 +25,7 @@ Two layers:
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # Models confirmed retired, keyed ``provider:model`` — RETIREMENT IS
@@ -158,8 +159,14 @@ _RETIRED_PHRASES = (
     "has been retired",
     "no longer accessible",
 )
+# The status codes are matched as a STATUS TOKEN, never as bare digits: a
+# substring "500" also matched `http://localhost:5000` and `timed out after 500
+# ms`, so a persistent outage read as a blip and `dead_modes()` stayed silent.
+_TRANSIENT_STATUS_RE = re.compile(
+    r"(?<![\w.:/-])(429|500|502|503|504)(?!\w|\.\d)"
+    r"(?!\s*(?:ms|s|secs?|seconds?|milliseconds?|min|minutes?)\b)"
+)
 _TRANSIENT_MARKERS = (
-    "429", "500", "502", "503", "504",
     "too many requests", "rate limit", "ratelimit",
     "internal server error", "service unavailable", "bad gateway", "gateway timeout",
     "overloaded",  # anthropic: overloaded_error
@@ -285,8 +292,9 @@ def classify_probe_error(exc: Exception) -> tuple[str, str]:
     # `probe_model` feeds the detail to the sustained rate-limit watch — the
     # seam that makes a week-long cap visible where the taxonomy sees only a
     # blip. A 5xx is the provider failing, NOT a quota, and must not count.
-    if any(s in msg for s in _TRANSIENT_MARKERS):
-        if ("429" in msg or "too many requests" in msg
+    status_code = _TRANSIENT_STATUS_RE.search(msg)
+    if status_code or any(s in msg for s in _TRANSIENT_MARKERS):
+        if ((status_code and status_code.group(1) == "429") or "too many requests" in msg
                 or "rate limit" in msg or "ratelimit" in msg):
             return "transient", "provider rate-limited (429) (retried) — not a config problem"
         return "transient", "provider busy / rate-limited (retried) — not a config problem"
@@ -302,11 +310,12 @@ def classify_probe_error(exc: Exception) -> tuple[str, str]:
     #
     # ⚠ Order matters: ConnectTimeout contains BOTH "connect" and "timeout" and
     # is genuinely unreachable, so this branch matches the READ shapes only.
-    if any(s in msg for s in ("readtimeout", "read timeout", "read operation timed out",
-                              "readerror")):
+    # ⚠ `ReadError` is NOT a read timeout — a peer reset or a broken stream while
+    # receiving; a repeated one is a persistent defect and stays `unreachable`.
+    if any(s in msg for s in ("readtimeout", "read timeout", "read operation timed out")):
         return "slow", "model answered the connection but not in time (slow/cold, not gone)"
     if any(s in msg for s in ("timed out", "timeout", "read operation", "connect",
-                              "econnrefused", "unreachable")):
+                              "econnrefused", "unreachable", "readerror")):
         return "unreachable", "endpoint unreachable / timed out"
     return "error", str(exc)[:90]
 
@@ -359,7 +368,10 @@ def _probe_model_uncached(provider: str, model: str, *, timeout: float) -> tuple
     from navig.llm.generate import llm_generate  # noqa: PLC0415
 
     outcome: tuple[str, str] = ("error", "probe did not run")
-    for attempt in range(_TRANSIENT_RETRIES + 1):
+    previous: tuple[str, str] | None = None
+    attempts = _TRANSIENT_RETRIES + 1
+    attempt = 0
+    while attempt < attempts:
         try:
             llm_generate(
                 [{"role": "user", "content": "ping"}],
@@ -373,8 +385,19 @@ def _probe_model_uncached(provider: str, model: str, *, timeout: float) -> tuple
             if hit_output_limit(exc):
                 return "live", "ok (answered, hit the 1-token probe budget)"
             outcome = classify_probe_error(exc)
-            if not _worth_retrying(*outcome) or attempt >= _TRANSIENT_RETRIES:
+            if not _worth_retrying(*outcome):
                 return outcome
+            # A destructive `dead` is earned by TWO identical verdicts. A 404
+            # that first appears on the retry (after a 503) has been seen once,
+            # so it gets its own confirmation call — at most one extra.
+            if outcome[0] == "dead" and outcome == previous:
+                return outcome
+            attempt += 1
+            if attempt >= attempts:
+                if outcome[0] != "dead" or attempts > _TRANSIENT_RETRIES + 1:
+                    return outcome
+                attempts += 1
+            previous = outcome
             time.sleep(_TRANSIENT_RETRY_DELAY_S)
     return outcome
 
@@ -418,6 +441,10 @@ def _configured_tiers() -> list[tuple[str, str, str]]:
     that answered 410 GONE, `navig mode doctor` never looked at them, and
     `navig mode route set` reported success while a stale registry substituted a
     dead default underneath (#1322/#1342).
+
+    Empty while hybrid routing is INACTIVE (``ai.routing.enabled`` false, or mode
+    ``single``): the runtime bypasses the tiers then, so a dead model saved in an
+    unused slot breaks nothing and must not become a ``[HIGH]`` heartbeat issue.
     """
     from navig.agent.model_router import RoutingConfig  # noqa: PLC0415
     from navig.config import get_config_manager  # noqa: PLC0415
@@ -437,6 +464,8 @@ def _configured_tiers() -> list[tuple[str, str, str]]:
     try:
         cfg = RoutingConfig.from_dict(merged, global_cfg=global_cfg)
     except Exception:  # noqa: BLE001
+        return []
+    if not cfg.is_active:
         return []
     out: list[tuple[str, str, str]] = []
     for tier in ("small", "big", "coder_big"):
@@ -641,7 +670,8 @@ def probe_catalog(
     One shared probe cache, so an id named by both lists (and a provider probed
     by several callers) costs one call and cannot be reported two ways.
 
-    *heads_only* probes just each provider's FIRST catalog id — see
+    *heads_only* probes just each provider's FIRST id in each catalog list (one
+    call when both lists share a head) — see
     :func:`probe_catalog_heads`, which is what a scheduled check uses.
     """
     probed = probed_cache if probed_cache is not None else {}
@@ -649,10 +679,27 @@ def probe_catalog(
     out: list[dict[str, Any]] = []
     entries = catalog_entries(provider_id)
     if heads_only:
-        firsts: dict[str, dict[str, str]] = {}
+        # BOTH lists' heads: the manifest's `models[0]` is the credential probe,
+        # the table's is what provider-name fallback selects
+        # (providers/fallback.py). They differ for several providers, and a
+        # provider-only dedupe kept the manifest's alone — the table's head
+        # could retire with no alert. Equal heads still cost one call.
+        from navig.providers.types import BUILTIN_PROVIDERS  # noqa: PLC0415
+
+        by_id = {(e["provider"], e["model"]): e for e in entries}
+        heads: list[dict[str, str]] = []
+        done: set[str] = set()
         for e in entries:
-            firsts.setdefault(e["provider"], e)
-        entries = list(firsts.values())
+            pid = e["provider"]
+            if pid in done:
+                continue
+            done.add(pid)
+            heads.append(e)
+            cfg = BUILTIN_PROVIDERS.get(pid.lower())
+            table_head = by_id.get((pid, cfg.models[0].id)) if cfg and cfg.models else None
+            if table_head is not None and table_head is not e:
+                heads.append(table_head)
+        entries = heads
     for entry in entries:
         pid, mid = entry["provider"], entry["model"]
         if pid not in keyed:

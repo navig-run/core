@@ -217,3 +217,82 @@ class TestPgMirrorReBuffer:
             m.emit("t", "INSERT", {"i": i})
         assert len(m._buffer) == 5
         assert [e["data"]["i"] for e in m._buffer] == [3, 4, 5, 6, 7]  # newest kept
+
+
+# ---------------------------------------------------------------------------
+# A retry after an ambiguous commit does not duplicate audit rows
+# ---------------------------------------------------------------------------
+
+
+class _FakePg:
+    """Just enough PG: a table with a unique ``event_uuid``, and a commit whose
+    acknowledgement can be lost AFTER the rows were stored."""
+
+    def __init__(self, columns):
+        self.columns = set(columns)
+        self.rows: list[dict] = []
+        self.pending: list[dict] = []
+        self.lose_next_ack = False
+        self._result: list[tuple] = []
+
+    def cursor(self):
+        return self
+
+    def execute(self, sql, values=None):
+        if sql.startswith("ALTER TABLE"):
+            self.columns.add(sql.split("IF NOT EXISTS ")[1].split()[0])
+        elif sql.startswith("SELECT column_name"):
+            self._result = [(c,) for c in self.columns]
+        elif sql.startswith("INSERT INTO"):
+            names = sql.split("(")[1].split(")")[0].split(", ")
+            assert set(names) <= self.columns, f"unknown column in {names}"
+            row = dict(zip(names, values))
+            key = row.get("event_uuid")
+            clash = key and any(r.get("event_uuid") == key for r in self.rows + self.pending)
+            if not clash:
+                self.pending.append(row)
+
+    def fetchall(self):
+        return self._result
+
+    def commit(self):
+        inserted = bool(self.pending)
+        self.rows += self.pending
+        self.pending = []
+        if inserted and self.lose_next_ack:
+            self.lose_next_ack = False
+            raise ConnectionError("server closed the connection before the reply")
+
+    def rollback(self):
+        self.pending = []
+
+    def close(self):
+        pass
+
+
+def test_retry_after_lost_commit_ack_does_not_duplicate(tmp_path, monkeypatch):
+    import sys
+
+    from navig.store import pg_mirror
+    from navig.store.audit import AuditStore
+
+    # The table as the old init-db.sql created it.
+    pg = _FakePg({"id", "action", "actor", "target", "details", "created_at"})
+    driver = MagicMock()
+    driver.connect.return_value = pg
+    monkeypatch.setitem(sys.modules, "psycopg2", driver)
+    mirror = PgMirror(pg_url="postgresql://u:p@localhost/navig", batch_size=50)
+    monkeypatch.setattr(pg_mirror, "_mirror", mirror)
+
+    store = AuditStore(tmp_path / "audit.db")
+    try:
+        store.log_event(action="one", status="success")
+        store.log_event(action="two")
+    finally:
+        store.close()
+
+    pg.lose_next_ack = True
+    assert mirror.flush() == 0  # the ack was lost, so the batch is kept
+    assert mirror.flush() == 2  # and sent again
+    assert [r["action"] for r in pg.rows] == ["one", "two"]
+    assert pg.rows[0]["status"] == "success"

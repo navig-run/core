@@ -114,7 +114,7 @@ async def test_slow_metadata_still_sends_a_card_with_buttons(monkeypatch):
 
     monkeypatch.setattr(tiktok_actions, "enabled", lambda: True)
     monkeypatch.setattr(tiktok_actions, "_INFO_TIMEOUT", 0.05)
-    monkeypatch.setattr(tiktok_actions.engine, "info", lambda url: time.sleep(5))
+    monkeypatch.setattr(tiktok_actions.engine, "info", lambda url: time.sleep(0.3))
     ch = _channel()
 
     handled = await tiktok_actions.offer_card_dm(ch, 100, 5, _LINK, user_id=42)

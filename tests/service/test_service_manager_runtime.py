@@ -97,6 +97,42 @@ def test_nssm_install_success(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     assert calls[-1][:3] == ["nssm", "start", sm.SERVICE_NAME]
 
 
+def _fake_nssm_host(monkeypatch, tmp_path, *, service_exists: bool = False) -> dict:
+    """An NSSM install with every subprocess faked; records commands and task XML."""
+    _set_paths(monkeypatch, tmp_path)
+    monkeypatch.setenv("NAVIG_ALLOW_TASK_MUTATION", "1")  # schtasks is faked below
+    monkeypatch.setattr(sm, "_daemon_command", lambda windowless=True: ["pythonw", "-m", "x"])
+    seen: dict = {"calls": [], "xml": None}
+
+    def _run(cmd, **kwargs):
+        seen["calls"].append(cmd)
+        if cmd[:2] == ["nssm", "install"] and service_exists:
+            raise subprocess.CalledProcessError(5, "nssm", stderr=b"already exists")
+        if cmd[:2] == ["schtasks", "/create"]:
+            seen["xml"] = Path(cmd[cmd.index("/xml") + 1]).read_text(encoding="utf-16")
+        return SimpleNamespace(stdout=b"", stderr=b"", returncode=0)
+
+    monkeypatch.setattr(sm.subprocess, "run", _run)
+    return seen
+
+
+@pytest.mark.parametrize("service_exists", [False, True])
+def test_nssm_install_registers_the_on_demand_restart_task(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, service_exists: bool
+) -> None:
+    """The deck's Restart runs this task; without it an NSSM install always got 409.
+    Re-running install on an existing service is the advertised remedy."""
+    seen = _fake_nssm_host(monkeypatch, tmp_path, service_exists=service_exists)
+
+    ok, msg = sm.nssm_install(start_now=False)
+
+    assert ok is not service_exists, msg
+    create = [c for c in seen["calls"] if c[:2] == ["schtasks", "/create"]]
+    assert len(create) == 1 and sm.TASK_RESTART_NAME in create[0]
+    assert f'restart "{sm.SERVICE_NAME}"' in seen["xml"]
+    assert "<RunLevel>HighestAvailable</RunLevel>" in seen["xml"]
+
+
 def test_nssm_install_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     _set_paths(monkeypatch, tmp_path)
     monkeypatch.setattr(

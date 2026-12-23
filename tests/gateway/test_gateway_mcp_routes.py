@@ -151,6 +151,20 @@ class TestConnectEndpoint:
         assert cfg.url == "https://mcp.example.com/sse"
         assert cfg.transport == "sse"
 
+    @pytest.mark.parametrize("url", ["wss://mcp.example.com", "WS://127.0.0.1:9000/mcp"])
+    async def test_url_only_ws_request_infers_a_websocket_transport(self, url):
+        """A ws(s):// url with no transport became 'sse', so the background connect
+        could never complete against the WebSocket server."""
+        manager = _manager()
+        manager.add_client = AsyncMock(return_value=_client(connected=False))
+
+        resp = await mcp_routes._connect(_gateway(manager))(
+            _request(payload={"name": "ws", "url": url})
+        )
+
+        assert resp.status == 200, _body(resp)
+        assert manager.add_client.await_args.args[0].transport == "websocket"
+
     async def test_explicit_transport_is_respected(self):
         manager = _manager()
         manager.add_client = AsyncMock(return_value=_client(connected=False))
@@ -176,6 +190,52 @@ class TestConnectEndpoint:
         assert resp.status == 400
         assert _body(resp)["ok"] is False
 
+
+    @pytest.mark.parametrize(
+        "payload",
+        [
+            {"name": "fs", "command": "npx", "args": "abc"},
+            {"name": "fs", "command": "npx", "args": [1, 2]},
+            {"name": "fs", "command": {"bin": "npx"}},
+            {"name": "fs", "command": []},
+            {"name": "", "command": "npx"},
+            {"name": "fs", "url": 42},
+        ],
+    )
+    async def test_a_malformed_shape_is_a_400_before_the_approval_prompt(self, payload):
+        """A string `args` was splatted per character and a dict `command` fell through
+        to a background-connect failure; neither may reach the prompt or the exec."""
+        manager = _manager()
+        manager.add_client = AsyncMock()
+
+        with patch.object(mcp_routes, "_authorize_registration", AsyncMock()) as gate:
+            resp = await mcp_routes._connect(_gateway(manager))(_request(payload=payload))
+
+        assert resp.status == 400, _body(resp)
+        assert _body(resp)["ok"] is False
+        gate.assert_not_awaited()
+        manager.add_client.assert_not_awaited()
+
+    async def test_a_list_command_is_approved_and_run_as_the_same_argv(self):
+        """The prompt flattened a list `command` into argv, but StdioTransport got the
+        list itself as `command` — approval and execution must name the same argv."""
+        from navig.mcp.registration import registration_target
+
+        manager = _manager()
+        manager.add_client = AsyncMock(return_value=_client(connected=False))
+        gate = AsyncMock(return_value=None)
+
+        with patch.object(mcp_routes, "_authorize_registration", gate):
+            resp = await mcp_routes._connect(_gateway(manager))(
+                _request(payload={"name": "fs", "command": ["npx", "-y"], "args": ["srv"]})
+            )
+
+        assert resp.status == 200, _body(resp)
+        cfg = manager.add_client.await_args.args[0]
+        assert (cfg.command, cfg.args) == ("npx", ["-y", "srv"])
+        approved_data, approved_command = gate.await_args.args[:2]
+        approved_argv, _ = registration_target(approved_command, approved_data["args"])
+        assert approved_argv == [cfg.command, *cfg.args]
 
 class TestDisconnectEndpoint:
     async def test_still_removes_the_client(self):

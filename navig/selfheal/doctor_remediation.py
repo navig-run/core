@@ -233,7 +233,7 @@ def _detail_has(*needles: str) -> Callable[[dict[str, Any]], bool]:
 # as "not checked — gateway not running", which the Gateway mapping covers).
 _LABEL_MAP: dict[str, tuple[Remediation, Callable[[dict[str, Any]], bool] | None]] = {
     "Gateway": (_START_DAEMON, None),
-    "MESH_TOKEN": (_START_DAEMON, None),  # minted on gateway start
+    "MESH_TOKEN": (_START_DAEMON, None),  # minted on gateway start (restart if it is up)
     "Legacy credentials": (_MIGRATE_LEGACY_VAULT, None),
     "Event processor": (_RESTART_DAEMON, _detail_has("NOT RUNNING", "emit backlog growing")),
     "Telegram webhook": (_RESTART_DAEMON, _detail_has("STALE tenant")),
@@ -257,27 +257,42 @@ def plan(report: dict[str, Any]) -> list[PlannedAction]:
     Passing checks are never planned. A failing check whose label is unmapped
     (or whose predicate does not apply) is still listed — with
     ``remediation=None`` — so the heal view shows the WHOLE failure surface,
-    not just the part it can act on. Exception: ``editable <package>`` rows
-    map by prefix to the report-only reinstall (:data:`_EDITABLE_REINSTALL`),
-    because the package name is machine-local and never enumerable up front.
+    not just the part it can act on. Exception: ``editable <package>`` rows in
+    the Runtime section map by prefix to the report-only reinstall
+    (:data:`_EDITABLE_REINSTALL`), because the package name is machine-local and
+    never enumerable up front.
     """
     actions: list[PlannedAction] = []
-    for section in report.get("sections") or []:
+    sections = report.get("sections") or []
+    # The token is only minted on gateway START. With the gateway already up,
+    # `navig service start` returns at once ("daemon running") and mints nothing —
+    # only a restart does, and restarting a live daemon is the operator's call.
+    gateway_up = any(
+        check.get("ok") and str(check.get("label") or "") == "Gateway"
+        for section in sections
+        for check in section.get("checks") or []
+    )
+    for section in sections:
+        section_name = str(section.get("name") or "")
         for check in section.get("checks") or []:
             if check.get("ok"):
                 continue
             remediation: Remediation | None = None
             label = str(check.get("label") or "")
             entry = _LABEL_MAP.get(label)
-            if entry is not None:
+            if label == "MESH_TOKEN" and gateway_up:
+                remediation = _RESTART_DAEMON
+            elif entry is not None:
                 candidate, applies = entry
                 if applies is None or applies(check):
                     remediation = candidate
-            elif label.startswith("editable "):
+            elif section_name == "Runtime" and label.startswith("editable "):
+                # Only check_editable_installs() rows (Runtime) are per-package; the
+                # Plugin Sources "editable plugins" row carries its own exact fix.
                 remediation = _EDITABLE_REINSTALL
             actions.append(
                 PlannedAction(
-                    section=str(section.get("name") or ""),
+                    section=section_name,
                     label=label,
                     detail=str(check.get("detail") or ""),
                     warn=bool(check.get("warn")),

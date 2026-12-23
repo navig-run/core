@@ -257,6 +257,16 @@ _RESTART_TASK_REMEDY = (
 )
 
 
+def _discard_cause(cause: str) -> None:
+    """Withdraw the restart intent of a handoff that was refused."""
+    try:
+        from navig.daemon.restart_cause import discard
+
+        discard(cause)
+    except Exception:  # noqa: BLE001 — a breadcrumb must never change the reply
+        logger.debug("restart cause not discarded", exc_info=True)
+
+
 async def request_daemon_restart(cause: str, *, actor: str = "unknown") -> dict:
     """Restart the daemon the one safe way — shared by every surface.
 
@@ -290,6 +300,7 @@ async def request_daemon_restart(cause: str, *, actor: str = "unknown") -> dict:
             }
         # Refuse rather than half-do it: killing the daemon from in here leaves
         # nothing to bring it back.
+        _discard_cause(cause)
         return {
             "ok": False,
             "status": "refused",
@@ -298,6 +309,8 @@ async def request_daemon_restart(cause: str, *, actor: str = "unknown") -> dict:
             "http_status": 409,
         }
     ok, message, result_code = await _run_service_action("restart")
+    if not ok:
+        _discard_cause(cause)
     return {
         "ok": ok,
         "status": "restarted" if ok else "failed",

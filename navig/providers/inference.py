@@ -149,8 +149,32 @@ def resolve_route(
 
     if chosen is None:
         return None
-    resolved_model = model or chosen.get("default_model") or (chosen.get("models") or [None])[0]
+    resolved_model = model or _live_default_model(chosen)
     return Route(connection=chosen, model=resolved_model)
+
+
+def _live_default_model(conn: dict[str, Any]) -> str | None:
+    """The connection's default model, skipping ids known retired on its provider.
+
+    A persisted ``default_model`` outlives the catalog: a connection created before a
+    model was retired keeps dispatching every unspecified request to it until someone
+    revalidates. Fall through to the first live listed id, then the provider manifest;
+    with nothing better, keep the old answer.
+    """
+    listed = [m for m in dict.fromkeys([conn.get("default_model"), *(conn.get("models") or [])]) if m]
+    fallback = listed[0] if listed else None
+    pid = _provider_of(conn)
+    if not pid:
+        return fallback  # "retired anywhere" is the wrong question for an unknown provider
+    try:
+        from navig.llm.liveness import is_retired
+        from navig.providers.registry import get_provider
+
+        man = get_provider(pid)
+        candidates = listed + [m for m in (man.models if man else []) if m not in listed]
+        return next((m for m in candidates if not is_retired(m, pid)), fallback)
+    except Exception:  # noqa: BLE001 - routing must not fail on a liveness lookup
+        return fallback
 
 
 def has_routable_connection(
@@ -216,12 +240,14 @@ def _cross_provider_candidates(
 
         policy = mf.load_policy()
         pp = (primary_provider or "").lower()
-        by_provider: dict[str, dict[str, Any]] = {}
+        # Every routable account per provider (default first): when one sibling is
+        # rate-limited or rejected, a healthy one must still get its turn.
+        by_provider: dict[str, list[dict[str, Any]]] = {}
         for c in sorted(list_connections(), key=lambda c: 0 if c.get("is_default") else 1):
             p = (_provider_of(c) or "").lower()
             if not p or p == pp or not c.get("is_routable") or _is_external(c):
                 continue
-            by_provider.setdefault(p, c)
+            by_provider.setdefault(p, []).append(c)
         if not by_provider:
             return []
 
@@ -231,7 +257,8 @@ def _cross_provider_candidates(
         except Exception as exc:  # noqa: BLE001
             logger.debug("fallback chain unavailable: %s", exc)
         if policy.auto:
-            for p, c in by_provider.items():
+            for p, accounts in by_provider.items():
+                c = accounts[0]
                 m = c.get("default_model") or (c.get("models") or [None])[0]
                 if m:
                     specs.append(f"{p}:{m}")
@@ -241,13 +268,13 @@ def _cross_provider_candidates(
         for spec in specs:
             n = mf.norm_spec(spec)
             p, _, m = n.partition(":")
-            conn = by_provider.get(p)
-            if conn is None or not m or n in seen or mf.blocked_target(n, policy):
-                continue
-            if is_cooling(account_cool_key(p, m, conn.get("connection_id"))):
+            accounts = by_provider.get(p)
+            if not accounts or not m or n in seen or mf.blocked_target(n, policy):
                 continue
             seen.add(n)
-            out.append((conn, m))
+            for conn in accounts:
+                if not is_cooling(account_cool_key(p, m, conn.get("connection_id"))):
+                    out.append((conn, m))
         return out
     except Exception as exc:  # noqa: BLE001 — a fallback lookup must never break a reply
         logger.debug("cross-provider candidates skipped: %s", exc)

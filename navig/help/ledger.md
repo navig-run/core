@@ -50,8 +50,9 @@ Reversibility labels (`show`; see also `navig undo`):
 - `● red` — irreversible
 - `○ read-only` — a pure read (`config get`, `host list`, …): no side
   effect, nothing to reverse
-- `show` is a view, not a gate — it always exits 0; `verify` carries the
-  exit-code contract.
+- `show` exits 1 when the hash chain is broken (after printing the full
+  view), else 0; `--json` reports the chain state in its payload and exits 0.
+  `verify` carries the full exit-code contract.
 
 Notes:
 - Rotation keeps recent lines verbatim, so the chain survives it; the first

@@ -186,7 +186,7 @@ def test_connect_with_host_runs_on_the_host_not_locally(connect_env, monkeypatch
     cmd, calls, _ = connect_env
     seen: list[tuple] = []
 
-    def on_host(host, env_path, var, url, events):
+    def on_host(host, env_path, var, url, events, **_kw):
         seen.append((host, env_path, var))
         return dict(CREATED)
 
@@ -204,3 +204,48 @@ def test_connect_json_is_one_document_without_the_secret(connect_env):
     doc = json.loads(res.output)
     assert doc["status"] == "created" and doc["endpoint"] == "we_cli_1"
     assert WHSEC not in res.output
+
+
+def test_connect_with_host_json_prints_only_the_json_document(connect_env, monkeypatch):
+    """`--host --json` printed `Encoded … bytes Base64` (and host-lock notes) first."""
+    cmd, _calls, _ = connect_env
+    import navig.config as navig_config
+    import navig.remote as navig_remote
+    from navig.core import host_lock
+    from navig.notify import stripe_connect
+
+    class FakeCM:
+        def host_exists(self, _h):
+            return True
+
+        def is_local_host(self, _h):
+            return False
+
+        def load_host_config(self, _h):
+            return {}
+
+    sent: list[str] = []
+
+    class FakeRemote:
+        def __init__(self, _cm):
+            pass
+
+        def execute_command(self, command, _host_cfg, capture_output=True):
+            sent.append(command)
+            return type("P", (), {"stdout": "", "returncode": 0})()
+
+    monkeypatch.setattr(navig_config, "get_config_manager", lambda: FakeCM())
+    monkeypatch.setattr(navig_remote, "RemoteOperations", FakeRemote)
+    monkeypatch.setattr(stripe_connect, "parse_output", lambda _out: dict(CREATED))
+    # A free host, a weak identity: the path where guard() adds its console note.
+    monkeypatch.setattr(host_lock, "mode", lambda: "block")
+    monkeypatch.setattr(host_lock, "read_lock", lambda *_a, **_k: None)
+    monkeypatch.setattr(host_lock, "claim", lambda *_a, **_k: None)
+    monkeypatch.setattr(host_lock, "identity_quality", lambda: "weak")
+
+    res = _run(cmd, "connect", "gaze", "--host", "prod", "--key", "/srv/.env::K", "--json")
+
+    assert res.exit_code == 0, res.output
+    doc = json.loads(res.stdout)
+    assert doc["status"] == "created"
+    assert sent and sent[0].endswith("| base64 -d | bash")

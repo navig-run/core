@@ -243,3 +243,22 @@ pytestmark = pytest.mark.integration
 def test_generate_mcp_configs():
     assert "mcpServers" in generate_vscode_mcp_config()
     assert "mcpServers" in generate_claude_mcp_config()
+
+
+def test_initialize_counteroffers_latest_supported_revision(mcp_handler):
+    # MCP lifecycle: an unsupported revision is answered with the LATEST supported one.
+    assert mcp_handler._handle_initialize({"protocolVersion": "2099-01-01"})["protocolVersion"] == "2025-06-18"
+    assert mcp_handler._handle_initialize({"protocolVersion": "2025-03-26"})["protocolVersion"] == "2025-03-26"
+
+
+def test_only_server_instructions_name_no_unregistered_tool():
+    def register_recall_only(handler, only=None):
+        handler.tools["navig_recall_search"] = {"name": "navig_recall_search"}
+        handler._tool_handlers["navig_recall_search"] = lambda self, args: {}
+
+    with patch("navig.mcp.tools.register_all_tools", side_effect=register_recall_only):
+        handler = MCPProtocolHandler(only=("recall",))
+    text = handler._handle_initialize({})["instructions"]
+    for name in ("navig_get_context", "navig_list_hosts", "navig_fleet", "navig_capabilities"):
+        assert name not in text
+    assert "recall" in text

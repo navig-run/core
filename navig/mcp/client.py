@@ -203,6 +203,23 @@ class MCPClient:
             logger.warning("MCP client %s is already connected", self.id)
             return
 
+        # A reconnect after a drop: the old transport may still hold its subprocess /
+        # HTTP session, and the discovery caches + ``_initialized`` describe the dead
+        # session. Tear both down before building the replacement — otherwise every
+        # drop leaks a transport and the new one reads as connected pre-handshake.
+        if self._transport is not None or self._initialized:
+            try:
+                await self.disconnect()
+            except Exception as exc:  # noqa: BLE001 — a dead transport may fail to close
+                logger.debug("MCP client %s: stale transport teardown failed: %s", self.id, exc)
+                self._transport = None
+                self._tools.clear()
+                self._resources.clear()
+                self._prompts.clear()
+                self._capabilities = None
+                self._initialized = False
+                self._server_info = {}
+
         transport = self._build_transport()
         await transport.connect()
         self._transport = transport

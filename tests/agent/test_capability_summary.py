@@ -131,3 +131,26 @@ class TestCapabilityQuestionRouting:
             assert "You have real tools" in p              # the compact breadth line
             assert "browse & operate websites" in p        # a real domain (terse form)
             assert "only if asked what you can do" in p     # guarded so greetings stay greetings
+
+
+def test_cold_summary_runs_each_check_fn_once():
+    # Review PR #900: the memo key and the summary each evaluated check_fn, so a
+    # cold call paid every dynamic availability check twice.
+    calls = []
+
+    def check() -> bool:
+        calls.append(1)
+        return True
+
+    reg = AgentToolRegistry()
+    reg.register_entry(
+        AgentToolEntry(
+            name="dyn",
+            schema={"name": "dyn", "description": "d", "parameters": {}},
+            tool_ref=None,  # type: ignore[arg-type] — unused by the summary
+            toolset="browser",
+            check_fn=check,
+        )
+    )
+    assert "Browse & operate real websites" in reg.capability_summary()
+    assert len(calls) == 1

@@ -75,16 +75,20 @@ def remove_server(name: str, options: dict[str, Any]):
             ch.warning("Cancelled.")
             return
 
-    # Capture BEFORE the delete: get_active_server() filters out non-existent hosts, so checking
-    # after delete_server_config always returns False and the stale pointer would linger (then a
-    # re-added same-name server silently re-activates). server == host (get/set_active_server
+    # Clear the global pointer only when IT names this server — a stale pointer would make a
+    # re-added same-name server silently re-activate. server == host (get/set_active_server
     # delegate to host), so the pointer lives in active_host_file — NOT the dead active_server.txt
-    # this used to unlink, which nothing ever wrote. Mirrors host.py remove_host.
-    was_active = config_manager.get_active_server() == name
+    # this used to unlink, which nothing ever wrote. Read the file rather than
+    # get_active_server(): that resolves env / project-local config first, so a server active
+    # only in this project would delete a pointer naming a different one. Mirrors remove_host.
+    try:
+        pointer = config_manager.active_host_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        pointer = ""
 
     config_manager.delete_server_config(name)
 
-    if was_active:
+    if pointer == name:
         config_manager.active_host_file.unlink(missing_ok=True)
 
     ch.success(f"Server '{name}' removed.")

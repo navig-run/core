@@ -54,6 +54,7 @@ def test_wheel_inside_an_unrelated_repo_is_not_a_git_install(tmp_path):
     site = _wheel_in_enclosing_repo(tmp_path)
     info = supervisor._capture_code_identity(site)
     assert info.get("install") == "pip", info
+    assert info["build_time"] == (site / "navig" / "__init__.py").stat().st_mtime
     assert "commit" not in info  # the enclosing app repo's HEAD is NOT navig's identity
 
 

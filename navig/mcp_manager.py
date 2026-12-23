@@ -45,7 +45,9 @@ def _resolve_env(server: str, env: dict[str, Any]) -> dict[str, str] | None:
             resolved[var] = resolve(text)
         except Exception:  # noqa: BLE001 — KeyError or a locked/absent vault
             ch.error(f"MCP server '{server}' needs {var}: {text} is not in the vault")
-            ch.info("Store it with: navig vault set <provider> --key <key>, then start again")
+            # `vault set` takes a whole item: no #field / ?v= part.
+            item = text.partition("#")[0].partition("?")[0]
+            ch.info(f"Store it with: navig vault set {item}  (prompts, hidden), then start again")
             return None
     return resolved
 
@@ -416,6 +418,10 @@ class MCPManager:
         # Remove from configuration
         del self.servers[name]
         if not self._save_servers():
+            # Not removed on disk, so not removed: restore the entry. Leaving it deleted
+            # made the caller's "does it exist?" check report a save failure as "not
+            # found" (exit 2 instead of 1) and the in-memory view lie about the store.
+            self.servers[name] = server
             return False
 
         ch.success(f"MCP server '{name}' uninstalled")

@@ -76,6 +76,23 @@ class TestPlanMapping:
         assert action.remediation is not None
         assert action.remediation.id == "start-daemon"
 
+    def test_mesh_token_with_the_gateway_up_maps_to_restart_not_a_no_op_start(self):
+        # `service start` returns at once on a running daemon and mints nothing;
+        # only a restart mints the token — report-only, never auto-run.
+        report = _report(
+            (
+                "Gateway",
+                [
+                    _check("Gateway", True, "Responding at 127.0.0.1:1"),
+                    _check("MESH_TOKEN", False, "not set (minted on start)", warn=True),
+                ],
+            )
+        )
+        (action,) = plan(report)
+        assert action.remediation is not None
+        assert action.remediation.id == "restart-daemon"
+        assert action.remediation.safe is False
+
     def test_plan_preserves_section_label_detail_and_warn(self):
         report = _report(("Gateway", [_check("Gateway", False, "No response", warn=True)]))
         (action,) = plan(report)

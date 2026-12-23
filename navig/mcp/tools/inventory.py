@@ -7,6 +7,9 @@ from typing import Any
 _SECRET_KEY_MARKERS = (
     "password", "passwd", "secret", "token", "api_key", "apikey",
     "access_key", "secret_key", "private_key", "credential",
+    # `AUTHORIZATION: Bearer <token>` in an app `env` / header map carries the credential
+    # in its value under a name none of the markers above match.
+    "authorization",
 )
 
 

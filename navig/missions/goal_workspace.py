@@ -18,7 +18,7 @@ import json
 import logging
 import os
 import re
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -79,7 +79,7 @@ def list_files(goal_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
         {
             "path": rel,
             "size": size,
-            "modified": datetime.fromtimestamp(mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "modified": datetime.fromtimestamp(mtime, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
         for rel, (size, mtime) in scan(folder).items()
     ]
@@ -98,7 +98,7 @@ def record_cycle(goal_id: str, cycle: int, files: list[str]) -> None:
         meta = goal_dir(goal_id, create=True) / META_DIR
         meta.mkdir(exist_ok=True)
         line = json.dumps(
-            {"cycle": cycle, "at": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "files": files},
+            {"cycle": cycle, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "files": files},
             ensure_ascii=False,
         )
         with (meta / "cycles.jsonl").open("a", encoding="utf-8") as fh:

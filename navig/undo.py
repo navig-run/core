@@ -28,6 +28,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import shutil
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -48,6 +49,11 @@ logger = logging.getLogger(__name__)
 #: How far back the engine looks when scanning for candidates / undo markers.
 #: The ledger rotates at 10k entries, so this covers everything retained.
 _SCAN_LIMIT = 20_000
+
+# Serialises the eligibility re-check, the replay and the ledger write in
+# `execute_undo`, so two concurrent confirmed undos of one target cannot both pass
+# the double-undo guard before either has recorded its result.
+_EXECUTE_LOCK = threading.Lock()
 
 #: Sentinel used in undo_data for "the key did not exist before".
 ABSENT = None
@@ -226,7 +232,7 @@ def check_drift(record: OperationRecord) -> None:
 
     if op_type == "host_switch":
         new_host = data.get("new_host")
-        _, current = _current_config_value("active_host")
+        current = _current_active_host_selection()
         if new_host and current != new_host:
             raise UndoRefused(
                 f"active host changed since this operation (now {current!r}, "
@@ -259,7 +265,13 @@ def check_drift(record: OperationRecord) -> None:
             if not target.is_file():
                 raise UndoRefused(f"{target} no longer exists — nothing to undo")
             after = data.get("after_sha256")
-            if after and hashlib.sha256(target.read_bytes()).hexdigest() != after:
+            if not after:
+                # Without a post-state hash an edited file is indistinguishable from the
+                # one we created, and the undo is a delete — refuse, like the backup path.
+                raise UndoRefused(
+                    f"recorded before post-state fingerprinting — delete manually: {target}"
+                )
+            if hashlib.sha256(target.read_bytes()).hexdigest() != after:
                 raise UndoRefused(f"{target} changed since this operation — not undoing")
             return
         raise UndoRefused("undo data carries no usable file backup")
@@ -372,12 +384,22 @@ def execute_undo(recorder: OperationRecorder, target: OperationRecord) -> str:
     path" invariant (T-067/T-068).
 
     Callers MUST have run :func:`ensure_undoable` + :func:`check_drift` first;
-    this performs the smallest possible write and records the outcome.
+    this performs the smallest possible write and records the outcome. The
+    double-undo guard is re-checked here under a process-wide lock held through
+    the replay and the ledger write, so a concurrent caller that passed its own
+    pre-check against the same snapshot gets :class:`UndoRefused`, not a replay.
 
     Returns the new undo operation's id. On a replay failure the failure is
     recorded (a ``failed`` ledger line, chain-safe) and the original exception
     is re-raised for the caller to surface.
     """
+    with _EXECUTE_LOCK:
+        ensure_undoable(target, collect_undone(recent_records(recorder)))
+        return _execute_undo_locked(recorder, target)
+
+
+def _execute_undo_locked(recorder: OperationRecorder, target: OperationRecord) -> str:
+    """Body of :func:`execute_undo`; the caller holds ``_EXECUTE_LOCK``."""
     import time
 
     from navig.operation_recorder import claim_cli_operation
@@ -432,6 +454,27 @@ def _current_config_value(key: str) -> tuple[bool, Any]:
         else:
             return False, None
     return True, node
+
+
+def _current_active_host_selection() -> Any:
+    """The global active-host selection the undo would overwrite, read fresh.
+
+    `navig host use` writes only the active-host CACHE file, never the global
+    config key — so a later switch is invisible to the key alone. The cache wins
+    when it names a host; the global key is the fallback (it is what
+    `navig config set active_host` also writes).
+    """
+    from navig.config import get_config_manager
+
+    cache = getattr(get_config_manager(), "active_host_file", None)
+    if isinstance(cache, (str, Path)):
+        try:
+            cached = Path(cache).read_text(encoding="utf-8").strip()
+        except OSError:
+            cached = ""  # absent/unreadable cache: nothing selected there
+        if cached:
+            return cached
+    return _current_config_value("active_host")[1]
 
 
 def _restore_config_value(key: str, value: Any, exists: bool) -> None:

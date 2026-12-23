@@ -22,6 +22,7 @@ def _config(
     public_url: str = "https://deck.example.dev",
     sig: str = "abc123",
     api_key: str = "K",
+    button_url: str = "",
 ):
     """Point `miniapp_button_health` at a synthetic deck config.
 
@@ -30,7 +31,8 @@ def _config(
     against it (a button left on a RETIRED key resolves to an edge tenant with no
     brain, while its origin and v= both still look perfect).
     """
-    values = {"deck.public_url": public_url, "deck.bundle_sig": sig, "deck.api_key": api_key}
+    values = {"deck.public_url": public_url, "deck.bundle_sig": sig, "deck.api_key": api_key,
+              "deck.button_url": button_url}
 
     class _CM:
         def get(self, key, default=None):
@@ -282,3 +284,56 @@ def test_a_failed_per_chat_inspection_is_could_not_verify_not_green(monkeypatch)
     ok, detail, warn = m.miniapp_button_health()
     assert (ok, warn) == (False, True)
     assert "COULD NOT BE VERIFIED" in detail
+
+
+
+def test_a_registered_url_override_is_not_an_origin_mismatch(monkeypatch):
+    """`miniapp register --url https://alias` is a supported custom domain for the same
+    deck: the health check must accept it, or its own remedy recreates the failure."""
+    _config(monkeypatch, button_url="https://alias.example.dev")
+    _button(monkeypatch, "https://alias.example.dev/connect?key=K&v=abc123")
+    ok, detail, warn = m.miniapp_button_health()
+    assert ok is True, detail
+
+
+def test_an_unrecorded_origin_is_still_a_mismatch(monkeypatch):
+    _config(monkeypatch, button_url="https://alias.example.dev")
+    _button(monkeypatch, "https://elsewhere.example.dev/connect?key=K&v=abc123")
+    ok, detail, warn = m.miniapp_button_health()
+    assert ok is False and warn is False
+    assert "elsewhere.example.dev" in detail
+
+
+def _register(monkeypatch, args):
+    """Run `miniapp register` against a fake Config + Telegram; return the config."""
+    from typer.testing import CliRunner
+
+    store = {"deck.public_url": "https://deck.example.dev", "deck.button_url": "https://old.example.dev"}
+
+    class _Cfg:
+        def get(self, key, default=None):
+            return store.get(key, default)
+
+        def set(self, key, value, scope=None):
+            store[key] = value
+
+        def save(self, scope=None):
+            pass
+
+    monkeypatch.setattr("navig.core.Config", _Cfg)
+    monkeypatch.setattr(m, "_bot_token", lambda: "TOKEN")
+    monkeypatch.setattr(m, "_tg_call", lambda *a, **k: {"ok": True, "result": True})
+    monkeypatch.setattr(m, "_sweep_chat_overrides", lambda token: None)
+    res = CliRunner().invoke(m.app, ["register", "--no-set-description", *args])
+    assert res.exit_code == 0, res.output
+    return store
+
+
+def test_register_with_url_records_the_override(monkeypatch):
+    store = _register(monkeypatch, ["--url", "https://alias.example.dev"])
+    assert store["deck.button_url"] == "https://alias.example.dev"
+
+
+def test_register_without_url_clears_a_stale_override(monkeypatch):
+    store = _register(monkeypatch, [])
+    assert store["deck.button_url"] == ""

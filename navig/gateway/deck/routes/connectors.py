@@ -423,7 +423,7 @@ async def handle_deck_connectors_search(request: "web.Request") -> "web.Response
     query = str(body.get("query", "")).strip()
     try:
         limit = int(body.get("limit", 20) or 20)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return web.json_response({"ok": False, "error": "limit must be an integer"}, status=400)
     try:
         connector, err = await _resolve_connector(connector_id)
@@ -616,6 +616,7 @@ async def handle_deck_mcp_add(request: "web.Request") -> "web.Response":
         args=body.get("args"),
         url=body.get("url"),
         transport="stdio" if server_type == "stdio" else "http",
+        persistent=True,
     )
     if refused is not None:
         return web.json_response(

@@ -148,19 +148,51 @@ def set_silent(type_key: str, silent: bool | None) -> None:
     _put(_SILENT_PREFIX + type_key, None if silent is None else ("1" if silent else "0"))
 
 
+def route_info(type_key: str) -> dict[str, Any]:
+    """``{chat_id, title, silent, silent_default}`` for one type."""
+    r = get_route(type_key)
+    return {
+        "chat_id": r.chat_id if r else None,
+        "title": r.title if r else "",
+        "silent": is_silent(type_key),
+        "silent_default": silent_default(type_key),
+    }
+
+
+def _dynamic_type_keys() -> list[str]:
+    """Per-source ``signal:<name>`` types: the registered sources plus any type that
+    already has a stored route or sound setting (a source removed since keeps showing
+    its leftover route instead of hiding it)."""
+    keys: list[str] = []
+    try:
+        from navig.notify import signals
+
+        keys.extend(str(t["key"]) for t in signals.dynamic_types())
+    except Exception:  # noqa: BLE001 — the static map must still render
+        logger.debug("signal source listing failed", exc_info=True)
+    try:
+        rows = _conn().execute(
+            "SELECT key FROM notify_settings WHERE key LIKE ? OR key LIKE ?",
+            (_ROUTE_PREFIX + "signal:%", _SILENT_PREFIX + "signal:%"),
+        ).fetchall()
+        for row in rows:
+            k = str(row["key"])
+            keys.append(k.split(":", 1)[1])
+    except Exception:  # noqa: BLE001
+        logger.debug("stored signal route listing failed", exc_info=True)
+    return list(dict.fromkeys(keys))
+
+
 def all_routes() -> dict[str, dict[str, Any]]:
-    """``{type: {chat_id, title, silent}}`` for every registered type (UI + CLI)."""
+    """``{type: {chat_id, title, silent}}`` for every registered type (UI + CLI) —
+    the static taxonomy and the dynamic per-source ``signal:<name>`` types, which
+    ``set_route`` accepts too."""
     from navig.notify.types import TYPE_KEYS
 
     out: dict[str, dict[str, Any]] = {}
-    for t in TYPE_KEYS:
-        r = get_route(t)
-        out[t] = {
-            "chat_id": r.chat_id if r else None,
-            "title": r.title if r else "",
-            "silent": is_silent(t),
-            "silent_default": silent_default(t),
-        }
+    for t in [*TYPE_KEYS, *_dynamic_type_keys()]:
+        if t not in out:
+            out[t] = route_info(t)
     return out
 
 
@@ -213,7 +245,10 @@ def send(
     """One ``sendMessage``. Never raises — the outcome carries the error."""
     from navig.messaging.notify_operator import truncate_for_telegram
 
-    payload: dict[str, Any] = {"chat_id": chat_id, "text": truncate_for_telegram(text)}
+    payload: dict[str, Any] = {
+        "chat_id": chat_id,
+        "text": truncate_for_telegram(text, html=(parse_mode or "").upper() == "HTML"),
+    }
     if parse_mode:
         payload["parse_mode"] = parse_mode
     if silent:
@@ -398,10 +433,13 @@ def deliver(
 ) -> tuple[bool, str]:
     """Send *text* (Telegram HTML) for *type_key*: its route, else the DM.
 
-    *fallback_chat_id* overrides the DM target; ``None`` means the operator's own
-    chat as ``notify_operator`` resolves it. Returns ``(ok, detail)``. ``ok`` is
-    True when the message reached *some* chat — a routed send that fell back to
-    the DM still delivered, and the detail says so.
+    *fallback_chat_id* overrides the DM target for an UNROUTED type; ``None`` means
+    the operator's own chat as ``notify_operator`` resolves it. A routed send that
+    Telegram refuses falls back to the operator's bound DM first — the configured
+    target may be the very chat that just refused, or wrong for this type — and
+    only then to *fallback_chat_id* when it names a different chat. Returns
+    ``(ok, detail)``. ``ok`` is True when the message reached *some* chat — a routed
+    send that fell back to the DM still delivered, and the detail says so.
 
     ``card`` (a :class:`navig.telegram.card_doc.Card`) is tried first, routed chat
     or not: the rich message is the reading experience, and the classic *text* is
@@ -474,8 +512,13 @@ def deliver(
         f"({escape(out.error)}) — so it's here.</i>"
     )
     # The fallback is NOT silent: a broken route is exactly when you need to hear it.
-    if _dm(text + note, fallback_chat_id, silent=False, keyboard=keyboard):
+    if _dm(text + note, None, silent=False, keyboard=keyboard):
         return True, f"{route.label()} failed ({out.error}); delivered to your DM"
+    if fallback_chat_id and str(fallback_chat_id) != str(route.chat_id):
+        if _dm(text + note, fallback_chat_id, silent=False, keyboard=keyboard):
+            return True, (
+                f"{route.label()} failed ({out.error}); delivered to the Telegram target"
+            )
     dedupe.release(collapse)
     return False, f"{route.label()}: {out.error}; the DM fallback failed too"
 

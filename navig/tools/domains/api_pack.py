@@ -30,6 +30,26 @@ logger = logging.getLogger("navig.tools.packs.api_pack")
 # ──────────────────────────────────────────────────────────────
 
 
+def _ssrf_checked_opener(policy: Any) -> Any:
+    """A urllib opener that re-validates every redirect target against *policy*.
+
+    ``urllib.request.urlopen`` follows a 30x on its own, so a public endpoint that
+    redirects to ``169.254.169.254`` (or the local daemon) reached it unchecked:
+    only the original url was validated. Each hop raises ``SsrfBlockedError``
+    before it is requested.
+    """
+    import urllib.request
+
+    from navig.net.ssrf import check_url
+
+    class _CheckedRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+            check_url(newurl, policy)
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    return urllib.request.build_opener(_CheckedRedirect)
+
+
 def _api_get_json(
     url: str,
     headers: dict[str, str] | None = None,
@@ -54,7 +74,8 @@ def _api_get_json(
         # prompt-injected call could target internal infra (cloud metadata, the
         # local daemon, a LAN host). Validate before the request — secure by
         # default; opt in with net.ssrf.allow_private_network.
-        check_url(url, policy_from_config())
+        policy = policy_from_config()
+        check_url(url, policy)
         if params:
             qs = urllib.parse.urlencode(params)
             url = f"{url}?{qs}" if "?" not in url else f"{url}&{qs}"
@@ -66,7 +87,7 @@ def _api_get_json(
             for k, v in headers.items():
                 req.add_header(k, v)
 
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _ssrf_checked_opener(policy).open(req, timeout=timeout) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
 
         return ApiToolResult(
@@ -107,7 +128,8 @@ def _api_post_json(
     try:
         # SSRF: `url` is agent-controlled — block private/internal targets before
         # the request (secure by default; opt in with net.ssrf.allow_private_network).
-        check_url(url, policy_from_config())
+        policy = policy_from_config()
+        check_url(url, policy)
         data = json.dumps(body or {}).encode("utf-8")
         req = urllib.request.Request(url, data=data, method="POST")
         req.add_header("Content-Type", "application/json")
@@ -117,7 +139,7 @@ def _api_post_json(
             for k, v in headers.items():
                 req.add_header(k, v)
 
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _ssrf_checked_opener(policy).open(req, timeout=timeout) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
 
         return ApiToolResult(

@@ -521,6 +521,48 @@ def test_a_branch_that_is_not_an_ancestor_is_not_force_deleted_on_that_message(r
     assert "work" in _branches(repo)
 
 
+def _merged_remotely_only(root: Path, branch: str) -> None:
+    """Commit on *branch* and push it straight to origin/main, leaving the checked-out
+    local main BEHIND: the branch is an ancestor of origin/main but not of HEAD."""
+    _git("checkout", "-q", "-b", branch, cwd=root)
+    _commit(root, f"{branch}.txt")
+    _git("push", "-q", "origin", f"{branch}:main", cwd=root)
+    _git("checkout", "-q", "main", cwd=root)
+
+
+def test_a_proven_ancestor_with_no_upstream_and_a_stale_local_main_is_deleted(repo: Path):
+    """`-d` judges against the stale checked-out main and says 'not fully merged'; the
+    proof is against origin/main, so the re-verified ancestry decides, not the message."""
+    from navig.commands.repo import delete_proven_branch
+
+    _merged_remotely_only(repo, "remote-only")
+    r = subprocess.run(
+        ["git", "branch", "-d", "remote-only"], cwd=str(repo), capture_output=True, text=True
+    )
+    assert r.returncode != 0  # sanity: git's own -d refuses this shape
+
+    deleted, err = delete_proven_branch(repo, "remote-only", "ancestor", "origin/main")
+    assert deleted is True, err
+    assert "remote-only" not in _branches(repo)
+
+
+def test_a_proven_ancestor_tracking_a_local_branch_is_deleted(repo: Path):
+    """An upstream in refs/heads/ makes git's refusal name no refs/remotes/ path."""
+    from navig.commands.repo import delete_proven_branch
+
+    _git("branch", "older", cwd=repo)
+    _merged_remotely_only(repo, "tracks-local")
+    _git("branch", "--set-upstream-to=older", "tracks-local", cwd=repo)
+    r = subprocess.run(
+        ["git", "branch", "-d", "tracks-local"], cwd=str(repo), capture_output=True, text=True
+    )
+    assert r.returncode != 0 and "refs/remotes/" not in (r.stderr + r.stdout)
+
+    deleted, err = delete_proven_branch(repo, "tracks-local", "ancestor", "origin/main")
+    assert deleted is True, err
+    assert "tracks-local" not in _branches(repo)
+
+
 def test_sweep_yes_deletes_the_finished_worktrees_branch_even_with_a_stale_upstream(repo: Path):
     """The exact shape from the first live run: the branch was pushed (upstream set), then
     REBASED onto a newer main and fast-forwarded in — so its tip is an ancestor of

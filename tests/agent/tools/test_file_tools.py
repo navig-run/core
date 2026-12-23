@@ -358,6 +358,17 @@ class TestEditFileTool:
         out = f.read_bytes()
         assert out == b"FIRST\r\nline two\r\n"
 
+    def test_replace_all_covers_both_line_ending_variants(self, tmp_path):
+        f = tmp_path / "mixed.txt"
+        f.write_bytes(b"a\nb\na\r\nb\r\n")
+        result = _run(
+            self.tool.run(
+                {"path": str(f), "old_string": "a\nb", "new_string": "c\nd", "replace_all": True}
+            )
+        )
+        assert result.success is True
+        assert f.read_bytes() == b"c\nd\nc\r\nd\r\n"
+
     def test_missing_file_refused_with_write_file_hint(self, tmp_path):
         result = _run(
             self.tool.run(

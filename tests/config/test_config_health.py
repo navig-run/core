@@ -90,7 +90,7 @@ def test_doctor_is_quiet_on_a_healthy_install(monkeypatch, tmp_path):
     ignore. No incidents → one green line."""
     d = _cfg_dir(monkeypatch, tmp_path)
     (d / "config.yaml").write_text(yaml.safe_dump(POPULATED), encoding="utf-8")
-    monkeypatch.setattr("navig.cloud.deck_key.is_mirrored", lambda: True)
+    monkeypatch.setattr("navig.cloud.deck_key.recover", lambda: POPULATED["deck"]["api_key"])
 
     from navig.commands.doctor import check_config_health
 
@@ -132,13 +132,29 @@ def test_doctor_warns_when_the_key_is_not_mirrored(monkeypatch, tmp_path):
     """An unarmed safety net is worth knowing about BEFORE the wipe, not after."""
     d = _cfg_dir(monkeypatch, tmp_path)
     (d / "config.yaml").write_text(yaml.safe_dump(POPULATED), encoding="utf-8")
-    monkeypatch.setattr("navig.cloud.deck_key.is_mirrored", lambda: False)
+    monkeypatch.setattr("navig.cloud.deck_key.recover", lambda: "")
 
     from navig.commands.doctor import check_config_health
 
     results = check_config_health()
 
     assert "NOT mirrored" in _rows(results)
+
+
+def test_doctor_warns_when_the_mirror_holds_a_different_key(monkeypatch, tmp_path):
+    """A mirror of a RETIRED key is not a safety net: a wipe would restore the dead tenant."""
+    d = _cfg_dir(monkeypatch, tmp_path)
+    (d / "config.yaml").write_text(yaml.safe_dump(POPULATED), encoding="utf-8")
+    monkeypatch.setattr("navig.cloud.deck_key.recover", lambda: "navig_a_retired_identity_key")
+
+    from navig.commands.doctor import check_config_health
+
+    results = check_config_health()
+    rows = _rows(results)
+
+    assert not _all_ok(results), "a stale mirror must not render as an armed safety net"
+    assert "STALE" in rows
+    assert "a config wipe is survivable" not in rows
 
 
 def test_old_incidents_do_not_haunt_the_report(monkeypatch, tmp_path):

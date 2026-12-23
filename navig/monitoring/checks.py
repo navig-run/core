@@ -617,7 +617,7 @@ def _local_check(check: str, host: str, ts: float) -> list[Sample]:
         return _disk_samples(host, rows, ts, "local")
 
     if check == "services":
-        info = monitor.get_services_info(max_services=1000, include_stopped=True) or {}
+        info = monitor.get_services_info(max_services=None, include_stopped=True) or {}
         services = info.get("services") or []
         if not services:
             raise _CheckFailed("no local service data (psutil/systemctl unavailable?)")

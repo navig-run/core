@@ -116,6 +116,38 @@ class TestIpv6EmbeddedIpv4Bypass:
         assert not _is_blocked(addr), f"{ip} ({why}) must NOT be blocked"
 
 
+class TestOperatorNat64Prefix:
+    """NAT64 deployments may use an operator-specific Pref64 instead of 64:ff9b::/96. A
+    hostname resolving into that prefix reaches the embedded IPv4 through the translator,
+    so a configured prefix must be unwrapped and re-checked like the well-known one."""
+
+    def test_configured_96_prefix_tunnelling_metadata_is_blocked(self):
+        policy = SsrfPolicy(nat64_prefixes=("2001:db8:64::/96",))
+        with _mock_resolve("2001:db8:64::a9fe:a9fe"):
+            with pytest.raises(SsrfBlockedError):
+                check_url("http://rebind.example/", policy)
+
+    def test_configured_64_prefix_uses_rfc6052_layout(self):
+        # /64: IPv4 bits sit in bytes 9..12 (byte 8 is the reserved "u" octet).
+        policy = SsrfPolicy(nat64_prefixes=("2001:db8:1:2::/64",))
+        with _mock_resolve("2001:db8:1:2:a9:fea9:fe00:0"):
+            with pytest.raises(SsrfBlockedError):
+                check_url("http://rebind.example/", policy)
+
+    def test_configured_prefix_embedding_public_ipv4_is_allowed(self):
+        policy = SsrfPolicy(nat64_prefixes=("2001:db8:64::/96",))
+        with _mock_resolve("2001:db8:64::808:808"):  # → 8.8.8.8
+            check_url("http://public.example/", policy)
+
+    def test_unconfigured_prefix_is_not_unwrapped(self):
+        with _mock_resolve("2001:db8:64::808:808"):
+            check_url("http://public.example/")  # default policy: no false positive
+
+    def test_invalid_prefix_length_fails_loudly(self):
+        with pytest.raises(ValueError):
+            SsrfPolicy(nat64_prefixes=("2001:db8::/80",))
+
+
 # ──────────────────────────────────────────────────────────────────────────────
 # check_url
 # ──────────────────────────────────────────────────────────────────────────────

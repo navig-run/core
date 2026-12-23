@@ -33,8 +33,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
+
+UTC = timezone.utc  # the stdlib UTC alias is 3.11+; core supports Python 3.10
 
 logger = logging.getLogger(__name__)
 
@@ -567,6 +569,17 @@ def next_run_of(goal_id: str) -> str | None:
         return None
 
 
+def _with_offset(iso: str | None) -> str | None:
+    """A scheduler time (this host's wall clock, no offset) with its UTC offset, so a
+    screen in another timezone shows the right moment."""
+    if not iso:
+        return iso
+    try:
+        return datetime.fromisoformat(iso).astimezone().isoformat()
+    except ValueError:
+        return iso
+
+
 # ── Operator controls (one implementation for the CLI and the Telegram card) ──
 
 
@@ -922,7 +935,9 @@ def overview(goal: dict[str, Any]) -> dict[str, Any]:
         "max_cycles": goal.get("max_cycles"),
         "last_run_at": goal.get("last_run_at"),
         # An active goal's next cycle; a goal waiting on the operator's next reminder.
-        "next_run": next_run_of(str(goal.get("id"))) if state == "active" or waiting else None,
+        "next_run": _with_offset(next_run_of(str(goal.get("id"))))
+        if state == "active" or waiting
+        else None,
         "can_resume": can_resume(goal),
         "running": cycle_running(goal),
     }

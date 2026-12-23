@@ -153,6 +153,7 @@ def test_an_atexit_thread_is_abandoned_when_its_join_expires(tmp_path: Path) -> 
                     Path(r"{marker}").write_text("WROTE", encoding="utf-8")
                 t = threading.Thread(target=_write, daemon=False)
                 t.start()
+                print("STARTED", flush=True)
                 t.join(timeout=0.05)
 
             atexit.register(_on_exit)
@@ -166,6 +167,13 @@ def test_an_atexit_thread_is_abandoned_when_its_join_expires(tmp_path: Path) -> 
     )
 
     assert proc.returncode == 0, f"probe failed: {proc.stderr}"
+    # An exception inside an atexit handler goes to stderr and still exits 0, and it
+    # leaves the marker absent too — so prove the worker really started before an
+    # absent marker can count as proof that it was abandoned.
+    assert "STARTED" in proc.stdout, f"the atexit worker never started: {proc.stderr}"
+    assert "Traceback" not in proc.stderr and "Exception ignored" not in proc.stderr, (
+        f"the atexit handler raised: {proc.stderr}"
+    )
     assert not marker.exists(), (
         "a non-daemon thread started inside an atexit handler outlived the process — "
         "the completion path's deadline may no longer be a hard one"

@@ -57,6 +57,7 @@ def test_a_failed_append_is_reported_at_warning_not_dim(
     assert "undo" in joined and "insights" in joined, (
         "the message must say what the user has lost, not just that a write failed"
     )
+    assert not dims, f"the failure was ALSO reported through the quiet sink: {dims}"
 
 
 def test_a_failed_append_records_an_incident(
@@ -163,3 +164,24 @@ def test_a_successful_append_is_silent_and_persisted(
 
     assert recorder.history_file.exists()
     assert op_id and recorder.get_operation(op_id) is not None
+
+
+def test_a_concurrent_success_cannot_mask_this_calls_failed_append(
+    monkeypatch: pytest.MonkeyPatch, recorder: OperationRecorder
+) -> None:
+    """On the singleton recorder a recorder-wide flag is shared: a second completion that
+    succeeds while this failed append is still emitting its warning resets it, and this
+    call then cleared its marker for a line it never wrote. The outcome is per call."""
+    from navig import console_helper as ch
+
+    def _concurrent_success(*a: object, **k: object) -> None:
+        recorder._last_record_failed = False  # what a concurrent successful record() does
+
+    monkeypatch.setattr(ch, "warning", _concurrent_success)
+    cleared: list[str] = []
+    monkeypatch.setattr(recorder, "clear_inflight", lambda op_id: cleared.append(op_id))
+    _fail_open(monkeypatch, recorder)
+
+    recorder.complete_operation(OperationRecord(command="navig host remove prod"), success=True)
+
+    assert cleared == [], "a concurrent success erased the marker of a failed append"

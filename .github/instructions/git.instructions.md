@@ -91,9 +91,10 @@ the path that publishes**.
 
 ```bash
 cd core
-python tools/version_bump.py bump minor --commit --tag --push
+python tools/version_bump.py bump minor --commit
 #   bumps pyproject.toml, folds changelog.d/ fragments, rotates [Unreleased] under
-#   ## [X.Y.Z] — date, syncs latest.json — ONE commit — then pushes main and the tag
+#   ## [X.Y.Z] — date, syncs latest.json — ONE commit (no tag: release.sh refuses an
+#   existing one, and tags + pushes main and the tag itself)
 bash tools/release.sh X.Y.Z --publish
 #   guards (main · clean · tag absent locally + origin · pyproject == X.Y.Z) → build →
 #   twine check → the wheel IS navig-X.Y.Z → real-install smoke → twine upload →

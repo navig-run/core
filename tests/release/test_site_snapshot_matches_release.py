@@ -65,7 +65,7 @@ def test_every_snapshot_describes_the_released_version() -> None:
     assert not stale, (
         f"navig.run would document a different navig than the one released ({released}): "
         f"{stale}. Regenerate the snapshots AT THE RELEASE COMMIT (cd web/www && npm run "
-        f"sync:site) and commit them — that is the post-release step in core/docs/dev/release.md. "
+        f"sync:site) and commit them — tools/release.sh does it in the release commit (core/docs/dev/release.md). "
         f"If a snapshot is AHEAD of the release, it was regenerated from an unreleased main: "
         f"`git checkout -- <file>` puts the site back on the shipped CLI."
     )

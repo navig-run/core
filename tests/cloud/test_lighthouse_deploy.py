@@ -73,6 +73,10 @@ class FakeRequests:
                     ]
                 ),
             )
+        if url.endswith("/settings"):
+            if ("GET", "/workers/scripts/navig-lighthouse/settings") in self._routes:
+                return FakeResp(*self._routes[("GET", "/workers/scripts/navig-lighthouse/settings")])
+            return FakeResp(200, _ok({"bindings": []}))
         if "/workers/scripts/" in url and "/subdomain" not in url:
             return FakeResp(self._exists_status, _ok(None))
         return FakeResp(*self._match("GET", url))
@@ -207,3 +211,63 @@ def test_multiple_accounts_requires_explicit_id(monkeypatch):
     with pytest.raises(ld.DeployError, match="multiple accounts"):
         ld.deploy(token="tok")
 
+
+
+# ── ALLOWED_TENANTS: the edge only serves the brains it was told about ────────
+
+
+def _allowlist(fake: FakeRequests) -> str | None:
+    for binding in _put_metadata(fake)["bindings"]:
+        if binding["name"] == "ALLOWED_TENANTS":
+            return binding["text"]
+    return None
+
+
+def _settings(*bindings):
+    return (200, _ok({"bindings": list(bindings)}))
+
+
+def test_first_deploy_restricts_the_edge_to_the_brains_tenant(monkeypatch):
+    fake = FakeRequests(_routes(), exists_status=404)
+    monkeypatch.setattr(ld, "requests", fake)
+    result = ld.deploy(token="tok", tenant="a" * 64)
+    assert _allowlist(fake) == "a" * 64
+    assert result.tenant_gate is True
+
+
+def test_redeploy_keeps_the_tenants_already_listed(monkeypatch):
+    routes = _routes()
+    routes[("GET", "/workers/scripts/navig-lighthouse/settings")] = _settings(
+        {"type": "plain_text", "name": "ALLOWED_TENANTS", "text": "b" * 64}
+    )
+    fake = FakeRequests(routes, exists_status=200, do_classes=("BrainSocket", "OwnershipRecord"))
+    monkeypatch.setattr(ld, "requests", fake)
+    ld.deploy(token="tok", tenant="a" * 64)
+    assert _allowlist(fake) == f"{'a' * 64},{'b' * 64}"
+    ld.deploy(token="tok")  # nothing to add (a client install): the list survives
+    assert _allowlist(fake) == "b" * 64
+
+
+def test_no_key_and_no_list_leaves_the_edge_open(monkeypatch):
+    fake = FakeRequests(_routes(), exists_status=404)
+    monkeypatch.setattr(ld, "requests", fake)
+    assert ld.deploy(token="tok").tenant_gate is False
+    assert _allowlist(fake) is None
+
+
+def test_unreadable_settings_stop_the_redeploy(monkeypatch):
+    routes = _routes()
+    routes[("GET", "/workers/scripts/navig-lighthouse/settings")] = (500, _err("boom"))
+    fake = FakeRequests(routes, exists_status=200, do_classes=("BrainSocket", "OwnershipRecord"))
+    monkeypatch.setattr(ld, "requests", fake)
+    with pytest.raises(ld.DeployError, match="current settings"):
+        ld.deploy(token="tok", tenant="a" * 64)
+    assert not [c for c in fake.calls if c[0] == "PUT"], "nothing may be uploaded"
+
+
+def test_a_client_install_never_registers_its_own_key():
+    from navig.commands.lighthouse import _edge_tenant
+
+    assert _edge_tenant({"deck.api_key": "k", "brain.role": "client"}) == ""
+    assert _edge_tenant({"deck.api_key": ""}) == ""
+    assert len(_edge_tenant({"deck.api_key": "k", "brain.role": "brain"})) == 64

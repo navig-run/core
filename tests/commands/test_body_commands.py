@@ -59,6 +59,18 @@ def test_log_records_several_metrics_at_once(space):
     assert (row["weight_kg"], row["sleep_hours"], row["mood_1_10"]) == ("88.2", "7.5", "8")
 
 
+def test_log_accepts_a_comma_decimal_weight(space):
+    """`87,4` is documented to work; a float-typed option rejected it before parsing."""
+    result = _run(space, "log", "--weight", "87,4")
+    assert result.exit_code == 0, result.output
+    assert _row(space, date.today().isoformat())["weight_kg"] == "87.4"
+
+
+def test_log_rejects_an_unreadable_weight(space):
+    assert _run(space, "log", "--weight", "heavy").exit_code == 1
+    assert _row(space, date.today().isoformat()) is None
+
+
 def test_log_with_nothing_to_record_fails_rather_than_claiming_success(space):
     result = _run(space, "log")
     assert result.exit_code == 1

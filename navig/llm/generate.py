@@ -457,6 +457,7 @@ def _call_and_wrap(
                 input_tokens=prompt_tokens,
                 output_tokens=completion_tokens,
                 cache_read_tokens=extra.get("cache_read_tokens", 0),
+                provider=selection.provider_name,
             )
         except Exception as _sct_err:
             logger.debug("session cost_tracker.record failed (non-fatal): %s", _sct_err)
@@ -491,6 +492,7 @@ def complete_raw(
     max_tokens: int = _LLM_DEFAULT_MAX_TOKENS,
     temperature: float = 0.0,
     timeout: float = _LLM_DEFAULT_TIMEOUT,
+    base_url: str | None = None,
 ) -> LLMResult:
     """One direct provider call — no context assembly, no routing, no fallback.
 
@@ -506,7 +508,7 @@ def complete_raw(
     t0 = time.monotonic()
     content, prompt_tokens, completion_tokens, extra = _call_provider_rich(
         provider=provider, model=model, messages=messages, temperature=temperature,
-        max_tokens=max_tokens, timeout=timeout,
+        max_tokens=max_tokens, timeout=timeout, base_url=base_url,
     )
     finish = "stop"
     if not prompt_tokens and content:
@@ -517,7 +519,8 @@ def complete_raw(
         from navig.cost_tracker import get_session_tracker  # noqa: PLC0415
 
         get_session_tracker().record(model=model, input_tokens=prompt_tokens, output_tokens=completion_tokens,
-                                     cache_read_tokens=extra.get("cache_read_tokens", 0))
+                                     cache_read_tokens=extra.get("cache_read_tokens", 0),
+                                     provider=provider)
     except Exception as exc:  # noqa: BLE001 — accounting must not fail the call
         logger.debug("session cost_tracker.record failed (non-fatal): %s", exc)
     return LLMResult(content=content, model=model, provider=provider, prompt_tokens=prompt_tokens,

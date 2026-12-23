@@ -24,6 +24,12 @@ def _rows(results):
 @pytest.fixture
 def cfg(tmp_path, monkeypatch):
     monkeypatch.setattr(soulmod, "config_dir", lambda: tmp_path)
+    space = tmp_path / "active-space"
+    space.mkdir()
+    import navig.spaces.active as active
+
+    # Pin the active working dir: it would otherwise read the real active space.
+    monkeypatch.setattr(active, "get_active_working_dir", lambda *a, **k: space)
     from navig.agent.conv.soul import SoulLoader
 
     SoulLoader._instance = None
@@ -71,6 +77,17 @@ class TestIdentitySourceRow:
         monkeypatch.setattr(soulmod, "resolve_soul", _boom)
         row = _rows(check_identity())["Identity source"]
         assert row[1] is False and "locked" in row.detail
+
+
+    def test_the_active_spaces_folder_soul_is_the_one_reported(self, cfg):
+        """A live turn binds the active space's working dir; doctor resolved without it,
+        so a folder-space SOUL.md that reaches the model was never the reported source."""
+        folder = cfg / "active-space" / ".navig"
+        folder.mkdir(parents=True)
+        (folder / "SOUL.md").write_text("folder identity", encoding="utf-8")
+
+        detail = _rows(check_identity())["Identity source"].detail
+        assert detail.startswith("folder space SOUL.md"), detail
 
 
 class TestGuardrailFloorRow:

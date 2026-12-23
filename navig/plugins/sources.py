@@ -51,15 +51,20 @@ class PluginSourceAudit:
     #: ``(dist, reason)`` — counted, never guessed at. "Not installed" is not a failure
     #: (an optional extra may simply be absent) but it is also not something to tick.
     unresolved: tuple[tuple[str, str], ...] = ()
-    #: Repo-relative paths for the ``pip install -e`` remedy, in ``shadowed`` order.
+    #: Absolute paths for the ``pip install -e`` remedy, in ``shadowed`` order —
+    #: absolute so the printed command works from whatever directory it is pasted in.
     fix_paths: tuple[str, ...] = field(default=())
     #: ``(dist, installed, source)`` — editable, resolves to your source, but the version
     #: pip recorded at install time is not the one the source declares now.
     stale: tuple[tuple[str, str, str], ...] = ()
     #: The subset of ``stale`` whose recorded version no longer satisfies core's own
-    #: requirement on it — the next ``pip install -e core`` replaces it from PyPI.
+    #: requirement on it — the next ``pip install -e core`` replaces it from PyPI. Hard
+    #: dependencies only: an extra's floor applies only when that extra is installed.
     below_floor: tuple[str, ...] = ()
-    #: Repo-relative paths for every stale plugin, in ``stale`` order, followed by the
+    #: ``(dist, extra)`` — stale, below the floor of an optional extra only. Only
+    #: ``pip install -e core[<extra>]`` replaces it, so it is a warning, not an error.
+    below_extra_floor: tuple[tuple[str, str], ...] = ()
+    #: Absolute paths for every stale plugin, in ``stale`` order, followed by the
     #: locally-declared packages they depend on. They are one remedy, not several: see
     #: :func:`audit_plugin_sources` and :func:`with_local_dependencies`.
     stale_fix_paths: tuple[str, ...] = ()
@@ -93,7 +98,9 @@ def editable_install_command(
     exe = executable or sys.executable or "python"
     if " " in exe:
         exe = f'"{exe}"'
-    return f"{exe} -m pip install " + " ".join(f"-e {path}" for path in paths)
+    return f"{exe} -m pip install " + " ".join(
+        f'-e "{path}"' if " " in path else f"-e {path}" for path in paths
+    )
 
 
 def installed_navig_records() -> dict[str, list]:
@@ -126,6 +133,11 @@ def _editable_dir(direct_url: str | None) -> Path | None:
     if url.scheme != "file":
         return None
     raw = unquote(url.path)
+    netloc = unquote(url.netloc)
+    if netloc and netloc.lower() != "localhost":
+        # file://server/share/repo is a UNC path: the authority is the server, and
+        # dropping it would check a local drive-root path and call a live install dead.
+        return Path(f"//{netloc}{raw}")
     # file:///E:/x parses to "/E:/x" — drop the slash before a drive letter.
     if len(raw) > 2 and raw[0] == "/" and raw[2] == ":":
         raw = raw[1:]
@@ -172,8 +184,12 @@ def with_local_dependencies(
     dependency ``[tool.uv.sources]`` declares local therefore joins the command.
     Re-installing one that is already current is a harmless refresh.
 
-    Order: the given paths first, as given; dependencies after, in discovery order.
+    Order: the given paths first, as given; dependencies after, in discovery order, as
+    absolute paths so the command works from any directory. Relative given paths are
+    read against ``root``.
     """
+    import os  # noqa: PLC0415
+
     if root is None:
         from navig.commands.repo import resolve_repo_root  # noqa: PLC0415
 
@@ -185,33 +201,48 @@ def with_local_dependencies(
     if not declared:
         return tuple(paths)
 
-    def _rel(source: Path) -> str:
-        try:
-            return source.relative_to(root).as_posix()
-        except ValueError:
-            return str(source)
+    def _key(path: str) -> str:
+        return os.path.normcase(str((root / path).resolve()))
 
     local = {
-        dist.lower(): _rel((pyproject.parent / rel).resolve()) for dist, rel in declared.items()
+        dist.lower(): str((pyproject.parent / rel).resolve()) for dist, rel in declared.items()
     }
-    result = list(dict.fromkeys(paths))
+    result: list[str] = []
+    seen: set[str] = set()
+    for path in paths:
+        if _key(path) not in seen:
+            seen.add(_key(path))
+            result.append(path)
     queue = list(result)
     while queue:
         for name in _hard_dependency_names(root / queue.pop(0)):
             path = local.get(name)
-            if path and path not in result:
+            if path and _key(path) not in seen:
+                seen.add(_key(path))
                 result.append(path)
                 queue.append(path)
     return tuple(result)
 
 
+def _toml_loads(text: str) -> dict:
+    """Parse TOML with ``tomllib``, or the ``tomli`` backport core installs on Python 3.10.
+
+    Raises ImportError when neither is importable, so every caller keeps its own
+    "no reader, no answer" fallback.
+    """
+    try:
+        import tomllib  # noqa: PLC0415 - py3.11+
+    except ModuleNotFoundError:
+        import tomli as tomllib  # type: ignore[no-redef]  # noqa: PLC0415 - py3.10
+    return tomllib.loads(text)
+
+
 def _hard_dependency_names(source: Path) -> list[str]:
     """Normalised names of a source tree's ``[project].dependencies`` (extras excluded)."""
     try:
-        import tomllib  # noqa: PLC0415
         from packaging.requirements import InvalidRequirement, Requirement  # noqa: PLC0415
 
-        project = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8")).get(
+        project = _toml_loads((source / "pyproject.toml").read_text(encoding="utf-8")).get(
             "project", {}
         )
     except (ImportError, OSError, ValueError):
@@ -247,15 +278,26 @@ def is_plugin_source_tree(
     return False
 
 
+def _resolved_checkout(origin: Path, source: Path) -> Path:
+    """The source directory ``origin`` actually lives in — possibly another checkout.
+
+    :func:`is_plugin_source_tree` accepts an editable install of ANY checkout, so its
+    version and its repair path must come from that checkout, not from ``source`` under
+    the current root: two branches may declare different versions.
+    """
+    for parent in origin.parents:
+        if parent.name == source.name and parent.parent.name == source.parent.name:
+            return parent
+    return source
+
+
 def _declared_local_plugins(pyproject: Path) -> dict[str, str] | None:
     """``{dist: relative path}`` from ``[tool.uv.sources]``; None if unreadable."""
     try:
-        import tomllib  # noqa: PLC0415 - py3.11+
+        data = _toml_loads(pyproject.read_text(encoding="utf-8"))
     except ImportError:
         # No TOML reader: report NOTHING rather than an answer we cannot back.
         return None
-    try:
-        data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     sources = (data.get("tool", {}).get("uv", {}).get("sources", {}) or {}).items()
@@ -269,9 +311,7 @@ def _declared_local_plugins(pyproject: Path) -> dict[str, str] | None:
 def _source_version(source: Path) -> str | None:
     """The static ``[project].version`` a plugin's source declares, or None."""
     try:
-        import tomllib  # noqa: PLC0415 - py3.11+
-
-        data = tomllib.loads((source / "pyproject.toml").read_text(encoding="utf-8"))
+        data = _toml_loads((source / "pyproject.toml").read_text(encoding="utf-8"))
     except (ImportError, OSError, ValueError):
         return None
     version = data.get("project", {}).get("version")
@@ -279,29 +319,49 @@ def _source_version(source: Path) -> str | None:
 
 
 def _core_requirements(pyproject: Path) -> dict[str, list]:
-    """``{dist: [Requirement, ...]}`` for every first-party package core asks for.
+    """``{dist: [Requirement, ...]}`` for core's HARD dependencies.
 
-    Hard dependencies AND extras: ``pip install -e core[github]`` re-resolves an extra's
-    floor exactly as a hard dependency's. Empty when ``packaging`` is unavailable — no
-    floor verdict is better than a guessed one.
+    Extras are left out: a plain ``pip install -e core`` does not activate them, so an
+    extra-only floor (``navig-audio`` in ``voice``) must not be reported as one the next
+    core install enforces — see :func:`_extra_requirements`. Empty when ``packaging``
+    is unavailable — no floor verdict is better than a guessed one.
     """
+    return {
+        dist: [req for extra, req in reqs if extra is None]
+        for dist, reqs in _all_requirements(pyproject).items()
+        if any(extra is None for extra, _ in reqs)
+    }
+
+
+def _extra_requirements(pyproject: Path) -> dict[str, list]:
+    """``{dist: [(extra, Requirement), ...]}`` for core's optional extras only."""
+    return {
+        dist: [(extra, req) for extra, req in reqs if extra is not None]
+        for dist, reqs in _all_requirements(pyproject).items()
+        if any(extra is not None for extra, _ in reqs)
+    }
+
+
+def _all_requirements(pyproject: Path) -> dict[str, list]:
+    """``{dist: [(extra or None, Requirement), ...]}`` across dependencies and extras."""
     try:
-        import tomllib  # noqa: PLC0415
         from packaging.requirements import InvalidRequirement, Requirement  # noqa: PLC0415
 
-        project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {})
+        project = _toml_loads(pyproject.read_text(encoding="utf-8")).get("project", {})
     except (ImportError, OSError, ValueError):
         return {}
-    raw = list(project.get("dependencies", []) or [])
-    for extra in (project.get("optional-dependencies", {}) or {}).values():
-        raw.extend(extra or [])
+    raw: list[tuple[str | None, str]] = [
+        (None, line) for line in (project.get("dependencies", []) or [])
+    ]
+    for extra, lines in (project.get("optional-dependencies", {}) or {}).items():
+        raw.extend((extra, line) for line in (lines or []))
     out: dict[str, list] = {}
-    for line in raw:
+    for extra, line in raw:
         try:
             req = Requirement(line)
         except InvalidRequirement:
             continue
-        out.setdefault(req.name.lower(), []).append(req)
+        out.setdefault(req.name.lower(), []).append((extra, req))
     return out
 
 
@@ -372,15 +432,13 @@ def audit_plugin_sources(root: Path | None = None) -> PluginSourceAudit | None:
     fix_paths: list[str] = []
     stale: list[tuple[str, str, str]] = []
     below_floor: list[str] = []
+    below_extra_floor: list[tuple[str, str]] = []
     stale_fix_paths: list[str] = []
     floors = _core_requirements(pyproject)
+    extra_floors = _extra_requirements(pyproject)
 
-    def _rel(source: Path) -> str:
-        try:
-            return source.relative_to(root).as_posix()
-        except ValueError:
-            return str(source)
-
+    # Remedy paths are absolute: doctor may run from a subdirectory (core/, say), and a
+    # root-relative `plugins/navig-x` pasted back into that shell names core/plugins/….
     for dist, rel in sorted(declared.items()):
         source = (pyproject.parent / rel).resolve()
         if not source.is_dir():
@@ -399,9 +457,8 @@ def audit_plugin_sources(root: Path | None = None) -> PluginSourceAudit | None:
             unresolved.append((dist, "not installed"))
             continue
         try:
-            inside = is_plugin_source_tree(
-                Path(origin).resolve(), source.name, source.parent.name
-            )
+            origin_path = Path(origin).resolve()
+            inside = is_plugin_source_tree(origin_path, source.name, source.parent.name)
         except (OSError, ValueError):
             unresolved.append((dist, "unreadable origin"))
             continue
@@ -411,15 +468,22 @@ def audit_plugin_sources(root: Path | None = None) -> PluginSourceAudit | None:
                 installed = importlib.metadata.version(dist)
             except importlib.metadata.PackageNotFoundError:
                 continue
-            declared_version = _source_version(source)
+            checkout = _resolved_checkout(origin_path, source)
+            declared_version = _source_version(checkout)
             if declared_version and installed != declared_version:
                 stale.append((dist, installed, declared_version))
-                stale_fix_paths.append(_rel(source))
+                stale_fix_paths.append(str(checkout))
                 if _below_floor(installed, floors.get(dist.lower(), [])):
                     below_floor.append(dist)
+                else:
+                    below_extra_floor.extend(
+                        (dist, extra)
+                        for extra, req in extra_floors.get(dist.lower(), [])
+                        if _below_floor(installed, [req])
+                    )
         else:
             shadowed.append(dist)
-            fix_paths.append(_rel(source))
+            fix_paths.append(str(source))
 
     return PluginSourceAudit(
         declared=len(declared),
@@ -429,6 +493,7 @@ def audit_plugin_sources(root: Path | None = None) -> PluginSourceAudit | None:
         fix_paths=tuple(fix_paths),
         stale=tuple(stale),
         below_floor=tuple(below_floor),
+        below_extra_floor=tuple(below_extra_floor),
         stale_fix_paths=with_local_dependencies(stale_fix_paths, root)
         if stale_fix_paths
         else (),

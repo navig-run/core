@@ -212,7 +212,8 @@ def test_voice_off_does_not_transcribe(monkeypatch):
     assert any("Voice notes are switched off" in t for t in _texts(ch)), _texts(ch)
 
 
-def test_paperwork_off_never_sends_the_letter_to_vision(monkeypatch):
+@pytest.mark.parametrize("caption", ["/courrier", None])  # None: `mailroom.photos: courrier`
+def test_paperwork_off_never_sends_the_letter_to_vision(monkeypatch, caption):
     import navig.gateway.channels.telegram_courrier as courrier
 
     _only_off(monkeypatch, "paperwork")
@@ -227,10 +228,11 @@ def test_paperwork_off_never_sends_the_letter_to_vision(monkeypatch):
         vision.append(True)
 
     monkeypatch.setattr(courrier, "handle_courrier_intake", _intake)
+    monkeypatch.setattr(courrier, "photos_mode", lambda: "courrier")
     monkeypatch.setattr(ch, "_handle_photo_vision", _vision)
     asyncio.run(
         ch._process_update(
-            _dm(photo=[{"file_id": "p1", "file_size": 10}], caption="/courrier")
+            _dm(photo=[{"file_id": "p1", "file_size": 10}], **({"caption": caption} if caption else {}))
         )
     )
     assert intake == [] and vision == []

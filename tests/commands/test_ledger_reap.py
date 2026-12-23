@@ -176,3 +176,28 @@ def test_check_ledger_reports_interrupted_and_running(recorder):
     # Detection is read-only: doctor must NOT have recorded anything.
     assert not recorder.history_file.exists()
     assert len(recorder.iter_inflight()) == 2
+
+
+def test_check_ledger_warns_when_the_marker_dir_cannot_be_scanned(recorder, monkeypatch):
+    """An unscannable marker directory used to read as "no interrupted operations": both
+    iter_markers() and OperationRecorder.iter_inflight() turn the OSError into [], so the
+    doctor's own except never ran and the section silently disappeared."""
+    from pathlib import Path
+
+    from navig.commands.doctor import check_ledger
+
+    _mark(recorder, "navig db drop --host prod", pid=_DEAD_PID)
+    real_glob = Path.glob
+
+    def failing_glob(self, pattern, *a, **kw):
+        if self == inflight.inflight_dir(recorder.history_dir):
+            raise PermissionError("marker dir unreadable")
+        return real_glob(self, pattern, *a, **kw)
+
+    monkeypatch.setattr(Path, "glob", failing_glob)
+
+    rows = check_ledger()
+    assert len(rows) == 1, rows
+    assert rows[0].label == "Ledger"
+    assert rows[0][1] is False
+    assert "COULD NOT VERIFY" in rows[0][2]

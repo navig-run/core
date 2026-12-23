@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from navig.commands.connector_cmd import connector_app
@@ -141,6 +142,12 @@ def _isolate_vault(monkeypatch):
 
     monkeypatch.setattr(ConnectorAuthManager, "inject_token", _inject)
     monkeypatch.setattr(ConnectorAuthManager, "list_connected_accounts", lambda self: {})
+    monkeypatch.setattr(ConnectorAuthManager, "list_accounts", lambda self, cid: [])
+
+    async def _revoke(self, connector_id, account=None):
+        return False
+
+    monkeypatch.setattr(ConnectorAuthManager, "revoke", _revoke)
 
 
 # ── Tests ────────────────────────────────────────────────────────────────
@@ -216,6 +223,27 @@ class TestConnectorDisconnect:
         result = runner.invoke(connector_app, ["disconnect", "gmail"])
         assert result.exit_code == 0
         assert "disconnected" in result.output.lower()
+
+    def test_disconnect_removes_the_stored_credential(self, monkeypatch):
+        """Without the revoke the next CLI process rebuilds the connection from the vault."""
+        revoked: list[tuple] = []
+
+        async def _revoke(self, connector_id, account=None):
+            revoked.append((connector_id, account))
+            return True
+
+        monkeypatch.setattr(ConnectorAuthManager, "revoke", _revoke)
+        result = runner.invoke(connector_app, ["disconnect", "gmail"])
+        assert result.exit_code == 0, result.output
+        assert revoked == [("gmail", None)]
+
+    def test_disconnect_says_which_accounts_are_still_linked(self, monkeypatch):
+        monkeypatch.setattr(
+            ConnectorAuthManager, "list_accounts", lambda self, cid: ["b@example.com"]
+        )
+        result = runner.invoke(connector_app, ["disconnect", "gmail"])
+        assert result.exit_code == 0, result.output
+        assert "b@example.com" in result.output
 
     def test_disconnect_unknown(self):
         result = runner.invoke(connector_app, ["disconnect", "bogus"])
@@ -491,6 +519,35 @@ class TestApiKeyConnect:
         assert "New CyberAIGen API token" in result.output  # a STORED field re-prompted
         assert "connected" in result.output.lower()
 
+    def test_reconfigure_refuses_to_rotate_an_environment_backed_key(self, monkeypatch):
+        """The env var wins over the vault, so a vault write would be a fake rotation."""
+        from navig.connectors.cyberaigen.connector import CyberAigenConnector
+
+        stored: dict[str, str] = {}
+        monkeypatch.setenv("CYBERAIGEN_TOKEN", "env-token")
+        monkeypatch.delenv("CYBERAIGEN_BASE_URL", raising=False)
+        monkeypatch.setattr("navig.connectors.secrets.resolve", lambda f: "preset")
+        monkeypatch.setattr(
+            "navig.connectors.secrets.store",
+            lambda f, v: stored.__setitem__(f.vault_label, v),
+        )
+        monkeypatch.setattr(
+            "navig.connectors.cyberaigen.connector.resolve",
+            lambda f: "https://example.test" if f.name == "base_url" else "env-token",
+        )
+        get_connector_registry().register(CyberAigenConnector)
+
+        # Only the base URL is prompted (Enter keeps it); the token is never asked for.
+        result = runner.invoke(
+            connector_app, ["connect", "cyberaigen", "--reconfigure"], input="\n"
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "cyberaigen/token" not in stored
+        assert "CYBERAIGEN_TOKEN" in result.output
+        assert "not rotated" in result.output
+        assert "New CyberAIGen API token" not in result.output
+
     def test_reconfigure_enter_keeps_the_current_secret(self, monkeypatch):
         """A blank answer on --reconfigure never deletes what works."""
         from navig.connectors.cyberaigen.connector import CyberAigenConnector
@@ -514,6 +571,73 @@ class TestApiKeyConnect:
         assert result.exit_code == 0, result.output
         assert "cyberaigen/token" not in stored  # nothing was written → current kept
         assert "Kept the existing CyberAIGen API token" in result.output
+
+    def test_reconfigure_restores_the_old_key_when_connect_fails(self, monkeypatch):
+        """A rotation is committed only once connect() validates it — a bad replacement
+        must not leave a connector that worked a minute ago broken."""
+        from navig.connectors.cyberaigen.connector import CyberAigenConnector
+
+        stored: dict[str, str] = {"cyberaigen/token": "working-token"}
+        monkeypatch.setattr(
+            "navig.connectors.secrets.resolve",
+            lambda f: stored.get(f.vault_label, "https://example.test"),
+        )
+        monkeypatch.setattr(
+            "navig.connectors.secrets.store",
+            lambda f, v: stored.__setitem__(f.vault_label, v),
+        )
+
+        async def _reject(self):
+            raise RuntimeError("token rejected")
+
+        monkeypatch.setattr(CyberAigenConnector, "connect", _reject)
+        get_connector_registry().register(CyberAigenConnector)
+
+        result = runner.invoke(
+            connector_app,
+            ["connect", "cyberaigen", "--reconfigure"],
+            input="broken-token\n\n",
+        )
+
+        assert result.exit_code != 0
+        assert stored["cyberaigen/token"] == "working-token"
+        assert "restored the previous" in result.output
+
+    def test_deliberate_exit_inside_the_try_keeps_its_exact_code(self, monkeypatch):
+        """A deliberate ``typer.Exit`` raised from inside connect's try keeps ITS exit
+        code — the shield must not let the broad handler rewrite it — and the replaced
+        key still goes back: a failed connect after ``--reconfigure`` must not leave the
+        rejected replacement stored, whichever exception ends the attempt."""
+        from navig.connectors.cyberaigen.connector import CyberAigenConnector
+
+        stored: dict[str, str] = {"cyberaigen/token": "working-token"}
+        monkeypatch.setattr(
+            "navig.connectors.secrets.resolve",
+            lambda f: stored.get(f.vault_label, "https://example.test"),
+        )
+        monkeypatch.setattr(
+            "navig.connectors.secrets.store",
+            lambda f, v: stored.__setitem__(f.vault_label, v),
+        )
+
+        async def _deliberate_exit(self):
+            raise typer.Exit(2)
+
+        monkeypatch.setattr(CyberAigenConnector, "connect", _deliberate_exit)
+        get_connector_registry().register(CyberAigenConnector)
+
+        result = runner.invoke(
+            connector_app,
+            ["connect", "cyberaigen", "--reconfigure"],
+            input="rejected-token\n\n",
+        )
+
+        # The chosen code, not 1 (rewritten by a broad handler) and not 0 (swallowed).
+        assert result.exit_code == 2, result.output
+        # The restore still ran ON the Exit path — the shield replaces the broad
+        # handler rather than skipping restoration for deliberate exits.
+        assert stored["cyberaigen/token"] == "working-token"
+        assert "restored the previous" in result.output
 
 
 class TestConnectorHealth:

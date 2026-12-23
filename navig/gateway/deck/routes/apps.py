@@ -222,6 +222,7 @@ async def handle_deck_apps_health(request: "web.Request") -> "web.Response":
         "points": [],
         "sleep_hours": None,
         "mood_1_10": None,
+        "steps": None,
         "recorded_days": 0,
         "window_days": 30,
         "unavailable": None,
@@ -248,6 +249,9 @@ async def handle_deck_apps_health(request: "web.Request") -> "web.Response":
             "points": summary["points"],
             "sleep_hours": _num(row.get("sleep_hours", "")),
             "mood_1_10": _num(row.get("mood_1_10", "")),
+            # `navig body log --steps` writes this column; None only when today
+            # has no reading (the default above survives a failed read).
+            "steps": _num(row.get("steps", "")),
             "recorded_days": summary["recorded"],
         })
     except Exception as exc:  # noqa: BLE001
@@ -261,7 +265,7 @@ async def handle_deck_apps_health(request: "web.Request") -> "web.Response":
         **body,
         # Not measured anywhere yet — null, not 0. There is no wearable
         # integration, and pretending the answer is zero is a claim we cannot make.
-        "steps": None,
+        # (steps IS measured — logged by hand — and comes from `body` above.)
         "active_minutes": None,
         "streak_days": None,
         "heart_rate_zone": None,
@@ -750,6 +754,13 @@ async def handle_deck_apps_reminders_add(request: "web.Request") -> "web.Respons
     from navig.gateway.deck.routes.schedule import _resolve_default_user_chat
 
     _uid, chat_id = _resolve_default_user_chat()
+    # A Telegram-authenticated caller (the Mini App) gets the reminder in THEIR chat: the
+    # first allowed user is only the default for the local desktop / a Bearer key, which
+    # identify no Telegram user. Otherwise a second allowed user's reminder text was
+    # pushed to the first user's chat.
+    caller = request.get("deck_user_id")
+    if caller and not request.get("deck_auth_local"):
+        chat_id = int(caller)
     try:
         rid = store.create_reminder(
             user_id=0,
@@ -1046,9 +1057,15 @@ async def handle_deck_apps_goals_milestone(request: "web.Request") -> "web.Respo
     if not goal_id or not milestone_id:
         return _err("goal_id and milestone_id are required")
 
-    space_dir = _confined_space_dir(goal_id)  # goal_id is client-supplied — never let it traverse
-    if space_dir is None:
+    # goal_id is client-supplied — never let it traverse. A goal id is always ONE space name
+    # (the listing emits ``space_dir.name``), so anything with a separator is not one.
+    if Path(goal_id.replace("\\", "/")).name != goal_id or _confined_space_dir(goal_id) is None:
         return _err("invalid goal id", 400)
+    # Build the path LEXICALLY, exactly as the listing does (_collect_goals walks
+    # _get_spaces_dir()): milestone ids are uuid5 of the path string, and the confinement
+    # guard returns a RESOLVED path, which differs for a relative NAVIG_CONFIG_DIR or a
+    # symlinked space — every listed id then 404'd here.
+    space_dir = _get_spaces_dir() / goal_id
     roadmap_path = _plan_path(space_dir, "ROADMAP.md")
     if not roadmap_path.exists():
         return _err("ROADMAP.md not found for this space", 404)

@@ -397,6 +397,38 @@ async def test_formation_detail_by_alias_and_404(workspace):
         assert resp.status == 400
 
 
+async def test_formation_active_follows_profile_change_after_registry_boot(workspace):
+    """A boot-time registry cache must not pin the active formation: a later
+    `navig formation init` (profile.json rewrite) reaches the route."""
+    import os
+
+    from navig.formations.registry import FormationRegistry
+
+    other = workspace.parent / "formations" / "other_squad"
+    (other / "agents").mkdir(parents=True)
+    (other / "formation.json").write_text(
+        json.dumps({**FORMATION_JSON, "id": "other_squad", "name": "Other", "aliases": []}),
+        encoding="utf-8",
+    )
+    for agent in (AGENT_ALPHA, AGENT_BETA):
+        (other / "agents" / f"{agent['id']}.agent.json").write_text(
+            json.dumps(agent), encoding="utf-8"
+        )
+
+    FormationRegistry.get_instance().initialize(workspace)
+    assert formations_routes._active_formation().id == "test_squad"
+
+    profile = workspace / ".navig" / "profile.json"
+    profile.write_text(json.dumps({"version": 1, "profile": "other_squad"}), encoding="utf-8")
+    st = profile.stat()
+    os.utime(profile, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+
+    async with TestClient(TestServer(_app())) as client:
+        resp = await client.get("/api/deck/formations/active")
+        data = await _ok_data(resp)
+    assert data["formation"]["id"] == "other_squad"
+
+
 # ── Council ───────────────────────────────────────────────────────────────────
 
 
@@ -413,6 +445,22 @@ async def test_council_run_409_without_active_formation(workspace):
             "/api/deck/formations/council/run", json={"question": "Ship it?"}
         )
         assert resp.status == 409
+
+
+async def test_council_run_formation_load_failure_is_an_error_envelope(workspace, monkeypatch):
+    def _boom():
+        raise ValueError("malformed formation.json")
+
+    monkeypatch.setattr(formations_routes, "_active_formation", _boom)
+    async with TestClient(TestServer(_app())) as client:
+        resp = await client.post(
+            "/api/deck/formations/council/run", json={"question": "Ship it?"}
+        )
+        assert resp.status == 500
+        body = await resp.json()
+    assert body["ok"] is False
+    assert "malformed formation.json" in body["error"]
+    assert formations_routes._active_council_id is None
 
 
 async def test_council_run_persists_and_history_reads_back(workspace, monkeypatch, tmp_path):

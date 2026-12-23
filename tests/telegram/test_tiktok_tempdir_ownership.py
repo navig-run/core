@@ -239,6 +239,23 @@ class TestSweep:
             t._sweep_stale_tempdirs()
         assert calls["n"] == 1
 
+    def test_a_directory_rmtree_could_not_remove_is_not_counted(
+        self, _temp_root, monkeypatch
+    ):
+        """rmtree(ignore_errors=True) hides a Windows lock — the log must not
+        claim a directory that is still on disk was removed."""
+        stale = _temp_root / f"{t._TMP_PREFIX}locked"
+        stale.mkdir()
+        os.utime(stale, (time.time() - t._SWEEP_AGE_S - 60,) * 2)
+        monkeypatch.setattr(t.shutil, "rmtree", lambda *a, **kw: None)
+        infos: list[tuple] = []
+        monkeypatch.setattr(t.logger, "info", lambda *a, **kw: infos.append(a))
+
+        t._sweep_stale_tempdirs()
+
+        assert stale.exists()
+        assert infos == [], f"reported a removal that did not happen: {infos}"
+
     def test_a_sweep_failure_never_propagates(self, monkeypatch):
         """Housekeeping must not break a tap the user is waiting on."""
         monkeypatch.setattr(

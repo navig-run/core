@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -353,3 +354,15 @@ class TestRegistration:
 
         assert _run(gate_agent_tool_call("file_search")) is None
         assert _run(gate_agent_tool_call("grep_search")) is None
+
+
+def test_reaching_the_result_cap_stops_the_producer_without_a_timeout():
+    """An endless producer: left alive it blocks on a full pipe until the deadline."""
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "while True: print('match ' * 20)"],
+        stdout=subprocess.PIPE,
+    )
+    lines, timed_out = rst._stream_lines(proc, max_lines=5, deadline_s=30)
+    assert len(lines) == 5
+    assert timed_out is False
+    assert proc.poll() is not None

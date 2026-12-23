@@ -143,6 +143,10 @@ class MemoryStorage:
     # index to be regenerated. Tracked in PRAGMA user_version, independent of
     # SCHEMA_VERSION (which versions the tables, not the search index).
     FTS_SCHEMA_VERSION = 1
+    # user_version while a repair is owed: stamped BEFORE _init_schema replaces the
+    # triggers that evidenced the damage, so a rebuild that fails (or never runs) is
+    # still recognised — and retried — on the next open.
+    FTS_REPAIR_PENDING = -1
 
     def __init__(self, db_path: Path, *, embedding_dimensions: int = 1536):
         self.db_path = db_path
@@ -164,7 +168,13 @@ class MemoryStorage:
         # the triggers it is judging. Every store predating FTS_SCHEMA_VERSION has
         # user_version 0, so without this the first open after an upgrade would rebuild
         # and cry "unsafe triggers were corrected" on installs whose triggers were fine.
-        damaged = self._chunks_triggers_unsafe() if pre_existing else False
+        damaged = (
+            self._chunks_triggers_unsafe() or self._fts_repair_pending()
+            if pre_existing
+            else False
+        )
+        if damaged:
+            self._mark_fts_repair_pending()
 
         # Initialize schema
         self._init_schema()
@@ -246,6 +256,11 @@ class MemoryStorage:
             -- forever and the corrected text below would only ever apply to brand-new
             -- stores. Dropping first is what makes reopening the store an actual repair
             -- (the remedy `navig doctor` prints for this defect), and it is idempotent.
+            -- One IMMEDIATE transaction around the swap: executescript() autocommits each
+            -- statement, so without it another writer could insert into chunks while no
+            -- trigger exists (that row would never reach chunks_fts) and two concurrent
+            -- constructors could interleave into "trigger already exists".
+            BEGIN IMMEDIATE;
             DROP TRIGGER IF EXISTS chunks_ai;
             DROP TRIGGER IF EXISTS chunks_ad;
             DROP TRIGGER IF EXISTS chunks_au;
@@ -266,6 +281,7 @@ class MemoryStorage:
                 INSERT INTO chunks_fts(rowid, content, file_path)
                 VALUES (NEW.rowid, NEW.content, NEW.file_path);
             END;
+            COMMIT;
 
             -- Embedding cache table
             CREATE TABLE IF NOT EXISTS embedding_cache (
@@ -315,6 +331,27 @@ class MemoryStorage:
         except sqlite3.DatabaseError:
             return False
         return any(self._UNSAFE_CHUNKS_DML.search(r[0] or "") for r in rows)
+
+    def _fts_repair_pending(self) -> bool:
+        """Did an earlier open find damage that it has not yet repaired?"""
+        try:
+            row = self._get_conn().execute("PRAGMA user_version").fetchone()
+        except sqlite3.DatabaseError:
+            return False
+        return row is not None and int(row[0]) == self.FTS_REPAIR_PENDING
+
+    def _mark_fts_repair_pending(self) -> None:
+        """Persist "a repair is owed" before the evidence (the old triggers) is replaced."""
+        conn = self._get_conn()
+        try:
+            conn.execute(f"PRAGMA user_version = {self.FTS_REPAIR_PENDING}")
+            conn.commit()
+        except sqlite3.DatabaseError:
+            logger.warning(
+                "memory: could not mark the FTS index of %s as pending repair",
+                self.db_path,
+                exc_info=True,
+            )
 
     def _rebuild_fts(self) -> None:
         """Regenerate chunks_fts from the content table (the documented fts5 repair)."""

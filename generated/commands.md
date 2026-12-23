@@ -1,6 +1,6 @@
 # NAVIG Command Reference
 
-_Generated 2026-12-19T23:10:35.385104+00:00_
+_Generated 2026-12-23T09:05:57.759795+00:00_
 
 ## `navig action add`
 **Status:** `stable` · **Since:** 
@@ -1234,12 +1234,116 @@ adb connect over TCP/IP.
 navig android connect
 ```
 
+## `navig android current`
+**Status:** `stable` · **Since:** 
+Show the foreground window — `package/activity` of what is on screen.
+**Examples:**
+```sh
+navig android current
+```
+
+## `navig android disable`
+**Status:** `stable` · **Since:** 
+Disable package(s) for the current user (pm disable-user --user 0).
+**Examples:**
+```sh
+navig android disable
+```
+
+## `navig android disabled`
+**Status:** `stable` · **Since:** 
+List disabled packages (`pm list packages -d`).
+**Examples:**
+```sh
+navig android disabled
+```
+
+## `navig android dump`
+**Status:** `stable` · **Since:** 
+Dump the accessibility tree (uiautomator) with @eN refs and the focused node.
+**Examples:**
+```sh
+navig android dump
+```
+
+## `navig android enable`
+**Status:** `stable` · **Since:** 
+Re-enable package(s) disabled with `disable` (pm enable).
+**Examples:**
+```sh
+navig android enable
+```
+
 ## `navig android fastboot`
 **Status:** `stable` · **Since:** 
 Pass arguments straight through to the fastboot binary (device in bootloader).
 **Examples:**
 ```sh
 navig android fastboot
+```
+
+## `navig android ime`
+**Status:** `stable` · **Since:** 
+Show or hide the on-screen keyboard for hardware keys (show_ime_with_hard_keyboard).
+**Examples:**
+```sh
+navig android ime
+```
+
+## `navig android input erase`
+**Status:** `stable` · **Since:** 
+Clear a text field with backspaces (adb has no "clear text" verb).
+**Examples:**
+```sh
+navig android input erase
+```
+
+## `navig android input key`
+**Status:** `stable` · **Since:** 
+Send a key event (names or raw keycodes).
+**Examples:**
+```sh
+navig android input key
+```
+
+## `navig android input scroll`
+**Status:** `stable` · **Since:** 
+Scroll the focused scrollable by a fraction of the screen.
+**Examples:**
+```sh
+navig android input scroll
+```
+
+## `navig android input swipe`
+**Status:** `stable` · **Since:** 
+Swipe/drag between two pixel coordinates (same point + long duration = long-press).
+**Examples:**
+```sh
+navig android input swipe
+```
+
+## `navig android input tap`
+**Status:** `stable` · **Since:** 
+Tap a pixel coordinate, or an element by its @eN ref from `dump`.
+**Examples:**
+```sh
+navig android input tap
+```
+
+## `navig android input text`
+**Status:** `stable` · **Since:** 
+Type ASCII text into the focused field (spaces handled; non-ASCII is refused).
+**Examples:**
+```sh
+navig android input text
+```
+
+## `navig android launch`
+**Status:** `stable` · **Since:** 
+Launch an app by package name (its launcher activity).
+**Examples:**
+```sh
+navig android launch
 ```
 
 ## `navig android logcat`
@@ -1258,12 +1362,36 @@ Reboot the device (into the bootloader/recovery for rooting flows).
 navig android reboot
 ```
 
+## `navig android shell`
+**Status:** `stable` · **Since:** 
+Run one on-device shell command and print its output (exit code = adb's).
+**Examples:**
+```sh
+navig android shell
+```
+
 ## `navig android sideload`
 **Status:** `stable` · **Since:** 
 adb sideload a zip (device must be in recovery). Consent + --yes required.
 **Examples:**
 ```sh
 navig android sideload
+```
+
+## `navig android stop`
+**Status:** `stable` · **Since:** 
+Force-stop an app.
+**Examples:**
+```sh
+navig android stop
+```
+
+## `navig android wake`
+**Status:** `stable` · **Since:** 
+Wake the screen (KEYCODE_WAKEUP) — a sleeping TV/phone screenshots black.
+**Examples:**
+```sh
+navig android wake
 ```
 
 ## `navig antivirus extensions`
@@ -6914,7 +7042,7 @@ navig email digest
 
 ## `navig email edge deploy`
 **Status:** `stable` · **Since:** 
-Deploy the Worker from the plugin's edge/ folder (uses wrangler's own login).
+Deploy the Worker from the plugin's edge_worker/ folder (uses wrangler's own login).
 **Examples:**
 ```sh
 navig email edge deploy
@@ -11211,6 +11339,14 @@ Browse the Bay catalog: everything NAVIG can install.
 navig install browse
 ```
 
+## `navig install freeze`
+**Status:** `stable` · **Since:** 
+Print installed assets as specs pinned to their commit — a lock file.
+**Examples:**
+```sh
+navig install freeze
+```
+
 ## `navig install list`
 **Status:** `stable` · **Since:** 
 List installed assets: skills, spaces, blocks, personas, formations, prompts, webapps.
@@ -11221,7 +11357,7 @@ navig install list
 
 ## `navig install remove`
 **Status:** `stable` · **Since:** 
-Remove an installed skill or space. Asks first; the folder is deleted.
+Remove an installed asset of any kind. Asks first; the folder is deleted.
 **Examples:**
 ```sh
 navig install remove
@@ -11253,7 +11389,7 @@ navig install status
 
 ## `navig install update`
 **Status:** `stable` · **Since:** 
-Update an installed asset by reinstalling it from its source.
+Update an installed asset by reinstalling it from the source it was installed from.
 **Examples:**
 ```sh
 navig install update
@@ -12843,12 +12979,116 @@ adb connect over TCP/IP.
 navig mobile android connect
 ```
 
+## `navig mobile android current`
+**Status:** `stable` · **Since:** 
+Show the foreground window — `package/activity` of what is on screen.
+**Examples:**
+```sh
+navig mobile android current
+```
+
+## `navig mobile android disable`
+**Status:** `stable` · **Since:** 
+Disable package(s) for the current user (pm disable-user --user 0).
+**Examples:**
+```sh
+navig mobile android disable
+```
+
+## `navig mobile android disabled`
+**Status:** `stable` · **Since:** 
+List disabled packages (`pm list packages -d`).
+**Examples:**
+```sh
+navig mobile android disabled
+```
+
+## `navig mobile android dump`
+**Status:** `stable` · **Since:** 
+Dump the accessibility tree (uiautomator) with @eN refs and the focused node.
+**Examples:**
+```sh
+navig mobile android dump
+```
+
+## `navig mobile android enable`
+**Status:** `stable` · **Since:** 
+Re-enable package(s) disabled with `disable` (pm enable).
+**Examples:**
+```sh
+navig mobile android enable
+```
+
 ## `navig mobile android fastboot`
 **Status:** `stable` · **Since:** 
 Pass arguments straight through to the fastboot binary (device in bootloader).
 **Examples:**
 ```sh
 navig mobile android fastboot
+```
+
+## `navig mobile android ime`
+**Status:** `stable` · **Since:** 
+Show or hide the on-screen keyboard for hardware keys (show_ime_with_hard_keyboard).
+**Examples:**
+```sh
+navig mobile android ime
+```
+
+## `navig mobile android input erase`
+**Status:** `stable` · **Since:** 
+Clear a text field with backspaces (adb has no "clear text" verb).
+**Examples:**
+```sh
+navig mobile android input erase
+```
+
+## `navig mobile android input key`
+**Status:** `stable` · **Since:** 
+Send a key event (names or raw keycodes).
+**Examples:**
+```sh
+navig mobile android input key
+```
+
+## `navig mobile android input scroll`
+**Status:** `stable` · **Since:** 
+Scroll the focused scrollable by a fraction of the screen.
+**Examples:**
+```sh
+navig mobile android input scroll
+```
+
+## `navig mobile android input swipe`
+**Status:** `stable` · **Since:** 
+Swipe/drag between two pixel coordinates (same point + long duration = long-press).
+**Examples:**
+```sh
+navig mobile android input swipe
+```
+
+## `navig mobile android input tap`
+**Status:** `stable` · **Since:** 
+Tap a pixel coordinate, or an element by its @eN ref from `dump`.
+**Examples:**
+```sh
+navig mobile android input tap
+```
+
+## `navig mobile android input text`
+**Status:** `stable` · **Since:** 
+Type ASCII text into the focused field (spaces handled; non-ASCII is refused).
+**Examples:**
+```sh
+navig mobile android input text
+```
+
+## `navig mobile android launch`
+**Status:** `stable` · **Since:** 
+Launch an app by package name (its launcher activity).
+**Examples:**
+```sh
+navig mobile android launch
 ```
 
 ## `navig mobile android logcat`
@@ -12867,12 +13107,36 @@ Reboot the device (into the bootloader/recovery for rooting flows).
 navig mobile android reboot
 ```
 
+## `navig mobile android shell`
+**Status:** `stable` · **Since:** 
+Run one on-device shell command and print its output (exit code = adb's).
+**Examples:**
+```sh
+navig mobile android shell
+```
+
 ## `navig mobile android sideload`
 **Status:** `stable` · **Since:** 
 adb sideload a zip (device must be in recovery). Consent + --yes required.
 **Examples:**
 ```sh
 navig mobile android sideload
+```
+
+## `navig mobile android stop`
+**Status:** `stable` · **Since:** 
+Force-stop an app.
+**Examples:**
+```sh
+navig mobile android stop
+```
+
+## `navig mobile android wake`
+**Status:** `stable` · **Since:** 
+Wake the screen (KEYCODE_WAKEUP) — a sleeping TV/phone screenshots black.
+**Examples:**
+```sh
+navig mobile android wake
 ```
 
 ## `navig mobile apps`

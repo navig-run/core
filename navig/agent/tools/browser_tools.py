@@ -114,6 +114,23 @@ class _CmdResult:
     stop_batch: bool = False
 
 
+def _safe_mode_blocks(action: str) -> str | None:
+    """A refusal for *action* while the `navig do` safe-mode gate is on, else None.
+
+    For the verbs the label check cannot vet (raw coordinates, arbitrary JS): there is
+    no button text to judge, so under the gate they are refused outright.
+    """
+    from navig.browser import safe_mode
+
+    if not safe_mode.is_active():
+        return None
+    return (
+        f"BLOCKED ({safe_mode.get_level()} mode): `{action}` cannot be checked for an "
+        f"outward action (send/submit/publish/pay/delete). Use `snapshot` + `click @eN`, "
+        f"or the user must re-run with --yes to allow it. Do not attempt to bypass this."
+    )
+
+
 async def _grab_screenshot(ctrl: Any) -> bytes | None:
     try:
         return base64.b64decode(await ctrl.screenshot_base64(quality=60))
@@ -235,6 +252,11 @@ async def _run_one(sess: Any, cmd: ParsedCommand, root: str | None = None) -> _C
         if len(cmd.argv) < 2 or not cmd.argv[0].lstrip("-").isdigit():
             return _CmdResult("click-at: expected `<x> <y>` pixel coords")
         x, y = int(cmd.argv[0]), int(cmd.argv[1])
+        # Safe mode vets a click by its target's label; raw coordinates have none, so
+        # a click-at could land on Send/Pay unvetted. Refuse it while the gate is on.
+        _blocked = _safe_mode_blocks(f"click-at ({x}, {y})")
+        if _blocked:
+            return _CmdResult(_blocked)
         await ctrl._page.mouse.click(x, y)
         return _CmdResult(f"clicked at ({x}, {y})", mutated=True, stop_batch=True)
 
@@ -253,6 +275,11 @@ async def _run_one(sess: Any, cmd: ParsedCommand, root: str | None = None) -> _C
     if v == "evaluate":
         if not cmd.rest:
             return _CmdResult("evaluate: missing <js>")
+        # Arbitrary JS can submit a form or click any button (`form.submit()`), so it
+        # gets past the label check entirely. Refused while the gate is on.
+        _blocked = _safe_mode_blocks("evaluate")
+        if _blocked:
+            return _CmdResult(_blocked)
         val = await ctrl.evaluate(cmd.rest)
         return _CmdResult(f"evaluate → {str(val)[:1000]}")
 

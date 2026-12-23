@@ -267,6 +267,11 @@ def when_cmd(
             "Try: tomorrow 9am · next monday · sep 12 · 2026-10-12 09:00",
         )
         raise typer.Exit(1)
+    if due <= now:
+        # The same rule `add --at` holds: a past moment can carry no reminder, and
+        # writing it would re-sync away the task's future ones.
+        ch.error(f"{phrase!r} is already in the past — a reminder there would never fire.")
+        raise typer.Exit(1)
 
     updated = store.update_todo(todo["id"], {"due_at": to_utc_iso(due)})
     # Moving the date without re-deriving the reminders is the ghost ping: the old

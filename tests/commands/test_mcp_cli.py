@@ -106,6 +106,20 @@ def test_remove_needs_no_prompt_with_yes_and_actually_removes(mcp_config):
     assert _servers(mcp_config) == {}
 
 
+def test_remove_save_failure_is_an_operation_failure_not_not_found(mcp_config, monkeypatch):
+    """uninstall_server() deleted the entry BEFORE a failed save, so the command's
+    existence check saw "not found" and exited 2 for a server that existed."""
+    from navig.mcp_manager import MCPManager
+
+    _seed(mcp_config, enabled=True)
+    monkeypatch.setattr(MCPManager, "_save_servers", lambda self: False)
+
+    result = runner.invoke(mcp_app, ["remove", "filesystem", "--yes"])
+
+    assert result.exit_code == 1, result.output
+    assert "filesystem" in _servers(mcp_config), "a failed save must leave the store alone"
+
+
 def test_unknown_server_is_reported_not_crashed(mcp_config):
     """Reported, not crashed — and not exit 0 either.
 
@@ -239,6 +253,48 @@ def test_list_json_is_parseable_and_secret_free(mcp_config):
     assert "super-secret-value-xyz" not in result.output
 
 
+def _seed_with_secret_args(cfg: Path) -> None:
+    """Credentials passed as command-line ARGS rather than env — the other common shape."""
+    servers = {
+        "api": {
+            "type": "npm",
+            "command": "npx",
+            "args": ["-y", "some-server", "--api-key", "super-secret-value-xyz",
+                     "--token=tok-secret-123", "AUTH_TOKEN=env-style-secret",
+                     "--header", "Authorization: Bearer bearer-secret-456", "--port", "8080"],
+            "env": {},
+            "enabled": True,
+        }
+    }
+    (cfg / "mcp" / "servers.json").write_text(json.dumps(servers), encoding="utf-8")
+
+
+@pytest.mark.parametrize("argv", [["info", "api", "--json"], ["list", "--json"]])
+def test_json_never_leaks_secret_args(mcp_config, argv):
+    _seed_with_secret_args(mcp_config)
+    result = runner.invoke(mcp_app, argv)
+    assert result.exit_code == 0, result.output
+    for secret in ("super-secret-value-xyz", "tok-secret-123", "env-style-secret",
+                   "bearer-secret-456"):
+        assert secret not in result.output, secret
+    data = json.loads(result.output)
+    args = (data[0] if isinstance(data, list) else data)["args"]
+    # The shape stays readable: flag names and harmless values survive. (The text
+    # redactor on the output may rewrite `name=***` further; that is fine.)
+    assert args[:4] == ["-y", "some-server", "--api-key", "***"]
+    assert args[-2:] == ["--port", "8080"]
+
+
+def test_redact_args_masks_each_secret_shape():
+    from navig.commands.mcp import _redact_args
+
+    assert _redact_args(
+        ["--token=t1", "AUTH_TOKEN=t2", "--password", "p", "--verbose",
+         "--secret", "--debug", "Authorization: Bearer b1", "plain"]
+    ) == ["--token=***", "AUTH_TOKEN=***", "--password", "***", "--verbose",
+          "--secret", "--debug", "Authorization: Bearer ***", "plain"]
+
+
 def test_list_json_empty_is_empty_array_not_a_warning(mcp_config):
     """An agent asking for JSON gets `[]`, not the human "No MCP servers" prose."""
     result = runner.invoke(mcp_app, ["list", "--json"])
@@ -293,3 +349,16 @@ def test_tools_json_carries_the_safety_level(capsys):
     assert by_name["navig_list_hosts"]["safety"] == "safe"
     # every entry carries one — a missing key would make the field unusable to a script
     assert all("safety" in t for t in payload)
+
+
+def test_remove_whose_save_fails_exits_1_not_not_found(mcp_config, monkeypatch):
+    """uninstall_server() deletes the entry before it saves. Classifying the failure
+    afterwards saw the name missing and reported "not found" (2) for what was a
+    failed write (1)."""
+    from navig.mcp_manager import MCPManager
+
+    _seed(mcp_config, enabled=False)
+    monkeypatch.setattr(MCPManager, "_save_servers", lambda self: False)
+
+    result = runner.invoke(mcp_app, ["remove", "filesystem", "--yes"])
+    assert result.exit_code == 1, result.output

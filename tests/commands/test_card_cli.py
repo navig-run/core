@@ -242,3 +242,22 @@ def test_move_into_work_is_refused_while_dependencies_wait():
     # Once the dependency is done, the same move goes through.
     board_mod.get_board_store().move_card(b["id"], "done", actor="agent")
     assert runner.invoke(card_app, ["move", a["id"], "--to", "active"]).exit_code == 0
+
+
+def test_a_move_authorised_on_a_stale_stage_never_overwrites_a_concurrent_move(monkeypatch):
+    # The worker's role check saw `active`; the orchestrator landed the card in `done`
+    # before the write. The worker's active→review must not reopen completed work.
+    import navig.commands.card as card_cmd
+
+    store = board_mod.get_board_store()
+    c = _card()
+    store.move_card(c["id"], "in_progress", actor="agent")
+    stale = store.get_card(c["id"])
+    store.move_card(c["id"], "done", actor="agent")
+    monkeypatch.setattr(card_cmd, "_resolve", lambda _cid: stale)
+    agent_registry.claim("backend-worker", session_id=_SESS)
+
+    res = runner.invoke(card_app, ["move", c["id"], "--to", "review"])
+    assert res.exit_code == 1
+    assert "meanwhile" in res.output
+    assert store.get_card(c["id"])["stage"] == "done"

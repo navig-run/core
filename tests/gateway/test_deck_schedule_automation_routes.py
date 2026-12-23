@@ -354,6 +354,96 @@ async def test_trigger_update_toggle_delete(isolated_home):
         assert status == 404
 
 
+async def test_editing_an_annual_job_does_not_need_a_fresh_yearly_opt_in(isolated_home):
+    """The editor resends the stored schedule on every edit and never sends `yearly`."""
+    annual = "0 11 9 10 *"
+    async with TestClient(TestServer(_app())) as client:
+        status, body = await _post(client, "/api/deck/schedule/crons", {
+            "name": "Anniversary", "schedule": annual, "command": "echo hi", "yearly": True,
+        })
+        assert status == 201, body
+        jid = body["data"]["id"]
+        status, body = await _post(client, f"/api/deck/schedule/crons/{jid}", {
+            "name": "Anniversary!", "schedule": annual, "command": "echo hi",
+        })
+        assert status == 200, body
+        assert body["data"]["name"] == "Anniversary!"
+        # A NEW date pin still needs the opt-in.
+        status, _ = await _post(client, f"/api/deck/schedule/crons/{jid}", {"schedule": "0 11 10 10 *"})
+        assert status == 400
+
+        status, body = await _post(client, "/api/deck/schedule/triggers", {
+            "name": "Yearly ping", "type": "schedule", "schedule": annual, "yearly": True,
+            "action_type": "notify", "action_target": "console",
+        })
+        assert status == 201, body
+        tid = body["data"]["id"]
+        status, body = await _post(client, f"/api/deck/schedule/triggers/{tid}", {
+            "name": "Yearly ping 2", "schedule": annual,
+        })
+        assert status == 200, body
+        status, _ = await _post(client, f"/api/deck/schedule/triggers/{tid}", {"schedule": "0 11 10 10 *"})
+        assert status == 400
+
+
+async def test_schedule_trigger_requires_a_schedule(isolated_home):
+    async with TestClient(TestServer(_app())) as client:
+        status, body = await _post(client, "/api/deck/schedule/triggers", {
+            "name": "Never", "type": "schedule",
+            "action_type": "notify", "action_target": "console",
+        })
+        assert status == 400 and "schedule" in body["error"]
+        _, listed = await _get(client, "/api/deck/schedule/triggers")
+        assert listed["data"]["count"] == 0
+
+        _, body = await _post(client, "/api/deck/schedule/triggers", {
+            "name": "Nightly", "type": "schedule", "schedule": "daily",
+            "action_type": "notify", "action_target": "console",
+        })
+        tid = body["data"]["id"]
+        status, _ = await _post(client, f"/api/deck/schedule/triggers/{tid}", {"schedule": ""})
+        assert status == 400
+        _, body = await _post(client, "/api/deck/schedule/triggers", {
+            "name": "Manual", "type": "manual",
+            "action_type": "notify", "action_target": "console",
+        })
+        status, _ = await _post(
+            client, f"/api/deck/schedule/triggers/{body['data']['id']}", {"type": "schedule"}
+        )
+        assert status == 400
+
+        _, listed = await _get(client, "/api/deck/schedule/triggers")
+    rows = {t["name"]: t for t in listed["data"]["triggers"]}
+    assert rows["Nightly"]["schedule"] == "daily"
+    assert rows["Manual"]["type"] == "manual"
+
+
+async def test_trigger_routes_refuse_to_answer_from_an_unreadable_file(isolated_home):
+    """A malformed triggers.yaml is "could not read", never "no triggers" / 404."""
+    tfile = isolated_home / "config" / "triggers" / "triggers.yaml"
+    tfile.parent.mkdir(parents=True)
+    corrupt = "version: 1\ntriggers: [ this is not: valid: yaml\n"
+    tfile.write_text(corrupt, encoding="utf-8")
+
+    async with TestClient(TestServer(_app())) as client:
+        status, body = await _get(client, "/api/deck/schedule/triggers")
+        assert status == 503 and body["ok"] is False
+        status, _ = await _post(client, "/api/deck/schedule/triggers", {
+            "name": "x", "action_type": "notify", "action_target": "console",
+        })
+        assert status == 503
+        status, _ = await _post(client, "/api/deck/schedule/triggers/t1", {"name": "y"})
+        assert status == 503
+        status, _ = await _delete(client, "/api/deck/schedule/triggers/t1")
+        assert status == 503
+        status, _ = await _post(client, "/api/deck/schedule/triggers/t1/enable")
+        assert status == 503
+        status, _ = await _post(client, "/api/deck/schedule/triggers/t1/fire", {"dry_run": True})
+        assert status == 503
+
+    assert tfile.read_text(encoding="utf-8") == corrupt
+
+
 async def test_trigger_fire_dry_run_and_history(isolated_home):
     async with TestClient(TestServer(_app())) as client:
         _, body = await _post(client, "/api/deck/schedule/triggers", {

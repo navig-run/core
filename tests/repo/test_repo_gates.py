@@ -232,6 +232,27 @@ def test_unreadable_holders_and_foreign_files_never_crash_the_view(tmp_path):
     )
 
 
+def test_an_unparsable_holder_counts_its_lane_busy(tmp_path):
+    """heavy-slot-lib reads a file it cannot parse as TAKEN (tryAcquire will not reuse the
+    lane), so the summary must not call that lane free."""
+    slots = tmp_path / "slots"
+    slots.mkdir()
+    (slots / "slot-0.json").write_text("{", encoding="utf-8")
+    data = collect_gates(slots, None, now=NOW, pid_info=_procs({}))
+    assert data["lanes_busy"] == 1
+    assert data["gates"][0]["kind"] == "slot"
+
+
+def test_a_parsed_holder_missing_its_pid_does_not_count_busy(tmp_path):
+    """Valid JSON without a usable pid is free in the lib's isFree(); keep the views equal."""
+    slots = tmp_path / "slots"
+    slots.mkdir()
+    (slots / "slot-1.json").write_text('{"started": "x"}', encoding="utf-8")
+    data = collect_gates(slots, None, now=NOW, pid_info=_procs({}))
+    assert [r["state"] for r in data["gates"]] == ["unreadable"]
+    assert data["lanes_busy"] == 0
+
+
 def test_unreadable_ticket_is_ignored(tmp_path):
     slots = tmp_path / "slots"
     slots.mkdir()

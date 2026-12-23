@@ -92,3 +92,26 @@ def test_a_total_failure_gives_the_claim_back(delivered, replace_dispatch):
     assert retried.exit_code == 0
     assert "duplicate send suppressed" not in retried.output
 
+
+
+def test_json_mode_keeps_the_failure_exit_and_releases_the_claim(delivered, replace_dispatch):
+    """--json used to print and return before the failure check: exit 0 for a send
+    that reached nothing, with the claim still held so a retry was suppressed."""
+    replace_dispatch({"channels": [{"channel": "sms", "ok": False, "detail": "no target"}]})
+    failed = runner.invoke(notify_app, ["send", "appointment", "Dentist 3pm", "--json"])
+    assert failed.exit_code == 1, failed.output
+
+    replace_dispatch({"channels": [{"channel": "telegram", "ok": True, "detail": "sent"}]})
+    retried = runner.invoke(notify_app, ["send", "appointment", "Dentist 3pm", "--json"])
+    assert retried.exit_code == 0, retried.output
+    assert "duplicate" not in retried.output
+
+
+def test_json_mode_releases_the_claim_when_no_channel_was_reached(delivered, replace_dispatch):
+    replace_dispatch({"channels": []})
+    muted = runner.invoke(notify_app, ["send", "briefing", "Brief", "--json"])
+    assert muted.exit_code == 0, muted.output
+
+    replace_dispatch({"channels": [{"channel": "telegram", "ok": True, "detail": "sent"}]})
+    retried = runner.invoke(notify_app, ["send", "briefing", "Brief", "--json"])
+    assert "duplicate" not in retried.output

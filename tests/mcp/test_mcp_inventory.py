@@ -4,6 +4,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 from navig.mcp.tools.inventory import (
+    _redact_config,
     _tool_app_info,
     _tool_host_info,
     _tool_list_apps,
@@ -310,3 +311,12 @@ class TestAppInfo:
         assert result["type"] == "python"
         assert "auth_token" not in result  # pre-fix: only 'password' keys were dropped
         assert "password" not in result["db"]  # pre-fix: nested secret leaked
+
+
+class TestRedactConfig:
+    def test_authorization_values_are_dropped(self):
+        out = _redact_config(
+            {"env": {"AUTHORIZATION": "Bearer x", "PATH": "/bin"},
+             "headers": {"Authorization": "Bearer y"}}
+        )
+        assert out == {"env": {"PATH": "/bin"}, "headers": {}}

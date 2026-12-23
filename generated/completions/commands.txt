@@ -152,10 +152,26 @@ navig alice station status
 navig alice status
 navig alice test
 navig android connect
+navig android current
+navig android disable
+navig android disabled
+navig android dump
+navig android enable
 navig android fastboot
+navig android ime
+navig android input erase
+navig android input key
+navig android input scroll
+navig android input swipe
+navig android input tap
+navig android input text
+navig android launch
 navig android logcat
 navig android reboot
+navig android shell
 navig android sideload
+navig android stop
+navig android wake
 navig antivirus extensions
 navig antivirus recover-profiles
 navig antivirus registry
@@ -1398,6 +1414,7 @@ navig insights time
 navig install
 navig install add
 navig install browse
+navig install freeze
 navig install list
 navig install remove
 navig install search
@@ -1602,10 +1619,26 @@ navig miniapp unregister
 navig miniapp version
 navig missions work
 navig mobile android connect
+navig mobile android current
+navig mobile android disable
+navig mobile android disabled
+navig mobile android dump
+navig mobile android enable
 navig mobile android fastboot
+navig mobile android ime
+navig mobile android input erase
+navig mobile android input key
+navig mobile android input scroll
+navig mobile android input swipe
+navig mobile android input tap
+navig mobile android input text
+navig mobile android launch
 navig mobile android logcat
 navig mobile android reboot
+navig mobile android shell
 navig mobile android sideload
+navig mobile android stop
+navig mobile android wake
 navig mobile apps
 navig mobile backup
 navig mobile battery

@@ -99,7 +99,7 @@ def build_list() -> tuple[str, dict[str, Any]]:
     count = _t("tgext.card.count", on=counts["on"], total=counts["total"]) or (
         f"{counts['on']} of {counts['total']} on"
     )
-    lines = [f"🧩 <b>{html.escape(title)}</b> — {count}", ""]
+    lines = [f"🧩 <b>{html.escape(title)}</b> — {html.escape(count)}", ""]
     group_labels = payload.get("group_labels", {})
     for group in payload["group_order"]:
         in_group = [e for e in exts if e["group"] == group]
@@ -109,7 +109,7 @@ def build_list() -> tuple[str, dict[str, Any]]:
         for ext in in_group:
             if ext.get("locked"):
                 locked = _t("tgext.card.locked") or "locked"
-                mark, tail = MARK_LOCKED, f" — {ext.get('min_tier') or locked}"
+                mark, tail = MARK_LOCKED, f" — {html.escape(str(ext.get('min_tier') or locked))}"
             elif ext["enabled"]:
                 mark, tail = MARK_ON, f" — {html.escape(ext['description'])}"
             else:
@@ -274,12 +274,11 @@ def _apply_toggle(ext: Any, *, currently: bool) -> tuple[bool, str]:
     n = len(ext.commands)
     name = ext_label(ext)
     if target:
-        detail = (
-            f"{n} {_t('tgext.card.commands_back') or 'commands back'}"
-            if n
-            else (_t("tgext.card.on") or "on")
-        )
-        return True, f"{MARK_ON} {name} {_t('tgext.card.on') or 'on'} — {detail}"
+        state = f"{MARK_ON} {name} {_t('tgext.card.on') or 'on'}"
+        if not n:
+            # No commands to bring back: a " — on" detail would only repeat the state.
+            return True, state
+        return True, f"{state} — {n} {_t('tgext.card.commands_back') or 'commands back'}"
     detail = (
         f"{n} {_t('tgext.card.commands_hidden') or 'commands hidden'}"
         if n

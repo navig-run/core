@@ -74,6 +74,17 @@ class TestRouting:
         assert TC.wants_intake(_photo_msg(None))
         assert not TC.wants_intake(_photo_msg("look at this"))  # a captioned photo stays vision
 
+    def test_wants_intake_still_knows_a_letter_when_paper_mail_is_off(self, monkeypatch):
+        """Switched off, the channel answers instead of filing. A False here would let the
+        letter fall through to the cloud vision model."""
+        monkeypatch.setattr(TC, "photos_mode", lambda: "courrier")
+        monkeypatch.setattr(
+            "navig.gateway.channels.telegram_extensions.is_enabled",
+            lambda ext: ext != "paperwork",
+        )
+        assert TC.wants_intake(_photo_msg("/courrier"))
+        assert TC.wants_intake(_photo_msg(None))
+
     def test_pick_file_prefers_document_then_largest_photo(self):
         assert TC.pick_file(_photo_msg())[0] == "big"
         doc = {
@@ -224,3 +235,42 @@ class TestReviewHint:
 def test_channel_exposes_the_slash_handler():
     ch = TelegramChannel.__new__(TelegramChannel)
     assert hasattr(ch, "_handle_courrier")
+
+
+def _dm_update(user_id: int, message: dict) -> dict:
+    return {
+        "message": {
+            "message_id": 9,
+            "chat": {"id": user_id, "type": "private"},
+            "from": {"id": user_id, "username": "u"},
+            **message,
+        }
+    }
+
+
+@pytest.mark.parametrize("caption", ["/courrier", None])
+def test_unauthorized_sender_never_reaches_the_intake_or_vision(monkeypatch, caption):
+    """A stranger's ``/courrier`` photo (or bare photo under ``mailroom.photos: courrier``)
+    used to be downloaded and filed BEFORE the access gate ran."""
+    import navig.gateway.channels.telegram as tg
+
+    calls: list[str] = []
+
+    async def _intake(*_a, **_k):
+        calls.append("intake")
+
+    async def _vision(*_a, **_k):
+        calls.append("vision")
+
+    monkeypatch.setattr(TC, "wants_intake", lambda _m: True)
+    monkeypatch.setattr(TC, "handle_courrier_intake", _intake)
+    monkeypatch.setattr(tg, "HAS_DECOY", False)
+    ch = TelegramChannel("t", allowed_users=[1], require_auth=True)
+    monkeypatch.setattr(ch, "_handle_photo_vision", _vision)
+
+    asyncio.run(ch._process_update(_dm_update(2, _photo_msg(caption))))
+    assert calls == []
+
+    # Control: the owner's identical message is still filed.
+    asyncio.run(ch._process_update(_dm_update(1, _photo_msg(caption))))
+    assert calls == ["intake"]

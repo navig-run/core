@@ -264,3 +264,52 @@ def test_a_remote_ref_that_advanced_after_classification_survives(repo: Path, mo
     assert [f["name"] for f in remote["failed"]] == ["feat/landed"]
     heads = _git("ls-remote", "--heads", "origin", "feat/landed", cwd=repo)
     assert heads.split()[0] == new_tip, "the newer work on origin must survive"
+
+
+
+def test_a_hook_rejecting_one_ref_does_not_report_the_accepted_ones_as_failed(repo: Path):
+    """An `update` hook that rejects one ref used to half-apply the batch: the others were
+    already deleted, so their one-by-one retries failed with 'remote ref does not exist'."""
+    for name in ("ok0", "ok1", "blocked"):
+        _git("branch", name, cwd=repo)
+        _git("push", "-q", "origin", name, cwd=repo)
+    hook = repo.parent / "origin.git" / "hooks" / "update"
+    hook.write_text(
+        '#!/bin/sh\ncase "$1" in refs/heads/blocked) exit 1;; esac\nexit 0\n',
+        encoding="utf-8",
+        newline="\n",
+    )
+    hook.chmod(0o755)
+
+    res = runner.invoke(
+        repo_app, ["sweep", "--repo", str(repo), "--no-fetch", "--remote", "--yes", "--json"]
+    )
+    payload = json.loads(res.output)
+    assert {d["name"] for d in payload["remote"]["deleted"]} == {"ok0", "ok1"}, payload["remote"]
+    assert [d["name"] for d in payload["remote"]["failed"]] == ["blocked"]
+    assert _remote_heads(repo) == {"main", "blocked"}
+
+
+def test_a_remote_sweep_reads_the_pr_index_once(repo: Path, monkeypatch):
+    """The index is up to 10,000 merged PRs plus the open ones; --remote used to fetch it
+    three times (local sweep, nested local sweep, remote sweep)."""
+    calls: list[Path] = []
+
+    def _index(root):
+        calls.append(root)
+        return {}, None
+
+    monkeypatch.setattr(repo_mod, "_github_pr_index", _index)
+    res = runner.invoke(repo_app, ["sweep", "--repo", str(repo), "--no-fetch", "--remote", "--json"])
+    assert res.exit_code == 0, res.output
+    assert len(calls) == 1
+
+
+def test_a_local_sweep_counts_a_remote_ref_merely_ending_in_the_default_name(repo: Path):
+    """`origin/release/main` is not `origin/main`; a suffix test hid it and the sweep read
+    'Nothing to sweep' with an unjudged remote ref on origin."""
+    _git("push", "-q", "origin", "main:release/main", cwd=repo)
+    _git("fetch", "-q", "origin", cwd=repo)
+    res = runner.invoke(repo_app, ["sweep", "--repo", str(repo), "--no-fetch"])
+    assert res.exit_code == 0, res.output
+    assert "1 origin/* ref(s) not judged" in " ".join(res.output.split())

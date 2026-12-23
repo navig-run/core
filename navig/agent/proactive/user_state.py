@@ -13,9 +13,12 @@ operator health monitoring, adapted for NAVIG's persistent daemon model.
 
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -27,7 +30,7 @@ from navig.platform.paths import config_dir
 
 logger = get_debug_logger()
 
-# How old a state file must be before its (mtime, size) stamp is trusted to change
+# How old a state file must be before its (mtime, size, inode) stamp is trusted to change
 # on every write: longer than any filesystem's timestamp granularity in use (1s on
 # ext3/HFS+, the scheduler tick on NTFS).
 _STAMP_SETTLE_SECONDS = 2.0
@@ -214,6 +217,55 @@ class UserStateTracker:
         if self.stats.total_messages % 50 == 0:
             self._save_state()
 
+    @contextmanager
+    def proactive_send_lock(self) -> Iterator[None]:
+        """Serialise "is the cooldown over?" + "record the send" across PROCESSES.
+
+        `_refresh_proactive_timestamps` makes SEQUENTIAL decisions in two processes
+        agree, but not CONCURRENT ones: the gateway scheduler and the worker's
+        proactive engine can both read the old stamp before either records, and both
+        send. Holding this lock from the cooldown check through
+        `record_proactive_event` makes the second process see the first one's send.
+
+        Best effort, like `navig.telegram.daily_once`: a lock that cannot be taken
+        degrades to the previous (unlocked) behaviour, never a failed tick.
+        """
+        handle = None
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            handle = open(self.state_dir / "user_state.json.lock", "a+b")  # noqa: SIM115
+            if sys.platform == "win32":
+                import msvcrt  # noqa: PLC0415
+
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)  # ~10 s, then OSError
+            else:
+                import fcntl  # noqa: PLC0415
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        except OSError as exc:
+            logger.debug("proactive send lock unavailable, deciding unlocked: %s", exc)
+            if handle is not None:
+                handle.close()
+                handle = None
+        try:
+            yield
+        finally:
+            if handle is not None:
+                try:
+                    if sys.platform == "win32":
+                        import msvcrt  # noqa: PLC0415
+
+                        handle.seek(0)
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl  # noqa: PLC0415
+
+                        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                except OSError:
+                    pass  # closing the handle releases it anyway
+                handle.close()
+
     def record_proactive_event(self, event_type: str):
         """Record when a proactive event was sent (to prevent spamming)."""
         now = time.time()
@@ -353,8 +405,8 @@ class UserStateTracker:
           failed READ becoming a destructive WRITE, and this must not reopen it. It
           reads the six timestamps and nothing else - never `preferences`, which is
           what carried `autonomy_level` and `quiet_hours_*` into that incident.
-        - It re-reads only when the file's mtime has changed, so the common tick
-          costs one `stat()`.
+        - It re-reads only when the file's stamp (mtime, size, inode) has changed,
+          so the common tick costs one `stat()`.
         """
         state_file = self.state_dir / "user_state.json"
         try:
@@ -363,8 +415,10 @@ class UserStateTracker:
             return  # absent or unreadable - keep what we hold
         # Size rides along with mtime because a filesystem's timestamp granularity
         # can be coarser than the gap between two writes (1s on ext3/HFS+), and the
-        # race being fixed here is measured in seconds.
-        stamp = (st.st_mtime, st.st_size)
+        # race being fixed here is measured in seconds. The file identity rides too:
+        # `_save_state` lands every write with `os.replace`, so each one is a new
+        # inode / file id even when its mtime and size collide with the last.
+        stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
         # ...and neither tells two writes apart until the clock has MOVED between
         # them. Two same-length writes inside one tick leave an identical stamp, and
         # on Windows the tick is whatever the busiest process asked for - 1ms with a
@@ -389,8 +443,11 @@ class UserStateTracker:
             return
 
         # Only mark the file consumed once it has actually been parsed, or an
-        # unreadable moment would be remembered as "already up to date".
-        self._stamps_mtime = stamp
+        # unreadable moment would be remembered as "already up to date". And only
+        # remember a SETTLED stamp: one read inside the window can be followed by a
+        # same-size write in the same tick, and caching it would serve that write's
+        # stale predecessor forever once the file settles.
+        self._stamps_mtime = stamp if settled else None
 
         for attr in self._PROACTIVE_STAMPS:
             on_disk = stats.get(attr)

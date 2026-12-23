@@ -23,6 +23,7 @@ sub-app directly fails for the RIGHT reason.
 """
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -44,6 +45,36 @@ def _modules_writing_ctx_obj() -> list[tuple[Path, int]]:
     return out
 
 
+def _is_callback(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return any(
+        isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "callback"
+        for d in fn.decorator_list
+    )
+
+
+def _ensures_dict(node: ast.AST) -> bool:
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "ensure_object"
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "dict"
+    )
+
+
+def _guards_ctx_obj(src: str) -> bool:
+    """True when an `@<app>.callback()` function really calls `<ctx>.ensure_object(dict)`.
+
+    A substring check was satisfied by a comment, a docstring or `ensure_object(list)`.
+    """
+    for fn in ast.walk(ast.parse(src)):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_callback(fn):
+            if any(_ensures_dict(n) for n in ast.walk(fn)):
+                return True
+    return False
+
+
 def test_every_ctx_obj_writer_guarantees_the_dict() -> None:
     scanned = _modules_writing_ctx_obj()
 
@@ -56,7 +87,7 @@ def test_every_ctx_obj_writer_guarantees_the_dict() -> None:
     unguarded = [
         f"{path.name} ({writes} write(s))"
         for path, writes in scanned
-        if "ensure_object" not in path.read_text(encoding="utf-8-sig")
+        if not _guards_ctx_obj(path.read_text(encoding="utf-8-sig"))
     ]
 
     assert not unguarded, (
@@ -87,7 +118,24 @@ def test_the_detector_sees_a_writer_without_the_guard(tmp_path) -> None:
     )
     src = fake.read_text(encoding="utf-8")
     assert _WRITE.search(src) and _TYPER_APP.search(src)
-    assert "ensure_object" not in src, "the fixture must model the UNGUARDED shape"
+    assert not _guards_ctx_obj(src), "the fixture must model the UNGUARDED shape"
+
+
+def test_the_guard_token_outside_a_callback_call_does_not_count() -> None:
+    """A comment, a docstring, the wrong type, or a call outside the callback is not the
+    guard the failure message demands."""
+    head = "import typer\nfake_app = typer.Typer()\n"
+    write = "@fake_app.command('go')\ndef go(ctx):\n    ctx.obj['x'] = 1\n"
+    callback = "@fake_app.callback()\ndef cb(ctx):\n"
+    unguarded = {
+        "comment": callback + "    pass  # ctx.ensure_object(dict)\n",
+        "docstring": callback + '    """ctx.ensure_object(dict)"""\n',
+        "wrong type": callback + "    ctx.ensure_object(list)\n",
+        "not the callback": "def helper(ctx):\n    ctx.ensure_object(dict)\n",
+    }
+    for label, body in unguarded.items():
+        assert not _guards_ctx_obj(head + body + write), f"{label} was accepted as the guard"
+    assert _guards_ctx_obj(head + callback + "    ctx.ensure_object(dict)\n" + write)
 
 
 def test_a_module_without_a_typer_app_is_not_required_to_guard(tmp_path) -> None:

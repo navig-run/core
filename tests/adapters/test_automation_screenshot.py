@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -146,3 +147,20 @@ def test_capture_region_calls_backend():
         img, name = capture(0, 0, 100, 100)
         assert img is fake_img
         mock_backend.capture_region.assert_called_once_with(0, 0, 100, 100)
+
+
+def test_a_region_is_cropped_when_the_tool_cannot_take_one(monkeypatch):
+    pil = pytest.importorskip("PIL.Image")
+    import navig.adapters.automation.screenshot as mod
+
+    def fake_run(argv, **kwargs):
+        pil.new("RGB", (200, 100)).save(argv[-1])
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    backend = next(
+        b for b in mod.platform_capture.backends("wayland") if b.name == "gnome-screenshot"
+    )
+    monkeypatch.setattr(mod.platform_capture, "choose", lambda: backend)
+    monkeypatch.setattr(mod.subprocess, "run", fake_run)
+
+    assert mod._SystemBackend().capture_region(10, 20, 60, 50).size == (50, 30)

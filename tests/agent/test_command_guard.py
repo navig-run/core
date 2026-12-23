@@ -25,6 +25,10 @@ CATASTROPHIC = [
     "mkfs.ext4 /dev/sdb1",
     "echo boom > /dev/sda",
     ":(){ :|:& };:",
+    # -R is recursive too (GNU/BSD rm: -r, -R, --recursive)
+    "rm -fR /",
+    "rm -Rf /*",
+    "rm -R -f /",
 ]
 
 # Must all PASS — the guard must not break normal agent usage.
@@ -33,6 +37,7 @@ LEGITIMATE = [
     "git status && git log --oneline -5",
     "echo hello world",
     "rm -rf /tmp/scratch",      # a real temp dir, not root
+    "rm -Rf /tmp/x",            # uppercase recursive, but not root
     "rm -rf ./build",
     "rm -rf node_modules",
     "rm -f /var/log/app.log",   # force, not recursive, not root
@@ -63,6 +68,10 @@ class _FakeCM:
     def __init__(self, executor: dict):
         self.global_config = {"executor": executor}
 
+    def get_live(self, dotted_key: str, default=None):
+        section, _, key = dotted_key.partition(".")
+        return (self.global_config.get(section) or {}).get(key, default)
+
 
 def test_kill_switch_blocks_everything(monkeypatch):
     monkeypatch.setattr("navig.config.get_config_manager", lambda: _FakeCM({"command_enabled": False}))
@@ -89,3 +98,16 @@ def test_a_config_error_fails_open_not_closed(monkeypatch):
 
     monkeypatch.setattr("navig.config.get_config_manager", _boom)
     guard_agent_command("echo still works")  # must not raise
+
+
+def test_kill_switch_reads_the_live_config_not_the_boot_snapshot(monkeypatch):
+    """The daemon's `global_config` is cached for the process lifetime. A `navig config set
+    executor.command_enabled false` after boot must still stop the agent's shell."""
+
+    class _StaleCM(_FakeCM):
+        def get_live(self, dotted_key, default=None):
+            return "false" if dotted_key == "executor.command_enabled" else default
+
+    monkeypatch.setattr("navig.config.get_config_manager", lambda: _StaleCM({"command_enabled": True}))
+    with pytest.raises(CommandBlocked):
+        guard_agent_command("ls")

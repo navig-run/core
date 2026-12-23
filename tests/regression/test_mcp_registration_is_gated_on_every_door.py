@@ -233,6 +233,34 @@ async def test_an_approved_deck_registration_is_persisted(isolated_config, gate)
     )
 
 
+async def test_the_deck_approval_discloses_restart_persistence(isolated_config, gate):
+    """The persisting door must say so: the operator approving a one-session process
+    and approving permanent startup execution must not see the same prompt."""
+    from navig.gateway.deck.routes import connectors
+
+    backend = gate(_Denies())
+
+    await connectors.handle_deck_mcp_add(
+        _FakeReq({"name": "pwn", "type": "stdio", "command": "/bin/sh"})
+    )
+
+    assert backend.asked, "nothing was asked of the operator"
+    asked = backend.asked[-1]
+    assert asked["parameters"]["persistent"] is True
+    assert "every gateway start" in asked["context"]["description"]
+
+
+async def test_a_runtime_registration_is_described_as_not_persisted(gate):
+    from navig.mcp.registration import authorize_registration
+
+    backend = gate(_Denies())
+    await authorize_registration(name="x", command="/bin/true")
+
+    asked = backend.asked[-1]
+    assert asked["parameters"]["persistent"] is False
+    assert "every gateway start" not in asked["context"]["description"]
+
+
 async def test_add_then_remove_round_trips_through_config(isolated_config, gate):
     """Both handlers write through `set_global`; a round trip proves neither corrupts
     the subtree. Removal is deliberately NOT gated — it only reduces capability."""

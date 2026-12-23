@@ -246,6 +246,7 @@ def _run(gw):
                     "success": result.get("success", False),
                     "output": result.get("output", ""),
                     "error": result.get("error"),
+                    "already_running": bool(result.get("already_running", False)),
                 }
             )
         except Exception as e:

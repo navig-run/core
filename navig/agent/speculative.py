@@ -83,8 +83,9 @@ def _env_float(name: str, default: float, *, min_value: float, max_value: float)
 #: clears the cache (see SpeculativeExecutor.execute), so file/git/code reads are
 #: fine — an edit invalidates them. But reads whose result changes EXTERNALLY, with
 #: no local tool to trigger that clear (a background task's status/output, live host
-#: metrics, streaming logs), must NOT be here: a stale 60s hit returns wrong state
-#: (e.g. "running" for a task that already finished). Those are excluded on purpose.
+#: metrics, streaming logs, `docker ps` container state), must NOT be here: a stale
+#: 60s hit returns wrong state (e.g. "running" for a task that already finished).
+#: Those are excluded on purpose.
 READ_ONLY_TOOLS: frozenset[str] = frozenset(
     {
         "read_file",
@@ -108,7 +109,6 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "navig_file_get",
         "navig_db_list",
         "navig_host_show",
-        "navig_docker_ps",
         "navig_app_list",
         "navig_app_show",
         "navig_web_vhosts",
@@ -124,6 +124,18 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "get_plan_context",
         "todo_show",
         "worktree_list",
+    }
+)
+
+#: Read-only tools kept OUT of :data:`READ_ONLY_TOOLS` because their result changes
+#: externally (see above). Never speculate or cache these — but they still only
+#: inspect state, so a classifier asking "read or action?" must count them as reads.
+VOLATILE_READ_TOOLS: frozenset[str] = frozenset(
+    {
+        "background_task_status",
+        "background_task_output",
+        "navig_docker_logs",
+        "navig_host_monitor",
     }
 )
 

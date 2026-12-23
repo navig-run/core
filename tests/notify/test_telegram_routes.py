@@ -126,6 +126,41 @@ def test_a_broken_route_falls_back_to_the_dm_loudly_and_is_recorded(tg):
     assert sum("Money Machine" in i["title"] for i in feed.list_items(limit=10)) == 1
 
 
+def test_a_broken_route_falls_back_to_the_bound_dm_not_the_target(tg):
+    """The router passes the configured Telegram target as fallback_chat_id. When the
+    route is refused, the message must reach the operator's bound DM — the target may
+    be the very chat that just refused it."""
+    tr, fake = tg
+    tr.set_route("sale", MONEY, "Money Machine")
+    fake.refuse[MONEY] = {"description": "Forbidden: bot is not a member of the channel chat"}
+
+    ok, detail = tr.deliver("sale", "💰 sale", fallback_chat_id=str(MONEY))
+
+    assert ok is True and "delivered to your DM" in detail
+    assert len(fake.dm) == 1
+    assert fake.dm[0].get("chat_id") is None, "the fallback went to the target, not the DM"
+
+
+def test_a_failed_dm_fallback_tries_a_distinct_target(tg, monkeypatch):
+    tr, fake = tg
+    tr.set_route("sale", MONEY, "Money Machine")
+    fake.refuse[MONEY] = {"description": "Forbidden: bot is not a member of the channel chat"}
+    sent: list[object] = []
+
+    def _dm_only_target(text, **kw):
+        sent.append(kw.get("chat_id"))
+        return kw.get("chat_id") is not None
+
+    from navig.messaging import notify_operator as no
+
+    monkeypatch.setattr(no, "notify_operator", _dm_only_target)
+
+    ok, detail = tr.deliver("sale", "💰 sale", fallback_chat_id="-1009999")
+
+    assert ok is True and "Telegram target" in detail
+    assert sent == [None, "-1009999"]
+
+
 def test_a_supergroup_migration_is_followed_and_saved(tg):
     tr, fake = tg
     old, new = -4425457788, -1004425457788
@@ -276,3 +311,23 @@ def test_a_different_sale_still_arrives_inside_the_window(tg):
     tr.deliver("sale", "💰 Sale — $24.00")
     assert len(fake.dm) == 2
 
+
+
+def test_dynamic_signal_types_appear_in_the_route_map(tg):
+    """``set_route`` accepts ``signal:<source>``; the map the Deck renders must list it."""
+    tr, _fake = tg
+    tr.set_route("signal:shop", MONEY, "Money")
+    routes = tr.all_routes()
+    assert routes["signal:shop"]["chat_id"] == MONEY
+    assert routes["signal:shop"]["title"] == "Money"
+    assert tr.route_info("signal:other")["chat_id"] is None
+
+
+def test_registered_signal_sources_are_listed_without_a_route(tg, monkeypatch):
+    tr, _fake = tg
+    from navig.notify import signals
+
+    monkeypatch.setattr(
+        signals, "dynamic_types", lambda: [{"key": "signal:blog", "label": "blog"}]
+    )
+    assert tr.all_routes()["signal:blog"]["chat_id"] is None

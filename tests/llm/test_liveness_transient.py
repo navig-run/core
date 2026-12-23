@@ -260,3 +260,83 @@ def test_a_transient_is_non_fatal_in_both_taxonomies(message):
     assert conn_health != HealthState.INVALID.value, (
         f"connect treats {message!r} as a bad credential"
     )
+
+
+# ── a status code is a token, not any occurrence of the digits ───────────
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "ConnectError: connection refused at http://localhost:5000",
+        "ConnectTimeout: timed out after 500 ms",
+        "connect error: http://10.0.0.5:5029/v1",
+    ],
+)
+def test_digits_that_are_not_a_status_code_do_not_read_transient(message):
+    """A bare substring "500" hid a persistent outage as a provider blip."""
+    status, _ = classify_probe_error(Exception(message))
+    assert status == "unreachable", f"{message!r} -> {status}"
+    assert dead_modes([{"status": status}]), "the outage must reach the heartbeat"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "HTTP 500 Internal Server Error",
+        "Error code: 503 - upstream busy",
+        "status 502.",
+    ],
+)
+def test_a_status_code_token_still_reads_transient(message):
+    status, _ = classify_probe_error(Exception(message))
+    assert status == "transient", f"{message!r} -> {status}"
+
+
+def test_a_transport_read_error_stays_unreachable():
+    """A ReadError is a peer reset, not a read timeout: it must not hide as `slow`."""
+    status, _ = classify_probe_error(Exception("ReadError: connection reset by peer"))
+    assert status == "unreachable"
+    status, _ = classify_probe_error(Exception("ReadTimeout: read timed out"))
+    assert status == "slow"
+
+
+# ── a destructive verdict is earned by two identical answers ─────────────
+
+
+def test_a_404_first_seen_on_the_retry_gets_its_own_confirmation(monkeypatch, no_sleep):
+    """503 then a one-off 404 used to return `dead` on a single 404."""
+    calls = _patch_generate(
+        monkeypatch,
+        [Exception("Server error '503 Service Unavailable'"),
+         Exception("Client error '404 Not Found'"),
+         "pong"],
+    )
+
+    status, _ = probe_model("nvidia", "some/live-model")
+
+    assert status == "live"
+    assert calls["n"] == 3
+
+
+def test_a_404_confirmed_after_a_transient_is_still_dead(monkeypatch, no_sleep):
+    calls = _patch_generate(
+        monkeypatch,
+        [Exception("Server error '503 Service Unavailable'"),
+         Exception("Client error '404 Not Found'"),
+         Exception("Client error '404 Not Found'")],
+    )
+
+    status, _ = probe_model("nvidia", "some/gone-model")
+
+    assert status == "dead"
+    assert calls["n"] == 3
+
+
+def test_two_404s_in_a_row_still_cost_two_calls(monkeypatch, no_sleep):
+    calls = _patch_generate(monkeypatch, [Exception("Client error '404 Not Found'")])
+
+    status, _ = probe_model("nvidia", "some/gone-model")
+
+    assert status == "dead"
+    assert calls["n"] == 2

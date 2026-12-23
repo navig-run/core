@@ -164,3 +164,38 @@ def test_undecryptable_item_reports_class_only(navig_home):
     assert "CryptoError" in line
     assert "doctor-probe-gamma" not in line
     assert "s3cr3t" not in line
+
+
+@pytest.mark.parametrize("schema", ["", "CREATE TABLE vault_items (id TEXT PRIMARY KEY, label TEXT)"])
+def test_old_or_empty_vault_db_is_not_migrated_by_doctor(navig_home, schema):
+    """Opening the store runs WAL + CREATE TABLE + ALTER TABLE: doctor must report the
+    pending upgrade instead of performing it."""
+    import sqlite3
+
+    vdir = navig_home / "vault"
+    vdir.mkdir(parents=True)
+    db = vdir / "vault.db"
+    if schema:
+        con = sqlite3.connect(db)
+        con.execute(schema)
+        con.commit()
+        con.close()
+    else:
+        db.write_bytes(b"")
+    before = db.read_bytes()
+
+    icon, ok, line = _row(check_vault(), "Vault")
+
+    assert ok is False
+    assert icon == "⚠"
+    assert "upgrades on the next" in line
+    assert db.read_bytes() == before, "doctor modified the vault database"
+    assert not (vdir / "vault.db-wal").exists()
+    con = sqlite3.connect(f"file:{db.as_posix()}?mode=ro", uri=True)
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(vault_items)")}
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    finally:
+        con.close()
+    assert "last_used_at" not in cols
+    assert "vault_audit" not in tables

@@ -180,7 +180,9 @@ class MissionExecutor:
 
         loop = asyncio.get_event_loop()
         try:
-            async with self._sem:
+            await self._sem.acquire()
+            worker: asyncio.Future | None = None
+            try:
                 refusal = await self._ownership_refusal()
                 if refusal is not None:
                     if self._cancel_if_live(mission, refusal):
@@ -193,18 +195,29 @@ class MissionExecutor:
                 await self._emit(mission)  # running
 
                 # Honour the timeout this mission already DECLARES (set above). Without the
-                # bound, a runner that never returns held a slot of the shared `_sem`
-                # forever — and since `_execute` shares it, a few hung board cards wedged
-                # ALL mission execution for the life of the daemon. The worker thread can't
-                # be force-killed (it's a blocking callable), but timing out releases the
-                # slot and leaves an honest TIMED_OUT mission + receipt instead of a
-                # mission that claims a timeout it never enforces.
+                # bound, a runner that never returns held the caller forever. The worker
+                # thread can't be force-killed (it's a blocking callable), so timing out
+                # ends the WAIT with an honest TIMED_OUT mission + receipt — but the slot
+                # of the shared `_sem` stays held until the thread actually returns (see
+                # the `finally` below): releasing it on timeout let each hung card admit
+                # another run beside it, exceeding max_concurrency and eventually filling
+                # the shared default executor.
                 timeout = mission.timeout_secs or self.default_timeout
+                worker = loop.run_in_executor(None, lambda: fn(*args))
                 try:
-                    result = await asyncio.wait_for(
-                        loop.run_in_executor(None, lambda: fn(*args)), timeout=timeout
-                    )
-                except asyncio.TimeoutError:
+                    # shield: a timeout must not cancel `worker`, whose completion is
+                    # what returns the slot.
+                    result = await asyncio.wait_for(asyncio.shield(worker), timeout=timeout)
+                except asyncio.TimeoutError as exc:
+                    if worker.done() and not worker.cancelled() and worker.exception() is exc:
+                        # `fn` itself raised TimeoutError (3.11+: the same class as
+                        # asyncio's) — a runner failure like any other, not the deadline.
+                        self.store.complete_mission(
+                            mission.mission_id, succeeded=False, error=str(exc) or repr(exc)
+                        )
+                        self.store.flush()
+                        await self._emit(mission)
+                        raise
                     logger.warning(
                         "Tracked mission %s timed out after %ss", mission.mission_id[:8], timeout
                     )
@@ -236,6 +249,11 @@ class MissionExecutor:
                 self.store.flush()
                 await self._emit(mission)  # terminal
                 return result
+            finally:
+                if worker is not None and not worker.done():
+                    worker.add_done_callback(self._release_after_late_worker)
+                else:
+                    self._sem.release()
         except Exception as exc:  # noqa: BLE001 — never let a crash strand the mission
             # The crash may have happened AFTER mission.start() flipped it RUNNING but
             # before any terminal state was recorded — a store flush that raised, or a
@@ -260,6 +278,12 @@ class MissionExecutor:
             raise
         finally:
             self._active.discard(mission.mission_id)
+
+    def _release_after_late_worker(self, fut: asyncio.Future) -> None:
+        """Return a timed-out run's slot once its worker thread has really finished."""
+        if not fut.cancelled() and fut.exception() is not None:
+            logger.debug("late tracked worker raised after its timeout: %s", fut.exception())
+        self._sem.release()
 
     async def aclose(self) -> None:
         for t in list(self._tasks):
@@ -331,6 +355,7 @@ class MissionExecutor:
                 if not approved:
                     if self._cancel_if_live(mission, "approval denied or timed out"):
                         await self._emit(mission)  # cancelled
+                        await self._notify_complete(mission)
                     return mission
 
             # Provable trust: AUTO missions have no human in the loop, so a cheap
@@ -345,6 +370,7 @@ class MissionExecutor:
                     mission.metadata["verification"] = verdict.to_dict()
                     if self._cancel_if_live(mission, f"verification failed: {verdict.reason}"):
                         await self._emit(mission)  # cancelled
+                        await self._notify_complete(mission)
                     return mission
                 if verdict is not None:
                     mission.metadata["verification"] = verdict.to_dict()
@@ -365,16 +391,33 @@ class MissionExecutor:
                 await self._emit(mission)  # running
 
                 timeout = mission.timeout_secs or self.default_timeout
+                runner_task: asyncio.Future | None = None
                 try:
                     if autonomy == Autonomy.DRAFT:
                         runner = self._run_draft(mission)
                     else:
                         runner = self._run_agent(mission)
-                    result = await asyncio.wait_for(runner, timeout=timeout)
-                except asyncio.TimeoutError:
-                    logger.warning("Mission %s timed out after %ss", mission.mission_id[:8], timeout)
-                    mission.timeout()
-                    self.store.record_receipt_from_mission(mission)
+                    runner_task = asyncio.ensure_future(runner)
+                    result = await asyncio.wait_for(runner_task, timeout=timeout)
+                except asyncio.TimeoutError as exc:
+                    if (
+                        runner_task is not None
+                        and runner_task.done()
+                        and not runner_task.cancelled()
+                        and runner_task.exception() is exc
+                    ):
+                        # The runner itself raised TimeoutError (3.11+: the same class as
+                        # asyncio's) — a failed mission with its real error, not a deadline.
+                        logger.warning("Mission %s failed: %s", mission.mission_id[:8], exc)
+                        self.store.complete_mission(
+                            mission.mission_id, succeeded=False, error=str(exc) or repr(exc)
+                        )
+                    else:
+                        logger.warning(
+                            "Mission %s timed out after %ss", mission.mission_id[:8], timeout
+                        )
+                        mission.timeout()
+                        self.store.record_receipt_from_mission(mission)
                 except Exception as exc:  # noqa: BLE001 — any failure is a failed mission
                     logger.warning("Mission %s failed: %s", mission.mission_id[:8], exc)
                     self.store.complete_mission(mission.mission_id, succeeded=False, error=str(exc))
@@ -426,12 +469,17 @@ class MissionExecutor:
         agent = ConversationalAgent(
             history=ConversationHistory(user_id=f"mission-{mission.mission_id}", persist=False)
         )
+        # A standing goal is promised read-only work (its prompt, the CLI and the
+        # handbook say so), so it never inherits missions.allowed_commands: that list
+        # can hold mutating patterns such as `navig service restart`.
+        cap = (mission.capability or "").lower()
+        allowed = () if cap == "goal" else tuple(self._allowed_commands())
         full = self._full_access_for(mission)
         workspace = self._workspace_for(mission) if full else None
         grant = MissionGrant(
             mission_id=mission.mission_id,
             title=mission.title or "",
-            allowed_commands=tuple(self._allowed_commands()),
+            allowed_commands=allowed,
             enabled_by=(
                 f"navig goal grant {(mission.metadata or {}).get('goal_id')} full"
                 if full

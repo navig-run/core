@@ -120,8 +120,10 @@ def next_step(rec: Any, *, store: Any = None) -> Any:
         return None
     from navig.store.prompt_library import get_prompt_store
 
-    steps = (store or get_prompt_store()).collection_steps(rec.collection)
-    later = [s for s in steps if s.step is not None and s.step > rec.step and s.domain == rec.domain]
+    steps = (store or get_prompt_store()).collection_steps(
+        rec.collection, domain=rec.domain, category=rec.category
+    )
+    later = [s for s in steps if s.step is not None and s.step > rec.step]
     return min(later, key=lambda s: s.step) if later else None
 
 

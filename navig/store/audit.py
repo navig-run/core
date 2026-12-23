@@ -16,11 +16,13 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from navig.platform.paths import config_dir
-from navig.store.base import BaseStore, _utcnow
+from navig.store.base import BaseStore, _to_utc_iso, _utcnow
 
 logger = logging.getLogger(__name__)
 
@@ -158,6 +160,8 @@ class AuditStore(BaseStore):
                     "navig_audit",
                     "INSERT",
                     {
+                        # Stable per event, so a retried flush cannot duplicate it.
+                        "event_uuid": str(uuid.uuid4()),
                         "action": action,
                         "actor": actor,
                         "target": target,
@@ -217,7 +221,14 @@ class AuditStore(BaseStore):
     # threshold's calendar date compare as greater regardless of its time-of-day —
     # over-counting a whole boundary day. ``strftime`` with the stored format keeps the
     # comparison homogeneous.
-    _WINDOW_HOURS = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ? || ' hours')"
+    #
+    # The threshold is built in Python, not with SQLite ``strftime('%f')``: that gives
+    # only MILLISECONDS ("…00.123Z") while rows carry microseconds ("…00.123456Z"), and
+    # '4' < 'Z' made a row up to 1 ms NEWER than the cutoff sort older than it — dropped
+    # by the window reads and deleted early by ``prune()``.
+    @staticmethod
+    def _cutoff(**delta: float) -> str:
+        return _to_utc_iso(datetime.now(timezone.utc) - timedelta(**delta))
 
     def events_between(self, start_iso: str, end_iso: str, *, limit: int = 20) -> list[dict[str, Any]]:
         """Events with ``start_iso <= timestamp <= end_iso``, newest first.
@@ -295,11 +306,11 @@ class AuditStore(BaseStore):
             SELECT id, timestamp, action, actor, target, details, status
             FROM audit_events
             WHERE status != 'success'
-              AND timestamp > {self._WINDOW_HOURS}
+              AND timestamp > ?
             ORDER BY timestamp DESC
             LIMIT ?
             """,
-            (str(-hours), limit),
+            (self._cutoff(hours=hours), limit),
         )
         return [dict(r) for r in rows]
 
@@ -316,8 +327,8 @@ class AuditStore(BaseStore):
             clauses.append("action = ?")
             params.append(action)
         if hours:
-            clauses.append(f"timestamp > {self._WINDOW_HOURS}")
-            params.append(str(-hours))
+            clauses.append("timestamp > ?")
+            params.append(self._cutoff(hours=hours))
 
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         row = self._read_one(f"SELECT COUNT(*) FROM audit_events{where}", tuple(params))
@@ -329,8 +340,8 @@ class AuditStore(BaseStore):
 
         total = conn.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0]
         today_count = conn.execute(
-            "SELECT COUNT(*) FROM audit_events "
-            "WHERE timestamp > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-24 hours')"
+            "SELECT COUNT(*) FROM audit_events WHERE timestamp > ?",
+            (self._cutoff(hours=24),),
         ).fetchone()[0]
         failure_count = conn.execute(
             "SELECT COUNT(*) FROM audit_events WHERE status != 'success'"
@@ -366,12 +377,11 @@ class AuditStore(BaseStore):
         old ``datetime('now', …)`` form mis-compared here too, but in the *safe*
         direction — a boundary-date row always sorts greater, so ``<`` under-deleted
         (kept rows up to a day longer) and never dropped anything it should keep. The
-        strftime form makes the retention cutoff exact.
+        microsecond cutoff (built like the rows are) makes the retention cutoff exact.
         """
         cursor = self._write(
-            "DELETE FROM audit_events "
-            "WHERE timestamp < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ? || ' days')",
-            (str(-days),),
+            "DELETE FROM audit_events WHERE timestamp < ?",
+            (self._cutoff(days=days),),
         )
         return cursor.rowcount
 

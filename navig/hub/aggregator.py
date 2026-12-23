@@ -171,9 +171,10 @@ def apply_action(item_id: str, action: str) -> dict[str, Any]:
             if item is None:
                 return {"ok": False, "message": f"'{item_id}' not found in the Bay"}
             if action == "unlock" or item.locked:
-                bay_id = item.detail.get("bayId", name)
-                return {"ok": True, "message": "Opening Harbor checkout",
-                        "url": f"https://api.navig.run/api/checkout?item={bay_id}"}
+                checkout = item.detail.get("checkout") or _bay_checkout_url(
+                    {}, str(item.detail.get("bayId") or name)
+                )
+                return {"ok": True, "message": "Opening Harbor checkout", "url": checkout}
             url = item.detail.get("url", "")
             return {"ok": True, "message": f"Open {item.label}", "url": url}
 
@@ -183,9 +184,14 @@ def apply_action(item_id: str, action: str) -> dict[str, Any]:
                 "message": f"Connectors use their own auth flow: navig connector connect {name}",
             }
         if kind == "mcp":
+            # Name the key the gateway actually reads: boot connects only `mcp.servers`
+            # (`mcp.clients` is never started, so toggling it changes nothing).
             return {
                 "ok": False,
-                "message": f"Toggle MCP servers in config (mcp.clients.{name}.enabled) or `navig mcp`",
+                "message": (
+                    f"Toggle MCP server '{name}' via its `mcp.servers` entry in config.yaml "
+                    "(enabled: false) — the list the gateway connects at boot"
+                ),
             }
     except KeyError as exc:
         return {"ok": False, "message": str(exc.args[0]) if exc.args else str(exc)}
@@ -522,6 +528,21 @@ def _price_cents(pricing: dict[str, Any]) -> int | None:
     return int(cents) if isinstance(cents, (int, float)) else None
 
 
+def _bay_checkout_url(pricing: dict[str, Any], slug: str) -> str:
+    """Where "unlock" sends a locked Bay entry.
+
+    A ``tier`` entry is bought by subscribing to the tier that includes it; anything else
+    is a buy-once ``item`` keyed by its slug — the id the ``item:<slug>`` grant and the
+    checkout service match on, never the display name.
+    """
+    from urllib.parse import quote
+
+    base = "https://api.navig.run/api/checkout"
+    if pricing.get("model") == "tier":
+        return f"{base}?tier={quote(str(pricing.get('includedInTier') or 'plus'), safe='')}"
+    return f"{base}?item={quote(slug, safe='')}"
+
+
 def _bay_apps(*, refresh: bool = False) -> list[StoreItem]:
     """Surface the cloud Bay's `webapp` / `app` entries (Photopea, Design Mode…)
     so the Store shows them alongside plugins/modules. Entitlement-gated through the
@@ -569,7 +590,8 @@ def _bay_apps(*, refresh: bool = False) -> list[StoreItem]:
             detail={
                 "url": url,
                 "delivery": "webapp" if kind == "webapp" else "browser-app",
-                "bayId": name,
+                "bayId": slug,
+                "checkout": _bay_checkout_url(pricing, slug),
                 "price_cents": price,
                 "capability": cap,
             },

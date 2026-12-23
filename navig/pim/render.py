@@ -62,6 +62,10 @@ BUCKETS: tuple[tuple[str, str], ...] = (
     ("inbox", "📥"),
 )
 
+#: Below Telegram's 4096-character message limit, with room for the parse-mode markup.
+AGENDA_MAX_CHARS = 3800
+_AGENDA_MORE_RESERVE = 80  # the "… and N more" line itself
+
 _MARK_OPEN = "○"
 _MARK_DONE = "●"
 
@@ -104,6 +108,12 @@ def category_label(name: str) -> str:
     """
     if not name:
         return _t("pim.category.uncategorised") or "uncategorised"
+    from navig.store.board import SEED_CATEGORIES  # noqa: PLC0415
+
+    # Only shipped words: an operator's own "empty" or "uncategorised" would otherwise
+    # resolve an unrelated UI key and read as the uncategorised bucket.
+    if name not in SEED_CATEGORIES and name != "rendezvous":  # the pre-v6 seed
+        return name
     return _t(f"pim.category.{name}") or name
 
 
@@ -202,12 +212,17 @@ def agenda_card(
     *,
     title: str | None = None,
     empty_hint: str | None = None,
+    max_chars: int = AGENDA_MAX_CHARS,
 ) -> Card:
     """The task list as structure — one definition, rendered rich or flat.
 
     A section heading per bucket and a bullet per task: the rich render gets real
     ``<h3>`` sections and a list that reads as a list, the classic render keeps the
     bold headings and ``•`` rows the operator already knows.
+
+    The text stops at `max_chars` with an "… and N more" line, keeping the header's
+    full count: Telegram rejects a message over 4096 characters, so an uncapped list
+    made `/todo` and every redraw fail exactly when the list was long.
     """
     open_todos = [t for t in todos if not t.get("completed_at")]
     heading = title or f"📋 {_t('pim.title.todo') or 'TODO'}"
@@ -223,6 +238,9 @@ def agenda_card(
         card.add(Para(Raw(hint), style="italic"))
         return card
 
+    budget = max_chars - _AGENDA_MORE_RESERVE
+    used = len(heading) + len(count)
+    shown = 0
     grouped = group_by_bucket(open_todos, now)
     for key, _emoji in BUCKETS:
         rows = grouped.get(key)
@@ -233,10 +251,24 @@ def agenda_card(
             suffix = f" · {format_local(now.replace(hour=0, minute=0), now)}"
         elif key == "inbox":
             suffix = f" · {_t('pim.inbox.no_date') or 'no date yet'}"
-        card.add(Heading(f"{bucket_label(key)} ({len(rows)}){suffix}"))
-        card.add(Bullets([
-            Raw(_row_html(t, now, show_date=key != "inbox")) for t in rows
-        ]))
+        used += len(bucket_label(key)) + len(suffix) + 24
+        kept = []
+        for t in rows:
+            line = _row_html(t, now, show_date=key != "inbox")
+            if used + len(line) + 8 > budget:
+                break
+            kept.append(Raw(line))
+            used += len(line) + 8
+        if kept:
+            card.add(Heading(f"{bucket_label(key)} ({len(rows)}){suffix}"))
+            card.add(Bullets(kept))
+            shown += len(kept)
+        if len(kept) < len(rows):
+            break
+    hidden = len(open_todos) - shown
+    if hidden > 0:
+        more = _t("pim.button.more", n=hidden) or f"… and {hidden} more"
+        card.add(Para(more, style="italic"))
     return card
 
 

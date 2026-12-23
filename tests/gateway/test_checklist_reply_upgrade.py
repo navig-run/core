@@ -69,22 +69,56 @@ def _send(ch, text, *, enabled, keyboard=None):
     return [m for m, _ in ch.api]
 
 
-def test_a_list_reply_goes_up_as_a_checklist_when_enabled():
+def _upgrade(ch, text, *, bcid, keyboard=None):
+    """Drive the upgrade hook directly -- the one place a business connection can enter."""
+    with patch(
+        "navig.gateway.channels.telegram_checklist.TelegramChecklistMixin._get_checklist_config",
+        return_value={"checklist_enabled": True},
+    ):
+        return asyncio.run(ch._maybe_send_as_checklist(
+            1, text, "what should I do", keyboard, business_connection_id=bcid,
+        ))
+
+
+def test_a_list_reply_goes_up_as_a_checklist_on_a_business_connection():
+    """The Bot API's InputChecklist shape: bcid + nested checklist + tasks with unique ids."""
+    ch = _channel()
+    result = _upgrade(ch, _LIST_REPLY, bcid="BC-1")
+    assert result is not None
+    payload = next(p for m, p in ch.api if m == "sendChecklist")
+    assert payload["business_connection_id"] == "BC-1"
+    assert payload["chat_id"] == 1
+    assert "tasks" not in payload and "title" not in payload, "tasks belong in `checklist`"
+    checklist = payload["checklist"]
+    assert checklist["title"]
+    assert checklist["tasks"] == [
+        {"id": 1, "text": "Back up the database"},
+        {"id": 2, "text": "Rotate the SSH key"},
+        {"id": 3, "text": "Restart nginx"},
+    ], "the bullets must be stripped and each line become one task with a unique id"
+
+
+def test_no_checklist_call_is_made_without_a_business_connection():
+    """sendChecklist is business-only: without a bcid Telegram rejects every call."""
+    ch = _channel()
+    assert _upgrade(ch, _LIST_REPLY, bcid=None) is None
+    assert "sendChecklist" not in [m for m, _ in ch.api]
+
+
+def test_a_list_reply_in_an_ordinary_chat_is_sent_as_text():
+    """_send_response has no business connection, so the reply goes out as HTML --
+    with no doomed sendChecklist attempt first."""
     ch = _channel()
     methods = _send(ch, _LIST_REPLY, enabled=True)
-    assert "sendChecklist" in methods, f"expected a native checklist, got {methods}"
-    assert "sendMessage" not in methods, "the text must not ALSO be sent as a plain message"
-    payload = next(p for m, p in ch.api if m == "sendChecklist")
-    assert [t["text"] for t in payload["tasks"]] == [
-        "Back up the database", "Rotate the SSH key", "Restart nginx",
-    ], "the bullets must be stripped and each line become one task"
+    assert "sendChecklist" not in methods
+    assert "sendMessage" in methods
 
 
 def test_the_replys_keyboard_rides_along_on_the_checklist():
     """The explore buttons must survive the upgrade -- the mixin's own helper dropped them."""
     ch = _channel()
     kb = [[{"text": "❓ Why nginx?", "callback_data": "explore:1"}]]
-    _send(ch, _LIST_REPLY, enabled=True, keyboard=kb)
+    _upgrade(ch, _LIST_REPLY, bcid="BC-1", keyboard=kb)
     payload = next(p for m, p in ch.api if m == "sendChecklist")
     assert payload.get("reply_markup") == {"inline_keyboard": kb}, (
         f"the keyboard was dropped from the checklist: {payload.get('reply_markup')}"
@@ -123,8 +157,8 @@ def test_an_unreadable_config_fails_closed():
     assert cfg["checklist_enabled"] is False, "an unreadable config switched an opt-in feature on"
 
 
-def test_a_failed_checklist_api_still_delivers_the_reply_as_text():
-    """`sendChecklist` needs a recent Bot API; an older server must not lose the reply."""
+def test_a_failed_checklist_api_hands_back_to_the_text_path():
+    """`sendChecklist` needs a recent Bot API; a refusal returns None so the caller sends text."""
     ch = _channel()
 
     async def _api_call(method, params=None, **kw):
@@ -134,6 +168,5 @@ def test_a_failed_checklist_api_still_delivers_the_reply_as_text():
         return {"ok": True, "result": {"message_id": 1}}
 
     ch._api_call = _api_call
-    methods = _send(ch, _LIST_REPLY, enabled=True)
-    assert "sendChecklist" in methods, "it must at least have been attempted"
-    assert "sendMessage" in methods, "and the reply must still reach the user as text"
+    assert _upgrade(ch, _LIST_REPLY, bcid="BC-1") is None
+    assert "sendChecklist" in [m for m, _ in ch.api], "it must at least have been attempted"

@@ -110,6 +110,7 @@ def test_a_known_empty_toolset_that_starts_working_updates_its_note(name, regist
     Without this, wiring `delegation` would leave a KNOWN_EMPTY entry asserting
     the opposite of the truth — the exact stale-claim shape the guard exists for.
     """
+    assert name in _table(), f"{name!r} no longer in TOOLSETS — drop its KNOWN_EMPTY entry"
     tools = _table().get(name) or []
     assert not any(t in registered for t in tools), (
         f"{name!r} now registers tools — remove its KNOWN_EMPTY entry "

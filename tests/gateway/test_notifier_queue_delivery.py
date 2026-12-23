@@ -240,6 +240,37 @@ async def test_requeue_arms_a_timer_even_while_one_is_running():
     await _cancel(running)
 
 
+async def test_a_send_buffered_during_a_successful_flush_gets_its_own_window():
+    """`send()` arms a timer only when none is running — and while a flush awaits
+    the network, the running timer IS that flush. On success it used to return
+    without re-arming, stranding the late notification until some unrelated send
+    happened to arm a timer."""
+    from navig.gateway.notifications import NotificationPriority
+
+    notifier, _ = _notifier(send_return=True)
+    notifier._batch_window_sec = 0
+    late = _note("late", NotificationPriority.LOW)
+    real_send = notifier._send_notification
+
+    async def _send_and_receive_late(n):
+        if n.title == "first":
+            await notifier.send(late)  # arrives mid-flush
+        return await real_send(n)
+
+    notifier._send_notification = _send_and_receive_late
+    notifier._batch_buffer.append(_note("first", NotificationPriority.LOW))
+    flush = asyncio.create_task(notifier._flush_batch_after_delay())
+    notifier._batch_timer = flush
+    await flush
+
+    successor = notifier._batch_timer
+    assert successor is not flush and successor is not None, (
+        "the notification buffered mid-flush must get a timer of its own"
+    )
+    await asyncio.wait_for(successor, timeout=2)
+    assert notifier._batch_buffer == [], "the late notification was never flushed"
+
+
 async def test_cancelled_flush_does_not_arm_a_timer():
     """Shutdown cancels the flush task. It still delivers what is buffered, but
     arming a fresh timer there would leave a task running past stop()."""
@@ -302,6 +333,97 @@ async def test_stop_is_not_wedged_by_a_hanging_flush():
     finally:
         await _cancel(timer)
 
+
+
+async def test_stop_reaps_a_successor_armed_while_awaiting_the_scheduler():
+    """stop() snapshotted `(scheduler, batch_timer)` up front. A flush that
+    failed while stop() awaited the scheduler re-armed a successor; the loop
+    then saw only the done old task and nulled the successor's reference, so a
+    retry flush ran after stop() returned."""
+    from navig.gateway.notifications import NotificationPriority
+
+    notifier, ch = _notifier(send_return=None)  # every flush is rejected
+    flushes: list[asyncio.Task] = []
+    original = notifier._flush_batch_after_delay
+
+    async def _tracked():
+        flushes.append(asyncio.current_task())
+        await original()
+
+    notifier._flush_batch_after_delay = _tracked
+
+    async def _slow_scheduler():
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.3)  # the old flush fails and re-arms meanwhile
+            raise
+
+    notifier._scheduler_task = asyncio.create_task(_slow_scheduler())
+    notifier._batch_window_sec = 0.05
+    notifier._batch_buffer.append(_note("x", NotificationPriority.LOW))
+    notifier._batch_timer = asyncio.create_task(notifier._flush_batch_after_delay())
+    await asyncio.sleep(0)  # the old flush reaches its 0.05 s sleep
+    notifier._batch_window_sec = 3600  # the successor would wait out the hour
+
+    try:
+        await asyncio.wait_for(notifier.stop(), timeout=5)
+        assert len(flushes) >= 2, "the failed flush must have armed a successor"
+        assert all(t.done() for t in flushes), "no flush may outlive stop()"
+        assert notifier._batch_timer is None
+    finally:
+        for t in flushes:
+            await _cancel(t)
+
+
+_KB = [[{"text": "Repair", "callback_data": "repair:dns"}]]
+
+
+async def test_keyed_notification_is_not_folded_into_a_titles_only_batch():
+    """The batched digest carries only titles. A NORMAL/LOW notification with an
+    inline keyboard (an idle nudge's answer button, a heartbeat alert's repair
+    button) that shared the window with another one lost its body and buttons."""
+    from navig.gateway.notifications import NotificationPriority
+
+    notifier, ch = _notifier(send_return={"message_id": 7})
+    notifier._batch_window_sec = 0
+    keyed = _note("DNS is down", NotificationPriority.NORMAL)
+    keyed.keyboard = _KB
+    notifier._batch_buffer.extend(
+        [keyed, _note("a", NotificationPriority.LOW), _note("b", NotificationPriority.LOW)]
+    )
+
+    await notifier._flush_batch_after_delay()
+
+    keyed_calls = [c for c in ch.send_message.await_args_list if c.kwargs.get("keyboard")]
+    assert len(keyed_calls) == 1, "the keyed notification must be sent on its own"
+    assert keyed_calls[0].kwargs["keyboard"] == _KB
+    assert "resolver unreachable" in keyed_calls[0].args[1], "with its body"
+    assert ch.send_message.await_count == 2, "the plain ones still share one digest"
+    assert not notifier._batch_buffer
+
+
+async def test_rejected_keyed_notification_alone_returns_to_the_buffer():
+    from navig.gateway.notifications import NotificationPriority
+
+    notifier, ch = _notifier(send_return=None)
+
+    async def _reject_keyed(_chat, _msg, keyboard=None, **_kw):
+        return None if keyboard else {"message_id": 7}
+
+    ch.send_message = AsyncMock(side_effect=_reject_keyed)
+    notifier._batch_window_sec = 0
+    keyed = _note("keyed", NotificationPriority.LOW)
+    keyed.keyboard = _KB
+    notifier._batch_buffer.extend(
+        [_note("a", NotificationPriority.LOW), keyed, _note("b", NotificationPriority.LOW)]
+    )
+
+    await notifier._flush_batch_after_delay()
+
+    assert notifier._batch_buffer == [keyed], "only the rejected send is retried"
+    assert keyed.delivery_attempts == 1
+    await _cancel(notifier._batch_timer)
 
 # ── the other ChannelNotifier: Matrix had the same drop ────────────────────────
 

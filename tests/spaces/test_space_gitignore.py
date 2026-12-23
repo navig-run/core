@@ -489,6 +489,16 @@ def test_the_doctor_menu_offers_retire_only_when_a_blanket_rule_exists(fresh_spa
     assert "retire" in keys
 
 
+def test_the_doctor_menu_lists_retire_first() -> None:
+    diag = {"groups": [{"checks": [
+        {"action": "fix"}, {"action": "update"}, {"action": "agents"},
+        {"action": "configure"}, {"action": "retire-navig-rule"},
+    ]}]}
+    keys = [k for k, _ in space_cmd._doctor_menu_options(diag)]
+    assert keys[0] == "retire"
+    assert keys[1:] == ["fix", "update", "agents", "inbox"]
+
+
 def test_retire_from_the_menu_asks_and_a_no_changes_nothing(fresh_space: Path, monkeypatch) -> None:
     gi_path = fresh_space / ".gitignore"
     gi_path.write_text(".navig/\n" + gi_path.read_text(encoding="utf-8"), encoding="utf-8")

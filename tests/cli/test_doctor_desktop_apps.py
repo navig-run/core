@@ -72,7 +72,18 @@ def test_a_dev_copy_running_alongside_the_installed_one_is_named_not_hidden(tmp_
     exe.write_bytes(b"MZ")
     dev = r"E:\repo\target\debug\navig-anchor.exe"
     row = doctor._judge_anchor_running([str(exe), dev], exe)
-    assert row[1] is True and "ALSO running" in row.detail and dev in row.detail
+    # A warn, not a tick: a green row collapses to "Desktop Apps: all OK" and hides it.
+    assert row[0] == doctor._WARN and row[1] is False
+    assert "ALSO running" in row.detail and dev in row.detail
+
+
+def test_an_unreadable_copy_alongside_the_installed_one_is_a_warn(tmp_path: Path) -> None:
+    """An elevated second Anchor (exe=None) next to the installed one is still an unknown."""
+    exe = tmp_path / "navig-anchor.exe"
+    exe.write_bytes(b"MZ")
+    row = doctor._judge_anchor_running([str(exe), None], exe)
+    assert row[0] == doctor._WARN and row[1] is False
+    assert "installed binary: 1" in row.detail and "could not be read" in row.detail
 
 
 def test_only_a_different_binary_running_is_a_warn_naming_it(tmp_path: Path) -> None:
@@ -136,9 +147,135 @@ def test_no_anchor_on_the_machine_is_one_green_row_not_silence(monkeypatch, tmp_
     """Not installed is a fact worth one line (it is optional), never a missing section."""
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "la"))
     monkeypatch.setenv("ProgramFiles", str(tmp_path / "pf"))
+    # The Store query is part of "not installed" now; pin its no-hit answer rather
+    # than spawning PowerShell from a unit test.
+    monkeypatch.setattr(doctor, "discover_packaged_anchor", lambda: (None, None))
     rows = doctor.check_desktop_apps()
     assert len(rows) == 1
     assert rows[0][1] is True and "not installed" in rows[0].detail
+
+
+# ── the Store (MSIX) install: a second layout, not "not installed" ─────────────
+#
+# Neither candidate path holds a package-managed exe (it lives under WindowsApps),
+# so the section used to return the green `not installed` row and skip the two
+# checks behind it — a Store install reported as an absent one, with every light
+# green. Each test injects a discovery result; the real PowerShell query is pinned
+# separately, below, and needs a machine with the Store build to exercise end to end.
+
+
+def _store_package(tmp_path: Path) -> dict:
+    return {
+        "family": "dev.navig.anchor_1.2.0.0_x64__abcd1234",
+        "version": "1.2.0.0",
+        "exe": str(
+            tmp_path
+            / "WindowsApps"
+            / "dev.navig.anchor_1.2.0.0_x64__abcd1234"
+            / "NAVIG Anchor.exe"
+        ),
+    }
+
+
+@pytest.mark.skipif(doctor.sys.platform != "win32", reason="the rows are Windows-only by design")
+def test_a_store_package_is_reported_installed_and_its_login_row_is_honest(
+    monkeypatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "la"))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "pf"))
+    package = _store_package(tmp_path)
+    monkeypatch.setattr(
+        doctor, "discover_packaged_anchor", lambda: (dict(package), None)
+    )
+
+    rows = doctor.check_desktop_apps()
+    by_label = {row.label: row for row in rows}
+
+    assert "Anchor" not in by_label, "the green 'not installed' row must be gone"
+    installed = by_label["Anchor installed"]
+    assert installed[1] is True
+    assert "Store/MSIX" in installed.detail and package["family"] in installed.detail
+
+    # The two checks that used to be skipped outright both have to be emitted.
+    assert "Anchor running" in by_label, "the running row was skipped for a Store install"
+    login = by_label["Anchor at login"]
+    assert login[0] == doctor._WARN and login[1] is False, login[2]
+    assert "StartupTask" in login.detail and "NAVIGAnchorStartup" in login.detail
+    assert "Settings" in login.detail, "the row must say where the state actually lives"
+    # Never the unpackaged judgement: a Run key this install never writes.
+    assert "quoted" not in login.detail
+    assert "NOT the installed one" not in login.detail
+    assert "not checked" in login.detail
+
+
+@pytest.mark.skipif(doctor.sys.platform != "win32", reason="the rows are Windows-only by design")
+def test_a_store_query_that_cannot_run_is_a_warn_never_a_green_not_installed(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """Could-not-verify is the honest state; `not installed` is a claim."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "la"))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "pf"))
+    monkeypatch.setattr(
+        doctor, "discover_packaged_anchor", lambda: (None, "PowerShell is unavailable")
+    )
+
+    rows = doctor.check_desktop_apps()
+    assert len(rows) == 1, rows
+    row = rows[0]
+    assert row.label == "Anchor installed"
+    assert row[0] == doctor._WARN and row[1] is False
+    assert "not checked" in row.detail and "not installed" not in row.detail
+
+
+def test_no_powershell_means_an_error_not_an_empty_answer(monkeypatch) -> None:
+    monkeypatch.setattr(doctor.shutil, "which", lambda *_a, **_k: None)
+    out, err = doctor._run_powershell("Get-AppxPackage")
+    assert out is None and err and "PowerShell is unavailable" in err
+    # …and discovery turns that into the warn the caller reports.
+    package, err = doctor.discover_packaged_anchor()
+    assert package is None and err and "unavailable" in err
+
+
+def test_discovery_parses_a_hit_and_reads_an_empty_answer_as_no_package(monkeypatch) -> None:
+    hit = (
+        '[{"family":"dev.navig.anchor_1.2.0.0_x64__z","version":"1.2.0.0",'
+        '"exe":"C:/Program Files/WindowsApps/dev.navig.anchor_1.2.0.0_x64__z/NAVIG Anchor.exe"}]'
+    )
+    monkeypatch.setattr(doctor, "_run_powershell", lambda *a, **k: (hit, None))
+    package, err = doctor.discover_packaged_anchor()
+    assert err is None and package is not None
+    assert package["family"].startswith("dev.navig.anchor")
+    assert package["exe"].endswith("NAVIG Anchor.exe")
+
+    for empty in ("", "   ", "null", "[]"):
+        monkeypatch.setattr(doctor, "_run_powershell", lambda *a, _e=empty, **k: (_e, None))
+        assert doctor.discover_packaged_anchor() == (None, None), empty
+
+    monkeypatch.setattr(doctor, "_run_powershell", lambda *a, **k: ("{not json", None))
+    package, err = doctor.discover_packaged_anchor()
+    assert package is None and err and "could not be read" in err
+
+
+def test_the_packaged_executable_spelling_is_recognised_as_a_live_anchor() -> None:
+    """AppxManifest declares `Executable="NAVIG Anchor.exe"` — a DIFFERENT name from
+    the NSIS `navig-anchor.exe`. A filter keyed on only one of them makes the running
+    row report "no", green, while the packaged app is running."""
+    assert "NAVIG Anchor.exe".lower() in doctor._ANCHOR_PROCESS_NAMES
+    assert "navig-anchor.exe" in doctor._ANCHOR_PROCESS_NAMES
+
+
+def test_the_identity_words_are_only_a_prefilter_so_the_display_name_decides(
+    monkeypatch,
+) -> None:
+    """The Partner Center identity name is NOT in the repository (the manifest
+    template still carries `{{STORE_PACKAGE_IDENTITY_NAME}}`), so discovery pre-filters
+    on `navig|anchor` — which also matches an unrelated app. The prefilter is
+    deliberately loose; identity is what the PowerShell side reads out of the
+    package's own DisplayName, and what reaches here for a non-NAVIG package is the
+    empty answer below: verified-absent, never a guess."""
+    assert doctor._PACKAGED_ANCHOR_NAME_RE.search("AnchorVPN") is not None
+    monkeypatch.setattr(doctor, "_run_powershell", lambda *a, **k: ("", None))
+    assert doctor.discover_packaged_anchor() == (None, None)
 
 
 @pytest.mark.skipif(doctor.sys.platform == "win32", reason="elsewhere the section must be silent")

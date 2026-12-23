@@ -348,9 +348,12 @@ class AgentToolRegistry:
         # and the prompt keeps claiming it. Read fresh (~2µs) and hashable already.
         from navig.agent.tool_permissions import operator_blocked_tools
 
+        # Evaluate each check_fn once per call: the same snapshot keys the memo and
+        # builds the summary, so a cold miss does not run every check twice.
+        dynamic = self._dynamic_fingerprint()
         key = (
             self._revision,
-            self._dynamic_fingerprint(),
+            dynamic,
             tuple(toolsets) if toolsets is not None else None,
             compact,
             operator_blocked_tools(),
@@ -358,7 +361,9 @@ class AgentToolRegistry:
         cached = self._summary_cache.get(key)
         if cached is not None:
             return cached
-        summary = self._capability_summary_impl(toolsets, compact=compact)
+        summary = self._capability_summary_impl(
+            toolsets, compact=compact, availability=dict(dynamic)
+        )
         self._summary_cache[key] = summary
         return summary
 
@@ -371,7 +376,11 @@ class AgentToolRegistry:
         )
 
     def _capability_summary_impl(
-        self, toolsets: list[str] | None, *, compact: bool
+        self,
+        toolsets: list[str] | None,
+        *,
+        compact: bool,
+        availability: dict[str, bool] | None = None,
     ) -> str:
         is_blocked = _operator_block_filter()
         in_toolsets = _in_toolsets(toolsets)
@@ -382,7 +391,12 @@ class AgentToolRegistry:
             # A toolset earns its line only if something in it can actually run. With
             # every tool in it blocked, claiming the capability is a lie to the operator
             # who disabled it.
-            if _is_available(entry) and not is_blocked(entry.name):
+            available = (
+                availability[entry.name]
+                if availability is not None and entry.name in availability
+                else _is_available(entry)
+            )
+            if available and not is_blocked(entry.name):
                 seen.add(entry.toolset)
         if not seen:
             return ""
@@ -512,10 +526,9 @@ class AgentToolRegistry:
         # Convert result to string
         output = _result_to_str(result)
 
-        # Context-aware truncation with disk spillover
-        output = cap_result(output, tool_name=name)
-
-        return output
+        # Context-aware truncation with disk spillover. A truncated result is a new
+        # plain str, so re-attach the success bit the consumers branch on.
+        return ToolOutput(cap_result(output, tool_name=name), failed=not result.success)
 
     def __len__(self) -> int:
         return len(self._entries)
@@ -674,23 +687,43 @@ def _without_binary(value: Any) -> Any:
     return value
 
 
+class ToolOutput(str):
+    """A `dispatch()` result string that remembers whether the tool SUCCEEDED.
+
+    The text alone is ambiguous: a successful ``read_file`` of a log whose first
+    line is ``[ERROR] ...`` looks exactly like a failure marker, so a prefix check
+    marked that plan step failed and revised the rest of the plan. The flag is the
+    ``ToolResult.success`` bit `_result_to_str` used to discard; `is_failure_result`
+    reads it first. Behaves as a plain ``str`` everywhere else.
+    """
+
+    failed: bool
+
+    def __new__(cls, text: str = "", *, failed: bool = False) -> ToolOutput:
+        obj = super().__new__(cls, text)
+        obj.failed = failed
+        return obj
+
+
 def _result_to_str(result: ToolResult) -> str:
     """Serialise a ToolResult to a string consumable by the LLM."""
     if result.success:
         if isinstance(result.output, str):
-            return result.output
-        if isinstance(result.output, (bytes, bytearray, memoryview)):
-            return str(_without_binary(result.output))
-        if isinstance(result.output, (dict, list)):
+            text = result.output
+        elif isinstance(result.output, (bytes, bytearray, memoryview)):
+            text = str(_without_binary(result.output))
+        elif isinstance(result.output, (dict, list)):
             readable = _without_binary(result.output)
             try:
-                return json.dumps(readable, ensure_ascii=False, indent=2)
+                text = json.dumps(readable, ensure_ascii=False, indent=2)
             except (TypeError, ValueError):
-                return str(readable)
-        return str(result.output) if result.output is not None else ""
+                text = str(readable)
+        else:
+            text = str(result.output) if result.output is not None else ""
+        return ToolOutput(text, failed=False)
     # Failure path
     error = result.error or "Tool execution failed (unknown error)"
-    return f"[ERROR] {error}"
+    return ToolOutput(f"[ERROR] {error}", failed=True)
 
 
 # ─────────────────────────────────────────────────────────────
@@ -732,6 +765,10 @@ def is_failure_result(result: object) -> bool:
       a speculative HIT for the cache's whole TTL — a transient blip pinned as a
       permanent answer that the agent never retried.
     """
+    if isinstance(result, ToolOutput):
+        # The registry's own result: trust the success bit, not the text, so a
+        # successful output that merely starts with "[ERROR" is not a failure.
+        return result.failed
     return isinstance(result, str) and result.startswith(TOOL_FAILURE_PREFIXES)
 
 

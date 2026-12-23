@@ -105,12 +105,55 @@ def test_meta_less_since_is_stable_when_navig_version_changes(monkeypatch):
     assert entry["since"] == "", "since must be independent of navig.__version__"
 
 
-def test_real_manifest_carries_no_build_version_in_since():
+def _version_stamped_meta_less(entries, version: str) -> list[str]:
+    """Paths of META-LESS entries whose since equals ``version``.
+
+    Only a meta-less row can carry the fallback pollution: a command introduced in
+    this release legitimately declares ``@command_meta(since=navig.__version__)``.
+    """
+    return [
+        e["path"]
+        for e in entries
+        if not e.get("_has_explicit_meta") and e.get("since") == version
+    ]
+
+
+def test_explicit_since_equal_to_current_version_is_not_flagged():
+    """A command added this release declares since=__version__ — that is not pollution."""
+    import navig
+    from navig.registry.meta import _META_ATTR, CommandMeta
+
+    item = _fake_command("new_thing", "navig fake new-thing")
+    setattr(
+        item["callback"],
+        _META_ATTR,
+        CommandMeta(summary="New thing.", status="stable", since=navig.__version__),
+    )
+    entry = _entry_from_command(item)
+    assert entry["since"] == navig.__version__
+    assert _version_stamped_meta_less([entry], navig.__version__) == []
+
+
+def test_real_manifest_carries_no_build_version_in_since(monkeypatch):
     """The committed manifest must never stamp since with the running version."""
     import navig
+    import navig.registry.manifest as manifest_mod
 
+    seen: list[dict] = []
+    real_entry = manifest_mod._entry_from_command
+
+    def recording_entry(item):
+        entry = real_entry(item)
+        seen.append(entry)  # still carries _has_explicit_meta, stripped later
+        return entry
+
+    monkeypatch.setattr(manifest_mod, "_entry_from_command", recording_entry)
     manifest = build_public_manifest(validate=False)
-    polluted = [c["path"] for c in manifest["commands"] if c.get("since") == navig.__version__]
+    published = {c["path"] for c in manifest["commands"]}
+    assert seen, "the manifest build recorded no entries — the probe is not wired"
+    polluted = sorted(
+        set(_version_stamped_meta_less(seen, navig.__version__)) & published
+    )
     assert not polluted, (
         f"{len(polluted)} command(s) have since == the current version "
         f"({navig.__version__}) — the __version__ fallback has returned. "

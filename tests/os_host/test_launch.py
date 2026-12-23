@@ -179,3 +179,31 @@ def test_main_replaces_itself_with_the_browser(monkeypatch: pytest.MonkeyPatch) 
     launch.main(["--kiosk", "--port", "9100"])
     assert seen and seen[0][0] == "/usr/bin/chromium"
     assert seen[0][-1] == f"http://127.0.0.1:9100/launch#c={CODE}"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows install paths use backslashes")
+def test_windows_finds_edge_in_its_standard_install_location(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stock Windows has msedge.exe outside PATH and no Unix-named Chromium on it."""
+    edge = tmp_path / "Microsoft" / "Edge" / "Application" / "msedge.exe"
+    edge.parent.mkdir(parents=True)
+    edge.write_bytes(b"")
+    monkeypatch.setattr(launch.shutil, "which", lambda _n: None)
+    monkeypatch.setattr(launch, "_on_windows", lambda: True)
+    for env in ("ProgramFiles", "LOCALAPPDATA"):
+        monkeypatch.delenv(env, raising=False)
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path))
+    assert launch.find_browser() == os.path.join(str(tmp_path), r"Microsoft\Edge\Application\msedge.exe")
+
+
+def test_windows_prefers_a_browser_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(launch, "_on_windows", lambda: True)
+    monkeypatch.setattr(launch.shutil, "which", lambda n: r"C:\b\chrome.exe" if n == "chrome" else None)
+    assert launch.find_browser() == r"C:\b\chrome.exe"
+
+
+def test_non_windows_does_not_look_for_windows_browsers(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(launch, "_on_windows", lambda: False)
+    monkeypatch.setattr(launch.shutil, "which", lambda n: "/x/msedge" if n == "msedge" else None)
+    assert launch.find_browser() is None

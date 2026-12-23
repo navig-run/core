@@ -27,13 +27,14 @@ import enum
 import json
 import os
 import re
+import shlex
 import socket
 import subprocess
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 __all__ = [
     "Capability",
@@ -247,7 +248,7 @@ def read_host_registry(hosts_dir: Path | None = None) -> list[dict[str, Any]]:
             continue
         try:
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, yaml.YAMLError):
             continue
         if not isinstance(data, dict):
             continue
@@ -316,6 +317,13 @@ def probe_host_address(host: dict[str, Any], *, timeout: float = 4.0) -> Require
 # ── runtime node registry ─────────────────────────────────────────────────────
 
 
+def _node_field(node: Any, name: str) -> Any:
+    """A node field, from a ``Node`` or from the dict the gateway API returns."""
+    if isinstance(node, Mapping):
+        return node.get(name)
+    return getattr(node, name, None)
+
+
 def _status_text(node: Any) -> str:
     """Render a node's status as the word a human reads, whatever type carries it.
 
@@ -323,7 +331,7 @@ def _status_text(node: Any) -> str:
     ``"NodeStatus.ONLINE"`` — matching on the raw string silently reports every online
     node as offline, which is how a registry with a live node can fail its own check.
     """
-    value = getattr(node, "status", "")
+    value = _node_field(node, "status") or ""
     return str(getattr(value, "value", value)).lower()
 
 
@@ -441,8 +449,8 @@ def probe_runtime_nodes(
         return rows
 
     online = [n for n in nodes if _status_text(n) == "online"]
-    ids = ", ".join(str(getattr(n, "hostname", n)) for n in nodes[:4])
-    return [
+    ids = ", ".join(str(_node_field(n, "hostname") or n) for n in nodes[:4])
+    rows = [
         Requirement(
             "runtime_node_registered",
             Status.PASS,
@@ -459,6 +467,20 @@ def probe_runtime_nodes(
             "" if online else "start the remote agent and let it advertise itself",
         ),
     ]
+    here = socket.gethostname().lower()
+    elsewhere = [n for n in online if str(_node_field(n, "hostname") or "").lower() != here]
+    if fetcher is None and not elsewhere:
+        # This machine's store naming only this machine says nothing about the fleet.
+        rows.append(
+            Requirement(
+                "fleet_registry_readable",
+                Status.UNKNOWN,
+                "no online node on another machine in this host's store, and the fleet "
+                "registry is the brain's",
+                "set remote_dev.brain_url and gateway.auth.token to read GET /runtime/nodes",
+            )
+        )
+    return rows
 
 
 # ── CI: is this workstation the only runner? ─────────────────────────────────
@@ -584,6 +606,15 @@ def _ssh_command(host: dict[str, Any], remote_command: str) -> list[str]:
     return argv
 
 
+def _quote_remote_path(path: str) -> str:
+    """One shell word for *path*, keeping the leading ``~`` the remote shell expands."""
+    if path == "~":
+        return path
+    if path.startswith("~/"):
+        return "~/" + shlex.quote(path[2:])
+    return shlex.quote(path)
+
+
 def probe_remote_build_surface(
     host: dict[str, Any],
     *,
@@ -603,7 +634,7 @@ def probe_remote_build_surface(
     invoke = runner or _run
     script = (
         "hostname; "
-        f"test -d {repo_path} && echo checkout=yes || echo checkout=no; "
+        f"test -d {_quote_remote_path(repo_path)} && echo checkout=yes || echo checkout=no; "
         "command -v git >/dev/null && echo git=yes || echo git=no; "
         "command -v node >/dev/null && echo node=yes || echo node=no; "
         "command -v python3 >/dev/null && echo python3=yes || echo python3=no"

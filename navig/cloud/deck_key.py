@@ -74,7 +74,9 @@ def backup(api_key: str) -> bool:
         if existing is not None:
             if (existing.data or {}).get("api_key") == key:
                 return True  # already mirrored — nothing to write
-            vault.update(existing.id, data=data)
+            # update() returns False when the record vanished or its secret became
+            # unreadable mid-write: the mirror still holds the OLD key.
+            return bool(vault.update(existing.id, data=data))
         else:
             vault.add(
                 provider=VAULT_PROVIDER,
@@ -104,13 +106,24 @@ def recover() -> str:
         return ""
 
 
-def is_mirrored() -> bool:
+def is_mirrored(current_key: str | None = None) -> bool:
     """Whether a recovery mirror exists — i.e. whether the safety net is ARMED.
+
+    With *current_key*, the mirror only counts when it holds THAT key: a stale mirror
+    (left behind by a failed backup or a manual key edit) would restore a retired key
+    after a config wipe and move the install back to a dead Lighthouse tenant.
 
     Deliberately returns a bool, never the key: ``navig doctor`` needs to report that the
     net is in place, and a health check has no business handling the install's identity.
     """
-    return bool(recover())
+    mirrored = recover()
+    if not mirrored:
+        return False
+    if current_key is None:
+        return True
+    import hmac
+
+    return hmac.compare_digest(mirrored.encode(), (current_key or "").strip().encode())
 
 
 def note_restored(source: str) -> None:

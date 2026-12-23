@@ -225,10 +225,22 @@ def _route_file(
 ) -> dict:
     """Classify (unless category given), route, and persist. Returns a summary."""
     from navig.inbox.classifier import Classifier, ClassifyResult
+    from navig.inbox.extract import _kind_for
     from navig.inbox.router import ConflictStrategy, InboxRouter, RouteMode
     from navig.inbox.store import InboxEvent, InboxStore, RoutingDecision
 
-    content = content_for_classify(source, full=True)
+    is_text = _kind_for(source) == "text"
+    extracted = None
+    if is_text:
+        content = content_for_classify(source, full=True)
+    else:
+        # Extract a binary ONCE per route: a failed stage is (rightly) not cached, so a
+        # second extract() here would re-run the failed OCR/STT/ffmpeg call.
+        from navig.inbox.extract import extract, to_markdown
+        from navig.inbox.extract_hook import _shared_cache
+
+        extracted = extract(source, cache=_shared_cache())
+        content = to_markdown(extracted, source_label=source.name)
     if category:
         cr = ClassifyResult(category=category, confidence=1.0, method="manual")
     else:
@@ -247,20 +259,16 @@ def _route_file(
         dest_override=dest_override,
     )
 
-    from navig.inbox.extract import _kind_for
-
-    if _kind_for(source) == "text":
+    if is_text:
         result = router.route(source, cr, dry_run=False)
     else:
         # Binary: preserve the original bytes under _originals/ (never lost) and
         # route the EXTRACTED markdown so the wiki holds searchable text.
         from navig.inbox import retention
-        from navig.inbox.extract import extract, to_markdown
-        from navig.inbox.extract_hook import _shared_cache
+        from navig.inbox.extract import to_markdown
 
         preserved = retention.preserve_original(source, root)
-        res = extract(source, cache=_shared_cache())
-        md = to_markdown(res, source_label=source.name, original_preserved=preserved)
+        md = to_markdown(extracted, source_label=source.name, original_preserved=preserved)
         result = router.route_url(str(source), md, f"{source.stem}.md", cr)
     executed = result.status in ("routed", "redirected")
 
@@ -515,8 +523,15 @@ async def handle_deck_inbox_promote(request: "web.Request") -> "web.Response":
     # promote reads the source (to derive a summary); a client-supplied path:<abs> must be an
     # inbox file, not an arbitrary one off disk. A None (unknown id) falls through to promote's
     # own graceful handling; only a resolved-but-out-of-inbox source is rejected.
+    # A stored URL event (``navig inbox url``) carries the URL as its source_path: there is no
+    # file to read, so the containment check does not apply to it.
     src, _ev = _resolve_source(event_id)
-    if src is not None and not _source_in_inbox(src, project_root):
+    is_url_event = (
+        _ev is not None
+        and getattr(_ev, "source_type", "") == "url"
+        and re.match(r"(?i)^https?://", str(getattr(_ev, "source_path", ""))) is not None
+    )
+    if src is not None and not is_url_event and not _source_in_inbox(src, project_root):
         return _err("source is outside the inbox", 403)
 
     from navig.inbox.promotion import promote as _promote

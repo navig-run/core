@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "navig"
-version = "3.35.0"
+version = "3.36.0"
 description = "Terminal-first infrastructure CLI with multi-host SSH management, encrypted vault, AI operator layer, and memory"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -45,14 +45,17 @@ dependencies = [
   # but it also showed none with 3.13.0, the version this cap names, so the probe fails
   # its own control and proves nothing. Do not lift this on that evidence.
   "aiohttp>=3.9.0,<3.13.0; python_version >= '3.14'",  # aiohttp 3.13+ deadlocks on CPython 3.14
-  "aiohttp>=3.9.0; python_version < '3.14'",           # no restriction on 3.13 and below
+  # Floor 3.14.3 below 3.14 (and cryptography 50.0.0 below): the security fixes the lock
+  # pins. pip's default `only-if-needed` upgrade keeps an installed package that still
+  # satisfies the floor, so a lock bump alone left upgraded installs on the vulnerable one.
+  "aiohttp>=3.14.3; python_version < '3.14'",          # patched GHSA-cq5v-8q36-5273
   "paramiko>=3.4.0",
   "colorama>=0.4.6",
   "psutil>=5.9.0",
   "pyperclip>=1.8.2",
   "Jinja2>=3.1.0",
   "websockets>=15.0",
-  "cryptography>=42.0.0",
+  "cryptography>=50.0.0",  # fixes the >=44.0.0,<50.0.0 advisory (see requirements.lock)
   "argon2-cffi>=21.0.0",
   "packaging>=24.0",
   "platformdirs>=4.0.0",
@@ -88,7 +91,7 @@ dependencies = [
   # navig/net/ssrf.py aliases itself to navig_sdk.ssrf (one copy of the SSRF rules). Tiny,
   # standard-library only. HARD dependency: it must be on PyPI before a core release that
   # declares it (`npm run ci:install` resolves the built wheel from PyPI and proves it).
-  "navig-sdk>=2.13.0",
+  "navig-sdk>=2.17.1",
   # navig-contacts owns `navig contacts` outright: the address book and the
   # alias->route table dispatch resolves against are one store, so the verb
   # cannot be an optional extra without `navig contacts` disappearing for
@@ -96,7 +99,10 @@ dependencies = [
   # dependency. It also OWNS the store: navig/store/contacts.py aliases itself to
   # navig_contacts.store, which messaging, the deck and Telegram read. Must be on
   # PyPI before a core release that declares this floor (`npm run ci:install`).
-  "navig-contacts>=0.2.0",
+  # Floor 0.3.0: `navig contacts resolve` ships only from 0.3.0. pip's default
+  # `only-if-needed` upgrade keeps an installed 0.2.0 that still satisfies a 0.2.0 floor,
+  # so `pip install -U navig` left the verb missing.
+  "navig-contacts>=0.3.0",
   # navig-media-core OWNS the shared media foundation: navig/media/{types,
   # refs_library,context_builder,audio_edit,video_edit,frames,fx}.py,
   # navig/store/generated_media.py and navig/tools/media_providers.py alias themselves to
@@ -114,8 +120,9 @@ dependencies = [
   # navig-browser OWNS the browser engine: navig/browser/*.py are identity aliases of
   # navig_browser.*, and `navig cdp` is its CLI. Core imports it from `do`, `gmail`, `links`,
   # `cortex`, the MCP cdp tools, the agent's browser tool and the idle-browser reaper, so it is
-  # a HARD dependency — publish it before any core release that declares it.
-  "navig-browser>=0.1.0",
+  # a HARD dependency — publish it before any core release that declares it. 0.4.0 has the egress
+  # proxy that every headless page read goes through.
+  "navig-browser>=0.4.0",
   # First-party plugins (Deck UI, navig-github, navig-social/download/generate) are intentionally
   # NOT default deps — this keeps a bare `pip install navig` lean and always
   # resolvable (no unpublished packages in the base). They ship as optional

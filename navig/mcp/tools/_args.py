@@ -30,7 +30,7 @@ def coerce_bool(value: object, default: bool = False) -> bool:
     """
     if isinstance(value, bool):  # must precede int — bool IS an int subclass
         return value
-    if isinstance(value, int):  # a JSON number: 0 is false, anything else true
+    if isinstance(value, (int, float)):  # a JSON number (1, 1.0, 1e0): 0 is false
         return value != 0
     if isinstance(value, str):
         return value.strip().lower() in ("true", "1", "yes")

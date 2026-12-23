@@ -154,6 +154,35 @@ class TestTaskQueue:
         dep_task = await queue.get(dependent.id)
         assert dep_task.status == TaskStatus.QUEUED
 
+    async def test_clear_completed_keeps_a_prerequisite_a_waiting_task_needs(self, queue):
+        """The GC sweep removed an old prerequisite from _completed too, so a task
+        still waiting on a second, long-running prerequisite could never unblock."""
+        from datetime import timedelta
+
+        a = Task(name="a", handler="h", priority=1)
+        c = Task(name="c", handler="h", priority=2)
+        await queue.add(a)
+        await queue.add(c)
+        b = Task(name="b", handler="h", dependencies=[a.id, c.id])
+        await queue.add(b)
+
+        assert (await queue.get_next()).id == a.id
+        await queue.complete(a.id)
+        assert (await queue.get_next()).id == c.id   # c runs past the cutoff
+
+        (await queue.get(a.id)).completed_at -= timedelta(hours=48)
+        assert await queue.clear_completed(older_than_hours=24) == 1
+
+        await queue.complete(c.id)
+        assert (await queue.get(b.id)).status == TaskStatus.QUEUED
+
+        # Once nothing depends on it any more, the completion record goes too.
+        await queue.complete((await queue.get_next()).id)
+        for t in (b, c):
+            (await queue.get(t.id)).completed_at -= timedelta(hours=48)
+        await queue.clear_completed(older_than_hours=24)
+        assert queue.get_stats()["completed_count"] == 0
+
     async def test_persistence(self, tmp_path):
         """Queue should persist and restore."""
         persist_path = tmp_path / "queue.json"
@@ -234,10 +263,6 @@ class TestTaskWorker:
         assert "active_tasks" in stats
         assert "max_concurrent" in stats
         assert "registered_handlers" in stats
-
-
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
 
 
 class TestWorkerShutdown:
@@ -328,3 +353,7 @@ class TestWorkerShutdown:
         await worker.start()
         await worker.stop(wait=True)
         assert worker.is_running is False
+
+
+if __name__ == "__main__":
+    pytest.main([__file__, "-v"])

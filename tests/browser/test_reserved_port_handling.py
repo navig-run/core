@@ -57,6 +57,15 @@ def test_allocate_port_still_avoids_taken_and_serving_ports(registry, reserved, 
     second = p.allocate_port()
     assert second != taken
 
+    # A live foreign browser on the port it would pick next must push it further on.
+    monkeypatch.setattr(
+        t, "probe_port",
+        lambda port, *a, **k: t.CDPTarget(port=port, browser="C", endpoint="e")
+        if port == second else None,
+    )
+    third = p.allocate_port()
+    assert third not in (taken, second), f"{third} is taken or serving CDP"
+
 
 # ── the in-app pane band ──────────────────────────────────────────────────────
 

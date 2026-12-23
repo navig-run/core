@@ -144,3 +144,22 @@ def require_bearer_auth(
         if hmac.compare_digest(provided, candidate):
             return None
     return json_error_response("Invalid bearer token", status=401, code="unauthorized")
+
+
+def require_local_or_bearer(request: web.Request, gateway: Any) -> web.Response | None:
+    """None for this machine's own client or a holder of the gateway token; else 401/503.
+
+    For gateway-level routes that a page served from this port calls without a token
+    (`/memory/review` and its data routes). "Without a token on 127.0.0.1" was written as
+    "without a token": the listener is not always loopback-only, so every machine that
+    could reach the port could read and rewrite what the agent knows about the operator.
+
+    Local means the deck's local-desktop rule (:func:`is_trusted_local_caller`): a
+    loopback socket, no relayed or tunneled traffic, and a browser Origin that is this
+    machine's own UI — never a website's forged cross-origin request.
+    """
+    from navig.gateway.deck.auth import is_trusted_local_caller  # noqa: PLC0415
+
+    if is_trusted_local_caller(request):
+        return None
+    return require_bearer_auth(request, gateway)

@@ -66,9 +66,22 @@ def docstrings(tree: ast.Module) -> set[str]:
     return out
 
 
+#: Calls that turn an English subject word into the operator's language: the literal
+#: inside one is a lookup key, not text the operator reads.
+LOCALIZERS = frozenset({"_word"})
+
+
 def _prose_literals(node: ast.AST, docstrings: set[str]) -> list[tuple[int, str]]:
     found = []
+    keys = {
+        id(n)
+        for call in ast.walk(node)
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id in LOCALIZERS
+        for n in ast.walk(call)
+    }
     for sub in ast.walk(node):
+        if id(sub) in keys:
+            continue
         if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
             v = sub.value
             if v in docstrings or v in ALLOWED_LITERALS:
@@ -78,20 +91,77 @@ def _prose_literals(node: ast.AST, docstrings: set[str]) -> list[tuple[int, str]
     return found
 
 
+def _is_send(node: ast.AST) -> bool:
+    if not isinstance(node, ast.Call):
+        return False
+    name = node.func.attr if isinstance(node.func, ast.Attribute) else (
+        node.func.id if isinstance(node.func, ast.Name) else "")
+    return any(s in name for s in SEND)
+
+
+def _assigned_values(func: ast.AST) -> dict[str, list[ast.AST]]:
+    """Every expression assigned to a local name inside *func* (=, +=, annotated)."""
+    out: dict[str, list[ast.AST]] = {}
+    for node in ast.walk(func):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, (ast.AugAssign, ast.AnnAssign, ast.NamedExpr)) and node.value:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        for target in targets:
+            if isinstance(target, ast.Name):
+                out.setdefault(target.id, []).append(value)
+    return out
+
+
+def _send_offenders(tree: ast.AST, docstrings: set[str]) -> list[tuple[int, str]]:
+    """Literals that reach a send call — lexically, OR through a local name.
+
+    A walk of the call alone passes `body = f"📄 <b>Full caption</b>…"; send(body)`:
+    the English sits in an assignment one line up. So a name sent from a function is
+    resolved to everything that function assigned to it, and those are scanned too.
+    """
+    offenders: list[tuple[int, str]] = []
+    funcs = [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    seen_calls: set[int] = set()
+    for func in funcs:
+        assigned = _assigned_values(func)
+        for call in (n for n in ast.walk(func) if _is_send(n)):
+            if id(call) in seen_calls:
+                continue  # a nested def is walked by its parent too
+            seen_calls.add(id(call))
+            offenders += _prose_literals(call, docstrings)
+            for name in {n.id for n in ast.walk(call) if isinstance(n, ast.Name)}:
+                for value in assigned.get(name, []):
+                    offenders += _prose_literals(value, docstrings)
+    for call in (n for n in ast.walk(tree) if _is_send(n) and id(n) not in seen_calls):
+        offenders += _prose_literals(call, docstrings)  # module-level sends, if any
+    return sorted(set(offenders))
+
+
 def test_no_english_literal_reaches_a_send_call(tree: ast.Module, docstrings) -> None:
-    offenders = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        name = node.func.attr if isinstance(node.func, ast.Attribute) else (
-            node.func.id if isinstance(node.func, ast.Name) else "")
-        if not any(s in name for s in SEND):
-            continue
-        offenders += _prose_literals(node, docstrings)
+    offenders = _send_offenders(tree, docstrings)
     assert not offenders, (
         "these strings are sent to the operator as English literals — route them "
         "through _t():\n" + "\n".join(f"  L{ln}: {v!r}" for ln, v in offenders)
     )
+
+
+def test_the_send_rule_follows_a_name_to_its_assignment() -> None:
+    """Teeth, on a fixture: English assigned first and sent by name is still caught."""
+    sample = ast.parse(
+        "async def go(channel, chat_id, link):\n"
+        "    body = f'📄 <b>Full caption</b> {link}'\n"
+        "    body += '<a>open on TikTok</a>'\n"
+        "    note: str = _t('tiktok.caption.full')\n"
+        "    await channel.send_message(chat_id, body, parse_mode='HTML')\n"
+        "    await channel.send_message(chat_id, note)\n"
+    )
+    found = [text for _line, text in _send_offenders(sample, set())]
+    assert any("Full caption" in t for t in found), found
+    assert any("open on TikTok" in t for t in found), found
+    assert len(found) == 2, f"the localized name must not be flagged: {found}"
 
 
 def test_no_english_literal_reaches_a_button(tree: ast.Module, docstrings) -> None:

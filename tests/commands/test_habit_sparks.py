@@ -186,3 +186,42 @@ class TestSparkMemory:
 
         assert habit_tracker.resolve_target(-5) == target
         assert habit_tracker.last_card(-5) == (3, "2026-08-17")
+
+
+class TestSparkCommandShowsTheLineVerbatim:
+    """The owner writes the lines; a `[` in one is text, never Rich markup."""
+
+    LINE = "[bold]x[/bold] and [red]y"
+
+    @pytest.fixture(autouse=True)
+    def _isolate(self, tmp_path, monkeypatch):
+        from navig.commands import habit as habit_cmd
+
+        monkeypatch.setattr(habit_tracker, "_targets_file", lambda: tmp_path / "t.json")
+        monkeypatch.setattr(sparks, "load", lambda space=None: {"mine": (self.LINE,)})
+        monkeypatch.setattr(habit_cmd, "_tracker_path", lambda space=None: tmp_path / "h.csv")
+        monkeypatch.setattr(habit_cmd, "_read_tracker", lambda path: [])
+        monkeypatch.setattr(habit_cmd, "_resolve_default_chat_id", lambda: -42)
+
+    def _run(self, *args):
+        from typer.testing import CliRunner
+
+        from navig.commands.habit import habit_app
+
+        return CliRunner().invoke(habit_app, ["spark", "-c", "mine", *args])
+
+    def test_the_preview_prints_markup_like_text_literally(self):
+        result = self._run()
+        assert result.exit_code == 0, result.output
+        assert self.LINE in result.output
+
+    def test_the_sent_echo_prints_markup_like_text_literally(self, monkeypatch):
+        import navig.telegram.api as tg_api
+
+        sent = []
+        monkeypatch.setattr(tg_api, "_load_telegram_token", lambda: "t")
+        monkeypatch.setattr(tg_api, "_api_call", lambda tok, method, payload: sent.append(payload))
+        result = self._run("--send")
+        assert result.exit_code == 0, result.output
+        assert sent and sent[0]["text"] == f"💬 {self.LINE}"
+        assert self.LINE in result.output

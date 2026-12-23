@@ -89,6 +89,8 @@ def _imports_http_client(tree: ast.AST) -> bool:
             mod = node.module or ""
             if mod.split(".")[0] in _HTTP_LIBS or mod.startswith("urllib.request"):
                 return True
+            if mod == "urllib" and any(a.name == "request" for a in node.names):
+                return True                   # `from urllib import request`
     return False
 
 
@@ -235,6 +237,13 @@ def test_detector_flags_function_local_and_urllib_imports():
     assert _imports_http_client(ast.parse(aiohttp_local)) is True
     urllib_from = "from urllib.request import urlopen\ndef f(u):\n    return urlopen(u)\n"
     assert _imports_http_client(ast.parse(urllib_from)) is True
+
+
+def test_detector_flags_the_from_urllib_import_request_spelling():
+    src = "from urllib import request\ndef f(u):\n    return request.urlopen(u)\n"
+    assert _imports_http_client(ast.parse(src)) is True
+    parse_only = "from urllib import parse\ndef f(u):\n    return parse.quote(u)\n"
+    assert _imports_http_client(ast.parse(parse_only)) is False
 
 
 def test_detector_recognises_the_ssrf_guard_import():

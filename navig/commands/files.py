@@ -301,8 +301,10 @@ def file_edit(
         from navig.commands.files_advanced import write_file_cmd
 
         # A remote write that failed must not report success — `navig file edit … && …`
-        # would otherwise proceed against the OLD file contents.
-        if not write_file_cmd(
+        # would otherwise proceed against the OLD file contents. write_file_cmd raises
+        # typer.Exit(1) itself on every real failure; its only False is a DECLINED
+        # confirmation, which is the operator's choice and exits 0 (the CLI convention).
+        write_file_cmd(
             remote,
             content,
             ctx.obj,
@@ -311,8 +313,7 @@ def file_edit(
             append=append,
             mode=mode,
             owner=owner,
-        ):
-            raise typer.Exit(1)
+        )
     elif mode:
         from navig.commands.files_advanced import chmod_cmd
 
@@ -356,8 +357,9 @@ def file_remove(
     ctx.obj["force"] = force
     # A remote delete that failed must not report success: the operator moves on believing
     # the path is gone, and the ledger records the run as a working recipe step.
-    if not delete_file_cmd(remote, ctx.obj):
-        raise typer.Exit(1)
+    # delete_file_cmd raises typer.Exit(1) itself on every failure; its only False is a
+    # DECLINED confirmation — a user choice, which stays exit 0.
+    delete_file_cmd(remote, ctx.obj)
 
 
 # ============================================================================

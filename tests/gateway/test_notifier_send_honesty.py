@@ -59,6 +59,19 @@ async def test_send_notification_quiet_on_success(navig_log_capture):
     )
 
 
+async def test_a_partly_delivered_long_notification_is_not_requeued(navig_log_capture):
+    """Part 1 of a long body landed, a later part was rejected. Returning False would
+    requeue it and resend part 1 on every attempt — a duplicate per retry."""
+    from navig.gateway.channels.telegram import PartialDelivery
+
+    partial = PartialDelivery({"message_id": 1})
+    partial.update(delivered=1, total=3)
+    notifier, ch = _notifier(send_return=partial)
+    assert await notifier._send_notification(_note()) is True
+    ch.send_message.assert_awaited_once()
+    assert any("PARTLY delivered" in m for m in navig_log_capture)
+
+
 async def test_send_batched_warns_when_telegram_rejects(navig_log_capture):
     notifier, ch = _notifier(send_return=None)
     await notifier._send_batched([_note(), _note()])

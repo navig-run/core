@@ -140,6 +140,51 @@ def _extract_text(html: str) -> str:
 
 
 
+async def _install_navigation_redirect_guard(page: Any, policy: SsrfPolicy) -> None:
+    """Never let the browser follow an HTTP redirect on a navigation by itself.
+
+    Playwright calls a route handler only for the FIRST url of a redirect chain the
+    browser follows (measured: a ``/a`` → ``/b`` → ``/c`` chain reaches the handler
+    once, for ``/a``), so the SSRF route guard alone never sees a ``302`` to
+    ``169.254.169.254``. Here each http(s) navigation is fetched with
+    ``max_redirects=0``: a redirect is aborted (stage 1's ``safe_fetch`` already
+    walked and validated the chain, and stage 2 starts from its final url), anything
+    else is handed to the page. Registered after the SSRF guard, so it runs first;
+    non-navigation requests fall back to the guard.
+    """
+    from navig.browser.ssrf_guard import ssrf_verdict
+
+    async def _handler(route: Any) -> None:
+        try:
+            request = route.request
+            scheme = request.url.partition("://")[0].lower()
+            if not request.is_navigation_request() or scheme not in ("http", "https"):
+                await route.fallback()
+                return
+            if not await asyncio.to_thread(ssrf_verdict, request.url, policy):
+                logger.warning("browser_fetch: blocked navigation to %s", request.url)
+                await route.abort()
+                return
+            response = await route.fetch(max_redirects=0)
+            if 300 <= response.status < 400:
+                logger.warning(
+                    "browser_fetch: refused a %s redirect on navigation to %s",
+                    response.status,
+                    request.url,
+                )
+                await route.abort()
+                return
+            await route.fulfill(response=response)
+        except Exception as exc:  # noqa: BLE001 — fail closed; a raising handler hangs Playwright
+            logger.debug("browser_fetch: navigation guard error: %s", exc)
+            try:
+                await route.abort()
+            except Exception:  # noqa: BLE001
+                pass
+
+    await page.route("**/*", _handler)
+
+
 async def _browser_fetch(
     url: str, on_status: StatusCallback | None, policy: SsrfPolicy | None = None
 ) -> tuple[str, str, bytes | None]:
@@ -149,33 +194,44 @@ async def _browser_fetch(
 
     try:
         from navig.browser.controller import BrowserConfig, BrowserController  # lazy
+        from navig.browser.egress import EgressProxy
     except ImportError as _exc:
         raise RuntimeError("navig.browser not available (playwright not installed?)") from _exc
 
-    config = BrowserConfig(
-        headless=True,
-        timeout_ms=_BROWSER_TIMEOUT_MS,
-    )
-    browser = BrowserController(config=config)
-    try:
-        await browser.start()
-        # Guard BEFORE any navigation — redirects and in-page requests never got the
-        # entry check that stage 1 applied.
-        await _install_ssrf_route_guard(browser._page, policy or policy_from_config())
-        await browser._page.goto(url, wait_until="networkidle")
-        html = await browser._page.content()
-        screenshot_bytes = None
+    policy = policy or policy_from_config()
+    # The route guards cannot see a subresource's redirect hops, so the policy is
+    # also enforced where the connections are made.
+    async with EgressProxy(policy) as egress:
+        config = BrowserConfig(
+            headless=True,
+            timeout_ms=_BROWSER_TIMEOUT_MS,
+            proxy=egress.url,
+            # A service worker's fetches bypass Playwright routing, so a hostile page could
+            # register one and reach a private address around the SSRF guard below.
+            service_workers="block",
+        )
+        browser = BrowserController(config=config)
         try:
-            screenshot_bytes = await browser._page.screenshot(
-                type="jpeg", quality=60, full_page=False
-            )
-        except Exception as _e:
-            logger.debug("Failed to take screenshot: %s", _e)
-        return html, "playwright", screenshot_bytes
-    except Exception as exc:
-        raise RuntimeError(f"Playwright failed: {exc}") from exc
-    finally:
-        await browser.stop()
+            await browser.start()
+            # Guard BEFORE any navigation — redirects and in-page requests never got the
+            # entry check that stage 1 applied. On the CONTEXT, so popups/new tabs are covered.
+            guarded = browser._context or browser._page
+            await _install_ssrf_route_guard(guarded, policy)
+            await _install_navigation_redirect_guard(guarded, policy)
+            await browser._page.goto(url, wait_until="networkidle")
+            html = await browser._page.content()
+            screenshot_bytes = None
+            try:
+                screenshot_bytes = await browser._page.screenshot(
+                    type="jpeg", quality=60, full_page=False
+                )
+            except Exception as _e:
+                logger.debug("Failed to take screenshot: %s", _e)
+            return html, "playwright", screenshot_bytes
+        except Exception as exc:
+            raise RuntimeError(f"Playwright failed: {exc}") from exc
+        finally:
+            await browser.stop()
 
 
 # ---------------------------------------------------------------------------
@@ -203,6 +259,11 @@ class BrowserFetchTool(BaseTool):
 
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
+
+        from navig.tools import adaptive_read  # noqa: PLC0415
+
+        if adaptive_read.adaptive_enabled():
+            return await self._run_adaptive(url, on_status)
 
         # SSRF guard — this URL comes from the model's tool-call args, so a
         # prompt-injected agent could aim it at cloud metadata (169.254.169.254),
@@ -285,11 +346,12 @@ class BrowserFetchTool(BaseTool):
             await self._emit(on_status, "JS-gated — launching browser…", url[:70], 50)
             try:
                 t0 = time.monotonic()
+                # From stage 1's validated final url: the browser may not follow a
+                # redirect itself (see _install_navigation_redirect_guard).
                 html, method_used, screenshot_bytes = await _browser_fetch(
-                    url, on_status, policy
+                    final_url, on_status, policy
                 )
                 elapsed_ms += (time.monotonic() - t0) * 1000
-                final_url = url
                 logger.debug("browser_fetch: upgraded to Playwright for %s", url)
             except RuntimeError as exc:
                 logger.warning("browser_fetch: Playwright fallback failed for %s: %s", url, exc)
@@ -315,3 +377,37 @@ class BrowserFetchTool(BaseTool):
             success=True,
             output=output,
         )
+
+    async def _run_adaptive(self, url: str, on_status: StatusCallback | None) -> ToolResult:
+        """``web.read.adaptive`` on. This tool already owns browser rights, so it passes them on."""
+        from navig.tools.adaptive_read import (  # noqa: PLC0415
+            ReadRequest,
+            failure_text,
+            read_page,
+            tool_output,
+        )
+
+        async def status(text: str) -> None:
+            await self._emit(on_status, text, url[:70], 50)
+
+        await self._emit(on_status, "Connecting…", url[:70], 15)
+        # The Telegram result card posts ``_screenshot`` when Playwright ran, so keep taking it.
+        read = await read_page(
+            ReadRequest(
+                url=url, allow_browser=True, want_screenshot=True, mode="text", max_chars=_MAX_CHARS
+            ),
+            status,
+        )
+        output = {
+            "url": read.final_url or url,
+            "content": read.content,
+            "method": read.engine,
+            "elapsed_ms": read.elapsed_ms,
+            "chars": len(read.content),
+            **tool_output(read),
+        }
+        if read.screenshot:
+            output["_screenshot"] = read.screenshot
+        if not read.ok:
+            return ToolResult(name=self.name, success=False, output=output, error=failure_text(read))
+        return ToolResult(name=self.name, success=True, output=output)

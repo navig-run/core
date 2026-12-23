@@ -790,17 +790,32 @@ def _truncate(html: str, limit: int) -> str:
     budget = limit - utf16_len(notice)
     out: list[str] = []
     used = 0
-    for word in html.split(" "):
-        cost = utf16_len(word) + 1
-        if used + cost > budget:
+    for word in re.split(r"(?<=\s)", html):  # each keeps its trailing whitespace
+        used += utf16_len(word)
+        if used > budget:
             break
         out.append(word)
-        used += cost
-    cut = " ".join(out)
-    # Never leave a tag open: drop back to the last ">" that closes a tag run.
-    if cut.rfind("<") > cut.rfind(">"):
-        cut = cut[: cut.rfind("<")]
-    return cut + notice
+    while True:
+        cut = "".join(out).rstrip()
+        # Never leave half a tag: drop back to before an unfinished "<…".
+        if cut.rfind("<") > cut.rfind(">"):
+            cut = cut[: cut.rfind("<")]
+        closers = _closing_tags(cut)
+        if utf16_len(cut + closers) <= budget or not out:
+            return cut + closers + notice
+        out.pop()
+
+
+def _closing_tags(html: str) -> str:
+    """The end tags *html* still owes, innermost first: Telegram rejects open ones."""
+    stack: list[str] = []
+    for closing, name, selfclosing in re.findall(r"<(/?)([A-Za-z][\w-]*)[^<>]*?(/?)>", html):
+        if closing:
+            if stack and stack[-1] == name:
+                stack.pop()
+        elif not selfclosing:
+            stack.append(name)
+    return "".join(f"</{name}>" for name in reversed(stack))
 
 
 __all__ = [

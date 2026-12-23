@@ -24,14 +24,17 @@ def configured_channels(raw_config: dict[str, Any] | None = None) -> list[str]:
     Telegram, Matrix, Discord, WhatsApp, Email.
 
     Args:
-        raw_config: the global config dict; loaded from the Config singleton when
+        raw_config: the global config dict; loaded from the config manager when
             omitted.
     """
     if raw_config is None:
         try:
-            from navig.core import Config
+            # Not ``navig.core.Config``: that is the ConfigSingleton, which has no
+            # ``global_config`` — the AttributeError fell into the except below and every
+            # non-Telegram channel read as unconfigured on the TUI path.
+            from navig.config import get_config_manager
 
-            raw_config = Config().global_config or {}
+            raw_config = get_config_manager().get_global_config() or {}
         except Exception:  # noqa: BLE001
             raw_config = {}
     if not isinstance(raw_config, dict):

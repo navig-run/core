@@ -116,3 +116,12 @@ def test_reason_out_param_is_optional_and_backward_compatible():
     """Existing positional callers (events.py, older code) pass no `reason`."""
     assert validate_init_data(_init_data(0), BOT_TOKEN, 86400) is not None
     assert validate_init_data(_init_data(90000), BOT_TOKEN, 86400) is None
+
+
+def test_a_missing_bot_token_is_named_not_blamed_on_the_client():
+    """initData present but no server-side token (a vault/config lookup failed):
+    the reason said "no initData presented", pointing at the client payload."""
+    reasons: list[str] = []
+    assert validate_init_data(_init_data(0), "", 86400, reason=reasons) is None
+    assert reasons and "bot token" in reasons[0].lower()
+    assert "no initdata" not in reasons[0].lower()

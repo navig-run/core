@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import sys
 from typing import Any
 
 import typer
@@ -111,9 +112,14 @@ def list_cmd(
     """List stored receipts, newest first."""
     from navig.contracts.store import get_runtime_store  # noqa: PLC0415
 
-    rows = get_runtime_store().list_receipts(limit=max(1, int(limit)))
+    n = max(1, int(limit))
     if mission_id:
-        rows = [r for r in rows if fnmatch.fnmatch(r.mission_id, mission_id)]
+        # Filter BEFORE the limit: slicing the global newest-N first hid every matching
+        # receipt older than N receipts of other missions.
+        rows = get_runtime_store().list_receipts(limit=sys.maxsize)
+        rows = [r for r in rows if fnmatch.fnmatch(r.mission_id, mission_id)][:n]
+    else:
+        rows = get_runtime_store().list_receipts(limit=n)
 
     if as_json:
         ch.emit_json({

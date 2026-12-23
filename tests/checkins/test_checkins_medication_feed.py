@@ -67,7 +67,7 @@ async def test_a_pill_ask_is_filed_with_taken_and_skipped(ci_env, tg, add_pills,
     assert item["type"] == "medication" and item["grp"] == "Health"
     ids = [a["id"] for a in item["data"]["actions"]]
     assert ids == ["taken", "skipped"]
-    assert item["data"]["actions"][0]["body"] == {"item": "metformin", "day": "2026-10-08", "slot": "0800", "status": "taken"}
+    assert item["data"]["actions"][0]["body"] == {"item": "metformin", "day": "2026-10-08", "slot": "0800", "chat": CHAT, "status": "taken"}
 
 
 async def test_with_telegram_off_the_dose_question_waits_in_the_feed(ci_env, tg, add_pills, feed):
@@ -115,3 +115,48 @@ async def test_a_bad_answer_is_refused(ci_env, add_pills, dose_route, body, code
     status, _ = await _post(dose.handle_health_dose, body)
     assert status == code
     assert records.read(ci_env["records"]) == []
+
+
+async def test_a_dose_slot_is_normalised_and_must_belong(ci_env, add_pills, dose_route):
+    from navig.checkins import records
+
+    add_pills()  # 08:00 and 20:00
+    dose, _ = dose_route
+    body = {"item": "metformin", "day": "2026-10-08", "status": "taken"}
+    status, _res = await _post(dose.handle_health_dose, body)  # which dose?
+    assert status == 400
+    status, _res = await _post(dose.handle_health_dose, {**body, "slot": "0900"})
+    assert status == 400
+    assert records.read(ci_env["records"]) == []
+    status, res = await _post(dose.handle_health_dose, {**body, "slot": "08:00"})
+    assert status == 200 and res["data"]["slot"] == "0800"
+    rows = records.read(ci_env["records"])
+    assert records.dose_status(rows, "metformin", "2026-10-08", "0800") == records.TAKEN
+
+
+async def test_the_only_slot_may_be_omitted(ci_env, add_pills, dose_route):
+    add_pills(times="08:00")
+    dose, _ = dose_route
+    body = {"item": "metformin", "day": "2026-10-08", "status": "taken"}
+    status, res = await _post(dose.handle_health_dose, body)
+    assert status == 200 and res["data"]["slot"] == "0800"
+
+
+async def test_the_answer_is_recorded_for_the_chat_that_was_asked(
+    ci_env, add_pills, dose_route, monkeypatch
+):
+    from navig.checkins import records
+
+    add_pills()
+    dose, _ = dose_route
+    asked: list[int] = []
+
+    def _path(chat=None):
+        asked.append(chat)
+        return ci_env["records"]
+
+    monkeypatch.setattr(records, "records_path", _path)
+    body = {"item": "metformin", "day": "2026-10-08", "slot": "0800", "status": "taken", "chat": 777}
+    status, _res = await _post(dose.handle_health_dose, body)
+    assert status == 200
+    assert set(asked) == {777}

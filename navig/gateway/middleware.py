@@ -105,6 +105,7 @@ _CORS_PATH_PREFIXES = (
     "/api/deck",   # main Deck REST surface
     "/api/events", # SSE stream consumed by NavigDataProvider
     "/api/daemon", # daemon lifecycle (start/stop/status)
+    "/api/voice",  # voice SSE + session routes, opened cross-origin by Echo
     "/mesh",       # Flux peer discovery
     "/runtime",    # runtime nodes / missions / receipts
     "/deck",       # legacy SPA entrypoint

@@ -159,20 +159,32 @@ def scan_spaces(
 
     out: list[Suggestion] = []
     for name, path in sorted(spaces.items()):
-        out.extend(scan_space(name, path, limit=per_space))
+        if store is None:
+            out.extend(scan_space(name, path, limit=per_space))
+            continue
+        # Filter BEFORE capping: boxes already on the list must not spend the
+        # space's budget and hide the fresh ones behind them.
+        fresh: list[Suggestion] = []
+        for path_ in plan_files(path):
+            for suggestion in unchecked_boxes(path_, space=name):
+                if _is_known(store, suggestion):
+                    continue
+                fresh.append(suggestion)
+                if len(fresh) >= per_space:
+                    break
+            if len(fresh) >= per_space:
+                break
+        out.extend(fresh)
+    return out
 
-    if store is None:
-        return out
 
-    fresh: list[Suggestion] = []
-    for suggestion in out:
-        try:
-            if store.todo_exists_for_source(suggestion.origin_ref):  # type: ignore[attr-defined]
-                continue
-        except Exception:  # noqa: BLE001 — a dedup failure must not lose the scan
-            logger.debug("todo scan: dedup check failed for %s", suggestion.origin_ref)
-        fresh.append(suggestion)
-    return fresh
+def _is_known(store: object, suggestion: Suggestion) -> bool:
+    """True when the source is already on the list or was dismissed."""
+    try:
+        return bool(store.todo_exists_for_source(suggestion.origin_ref))  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001 — a dedup failure must not lose the scan
+        logger.debug("todo scan: dedup check failed for %s", suggestion.origin_ref)
+        return False
 
 
 def discover() -> dict[str, Path]:

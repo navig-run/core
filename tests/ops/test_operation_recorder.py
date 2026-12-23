@@ -329,6 +329,23 @@ class TestExport:
         assert "timestamp" in text
         assert "export-cmd" in text
 
+    def test_export_honours_the_limit_history_export_passes(self, tmp_path):
+        """Review F1096: `navig history export` passes limit=…, which collided with
+        the scan limit and raised TypeError, so no file was ever written."""
+        from navig.operation_recorder import OperationRecord
+
+        rec = _make_recorder(tmp_path)
+        for i in range(3):
+            rec.record(OperationRecord(id=f"exp-{i}", command=f"cmd-{i}", host="h1"))
+
+        out_json = tmp_path / "out.json"
+        assert rec.export_json(out_json, limit=2) == 2
+        assert len(json.loads(out_json.read_text(encoding="utf-8"))) == 2
+
+        out_csv = tmp_path / "out.csv"
+        assert rec.export_csv(out_csv, limit=2) == 2
+        assert out_csv.read_text(encoding="utf-8").count("cmd-") == 2
+
     def test_export_csv_empty(self, tmp_path):
         rec = _make_recorder(tmp_path)
         outfile = tmp_path / "empty.csv"

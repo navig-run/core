@@ -50,6 +50,79 @@ def section(title: str) -> None:
     print(f"\n=== {title} ===")
 
 
+def _isolated_vault_env(base: str) -> dict[str, str]:
+    """The environment for the throwaway vault probe: config AND vault dir under ``base``.
+
+    NAVIG_CONFIG_DIR moves the legacy-migration source with it, but an inherited
+    NAVIG_VAULT_DIR wins over it in ``vault_dir()`` — so without overriding that too the
+    probe wrote ``smoke`` into the caller's real vault.
+    """
+    env = dict(os.environ)
+    env["NAVIG_CONFIG_DIR"] = base
+    env["NAVIG_VAULT_DIR"] = os.path.join(base, "vault")
+    return env
+
+
+def _round_trip_ok(rt: subprocess.CompletedProcess) -> bool:
+    """The vault probe passes only when it printed OK AND exited 0 — a crash after the
+    print (a failing atexit flush, an interpreter teardown error) is still a failure."""
+    return rt.returncode == 0 and (rt.stdout or "").strip().endswith("OK")
+
+
+# A PID no test run owns; every killer below is injected, so nothing is ever signalled.
+_FAKE_PID = 424242
+
+
+def _every_call_passes(source: str, func: str, kwarg: str) -> bool:
+    """True when *source* calls *func* at least once and EVERY such call passes *kwarg*=.
+
+    An AST check, not a substring one: a docstring or parameter that merely mentions
+    ``config_dir`` must not satisfy it, and neither may a call that drops the keyword.
+    """
+    import ast
+    import textwrap
+
+    calls = [
+        node
+        for node in ast.walk(ast.parse(textwrap.dedent(source)))
+        if isinstance(node, ast.Call)
+        and (getattr(node.func, "id", None) == func or getattr(node.func, "attr", None) == func)
+    ]
+    return bool(calls) and all(any(kw.arg == kwarg for kw in c.keywords) for c in calls)
+
+
+def _free_port_is_scoped(free_port, own_dir: Path) -> bool:
+    """Exercise ``_free_port``: it kills a holder from *own_dir* and spares any other."""
+    for theirs, should_kill in ((own_dir, True), (own_dir / "other-brain", False), (None, False)):
+        killed: list[int] = []
+        free_port(
+            0,
+            holders_reader=lambda _port: [_FAKE_PID],
+            config_dir_reader=lambda _pid, d=theirs: d,
+            cmdline_reader=lambda _pid: "python -m navig gateway start",
+            killer=killed.append,
+        )
+        if (killed == [_FAKE_PID]) != should_kill:
+            return False
+    return True
+
+
+def _orphan_sweep_is_scoped(kill_orphans, own_dir: Path) -> bool:
+    """Exercise ``_kill_orphan_daemons``: it reaps *own_dir*'s orphan and spares any other."""
+    for theirs, should_kill in ((own_dir, True), (own_dir / "other-brain", False), (None, False)):
+        killed: list[int] = []
+        kill_orphans(
+            config_dir=own_dir,
+            config_dir_reader=lambda _pid, d=theirs: d,
+            pids=[_FAKE_PID],
+            killer=killed.append,
+            keep=set(),
+        )
+        if (killed == [_FAKE_PID]) != should_kill:
+            return False
+    return True
+
+
 def main() -> int:
     import navig
 
@@ -208,27 +281,34 @@ def main() -> int:
 
     import navig.commands.gateway as gw_mod
 
-    src = inspect.getsource(gw_mod._supersede_other_gateways)
-    check("gateway supersede passes a config dir", "config_dir=" in src,
+    check("gateway supersede passes a config dir",
+          _every_call_passes(inspect.getsource(gw_mod._supersede_other_gateways),
+                             "kill_other_instances", "config_dir"),
           "scoped — cannot kill another brain")
 
     # The supersede sweep is only ONE of several kill paths. Each of the others has been a
     # machine-wide-killer bug or is one un-scope away from becoming one; the source guard
     # (tests/quality/test_no_unscoped_process_kill.py) locks them in the repo, and these
     # wheel-level assertions lock them in the shipped artifact — so a refactor that drops the
-    # scoping AND deletes the guard test still cannot ship a daemon-killer.
+    # scoping AND deletes the guard test still cannot ship a daemon-killer. The kill paths are
+    # EXERCISED with injected holders and killers (nothing is signalled); the call sites are
+    # read as an AST, so a docstring that mentions config_dir cannot pass for the scoping.
+    from navig.platform import paths as _paths
+
     check("gateway _free_port is config-scoped",
-          "config_dir" in inspect.getsource(gw_mod._free_port),
+          _free_port_is_scoped(gw_mod._free_port, _paths.config_dir().resolve()),
           "scoped — won't taskkill another brain's port holder")
     check("navig bot stop routes through the scoped killer",
-          "kill_other_instances" in inspect.getsource(gw_mod.bot_stop),
+          _every_call_passes(inspect.getsource(gw_mod.bot_stop),
+                             "kill_other_instances", "config_dir"),
           "config-scoped (#672)")
 
     from navig.daemon.supervisor import NavigDaemon
 
-    check("_kill_orphan_daemons is config-scoped",
-          "config_dir" in inspect.getsource(NavigDaemon._kill_orphan_daemons),
-          "scoped — navig service stop can't kill another brain (#669)")
+    with tempfile.TemporaryDirectory(prefix="navig-scope-") as _own:
+        check("_kill_orphan_daemons is config-scoped",
+              _orphan_sweep_is_scoped(NavigDaemon._kill_orphan_daemons, Path(_own).resolve()),
+              "scoped — navig service stop can't kill another brain (#669)")
 
     # Read the tray source directly — importing tray_app pulls optional GUI deps not in the
     # base wheel; a text check on the shipped file is enough for a second tripwire. Only
@@ -236,7 +316,8 @@ def main() -> int:
     tray_file = pkg / "desktop" / "tray_app.py"
     if tray_file.exists():
         check("tray orphan-bot cleanup routes through the scoped killer",
-              "kill_other_instances" in tray_file.read_text(encoding="utf-8"),
+              _every_call_passes(tray_file.read_text(encoding="utf-8"),
+                                 "kill_other_instances", "config_dir"),
               "config-scoped (#676)")
 
     # ── END-TO-END: the product, not its files ───────────────────────────────
@@ -325,11 +406,11 @@ def main() -> int:
 
     # And it really stores and returns a secret, in this venv, on a throwaway vault.
     with tempfile.TemporaryDirectory() as _vd:
-        _venv = dict(os.environ)
-        # NAVIG_CONFIG_DIR, not NAVIG_VAULT_DIR: get_vault() auto-migrates a legacy store on
-        # first use, and only moving the CONFIG dir moves the legacy source path with it --
-        # otherwise this probe would copy the developer's real credentials into a temp dir.
-        _venv["NAVIG_CONFIG_DIR"] = _vd
+        # NAVIG_CONFIG_DIR as well as NAVIG_VAULT_DIR: get_vault() auto-migrates a legacy
+        # store on first use, and only moving the CONFIG dir moves the legacy source path
+        # with it -- otherwise this probe would copy the developer's real credentials into
+        # a temp dir. NAVIG_VAULT_DIR too, because an inherited one outranks the config dir.
+        _venv = _isolated_vault_env(_vd)
         _rt = subprocess.run(
             [sys.executable, "-c",
              "from navig.vault import get_vault;"
@@ -338,9 +419,10 @@ def main() -> int:
              "print('OK' if v.get_api_key('smoke') == 'round-trip' else 'BAD')"],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=_venv, timeout=180)
-        _ok = (_rt.stdout or "").strip().endswith("OK")
+        _ok = _round_trip_ok(_rt)
         check("a credential round-trips through the installed vault", _ok,
-              "stored and read back" if _ok else (_rt.stderr or _rt.stdout or "").strip()[-160:])
+              "stored and read back" if _ok else
+              f"exit {_rt.returncode}: " + (_rt.stderr or _rt.stdout or "").strip()[-160:])
 
     # -- the engines core moved into its hard dependencies -------------------------------
     #

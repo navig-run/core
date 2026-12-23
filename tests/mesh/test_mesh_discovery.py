@@ -247,6 +247,12 @@ class TestMeshDiscoveryIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(mock_sock.sendto.call_count, 0)
 
 
+def mod_ack_interval() -> float:
+    from navig.mesh.discovery import HELLO_ACK_INTERVAL_S
+
+    return HELLO_ACK_INTERVAL_S
+
+
 class TestHelloReplyStorm(unittest.IsolatedAsyncioTestCase):
     """Regression: replying to EVERY hello made two live nodes ping-pong
     hellos at socket speed (observed ~166 pkt/s / ~2000 packets in 12s in a
@@ -260,6 +266,9 @@ class TestHelloReplyStorm(unittest.IsolatedAsyncioTestCase):
         self.regB = _make_registry(Path(self._tmpB.name), "nodeB-0002")
         self.discA = _make_discovery(self.regA)
         self.discB = _make_discovery(self.regB)
+        self.clock = [1000.0]  # frozen: the ack window must not depend on host speed
+        self.discA._clock = lambda: self.clock[0]
+        self.discB._clock = lambda: self.clock[0]
         self.discA._running = True
         self.discB._running = True
 
@@ -279,6 +288,33 @@ class TestHelloReplyStorm(unittest.IsolatedAsyncioTestCase):
             _build_packet(self.regB, "hello", seq=1), "127.0.0.2"
         )
         self.discA._sender.sendto.assert_not_called()
+
+    async def test_hello_from_a_cached_peer_gets_one_heartbeat_not_a_hello(self):
+        """Regression: a peer B already had cached (ungraceful restart, one-sided cache
+        reset) got no answer at all, so A could not see B until B's next 15 s beat."""
+        import json
+
+        self.regA.upsert_peer(self.regB.self_record)  # cached from before A's restart
+        await self.discA._handle_packet(_build_packet(self.regB, "hello", seq=7), "127.0.0.2")
+        self.discA._sender.sendto.assert_called_once()
+        sent = json.loads(self.discA._sender.sendto.call_args[0][0])
+        self.assertEqual(sent["type"], "heartbeat")  # a heartbeat never triggers a reply
+
+        # Rate-limited: a re-announce inside the window is not answered again …
+        self.discA._sender.sendto.reset_mock()
+        await self.discA._handle_packet(_build_packet(self.regB, "hello", seq=8), "127.0.0.2")
+        self.discA._sender.sendto.assert_not_called()
+
+        # … until the window has passed.
+        self.clock[0] += mod_ack_interval()
+        await self.discA._handle_packet(_build_packet(self.regB, "hello", seq=10), "127.0.0.2")
+        self.discA._sender.sendto.assert_called_once()
+        self.discA._sender.sendto.reset_mock()
+
+        # … and the heartbeat we sent produces no reply on the other side (no loop).
+        self.regB.upsert_peer(self.regA.self_record)
+        await self.discB._handle_packet(_build_packet(self.regA, "heartbeat", seq=9), "127.0.0.1")
+        self.discB._sender.sendto.assert_not_called()
 
     async def test_two_nodes_converge_without_storm(self):
         # First contact: each side replies once to the unknown peer…

@@ -26,7 +26,11 @@ def _link(cred="cred-1", url="https://example.com/login"):
     return SimpleNamespace(id="L1", url=url, vault_cred_id=cred, title="t")
 
 
-def _run(args, *, link, new=None, login=None, launched=None):
+_ATTACHED = SimpleNamespace(id="cred-1", label="web_login/example.com/me",
+                            domain="example.com", username="me")
+
+
+def _run(args, *, link, new=None, login=None, launched=None, attached=_ATTACHED):
     """Drive `links open` with the CDP primitives stubbed; return (result, calls)."""
     from navig.commands.links import links_app
 
@@ -39,13 +43,14 @@ def _run(args, *, link, new=None, login=None, launched=None):
 
     async def _login(port, **kw):
         calls.append(("login", port, kw))
-        return login if login is not None else {"status": "ok"}
+        return login if login is not None else {"status": "logged_in"}
 
     def _stop(port=None, all_ports=False):
         calls.append(("stop", port))
         return {"ok": True}
 
     with patch("navig.commands.links._links_db_mod") as mod, \
+         patch("navig.commands.links._attached_login", lambda _cid: attached), \
          patch("navig.browser.cdp_actions.new", _new), \
          patch("navig.browser.cdp_actions.login", _login), \
          patch("navig.browser.cdp_actions.stop", _stop), \
@@ -155,6 +160,7 @@ def test_a_raising_login_does_not_crash_the_command():
         raise RuntimeError("CDP socket closed")
 
     with patch("navig.commands.links._links_db_mod") as mod, \
+         patch("navig.commands.links._attached_login", lambda _cid: _ATTACHED), \
          patch("navig.browser.cdp_actions.new", lambda **kw: {"ok": True, "port": 1}), \
          patch("navig.browser.cdp_actions.login", _boom), \
          patch("navig.browser.cdp_actions.stop", lambda **kw: calls.append("stop")):
@@ -162,3 +168,60 @@ def test_a_raising_login_does_not_crash_the_command():
         result = CliRunner().invoke(links_app, ["open", "L1"], obj={})
     assert result.exit_code == 0, result.output
     assert "did not complete" in result.output
+
+
+def test_the_attached_credential_is_the_one_that_logs_in():
+    """Two vaulted accounts for one domain: the link's --cred picks, not the domain."""
+    other = SimpleNamespace(id="cred-2", label="web_login/example.com/work",
+                            domain="example.com", username="work")
+    result, calls = _run([], link=_link(cred="cred-2"), attached=other)
+    assert result.exit_code == 0, result.output
+    _, _, kw = calls[2]
+    assert (kw["domain"], kw["username"]) == ("example.com", "work")
+
+
+def test_a_stale_credential_id_logs_in_as_no_one():
+    """A missing attached credential must not degrade to "any login for this domain"."""
+    result, calls = _run([], link=_link(cred="gone"), attached=None)
+    assert result.exit_code == 1
+    assert "not in the vault" in result.output
+    assert not any(c[0] in ("new", "login") for c in calls)
+
+
+def test_the_attached_login_resolves_by_id_or_label(monkeypatch):
+    from navig.commands import links as links_mod
+
+    rows = [SimpleNamespace(id="a1", label="web_login/example.com/me"),
+            SimpleNamespace(id="b2", label="web_login/example.com/work")]
+    monkeypatch.setattr("navig.vault.logins.list_logins", lambda: rows)
+    assert links_mod._attached_login("b2") is rows[1]
+    assert links_mod._attached_login("web_login/example.com/me") is rows[0]
+    assert links_mod._attached_login("zz") is None
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("session_restored", "Logged in on port"),
+        ("logged_in", "Logged in on port"),
+        ("filled", "not confirmed"),
+        ("no_login_form", "did not complete"),
+    ],
+)
+def test_the_real_login_statuses_are_reported_accurately(status, expected):
+    """login() returns session_restored / logged_in / filled — never ok / submitted. A
+    confirmed login used to print "did not complete" and an unconfirmed fill "Logged in"."""
+    result, _ = _run([], link=_link(), login={"status": status})
+    out = " ".join(result.output.split())
+    assert result.exit_code == 0, result.output
+    assert expected in out, out
+    if status == "filled":
+        assert "Logged in on port" not in out
+
+
+def test_headless_unconfirmed_fill_does_not_claim_the_profile_kept_a_login():
+    result, calls = _run(["--headless", "--profile", "work"], link=_link(),
+                         login={"status": "filled"})
+    out = " ".join(result.output.split())
+    assert ("stop", 9333) in calls
+    assert "keeps the login" not in out, out

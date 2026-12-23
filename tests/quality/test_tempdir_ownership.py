@@ -22,16 +22,57 @@ import pytest
 
 _REPO = pathlib.Path(__file__).resolve().parents[3]
 
-#: Files allowed to call `mkdtemp()` without cleaning up, each with a reason.
-#: The rule is ownership: a function that DELIBERATELY hands the directory to its
-#: caller is not leaking — the caller owns it. Anything else must clean up.
+#: Functions (``path::name``) allowed to call `mkdtemp()` with no rmtree() or
+#: TemporaryDirectory in their own body, each with a reason. The rule is ownership:
+#: a function that DELIBERATELY hands the directory to its caller is not leaking —
+#: the caller owns it — and one that delegates removal to a named helper says so here.
+#: Anything else must clean up in the same function that allocated it.
 _ALLOWED = {
-    "plugins/navig-download/navig_download/tiktok/engine.py": (
+    "plugins/navig-download/navig_download/tiktok/engine.py::fetch_file": (
         "fetch_file() returns a path INTO the directory and documents that the "
         "caller owns it; every in-tree caller now passes an explicit dest_dir "
         "(navig.telegram.tiktok_actions._fetched, navig_pipeline._do_acquire)."
     ),
+    "plugins/navig-browser/navig_browser/system_chrome.py::capture_existing_cookies": (
+        "removes the copy in its `finally:` through _remove_copy(), which retries "
+        "rmtree while the browser it launched releases its file locks."
+    ),
 }
+
+
+def _is_mkdtemp(node: ast.AST) -> bool:
+    return isinstance(node, ast.Call) and (
+        getattr(node.func, "attr", getattr(node.func, "id", None)) == "mkdtemp"
+    )
+
+
+def _removes_a_directory(scope: ast.AST) -> bool:
+    """``scope`` calls/references rmtree or TemporaryDirectory (a NAME, not prose)."""
+    for n in ast.walk(scope):
+        if isinstance(n, ast.Attribute) and n.attr in ("rmtree", "TemporaryDirectory"):
+            return True
+        if isinstance(n, ast.Name) and n.id in ("rmtree", "TemporaryDirectory"):
+            return True
+    return False
+
+
+def _uncleaned_mkdtemps(tree: ast.Module) -> dict[str, list[int]]:
+    """``function name -> mkdtemp lines`` for allocations whose own function never removes.
+
+    Judged per enclosing function (``<module>`` for a top-level call), not per file: an
+    unrelated rmtree elsewhere in the module must not vouch for a leaking allocation.
+    """
+    found: dict[str, list[int]] = {}
+
+    def visit(node: ast.AST, scope: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            inner = child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else scope
+            if _is_mkdtemp(child) and not _removes_a_directory(scope):
+                found.setdefault(getattr(scope, "name", "<module>"), []).append(child.lineno)
+            visit(child, inner)
+
+    visit(tree, tree)
+    return found
 
 
 def _roots() -> list[pathlib.Path]:
@@ -53,7 +94,7 @@ def _rel(path: pathlib.Path) -> str:
 
 @pytest.fixture(scope="module")
 def offenders() -> dict[str, list[int]]:
-    """Files that call `mkdtemp()` and never remove a directory."""
+    """``path::function`` for each function that calls `mkdtemp()` and never removes a dir."""
     found: dict[str, list[int]] = {}
     scanned = 0
     for f in _python_files():
@@ -65,16 +106,8 @@ def offenders() -> dict[str, list[int]]:
             tree = ast.parse(src)
         except SyntaxError:
             continue
-        # Any of these means the file takes directory cleanup seriously somewhere.
-        cleans = "rmtree" in src or "TemporaryDirectory" in src
-        lines = [
-            n.lineno
-            for n in ast.walk(tree)
-            if isinstance(n, ast.Call)
-            and getattr(n.func, "attr", getattr(n.func, "id", None)) == "mkdtemp"
-        ]
-        if lines and not cleans:
-            found[_rel(f)] = lines
+        for func, lines in _uncleaned_mkdtemps(tree).items():
+            found[f"{_rel(f)}::{func}"] = lines
     assert scanned > 500, (
         f"only scanned {scanned} files — the roots are wrong, so a pass here "
         "would mean nothing"
@@ -97,6 +130,23 @@ def test_the_allowlist_does_not_outlive_its_reason(offenders):
         f"{stale} no longer calls mkdtemp() without cleanup — remove the "
         "_ALLOWED entry so the list keeps meaning what it says"
     )
+
+
+def test_an_unrelated_rmtree_does_not_vouch_for_a_leaking_mkdtemp():
+    """The deck-bake leak: the file had an rmtree, just not in the allocating function."""
+    leaking = (
+        "import shutil, tempfile\n"
+        "def bake():\n"
+        "    staging = tempfile.mkdtemp()\n"
+        "    return staging\n"
+        "def other(p):\n"
+        "    shutil.rmtree(p)\n"
+    )
+    assert _uncleaned_mkdtemps(ast.parse(leaking)) == {"bake": [3]}
+    cleaned = leaking.replace("    return staging\n", "    shutil.rmtree(staging)\n")
+    assert _uncleaned_mkdtemps(ast.parse(cleaned)) == {}
+    prose = "import tempfile\n# rmtree it later\nd = tempfile.mkdtemp()\n"
+    assert _uncleaned_mkdtemps(ast.parse(prose)) == {"<module>": [3]}
 
 
 def test_every_allowlist_entry_carries_a_reason():

@@ -489,3 +489,43 @@ def test_gitea_template_valid():
     # Check database configuration (it's under 'database' key, not 'database_support')
     assert template.metadata.get("database") is not None
     assert "supported" in template.metadata["database"]
+
+
+def test_enable_refuses_to_overwrite_an_unreadable_overlay(create_template_files):
+    """A malformed enabled.json must not be replaced by a one-entry overlay.
+
+    `_read_enabled_state()` folds an unreadable file into {}; the writer used that and
+    atomically replaced the file, erasing every other template's persisted setting.
+    """
+    from navig.template_manager import _enabled_state_file
+
+    template = Template(create_template_files("test-template"))
+    state_file = _enabled_state_file()
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    original = b'{"other-template": true, "third": fals'
+    state_file.write_bytes(original)
+
+    with pytest.raises(RuntimeError, match="refusing to overwrite"):
+        template.enable()
+
+    assert state_file.read_bytes() == original
+    assert not template.is_enabled()
+
+
+def test_a_hand_edited_string_false_reads_as_disabled(create_template_files):
+    """Review F1540: `bool("false")` is True, so a hand-edited overlay value of the
+    string "false" kept the template enabled — and the writer re-saved it as true."""
+    from navig.template_manager import _enabled_state_file
+
+    template = Template(create_template_files("test-template"))
+    state_file = _enabled_state_file()
+    state_file.parent.mkdir(parents=True, exist_ok=True)
+    state_file.write_text(
+        json.dumps({"test-template": "false", "other-template": "false"}), encoding="utf-8"
+    )
+
+    assert not template.is_enabled()
+
+    template.enable()
+    saved = json.loads(state_file.read_text(encoding="utf-8"))
+    assert saved == {"test-template": True, "other-template": False}

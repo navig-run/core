@@ -269,6 +269,16 @@ def test_unmapped_label_still_plans_without_remediation():
     assert actions[0].remediation is None
 
 
+def test_plugin_sources_editable_plugins_row_keeps_no_generic_reinstall():
+    """The Plugin Sources aggregate 'editable plugins' row has its own exact fix —
+    the per-package prefix fallback must not paper over it with a placeholder."""
+    actions = dr.plan({"sections": [{"name": "Plugin Sources", "checks": [
+        {"label": "editable plugins", "ok": False, "detail": "2 shadowed", "warn": False},
+    ]}]})
+    assert len(actions) == 1
+    assert actions[0].remediation is None
+
+
 def test_passing_editable_row_is_never_planned():
     """The healthy 'editable installs' row shares the prefix — ok checks stay out."""
     assert _plan_row("editable installs", True, "28 mapped, all resolve") == []

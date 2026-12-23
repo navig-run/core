@@ -37,6 +37,11 @@ class ConnectivityReporter:
         self._sink = sink or self._dispatch
         self._announced_offline = False
         self._pending: asyncio.Task | None = None
+        # An "offline" dispatch is in flight and its delivery is not yet known; an
+        # "online" meanwhile only records `_recovery_pending` — the clear is sent once
+        # the offline is known to have reached someone, never for an untold outage.
+        self._offline_in_flight = False
+        self._recovery_pending = False
         # Serialises emissions. A dispatch fans out over the network and takes real
         # time — and the "offline" one is the slow case by definition, the link just
         # died. Without this, an "online" raised mid-dispatch overtook the "offline"
@@ -48,7 +53,9 @@ class ConnectivityReporter:
     def on_status(self, status: str) -> None:
         """Receive a raw transition from the uplink (runs in the loop thread)."""
         if status == "offline":
-            if not self._announced_offline and self._pending is None:
+            if self._offline_in_flight:
+                self._recovery_pending = False  # down again before the clear was due
+            elif not self._announced_offline and self._pending is None:
                 # spawn(), not a bare create_task: `_confirm_offline` clears
                 # `self._pending` before it dispatches (deliberately — so an "online"
                 # arriving mid-dispatch cannot cancel the send), which would leave the
@@ -61,7 +68,9 @@ class ConnectivityReporter:
             if self._pending is not None:
                 self._pending.cancel()
                 self._pending = None
-            if self._announced_offline:
+            if self._offline_in_flight:
+                self._recovery_pending = True  # decided once the offline's delivery is known
+            elif self._announced_offline:
                 self._announced_offline = False
                 spawn(self._emit("online"))  # GC-safe ref so the "back online" push runs
 
@@ -75,13 +84,23 @@ class ConnectivityReporter:
         # send (it queues its own clear behind ours on `_emit_lock`). spawn() is what
         # keeps this task alive once this line drops the attribute holding it.
         self._pending = None
-        self._announced_offline = True
-        if not await self._emit("offline"):
-            # Nobody was actually told. Drop the latch so we never later announce a
-            # recovery for an outage the operator never saw — and so a subsequent
-            # offline transition is free to try again. Mirrors how the resources and
-            # webcam monitors settle their own latches on verified delivery.
-            self._announced_offline = False
+        self._offline_in_flight = True
+        self._recovery_pending = False
+        try:
+            delivered = await self._emit("offline")
+        finally:
+            self._offline_in_flight = False
+        recovered, self._recovery_pending = self._recovery_pending, False
+        if not delivered:
+            # Nobody was actually told: never announce a recovery for an outage the
+            # operator never saw (even one that came back mid-dispatch), and leave a
+            # subsequent offline transition free to try again. Mirrors how the
+            # resources and webcam monitors settle their own latches on verified delivery.
+            return
+        if recovered:
+            await self._emit("online")
+        else:
+            self._announced_offline = True
 
     async def _emit(self, kind: str) -> bool:
         """Deliver one transition. Returns True when it actually reached someone.

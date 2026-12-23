@@ -156,3 +156,60 @@ def test_an_orderly_supervisor_stop_is_still_marked_clean(monkeypatch, tmp_path)
     d.run()
 
     assert "stopped cleanly" in rc.boot_cause(had_previous_pid=False)
+
+
+# ── a refused handoff withdraws its intent ─────────────────────────────────────
+
+
+def test_discard_removes_only_this_processs_hop(tmp_path):
+    rc.record("service restart")
+    intent = tmp_path / rc._INTENT
+    data = json.loads(intent.read_text(encoding="utf-8"))
+    data["chain"][0]["pid"] = -1  # the first hop belongs to another process
+    intent.write_text(json.dumps(data), encoding="utf-8")
+    rc.record("api /api/daemon/restart", actor="127.0.0.1")
+    rc.discard("api /api/daemon/restart")
+    cause = rc.boot_cause(had_previous_pid=True)
+    assert "service restart" in cause, "an unrelated request keeps its own intent"
+    assert "api /api/daemon/restart" not in cause
+
+
+def test_discard_of_the_only_hop_removes_the_intent(tmp_path):
+    rc.record("api /api/daemon/restart")
+    rc.discard("api /api/daemon/restart")
+    assert not (tmp_path / rc._INTENT).exists()
+
+
+async def test_a_refused_task_handoff_leaves_no_intent(monkeypatch, tmp_path):
+    """The API recorded its intent before the handoff and kept it on the 409, so a
+    crash in the next five minutes was blamed on a restart that never happened."""
+    from navig.gateway.routes import daemon as daemon_routes
+
+    monkeypatch.setattr(daemon_routes.sys, "platform", "win32")
+    monkeypatch.setattr(daemon_routes, "_run_restart_task", lambda: (False, "missing"))
+    res = await daemon_routes.request_daemon_restart("api /api/daemon/restart", actor="x")
+    assert res["http_status"] == 409
+    assert not (tmp_path / rc._INTENT).exists()
+    assert "api /api/daemon/restart" not in rc.boot_cause(had_previous_pid=True)
+
+
+async def test_a_failed_service_restart_leaves_no_intent(monkeypatch, tmp_path):
+    from navig.gateway.routes import daemon as daemon_routes
+
+    async def _fail(_action):
+        return False, "boom", "restart_failed"
+
+    monkeypatch.setattr(daemon_routes.sys, "platform", "linux")
+    monkeypatch.setattr(daemon_routes, "_run_service_action", _fail)
+    res = await daemon_routes.request_daemon_restart("api /api/daemon/restart", actor="x")
+    assert res["ok"] is False
+    assert not (tmp_path / rc._INTENT).exists()
+
+
+async def test_an_accepted_handoff_keeps_its_intent(monkeypatch, tmp_path):
+    from navig.gateway.routes import daemon as daemon_routes
+
+    monkeypatch.setattr(daemon_routes.sys, "platform", "win32")
+    monkeypatch.setattr(daemon_routes, "_run_restart_task", lambda: (True, "ok"))
+    await daemon_routes.request_daemon_restart("api /api/daemon/restart", actor="x")
+    assert (tmp_path / rc._INTENT).exists()

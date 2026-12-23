@@ -372,6 +372,40 @@ async def test_auto_state_start_status_stop_flow(monkeypatch):
     assert any("INACTIVE" in m[1] for m in bot.messages)
 
 
+async def test_auto_start_with_an_unknown_persona_reports_the_mode_it_left(monkeypatch):
+    """Already in auto mode and asking for a persona that does not exist: the state
+    is untouched, so the reply must not claim auto mode is off."""
+    bot = _make_dummy_bot()
+    fake_store = FakeAutoStateStore()
+    fake_store.set_ai_state(456, 123, "active", persona="teacher")
+    monkeypatch.setattr("navig.store.runtime.get_runtime_store", lambda: fake_store)
+    monkeypatch.setattr(
+        "navig.personas.resolver.discover_persona_paths",
+        lambda cwd=None: {"assistant": Path("."), "teacher": Path(".")},
+    )
+
+    await bot._handle_auto_start(123, 456, "/auto_start nosuch")
+
+    reply = bot.messages[-1][1]
+    assert "still off" not in reply, reply
+    assert "unchanged" in reply and "teacher" in reply
+    assert fake_store.state["mode"] == "active" and fake_store.state["persona"] == "teacher"
+
+
+async def test_auto_start_with_an_unknown_persona_when_off_says_off(monkeypatch):
+    bot = _make_dummy_bot()
+    fake_store = FakeAutoStateStore()
+    monkeypatch.setattr("navig.store.runtime.get_runtime_store", lambda: fake_store)
+    monkeypatch.setattr(
+        "navig.personas.resolver.discover_persona_paths", lambda cwd=None: {"teacher": Path(".")}
+    )
+
+    await bot._handle_auto_start(123, 456, "/auto_start nosuch")
+
+    assert "still off" in bot.messages[-1][1]
+    assert fake_store.state is None
+
+
 async def test_continuation_controls_update_context(monkeypatch):
     bot = _make_dummy_bot()
     fake_store = FakeContinuationStore()

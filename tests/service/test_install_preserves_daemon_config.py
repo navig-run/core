@@ -142,3 +142,48 @@ def test_an_unreadable_config_is_never_replaced_with_defaults(tmp_path, monkeypa
         "a READ that failed wrote defaults over the operator's config — which is how "
         "`gateway` silently became false and the brain lost its uplink"
     )
+
+
+def test_preserved_string_booleans_are_reported_as_the_daemon_reads_them(
+    tmp_path, monkeypatch
+) -> None:
+    """A preserved `"false"` must print `no`: the daemon reads it with `_as_bool`,
+    so `bool("false")` (True) made the summary claim a component it never starts."""
+    import json
+
+    from navig.commands import service as svc
+    from navig.daemon import entry, service_manager
+
+    cfg_path = tmp_path / "config.json"
+    cfg_path.write_text(
+        json.dumps({"telegram_bot": "false", "gateway": "false", "health_port": 0}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(entry, "_daemon_config_path", lambda: cfg_path)
+    monkeypatch.setattr(service_manager, "detect_best_method", lambda: "task")
+    monkeypatch.setattr(service_manager, "install", lambda **_k: (True, "ok"))
+    printed: list[str] = []
+    monkeypatch.setattr(
+        svc.ch.console, "print", lambda *a, **_k: printed.append(" ".join(map(str, a)))
+    )
+
+    svc.service_install(
+        method="task", no_start=True, bot=None, gateway=None,
+        scheduler=None, health_port=None,
+    )
+
+    assert "  Bot: no" in printed
+    assert "  Gateway: no" in printed
+
+
+def test_component_flag_help_does_not_promise_a_default_it_does_not_apply() -> None:
+    """--bot/--gateway default to None (keep what is on disk); help saying
+    `[default: on]` told an operator re-running install the bot would be turned on."""
+    import inspect
+
+    from navig.commands.service import service_install
+
+    params = inspect.signature(service_install).parameters
+    for name in ("bot", "gateway"):
+        help_text = params[name].default.help
+        assert "keep current" in help_text, f"--{name}: {help_text}"

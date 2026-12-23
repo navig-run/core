@@ -441,8 +441,44 @@ async def test_milestone_rollback_confirm_gate_and_reset(space):
         assert body["data"]["resetTo"] == milestone_sha
         assert body["data"]["subject"] == "[navig] Milestone: checkpoint"
 
-    assert _git(space, "rev-parse", "HEAD").stdout.strip() == milestone_sha
+    # The plans match the milestone; HEAD moved FORWARD (a restore commit), not back.
+    assert _git(space, "diff", "--quiet", milestone_sha, "HEAD", "--", ".navig/plans").returncode == 0
     assert "Third goal" not in (plans / "DEV_PLAN.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(not _HAS_GIT, reason="git not available")
+async def test_milestone_rollback_keeps_later_commits_outside_plans(space):
+    """`git reset --hard <milestone>` discarded COMMITTED work outside the plans: the
+    dirty-tree guard passes on a clean tree, then HEAD moved back past it."""
+    _init_repo(space)
+    plans = space / ".navig" / "plans"
+
+    async with TestClient(TestServer(_app())) as client:
+        status, body = await _post(
+            client, "/api/deck/plans/milestone/commit", {"name": "checkpoint"}
+        )
+        assert status == 200
+        milestone_sha = body["data"]["sha"]
+
+        (space / "src").mkdir()
+        (space / "src" / "x.py").write_text("print('app work')\n", encoding="utf-8")
+        (plans / "DEV_PLAN.md").write_text(DEV_PLAN_MD + "\n- [ ] Later goal\n", encoding="utf-8")
+        (plans / "NEW_AFTER.md").write_text("# added after the milestone\n", encoding="utf-8")
+        assert _git(space, "add", "-A").returncode == 0
+        assert _git(space, "commit", "-q", "-m", "app work").returncode == 0
+        work_sha = _git(space, "rev-parse", "HEAD").stdout.strip()
+
+        status, body = await _post(
+            client, "/api/deck/plans/milestone/rollback", {"confirm": "ROLLBACK"}
+        )
+        assert status == 200, body
+        assert body["data"]["resetTo"] == milestone_sha
+
+    assert (space / "src" / "x.py").read_text(encoding="utf-8") == "print('app work')\n"
+    assert _git(space, "merge-base", "--is-ancestor", work_sha, "HEAD").returncode == 0
+    assert "Later goal" not in (plans / "DEV_PLAN.md").read_text(encoding="utf-8")
+    assert not (plans / "NEW_AFTER.md").exists()
+    assert _git(space, "status", "--porcelain").stdout.strip() == ""
 
 
 @pytest.mark.skipif(not _HAS_GIT, reason="git not available")

@@ -482,7 +482,16 @@ class ToolRouter:
         safety_policy: dict[str, Any] | None = None,
     ) -> None:
         self.registry = registry or get_tool_registry()
-        self._policy = safety_policy or {}
+        # True only for the singleton built from the operator's config: its policy is
+        # re-read before every call, so a `navig config set tools.blocked_tools …` from
+        # another process applies to a long-running daemon without a restart. An explicit
+        # caller-supplied policy is fixed for the router's life.
+        self._live_policy = False
+        self._apply_policy(safety_policy or {})
+
+    def _apply_policy(self, policy: dict[str, Any]) -> None:
+        """Install *policy* as the router's blocked / confirm / limits state."""
+        self._policy = policy
         # Tool names blocked / gated by policy, stored in CANONICAL form.
         #
         # These came straight from config as written, while `execute()` tests the
@@ -509,7 +518,32 @@ class ToolRouter:
         # Safety mode: permissive | standard | strict
         self._safety_mode: str = self._policy.get("safety_mode", "standard")
 
-    def _prepare(self, action: ToolCallAction) -> ToolResult | tuple[str, ToolHandler]:
+    def _refresh_live_policy(self) -> None:
+        """A config-backed router re-reads the operator's policy before deciding."""
+        if not self._live_policy:
+            return
+        current = load_safety_policy()
+        # `{}` is the reader's could-not-read answer (a real read always carries every
+        # key). Keep the last good policy then: a transient read failure must not
+        # lift a block the operator put in place.
+        if current and current != self._policy:
+            self._apply_policy(current)
+
+    def requires_confirmation(self, tool_name: str) -> bool:
+        """Whether the operator's `tools.require_confirmation` covers *tool_name*.
+
+        The same set `_prepare` turns into NEEDS_CONFIRMATION, so a caller that routes
+        the call through the approval gate first (and then passes ``confirmed=True``)
+        asks for exactly the tools the router would refuse.
+        """
+        self._refresh_live_policy()
+        canonical = self.registry.normalize_tool_name(tool_name)
+        key = canonical_tool_key(canonical or tool_name)
+        return bool(key) and key in self._require_confirmation
+
+    def _prepare(
+        self, action: ToolCallAction, *, confirmed: bool = False
+    ) -> ToolResult | tuple[str, ToolHandler]:
         """
         Steps 1–5 of the pipeline, shared by `execute` and `async_execute`.
 
@@ -526,6 +560,11 @@ class ToolRouter:
         own its own invoke + error handling without duplicating a policy check.
         """
         tool_name = action.tool
+
+        # 0. A config-backed router re-reads the operator's policy, so a tool blocked
+        # after the daemon started is blocked now, not after the next restart. Cheap:
+        # `load_safety_policy` costs one stat when config.yaml has not changed.
+        self._refresh_live_policy()
 
         # 1. Normalize
         canonical = self.registry.normalize_tool_name(tool_name)
@@ -557,7 +596,9 @@ class ToolRouter:
                 error=f"Tool '{canonical}' is blocked by safety policy",
             )
 
-        if canonical in self._require_confirmation:
+        # `confirmed`: the caller already obtained the human confirmation through the
+        # approval gate. It lifts only this check — a blocked tool stays blocked.
+        if canonical in self._require_confirmation and not confirmed:
             # Signal that this tool needs human confirmation before execution.
             # Callers can route this through ApprovalManager.
             return ToolResult(
@@ -664,7 +705,7 @@ class ToolRouter:
             latency_ms=int((time.monotonic() - t0) * 1000),
         )
 
-    def execute(self, action: ToolCallAction) -> ToolResult:
+    def execute(self, action: ToolCallAction, *, confirmed: bool = False) -> ToolResult:
         """
         Execute a single tool call synchronously.
 
@@ -684,7 +725,7 @@ class ToolRouter:
         so instead: use `async_execute` there.
         """
         t0 = time.monotonic()
-        prepared = self._prepare(action)
+        prepared = self._prepare(action, confirmed=confirmed)
         if isinstance(prepared, ToolResult):
             return prepared
         canonical, handler = prepared
@@ -705,7 +746,9 @@ class ToolRouter:
             logger.exception("Tool %s execution failed: %s", canonical, e)
             return self._failure(canonical, f"{type(e).__name__}: {e}", t0)
 
-    async def async_execute(self, action: ToolCallAction) -> ToolResult:
+    async def async_execute(
+        self, action: ToolCallAction, *, confirmed: bool = False
+    ) -> ToolResult:
         """
         Execute a single tool call, awaiting async handlers.
 
@@ -716,7 +759,7 @@ class ToolRouter:
         than propagating out of the router into the agent loop.
         """
         t0 = time.monotonic()
-        prepared = self._prepare(action)
+        prepared = self._prepare(action, confirmed=confirmed)
         if isinstance(prepared, ToolResult):
             return prepared
         canonical, handler = prepared
@@ -797,8 +840,12 @@ def load_safety_policy() -> dict[str, Any]:
         from navig.config import get_config_manager
 
         cm = get_config_manager()
+        # `get_live` re-reads config.yaml when another process changed it: `get` serves the
+        # process-lifetime snapshot, so a block added from a terminal was invisible to the
+        # daemon until a restart — exactly when the operator is trying to shut a tool off.
+        # The first read refreshes the snapshot; the rest are served from it.
         return {
-            "blocked_tools": list(cm.get("tools.blocked_tools", []) or []),
+            "blocked_tools": list(cm.get_live("tools.blocked_tools", []) or []),
             "require_confirmation": list(cm.get("tools.require_confirmation", []) or []),
             "max_calls_per_turn": cm.get("tools.max_calls_per_turn", 10),
             "safety_mode": cm.get("tools.safety_mode", "standard"),
@@ -828,6 +875,7 @@ def get_tool_router(safety_policy: dict[str, Any] | None = None) -> ToolRouter:
             if _router is None:
                 policy = load_safety_policy() if safety_policy is None else safety_policy
                 _router = ToolRouter(safety_policy=policy)
+                _router._live_policy = safety_policy is None
                 return _router
     if safety_policy is not None and safety_policy != _router._policy:
         logger.warning(

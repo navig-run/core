@@ -247,6 +247,11 @@ def _tool_cdp_tabs(server: Any, args: dict[str, Any]) -> Any:  # noqa: ARG001
 _DESKTOP_INPUT_PROP = {"type": "boolean", "default": False,
                        "description": "No browser attached: use the OS keyboard/mouse instead of failing."}
 _PORT_PROP = {"type": "integer", "description": "CDP debug port (default 9222).", "default": 9222}
+# stop/detach resolve an omitted port from the launched-browser registry, so their
+# schema must not advertise a default: a client that materialises it sends 9222,
+# which _requested_port() rightly treats as an explicit choice.
+_OPTIONAL_PORT_PROP = {"type": "integer",
+                       "description": "CDP debug port; omit to use the launched browser."}
 _TAB_PROP = {"type": "integer", "description": "Tab index from cdp_tabs to act on."}
 _URL_PROP = {"type": "string", "description": "Pick the tab whose URL contains this substring."}
 
@@ -489,7 +494,7 @@ def register(server: Any) -> None:
                            "Set all=true to close every launched debug browser.",
             "inputSchema": {
                 "type": "object",
-                "properties": {"port": _PORT_PROP, "all": {"type": "boolean", "default": False}},
+                "properties": {"port": _OPTIONAL_PORT_PROP, "all": {"type": "boolean", "default": False}},
                 "required": [],
             },
         },
@@ -498,7 +503,7 @@ def register(server: Any) -> None:
             "description": "Disconnect NAVIG's session but LEAVE the browser open (port stays on).",
             "inputSchema": {
                 "type": "object",
-                "properties": {"port": _PORT_PROP, "all": {"type": "boolean", "default": False}},
+                "properties": {"port": _OPTIONAL_PORT_PROP, "all": {"type": "boolean", "default": False}},
                 "required": [],
             },
         },

@@ -34,4 +34,4 @@ Examples:
 - `navig mcp serve`
 - `navig mcp serve --profile full`
 - `navig mcp serve --transport stdio --exposure remote`
-- `navig mcp install-config --client vscode --dry-run` (show what would be written)
+- `navig mcp install-config --client claude-code --dry-run` (print the command, change nothing)

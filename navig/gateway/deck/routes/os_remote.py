@@ -68,15 +68,20 @@ try:
 except ImportError:  # pragma: no cover
     web = None  # type: ignore[assignment]
 
-from navig.gateway.deck.auth import is_local_request
+from navig.gateway.deck.auth import _forwarded_client_ip, is_local_request
 
 logger = logging.getLogger(__name__)
 
-# Redeem attempts per minute, for the whole install. Guessing a 128-bit code is hopeless
+# Redeem attempts per minute, per client address. Guessing a 128-bit code is hopeless
 # anyway; this keeps a flood from turning into database writes. Deliberately NOT a
-# lockout: a lockout would let anyone who knows the tenant id stop the owner pairing.
+# lockout: a single install-wide budget would let anyone who knows the tenant id (a
+# lost device, say) spend it every minute and stop the owner pairing, so each caller
+# gets its own budget and the install-wide ceiling sits well above it.
 _REDEEM_PER_MIN = 10
-_redeem_times: "collections.deque[float]" = collections.deque()
+_REDEEM_ALL_PER_MIN = 60
+# Client address -> attempt times; the "" key holds the install-wide ceiling. Only a
+# counted attempt adds a client, so the ceiling bounds the live keys too.
+_redeem_times: "dict[str, collections.deque[float]]" = {}
 # Polls are cheap reads by a browser that already holds a secret, every ~2 s while it
 # waits; several may wait at once. Counted apart so waiting never locks out redeeming.
 _POLL_PER_MIN = 120
@@ -376,6 +381,26 @@ def _limited(times: "collections.deque[float]", per_min: int) -> bool:
     return False
 
 
+def _redeem_limited(request: "web.Request") -> bool:
+    """True when this caller, or the install as a whole, has redeemed too often."""
+    client = "ip:" + (_forwarded_client_ip(request) or request.remote or "-")
+    now = time.monotonic()
+    for key in [k for k, t in _redeem_times.items() if not t or now - t[-1] > 60]:
+        del _redeem_times[key]
+    mine = _redeem_times.get(client) or collections.deque()
+    every = _redeem_times.get("") or collections.deque()
+    for times in (mine, every):
+        while times and now - times[0] > 60:
+            times.popleft()
+    if len(mine) >= _REDEEM_PER_MIN or len(every) >= _REDEEM_ALL_PER_MIN:
+        return True
+    mine.append(now)
+    every.append(now)
+    _redeem_times[client] = mine
+    _redeem_times[""] = every
+    return False
+
+
 async def handle_os_pair_redeem(request: "web.Request") -> "web.Response":
     # JSON only: a cross-site form post cannot send it without a preflight, which the
     # edge answers for its own origin list, so this cannot be triggered from a page the
@@ -390,7 +415,7 @@ async def handle_os_pair_redeem(request: "web.Request") -> "web.Response":
     if op == "poll":
         if _limited(_poll_times, _POLL_PER_MIN):
             return _error(429, "rate_limited", "Checking too often. Wait a moment.")
-    elif _limited(_redeem_times, _REDEEM_PER_MIN):
+    elif _redeem_limited(request):
         return _error(429, "rate_limited", "Too many pairing attempts. Wait a minute and scan the code again.")
     if not isinstance(body, dict):
         return _error(400, "bad_json", "The pairing request was not valid JSON.")

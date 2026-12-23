@@ -47,7 +47,9 @@ def _violations(schema: dict[str, Any], value: Any, where: str = "$") -> list[st
     unknown = set(schema) - _KNOWN
     assert not unknown, f"{SCHEMA.name} uses keyword(s) this guard cannot evaluate: {sorted(unknown)}"
     out: list[str] = []
-    if "type" in schema and not isinstance(value, _TYPES[schema["type"]]):
+    # `bool` subclasses `int` in Python, but JSON Schema keeps booleans and numbers distinct.
+    numeric_bool = isinstance(value, bool) and schema.get("type") in ("number", "integer")
+    if "type" in schema and (numeric_bool or not isinstance(value, _TYPES[schema["type"]])):
         return [f"{where}: expected {schema['type']}, got {type(value).__name__}"]
     if "enum" in schema and value not in schema["enum"]:
         out.append(f"{where}: {value!r} not in {schema['enum']}")
@@ -68,6 +70,22 @@ def _violations(schema: dict[str, Any], value: Any, where: str = "$") -> list[st
     return out
 
 
+def _unknown_keywords(schema: dict[str, Any], where: str = "$") -> list[str]:
+    """Every keyword outside ``_KNOWN``, anywhere in the schema TREE.
+
+    ``_violations`` only descends into a property some definition actually carries, so a
+    constraint on a property nothing ships yet would otherwise go unread -- and unenforced.
+    """
+    out = [f"{where}: {k}" for k in sorted(set(schema) - _KNOWN)]
+    for key, sub in schema.get("properties", {}).items():
+        out += _unknown_keywords(sub, f"{where}.properties.{key}")
+    for i, branch in enumerate(schema.get("oneOf", [])):
+        out += _unknown_keywords(branch, f"{where}.oneOf[{i}]")
+    if "not" in schema:
+        out += _unknown_keywords(schema["not"], f"{where}.not")
+    return out
+
+
 def _definitions() -> list[Path]:
     return sorted(TOOLS.glob("*.tool.json"))
 
@@ -84,6 +102,8 @@ def test_the_scan_actually_reads_the_tools() -> None:
 
 def test_every_tool_definition_satisfies_the_schema() -> None:
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    unknown = _unknown_keywords(schema)
+    assert not unknown, f"{SCHEMA.name} uses keyword(s) this guard cannot evaluate: {unknown}"
     bad: dict[str, list[str]] = {}
     for path in _definitions():
         problems = _violations(schema, json.loads(path.read_text(encoding="utf-8")))
@@ -115,3 +135,21 @@ def test_the_evaluator_has_teeth() -> None:
     assert _violations(schema, {**ok_exec, "execution": {"type": "http", "target": "x"}})
     # A wrong TYPE is seen, not just a missing key.
     assert _violations(schema, {**ok_runtime, "inputs": "not-a-list"})
+
+
+def test_an_unused_property_is_still_checked_for_keywords() -> None:
+    """A keyword on a property no definition carries yet must still be rejected."""
+    schema = {"type": "object", "properties": {"later": {"type": "string", "minLength": 1}}}
+    assert _unknown_keywords(schema) == ["$.properties.later: minLength"]
+    nested = {"oneOf": [{"not": {"pattern": "x"}}]}
+    assert _unknown_keywords(nested) == ["$.oneOf[0].not: pattern"]
+    assert _unknown_keywords({"type": "object", "properties": {"a": {"type": "string"}}}) == []
+
+
+def test_a_boolean_is_not_a_number() -> None:
+    """Python's ``bool`` is an ``int``; JSON Schema's boolean is not a number."""
+    assert _violations({"type": "integer"}, True)
+    assert _violations({"type": "number"}, False)
+    assert not _violations({"type": "integer"}, 3)
+    assert not _violations({"type": "number"}, 2.5)
+    assert not _violations({"type": "boolean"}, True)

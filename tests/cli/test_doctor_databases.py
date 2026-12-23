@@ -245,3 +245,32 @@ def test_navig_own_stores_use_safe_external_content_triggers(tmp_path):
         "an external-content fts5 index must be maintained with the command syntax "
         f"(INSERT INTO t(t) VALUES('delete', …)), not plain DML — offenders: {offenders}"
     )
+
+
+def test_locked_stores_cannot_wait_past_the_sweep_budget(tmp_path, monkeypatch):
+    """Each locked store waited a fixed 5 s, so two of them blew the 8 s budget (F0569)."""
+    import time
+
+    dbs = [tmp_path / f"locked{i}.db" for i in range(2)] + [tmp_path / "free.db"]
+    for p in dbs:
+        _make_db(p)
+    holders = []
+    for p in dbs[:2]:
+        con = sqlite3.connect(str(p), isolation_level=None)
+        con.execute("BEGIN EXCLUSIVE")
+        holders.append(con)
+    monkeypatch.setattr(doctor, "_local_databases", lambda: list(dbs))
+    monkeypatch.setattr(doctor, "_DB_SCAN_BUDGET_S", 1.0)
+    try:
+        started = time.monotonic()
+        icon, ok, text = _row(doctor.check_databases())
+        elapsed = time.monotonic() - started
+    finally:
+        for con in holders:
+            con.rollback()
+            con.close()
+
+    # A fixed 5 s wait per store measured 7.4 s here; the clamped wait stays near 1 s.
+    assert elapsed < 3.5, f"sweep took {elapsed:.1f}s against a 1s budget"
+    assert ok is False
+    assert "skipped" in text

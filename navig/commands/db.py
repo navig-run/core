@@ -157,6 +157,9 @@ def _get_db_credentials_from_config(
     resolved_user = user
     resolved_password = password
     resolved_db_type = db_type
+    # An explicit --user (even `root`) is the operator's choice and is never rewritten;
+    # only a missing one is filled from config or the engine default.
+    user_supplied = bool(user)
 
     def _same_engine(configured: str | None) -> bool:
         # A login belongs to ONE engine. MariaDB's root password handed to
@@ -177,7 +180,7 @@ def _get_db_credentials_from_config(
                 db_config = {}
 
             # Use app credentials if not provided via command-line
-            if not resolved_user or resolved_user == "root":
+            if not user_supplied:
                 resolved_user = db_config.get("user") or resolved_user
             if not resolved_password:
                 resolved_password = db_config.get("password")
@@ -194,11 +197,15 @@ def _get_db_credentials_from_config(
             if not _same_engine(host_db_config.get("type")):
                 host_db_config = {}
 
-            # Use host root credentials if user is 'root' and no password provided
-            if (not resolved_user or resolved_user == "root") and host_db_config.get(
-                "root_user"
+            # Use host root credentials when no user was chosen (or the chosen one IS
+            # the host's root login) and no password was provided
+            root_user = host_db_config.get("root_user")
+            if root_user and (
+                not resolved_user
+                or (resolved_user == "root" and not user_supplied)
+                or resolved_user == root_user
             ):
-                resolved_user = host_db_config.get("root_user")
+                resolved_user = root_user
                 resolved_password = host_db_config.get("root_password")
 
             if not resolved_db_type:
@@ -210,6 +217,7 @@ def _get_db_credentials_from_config(
     # (there is no `root` role, so the old default could never connect).
     if not resolved_user or (
         resolved_user == "root"
+        and not user_supplied
         and not resolved_password
         and (resolved_db_type or db_type) in ("postgresql", "postgres")
     ):
@@ -280,6 +288,7 @@ def _build_db_command(
     password: str | None = None,
     database: str | None = None,
     container: str | None = None,
+    ssh_user: str | None = None,
 ) -> tuple[str, str | None]:
     """
     Build the remote database command and the stdin that carries its password.
@@ -294,6 +303,8 @@ def _build_db_command(
         password: Database password
         database: Database name (optional)
         container: Docker container name (optional)
+        ssh_user: The OS account SSH lands as (optional) — already ``postgres``
+            means peer auth is satisfied without sudo
     """
     escaped_user = _escape_for_shell(user)
     escaped_query = _escape_for_shell(query)
@@ -317,7 +328,7 @@ def _build_db_command(
 
         if password:
             db_cmd = cmd
-        elif user == "postgres" and not container:
+        elif user == "postgres" and not container and ssh_user != "postgres":
             # Stock PostgreSQL authenticates the local socket by PEER: the OS
             # user must be the role. SSH lands as root, so `psql -U postgres`
             # was refused ("Peer authentication failed") — run it AS postgres.
@@ -339,7 +350,10 @@ def _execute_db_query(
     container: str | None = None,
 ) -> tuple[bool, str, str]:
     """Execute a database query via SSH."""
-    cmd, stdin = _build_db_command(db_type, query, user, password, database, container)
+    cmd, stdin = _build_db_command(
+        db_type, query, user, password, database, container,
+        ssh_user=getattr(discovery, "user", None),
+    )
     if stdin is None:
         return discovery._execute_ssh(cmd)
     return discovery._execute_ssh(cmd, stdin=stdin)
@@ -458,7 +472,7 @@ def db_containers_cmd(options: dict[str, Any]):
 def db_query_cmd(
     query: str,
     container: str | None,
-    user: str,
+    user: str | None,
     password: str | None,
     database: str | None,
     db_type: str | None,
@@ -477,13 +491,11 @@ def db_query_cmd(
         if _postgres_has_database(discovery, database):
             db_type = "postgresql"
 
-    # Resolve credentials from app/host config
-    # Only use CLI-provided credentials if they differ from defaults
-    cli_user_provided = user != "root"  # Check if user explicitly provided
+    # Resolve credentials from app/host config (``user`` is None when --user was omitted)
     user, password, db_type_from_config = _get_db_credentials_from_config(
         config_manager,
         host_name,
-        user if cli_user_provided else None,  # Only pass if explicitly provided
+        user,
         password,
         db_type,
     )
@@ -627,7 +639,7 @@ def db_query_cmd(
 )
 def db_list_cmd(
     container: str | None,
-    user: str,
+    user: str | None,
     password: str | None,
     db_type: str | None,
     options: dict[str, Any],
@@ -749,7 +761,7 @@ def db_list_cmd(
 def db_tables_cmd(
     database: str,
     container: str | None,
-    user: str,
+    user: str | None,
     password: str | None,
     db_type: str | None,
     options: dict[str, Any],
@@ -860,7 +872,7 @@ def db_dump_cmd(
     database: str,
     output: Path | None,
     container: str | None,
-    user: str,
+    user: str | None,
     password: str | None,
     db_type: str | None,
     options: dict[str, Any],
@@ -948,7 +960,7 @@ def db_dump_cmd(
 
 def db_shell_cmd(
     container: str | None,
-    user: str,
+    user: str | None,
     password: str | None,
     database: str | None,
     db_type: str | None,
@@ -1078,7 +1090,9 @@ def db_show(
     container: str | None = typer.Option(
         None, "--container", "-c", help="Docker container name"
     ),
-    user: str = typer.Option("root", "--user", "-u", help="Database user"),
+    user: str | None = typer.Option(
+        None, "--user", "-u", help="Database user (default: from config, else root / postgres)"
+    ),
     password: str | None = typer.Option(
         None, "--password", "-p", help="Database password"
     ),
@@ -1119,7 +1133,9 @@ def db_run(
     container: str | None = typer.Option(
         None, "--container", "-c", help="Docker container name"
     ),
-    user: str = typer.Option("root", "--user", "-u", help="Database user"),
+    user: str | None = typer.Option(
+        None, "--user", "-u", help="Database user (default: from config, else root / postgres)"
+    ),
     password: str | None = typer.Option(
         None, "--password", "-p", help="Database password"
     ),
@@ -1197,7 +1213,9 @@ def db_query_new(
     container: str | None = typer.Option(
         None, "--container", "-c", help="Docker container name"
     ),
-    user: str = typer.Option("root", "--user", "-u", help="Database user"),
+    user: str | None = typer.Option(
+        None, "--user", "-u", help="Database user (default: from config, else root / postgres)"
+    ),
     password: str | None = typer.Option(
         None, "--password", "-p", help="Database password"
     ),
@@ -1274,7 +1292,9 @@ def db_list_new(
     container: str | None = typer.Option(
         None, "--container", "-c", help="Docker container name"
     ),
-    user: str = typer.Option("root", "--user", "-u", help="Database user"),
+    user: str | None = typer.Option(
+        None, "--user", "-u", help="Database user (default: from config, else root / postgres)"
+    ),
     password: str | None = typer.Option(
         None, "--password", "-p", help="Database password"
     ),
@@ -1302,7 +1322,9 @@ def db_tables_new(
     container: str | None = typer.Option(
         None, "--container", "-c", help="Docker container name"
     ),
-    user: str = typer.Option("root", "--user", "-u", help="Database user"),
+    user: str | None = typer.Option(
+        None, "--user", "-u", help="Database user (default: from config, else root / postgres)"
+    ),
     password: str | None = typer.Option(
         None, "--password", "-p", help="Database password"
     ),
@@ -1328,7 +1350,9 @@ def db_dump_new(
     container: str | None = typer.Option(
         None, "--container", "-c", help="Docker container name"
     ),
-    user: str = typer.Option("root", "--user", "-u", help="Database user"),
+    user: str | None = typer.Option(
+        None, "--user", "-u", help="Database user (default: from config, else root / postgres)"
+    ),
     password: str | None = typer.Option(
         None, "--password", "-p", help="Database password"
     ),
@@ -1359,7 +1383,9 @@ def db_shell_new(
     container: str | None = typer.Option(
         None, "--container", "-c", help="Docker container name"
     ),
-    user: str = typer.Option("root", "--user", "-u", help="Database user"),
+    user: str | None = typer.Option(
+        None, "--user", "-u", help="Database user (default: from config, else root / postgres)"
+    ),
     password: str | None = typer.Option(
         None, "--password", "-p", help="Database password"
     ),

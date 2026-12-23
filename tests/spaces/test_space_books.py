@@ -145,6 +145,19 @@ def test_cli_books_target_space_by_path(tmp_path, monkeypatch):
     assert load_space_manifest(active).books is None  # active space untouched
 
 
+def test_cli_books_active_space_with_non_default_root(tmp_path, monkeypatch):
+    """`space switch` stores <space>/<root> as the working dir — write the space's manifest."""
+    space = _space(tmp_path, {"id": "co", "root": "src"})
+    (space / "src").mkdir()
+    _activate(monkeypatch, (space / "src").resolve())
+    from navig.commands.space import space_app
+
+    res = _runner().invoke(space_app, ["books", "Company"])
+    assert res.exit_code == 0, res.output
+    assert load_space_manifest(space).books == "Company"
+    assert not (space / "src" / ".navig").exists()
+
+
 # ── navig space init --books (seed at creation) ───────────────────────────────
 
 def _no_registry(monkeypatch) -> None:
@@ -187,3 +200,22 @@ def test_cli_init_dry_run_books_writes_nothing(tmp_path, monkeypatch):
     )
     assert res.exit_code == 0, res.output
     assert not (dest / ".navig" / "space.json").exists()   # dry-run wrote nothing
+
+
+def test_cli_init_books_write_oserror_is_best_effort(tmp_path, monkeypatch):
+    """A plain OSError from the manifest write (read-only file) must not fail init."""
+    _no_registry(monkeypatch)
+    import navig.spaces.space_manifest as sm
+
+    def _boom(*_a, **_k):
+        raise PermissionError("read-only manifest")
+
+    monkeypatch.setattr(sm, "set_manifest_field", _boom)
+    dest = tmp_path / "ro"
+    from navig.commands.space import space_app
+
+    res = _runner().invoke(
+        space_app, ["init", "ro", "--path", str(dest), "--books", "Company", "--no-links"]
+    )
+    assert res.exit_code == 0, res.output
+    assert "couldn't set the book" in res.output

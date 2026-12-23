@@ -227,3 +227,12 @@ def test_a_bad_flag_on_a_real_command_gets_no_hint_end_to_end(tmp_path: Path) ->
     out = r.stdout + r.stderr
     assert r.returncode == 2, out
     assert "Did you mean?" not in out, out
+
+
+def test_a_bad_option_gets_no_transposition_hint(tmp_path: Path) -> None:
+    """`init space` is a transposition; with a bad option the option is what failed,
+    and ``extract_non_global_tokens`` had already dropped it from the tokens."""
+    result = _run(["init", "space", "--definitely-not-a-flag"], tmp_path)
+
+    assert result.returncode == 2
+    assert "navig space init" not in result.stdout + result.stderr

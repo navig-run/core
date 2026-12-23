@@ -285,3 +285,12 @@ async def test_a_failed_send_gives_the_claim_back_so_the_retry_arrives(monkeypat
     await _deliver(retry, store, _reminder(retry_count=1))
     assert len(retry.sent) == 1  # the retry was not swallowed as a duplicate
     assert store.completed == [7]
+
+
+async def test_two_reminders_with_the_same_words_both_arrive(monkeypatch):
+    """Two rows are two reminders: the retry claim must not swallow the second."""
+    _patch_prefs(monkeypatch, telegram_on=True, others=[])
+    store, channel = _FakeStore(), _FakeChannel()
+    await _deliver(channel, store, _reminder(id=7, message="stand up and stretch"))
+    await _deliver(channel, store, _reminder(id=8, message="stand up and stretch"))
+    assert len(channel.sent) == 2

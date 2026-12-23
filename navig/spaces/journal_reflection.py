@@ -89,19 +89,22 @@ def closes_a_week(day: str) -> bool:
         return False
 
 
-def week_text(tracker: Path, end: date) -> str | None:
-    """The seven days ending on *end*, assembled for reading — or ``None``.
+def week_text(tracker: Path, end: date, start: date | None = None) -> str | None:
+    """The seven days ending on *end* (or *start*..*end*), assembled for reading — or ``None``.
 
     ``None`` means "not enough of a week to read", by ``MIN_ENTRIES_FOR_A_WEEK``.
-    Each day is headed by its date so the reader can quote across days.
+    Each day is headed by its date so the reader can quote across days. *start*
+    lets a review of another length (``habit review --days N``) read back exactly
+    its own window instead of a fixed seven days.
     """
-    entries = journal.entries_between(tracker, end - timedelta(days=6), end)
+    first = start if start is not None else end - timedelta(days=6)
+    entries = journal.entries_between(tracker, first, end)
     if len(entries) < MIN_ENTRIES_FOR_A_WEEK:
         return None
     return "\n\n".join(f"### {day}\n\n{text}" for day, text in entries)
 
 
-async def week(tracker: Path, end: date) -> str | None:
+async def week(tracker: Path, end: date, start: date | None = None) -> str | None:
     """A reflection over the week ending on *end*, or ``None`` when there is none.
 
     ``None`` covers every "nothing to say" case — the toggle is off, too few
@@ -111,7 +114,7 @@ async def week(tracker: Path, end: date) -> str | None:
     """
     if not is_enabled():
         return None
-    text = week_text(tracker, end)
+    text = week_text(tracker, end, start)
     if text is None:
         return None
     from navig.telegram import ai_actions

@@ -82,6 +82,28 @@ def _callee_names(node: ast.AST) -> set[str]:
     return names
 
 
+# Builtins that only reshape what they are handed. ``sorted(producer()) == []`` proves
+# ``producer`` empty, not ``sorted`` -- recording the wrapper would mark every loop over
+# any ``sorted(...)`` in the file as one over a proven-empty producer.
+_WRAPPERS = {"list", "sorted", "tuple", "set", "frozenset", "dict", "reversed"}
+
+
+def _producer_head(node: ast.expr) -> str:
+    """The producer an ``<expr> == []`` comparison is about: the compared call's head.
+
+    Only the outermost call counts (``a.b(x).c()`` -> ``c``), unwrapping the reshaping
+    builtins in ``_WRAPPERS``; the names of calls nested in its arguments are NOT evidence.
+    """
+    while isinstance(node, ast.Call):
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        if isinstance(func, ast.Name) and name in _WRAPPERS and node.args:
+            node = node.args[0]
+            continue
+        return name
+    return ""
+
+
 def _is_empty_literal(node: ast.expr) -> bool:
     if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
         return not node.elts
@@ -99,8 +121,31 @@ def _producers_proven_empty(tree: ast.Module) -> set[str]:
         test = node.test
         if isinstance(test, ast.Compare) and len(test.ops) == 1 and isinstance(test.ops[0], ast.Eq):
             if _is_empty_literal(test.comparators[0]):
-                proven |= _callee_names(test.left)
+                head = _producer_head(test.left)
+                if head:
+                    proven.add(head)
     return proven
+
+
+def _proven_non_empty_before(func: ast.AST, name: str, line: int) -> bool:
+    """Whether ``func`` establishes ``name`` is non-empty on a line before ``line``.
+
+    Only code BEFORE the loop counts: an ``assert name`` after it runs once the loop has
+    already iterated zero times, and a mention in a comment is not code at all.
+    """
+    for node in ast.walk(func):
+        if getattr(node, "lineno", line) >= line:
+            continue
+        if isinstance(node, ast.Assert) and ast.unparse(node).startswith(f"assert {name}"):
+            return True
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "len"
+            and any(isinstance(a, ast.Name) and a.id == name for a in node.args)
+        ):
+            return True
+    return False
 
 
 def _offenders() -> tuple[list[str], int, int]:
@@ -142,7 +187,6 @@ def _offenders() -> tuple[list[str], int, int]:
                         if isinstance(target, ast.Name):
                             produced_by[target.id] = producer
 
-            body_src = ast.unparse(func)
             for loop in ast.walk(func):
                 if not isinstance(loop, (ast.For, ast.AsyncFor)):
                     continue
@@ -155,8 +199,8 @@ def _offenders() -> tuple[list[str], int, int]:
                     name = loop.iter.id
                     if produced_by.get(name) not in proven:
                         continue
-                    # anything establishing non-emptiness clears it
-                    if f"assert {name}" in body_src or f"len({name})" in body_src:
+                    # anything establishing non-emptiness BEFORE the loop clears it
+                    if _proven_non_empty_before(func, name, loop.lineno):
                         continue
                     detail = f"for … in {name} = {produced_by[name]}()"
                 elif isinstance(loop.iter, ast.Call):
@@ -197,3 +241,37 @@ def test_no_loop_asserts_over_a_producer_proven_to_return_nothing():
         + "\n\nBind the result and `assert <name>` before the loop. If the loop legitimately "
         f"may iterate zero times, put `# {_EXEMPT_MARKER}` on the `for` line with a reason."
     )
+
+
+def test_only_the_compared_producer_counts_as_proven_empty():
+    """``sorted(glob(...)) == []`` proves ``glob`` empty -- not ``sorted``, and not the
+    names of calls buried in its arguments."""
+    tree = ast.parse(
+        "def test_a():\n"
+        "    assert sorted(find_items(make_key('x'))) == []\n"
+        "    assert list(store.rows()) == {}\n"
+    )
+    assert _producers_proven_empty(tree) == {"find_items", "rows"}
+
+
+def test_only_a_non_emptiness_check_before_the_loop_clears_it():
+    """An ``assert xs`` AFTER the loop runs once the loop has iterated zero times."""
+    func = ast.parse(
+        "def test_a():\n"
+        "    xs = chunk_text('abc')\n"
+        "    for x in xs:\n"
+        "        assert x\n"
+        "    assert xs\n"
+        "    assert len(xs) == 1\n"
+    ).body[0]
+    loop = func.body[1]
+    assert not _proven_non_empty_before(func, "xs", loop.lineno)
+
+    func = ast.parse(
+        "def test_b():\n"
+        "    xs = chunk_text('abc')\n"
+        "    assert len(xs) == 1\n"
+        "    for x in xs:\n"
+        "        assert x\n"
+    ).body[0]
+    assert _proven_non_empty_before(func, "xs", func.body[2].lineno)

@@ -71,7 +71,7 @@ class InterpreterAudit:
     below_floor: tuple[str, ...] = ()
     #: Declared editable here, but installed in that interpreter as an ordinary copy.
     shadowed: tuple[str, ...] = ()
-    #: Repo-relative paths covering ``stale`` and ``shadowed`` — one remedy, one resolve.
+    #: Absolute paths covering ``stale`` and ``shadowed`` — one remedy, one resolve.
     fix_paths: tuple[str, ...] = ()
     #: ``(dist, path)`` — installed editable from a folder that no longer exists.
     dead: tuple[tuple[str, str], ...] = ()
@@ -131,10 +131,24 @@ def list_interpreters() -> list[str]:
     return unique
 
 
+def _exe_identity(exe: str) -> str:
+    """One key per interpreter: the resolved executable, with Windows' windowless
+    ``pythonw.exe`` folded onto the ``python.exe`` beside it."""
+    from navig.platform import capabilities  # noqa: PLC0415
+
+    path = Path(exe).resolve()
+    if capabilities.is_windows() and path.name.lower() == "pythonw.exe":
+        path = path.with_name("python.exe")
+    return _key(str(path))
+
+
 def _is_current(exe: str) -> bool:
-    """Same install as the running interpreter (python.exe and pythonw.exe alike)."""
-    here = Path(sys.executable).resolve().parent
-    return _key(str(Path(exe).resolve().parent)) == _key(str(here))
+    """The running interpreter itself (python.exe and pythonw.exe alike).
+
+    The EXECUTABLE, not its directory: ``/usr/bin/python3.11`` and ``/usr/bin/python3.12``
+    share a parent and are different interpreters with different site-packages.
+    """
+    return _exe_identity(exe) == _exe_identity(sys.executable)
 
 
 def _probe(exe: str) -> dict[str, list] | None:
@@ -198,10 +212,7 @@ def _judge(
             stale.append((dist, version, declared))
             if _below_floor(version, floors.get(dist.lower(), [])):
                 below.append(dist)
-        try:
-            fix.append(source.relative_to(root).as_posix())
-        except ValueError:
-            fix.append(str(source))
+        fix.append(str(source))
     return InterpreterAudit(
         executable=exe,
         stale=tuple(stale),

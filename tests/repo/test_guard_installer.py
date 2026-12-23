@@ -127,6 +127,35 @@ def test_install_writes_hooks_wiring_and_gitignore(target: Path) -> None:
     assert ".dev/" in gitignore
 
 
+def test_install_warns_when_only_settings_is_reincluded(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`.claude/*` ignored with only `!.claude/settings.json` re-included commits wiring
+    that points at hook scripts a fresh clone never gets. That must not install silently."""
+    from navig import console_helper as ch
+
+    (target / ".gitignore").write_text(".claude/*\n!.claude/settings.json\n", encoding="utf-8")
+    warnings: list[str] = []
+    monkeypatch.setattr(ch, "warning", lambda msg, *a, **k: warnings.append(msg))
+
+    guard_install_cmd(repo=str(target))
+
+    assert any("hooks/" in w and "agent_lock.py" in w for w in warnings), warnings
+
+
+def test_install_does_not_warn_when_hooks_are_committable(
+    target: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from navig import console_helper as ch
+
+    warnings: list[str] = []
+    monkeypatch.setattr(ch, "warning", lambda msg, *a, **k: warnings.append(msg))
+
+    guard_install_cmd(repo=str(target))
+
+    assert warnings == []
+
+
 def test_install_is_idempotent_and_preserves_user_hooks(target: Path) -> None:
     claude_dir = target / ".claude"
     claude_dir.mkdir()

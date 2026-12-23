@@ -534,9 +534,8 @@ def init_debug_logger(
         from navig.debug_logger import DebugLogger
 
         cfg = raw_cfg or {}
-        log_path_str = cfg.get("debug_log_path")
         debug_logger = DebugLogger(
-            log_path=Path(log_path_str) if log_path_str else None,
+            log_path=configured_debug_log_path(raw_cfg),
             max_size_mb=cfg.get("debug_log_max_size_mb", 10),
             max_files=cfg.get("debug_log_max_files", 5),
             truncate_output_kb=cfg.get("debug_log_truncate_output_kb", 10),
@@ -566,6 +565,18 @@ def init_debug_logger(
     except Exception as exc:
         if verbose:
             ch.warning(f"Failed to initialise debug logger: {exc}")
+
+
+def configured_debug_log_path(cfg: dict | None = None) -> Path | None:
+    """The global config's ``debug_log_path`` override, or ``None`` for the platform default.
+
+    The ONE resolver shared by the writer (:func:`init_debug_logger`) and the readers
+    (``navig debug`` / ``tail`` / ``clear``), so they never point at different files.
+    """
+    if cfg is None:
+        _, cfg = _resolve_debug_log_flag(False)
+    value = (cfg or {}).get("debug_log_path")
+    return Path(str(value)).expanduser() if value else None
 
 
 def _resolve_debug_log_flag(flag: bool) -> tuple[bool, dict | None]:

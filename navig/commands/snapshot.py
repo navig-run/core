@@ -62,7 +62,7 @@ def snapshot_versions(
         )
         raise typer.Exit(1)
 
-    session_id = session or _latest_session()
+    session_id = session or _latest_session(store, filepath)
     if not session_id:
         ch.error("No session ID provided and no recent session found.")
         raise typer.Exit(1)
@@ -127,7 +127,7 @@ def snapshot_diff(
         ch.warning("File history is disabled — no versions to diff.")
         raise typer.Exit(1)
 
-    session_id = session or _latest_session()
+    session_id = session or _latest_session(store, filepath)
     if not session_id:
         ch.error("No session ID found.")
         raise typer.Exit(1)
@@ -192,7 +192,7 @@ def snapshot_restore(
         ch.warning("File history is disabled.")
         raise typer.Exit(1)
 
-    session_id = session or _latest_session()
+    session_id = session or _latest_session(store, filepath)
     if not session_id:
         ch.error("No session ID found.")
         raise typer.Exit(1)
@@ -246,30 +246,16 @@ def snapshot_create(
 # Helper
 # ──────────────────────────────────────────────────────────────────────
 
-def _latest_session() -> str | None:
-    """Resolve the most recently active gateway session key.
+def _latest_session(store, filepath: str) -> str | None:
+    """The session holding the newest stored version of *filepath*, or None.
 
-    File snapshots are keyed by the gateway session that made the edit
-    (``~/.navig/file-cache/<session_id>/``), so the newest session is the best
-    default when the user omits ``--session``. Queries the gateway's
-    ``/sessions`` endpoint and returns the key with the latest ``updated_at``
-    (ISO timestamps sort chronologically). Returns None when the gateway is
-    unreachable or has no sessions — callers then require an explicit
-    ``--session``.
+    Resolved from the file-history store itself: checkpoints are keyed by the
+    session the writer passed (today the operation record id, see
+    ``operation_recorder``), so a gateway ``/sessions`` key named a directory that
+    never received a backup and every default lookup reported "no versions".
+    Returns None when nothing is stored — callers then require ``--session``.
     """
     try:
-        from navig.gateway_client import gateway_request
-
-        resp = gateway_request("GET", "/sessions", timeout=2.0)
-        if resp is None or resp.status_code != 200:
-            return None
-        sessions = resp.json().get("sessions", [])
-        if not sessions:
-            return None
-        latest = max(
-            sessions,
-            key=lambda s: s.get("updated_at") or s.get("created_at") or "",
-        )
-        return latest.get("key")
-    except Exception:
+        return store.latest_session_for(filepath)
+    except OSError:
         return None

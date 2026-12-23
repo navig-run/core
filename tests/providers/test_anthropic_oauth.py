@@ -24,6 +24,7 @@ from navig.providers.clients import (
     AnthropicClient,
     CompletionRequest,
     Message,
+    ProviderError,
     get_builtin_provider,
 )
 
@@ -170,3 +171,53 @@ async def test_retry_on_429_honoring_retry_after():
     ))
     assert calls["n"] == 2  # retried once then succeeded
     assert resp.content == "ok"
+
+
+def _sse(*events: dict) -> bytes:
+    return b"".join(f"data: {json.dumps(e)}\n\n".encode() for e in events)
+
+
+async def test_stream_open_retries_a_transient_overload():
+    """Long Telegram turns stream; a momentary 529 must be retried like complete() does,
+    not cool the account or fall back to another model on the first try."""
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(529, headers={"retry-after": "0"},
+                                  json={"error": {"type": "overloaded_error", "message": "busy"}})
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=_sse(
+            {"type": "message_start", "message": {"usage": {"input_tokens": 1}}},
+            {"type": "content_block_delta", "index": 0,
+             "delta": {"type": "text_delta", "text": "ok"}},
+            {"type": "message_stop"},
+        ))
+
+    client = _anthropic_client(api_key="sk-test", handler=handler)
+    text = ""
+    async for chunk in client.complete_stream(CompletionRequest(
+        messages=[Message(role="user", content="hi")],
+        model="claude-3-5-haiku-20241022", max_tokens=1,
+    )):
+        text += chunk.delta or ""
+    assert calls["n"] == 2
+    assert text == "ok"
+
+
+async def test_stream_open_fails_fast_on_a_non_retryable_status():
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(400, json={"error": {"type": "invalid_request_error",
+                                                   "message": "bad"}})
+
+    client = _anthropic_client(api_key="sk-test", handler=handler)
+    with pytest.raises(ProviderError):
+        async for _ in client.complete_stream(CompletionRequest(
+            messages=[Message(role="user", content="hi")],
+            model="claude-3-5-haiku-20241022", max_tokens=1,
+        )):
+            pass
+    assert calls["n"] == 1

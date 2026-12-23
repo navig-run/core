@@ -58,10 +58,39 @@ async def test_a_telegram_user_who_is_not_the_operator_is_refused(monkeypatch) -
         "navig.gateway.deck.auth._deck_config",
         {"allowed_users": [42], "allowed_users_configured": True},
     )
+    monkeypatch.setattr(
+        "navig.messaging.notify_operator.resolve_operator_chat_id", lambda: "42"
+    )
     stranger = await planner.handle_planner_today(_Req(local=False, user_id=99))
     assert stranger.status == 403
     operator = await planner.handle_planner_today(_Req(local=False, user_id=42))
     assert operator.status == 200
+
+
+async def test_a_second_allowlisted_user_is_not_the_operator(monkeypatch) -> None:
+    """Being allowed onto the Deck is not being the operator: with allowed_users=[42, 7]
+    the Planner (the operator's own tasks and reminders) is 42's alone."""
+    monkeypatch.setattr(
+        "navig.gateway.deck.auth._deck_config",
+        {"allowed_users": {42, 7}, "allowed_users_configured": True},
+    )
+    monkeypatch.setattr(
+        "navig.messaging.notify_operator.resolve_operator_chat_id", lambda: "42"
+    )
+    assert (await planner.handle_planner_today(_Req(local=False, user_id=7))).status == 403
+    assert (await planner.handle_planner_today(_Req(local=False, user_id=42))).status == 200
+
+
+def test_the_operator_of_a_scalar_allowlist_is_the_whole_id(monkeypatch) -> None:
+    """`navig config set telegram.allowed_users 12345` stores a string; its first
+    CHARACTER is not the operator."""
+    from navig.messaging import notify_operator
+
+    class _Cfg:
+        global_config = {"telegram": {"allowed_users": "12345, 678"}}
+
+    monkeypatch.setattr("navig.config.get_config_manager", lambda: _Cfg())
+    assert notify_operator.resolve_operator_chat_id() == "12345"
 
 
 async def test_with_no_allowlist_only_the_operator_chat_passes(monkeypatch) -> None:
@@ -164,6 +193,9 @@ async def test_followups_are_operator_only_and_wire_the_followup_service(monkeyp
     monkeypatch.setattr(
         "navig.gateway.deck.auth._deck_config",
         {"allowed_users": [42], "allowed_users_configured": True},
+    )
+    monkeypatch.setattr(
+        "navig.messaging.notify_operator.resolve_operator_chat_id", lambda: "42"
     )
     refused = await planner.handle_planner_followups(_Req(local=False, user_id=99))
     assert refused.status == 403

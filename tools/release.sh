@@ -9,7 +9,8 @@
 #
 # What it does, in order — each step is a precondition of the next:
 #   1. guards: on main, clean tree, tag absent (local + origin), pyproject.toml == <version>
-#   2. changelog rotated under ## [<version>] (idempotent after version_bump) + manifests, committed
+#   2. changelog rotated under ## [<version>] (idempotent after version_bump) + manifests + the
+#      site snapshots (cli-reference, bay-catalog) regenerated for <version>, committed
 #   3. build wheel + sdist, `twine check`, and the REAL-INSTALL smoke (scripts/verify-install.mjs)
 #      — the gate that catches what pytest against the repo cannot; skip with --skip-verify
 #   4. push main, tag, push the tag
@@ -122,8 +123,23 @@ echo "Syncing version manifests to $VERSION..."
 
 git add latest.json CHANGELOG.md
 git add -A changelog.d 2>/dev/null || true   # the fragments the rotation consumed
+
+# ── Site snapshots: describe THIS release, in the commit that gets tagged ──────
+# latest.json now names $VERSION, and core/tests/release/test_site_snapshot_matches_release.py
+# fails until the committed snapshots carry the same navigVersion — so leaving them as a
+# post-release step made the tagged commit, and every gate after it, red. The release
+# tree IS what ships, so the cli-reference reads its local manifest (NAVIG_COMMANDS_LOCAL)
+# rather than the not-yet-pushed tag's. Skipped in a standalone-core checkout.
+WWW_DIR="$CORE_DIR/../web/www"
+if [[ -f "$WWW_DIR/scripts/build-cli-reference.mjs" ]]; then
+  echo "Regenerating the site snapshots for $VERSION..."
+  (cd "$WWW_DIR" && NAVIG_COMMANDS_LOCAL=1 node scripts/build-cli-reference.mjs && node scripts/build-bay-catalog.mjs)
+  git add ../web/www/content/cli-reference.generated.json \
+          ../web/www/content/bay-catalog.generated.json \
+          navig/data/bay-catalog.json
+fi
 if ! git diff --cached --quiet; then
-  git commit -m "chore(release): sync version manifests and changelog to $VERSION"
+  NAVIG_ALLOW_MAIN_COMMIT=1 git commit -m "chore(release): sync version manifests and changelog to $VERSION"
   echo "Release commit created."
 fi
 
@@ -167,10 +183,11 @@ git push origin "$TAG"
 echo "Tag $TAG pushed to origin."
 
 # ── Publish to PyPI ───────────────────────────────────────────────────────────
-# The org's GitHub Actions is billing-blocked: the tag workflow (release.yml) does not
-# run, so nothing publishes unless this does. 3.25.0 went out this way.
+# 3.25.0 went out this way while the org's GitHub Actions was billing-blocked. The tag
+# push above also starts release.yml, so every step from here on tolerates the workflow
+# having done it first: an already-uploaded file, an existing release, a moved main.
 if [[ "$PUBLISH" == "true" ]]; then
-  "$PYTHON" -m twine upload dist/*
+  "$PYTHON" -m twine upload --skip-existing dist/*
   echo "Published $VERSION to PyPI."
 else
   echo ""
@@ -183,8 +200,12 @@ fi
 # --generate-notes appends GitHub's "What's Changed" PR list after our body, exactly as
 # release.yml's action does — one shape either way.
 if command -v gh &>/dev/null; then
-  if gh release create "$TAG" --title "NAVIG $TAG" --notes-file "$NOTES_FILE" --generate-notes dist/*; then
+  if gh release view "$TAG" >/dev/null 2>&1; then
+    echo "GitHub Release $TAG already exists (the tag workflow made it); its assets are left alone."
+  elif gh release create "$TAG" --title "NAVIG $TAG" --notes-file "$NOTES_FILE" --generate-notes dist/*; then
     echo "GitHub Release $TAG created with the changelog notes and $(ls dist | wc -l | tr -d ' ') asset(s)."
+  elif gh release view "$TAG" >/dev/null 2>&1; then
+    echo "GitHub Release $TAG was created by the tag workflow meanwhile; its assets are left alone."
   else
     echo "WARN: gh release create failed - create it by hand: gh release create $TAG --notes-file $NOTES_FILE dist/*"
     exit 1
@@ -197,15 +218,19 @@ fi
 
 # ── Record the release in the manifest, now that its asset exists ──────────────
 # The tool HEADs the asset and writes its URL only when it is really there; before this
-# point that is null. Same second commit release.yml makes, done here because it cannot.
+# point that is null. Same second commit release.yml makes; whichever runs second replays on top.
 "$PYTHON" tools/_version_sync.py --version "$VERSION" --released-at "$(date -u +%Y-%m-%d)"
 git add latest.json
 for www_rel in ../web/www/content/copy.ts ../web/www/public/latest.json; do
   [[ -f "$www_rel" ]] && git add "$www_rel"
 done
 if ! git diff --cached --quiet; then
-  git commit -m "chore(release): record $TAG asset in latest.json"
-  git push origin main
+  NAVIG_ALLOW_MAIN_COMMIT=1 git commit -m "chore(release): record $TAG asset in latest.json"
+  if ! git push origin main; then
+    # The tag workflow pushed its own metadata commit first. Replay ours on top of it.
+    git pull --rebase -X theirs origin main
+    git push origin HEAD:main
+  fi
   echo "latest.json now records the verified $TAG asset."
 fi
 

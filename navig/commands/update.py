@@ -291,14 +291,16 @@ def _step_doctor(skip_sections: frozenset[str] | set[str] = frozenset()):
     warnings = []
     try:
         # collect_report is the canonical programmatic doctor seam — the exact
-        # checks `navig doctor --json` runs. skip_deps: the package refresh ran
-        # as the update step just before this, so re-probing pip here is
-        # redundant (and slow). Any non-ok row (⚠ warn or ✗ fail) is surfaced.
+        # checks `navig doctor --json` runs, INCLUDING the Python Deps import
+        # probe: a package refresh that exits 0 can still leave a runtime import
+        # (yaml, rich, pydantic, cryptography) broken, and skipping that section
+        # reported such an install as "no issues". The probe is in-process imports
+        # only — no pip, no network. Any non-ok row (⚠ warn or ✗ fail) is surfaced.
         # skip_sections lets the caller drop rows that are transiently misleading
         # mid-update (e.g. "Daemon" freshness right before the reload step).
         from navig.commands.doctor import collect_report
 
-        report = collect_report(quiet=True, skip_deps=True)
+        report = collect_report(quiet=True, skip_deps=False)
         for section in report.get("sections", []):
             if section.get("name") in skip_sections:
                 continue
@@ -1176,14 +1178,15 @@ def update_source(
     src_cfg = cm.get("update.source", {"type": "pypi", "package": "navig"}) or {}
     channel = cm.get("update.channel", "stable") or "stable"
 
-    if json_out:
-        typer.echo(json.dumps({"source": src_cfg, "channel": channel}, indent=2))
-        return
-
     # `--no-show` was declared and never read, so it displayed the config anyway. Its one
     # coherent meaning is "resolve the source and say nothing" -- a script checking that a
-    # source is configured without wanting the table -- which is what it does now.
+    # source is configured without wanting the table -- which is what it does now. It is
+    # checked before either renderer: `--json` picks the format, it does not undo silence.
     if not show:
+        return
+
+    if json_out:
+        typer.echo(json.dumps({"source": src_cfg, "channel": channel}, indent=2))
         return
 
     con = _con()

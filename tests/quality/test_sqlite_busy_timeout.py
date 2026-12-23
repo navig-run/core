@@ -59,6 +59,14 @@ _ALLOWLIST: dict[str, str] = {
         "FIXED temp filename, which two overlapping calls really did contend on — fixed by giving "
         "it a unique file rather than by waiting on a lock.)"
     ),
+    "core/navig/memory/knowledge_migration.py": (
+        "_online_copy's DESTINATION connect is a fresh temp file only this call can see (the "
+        "engine.py backup shape); its source connect passes timeout=."
+    ),
+    "plugins/navig-pentest/navig_pentest/wireless.py": (
+        "parse_kismet_db opens an EXTERNAL Kismet evidence file read-only (mode=ro) once, like "
+        "firefox.py; the module's own store sets PRAGMA busy_timeout in its connect."
+    ),
 }
 
 
@@ -73,30 +81,50 @@ def _is_sqlite_connect(node: ast.AST) -> bool:
     )
 
 
-def _connect_has_timeout_kwarg(tree: ast.AST) -> bool:
-    """Any ``sqlite3.connect(..., timeout=N)`` — the connect-level busy timeout (seconds)."""
-    for n in ast.walk(tree):
-        if _is_sqlite_connect(n) and any(kw.arg == "timeout" for kw in n.keywords):
-            return True
-    return False
+def _sets_busy_timeout(scope: ast.AST) -> bool:
+    """``scope`` executes a ``busy_timeout`` PRAGMA — a string CONSTANT, so a comment is not one."""
+    return any(
+        isinstance(n, ast.Constant) and isinstance(n.value, str) and "busy_timeout" in n.value
+        for n in ast.walk(scope)
+    )
 
 
-def _has_sqlite_connect(tree: ast.AST) -> bool:
-    return any(_is_sqlite_connect(n) for n in ast.walk(tree))
+def _is_protected(call: ast.Call, scope: ast.AST) -> bool:
+    """This connect passes ``timeout=``, opens ``:memory:``, or its function sets the PRAGMA."""
+    if any(kw.arg == "timeout" for kw in call.keywords):
+        return True
+    if call.args and isinstance(call.args[0], ast.Constant) and call.args[0].value == ":memory:":
+        return True                           # private to this connection: nothing to contend
+    return _sets_busy_timeout(scope)
+
+
+def _unprotected_connects(tree: ast.Module) -> list[int]:
+    """Line of every ``sqlite3.connect`` with no busy timeout of its OWN.
+
+    Judged per call site against its enclosing function (the module for a top-level
+    connect): one protected connect, or a ``busy_timeout`` in a comment, must not vouch
+    for a second bare connect elsewhere in the same file.
+    """
+    found: list[int] = []
+
+    def visit(node: ast.AST, scope: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            inner = child if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else scope
+            if _is_sqlite_connect(child) and not _is_protected(child, scope):
+                found.append(child.lineno)
+            visit(child, inner)
+
+    visit(tree, tree)
+    return found
 
 
 def _is_offender(path: Path) -> bool:
     """Has a ``sqlite3.connect`` but sets NO busy timeout (neither a PRAGMA nor a timeout kwarg)."""
     try:
-        src = path.read_text(encoding="utf-8")
-        tree = ast.parse(src)
+        tree = ast.parse(path.read_text(encoding="utf-8"))
     except (SyntaxError, OSError):
         return False
-    if not _has_sqlite_connect(tree):
-        return False
-    if "busy_timeout" in src or _connect_has_timeout_kwarg(tree):
-        return False
-    return True
+    return bool(_unprotected_connects(tree))
 
 
 def _scanned_roots() -> list[Path]:
@@ -189,6 +217,39 @@ def test_the_rule_catches_a_regression():
         "import sqlite3\nc = sqlite3.connect('x.db', timeout=5.0)\n"
     ), "flagged a connect that passes timeout="
     assert not offender("x = 1\n"), "flagged a file with no sqlite3.connect"
+
+
+def test_each_connect_needs_its_own_busy_timeout():
+    """One protected connect, or a comment naming the pragma, must not vouch for a bare one."""
+    import tempfile
+
+    def offender(src: str) -> bool:
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "m.py"
+            p.write_text(src, encoding="utf-8")
+            return _is_offender(p)
+
+    assert offender(
+        "import sqlite3\n"
+        "def good():\n"
+        "    c = sqlite3.connect('a.db')\n"
+        "    c.execute('PRAGMA busy_timeout=5000')\n"
+        "def bad():\n"
+        "    return sqlite3.connect('b.db')\n"
+    ), "a second bare connect hid behind a compliant one"
+    assert offender(
+        "import sqlite3\n"
+        "def f():\n"
+        "    return sqlite3.connect('a.db', timeout=5)\n"
+        "def g():\n"
+        "    return sqlite3.connect('b.db')\n"
+    ), "a timeout= on one connect vouched for another"
+    assert offender(
+        "import sqlite3\n# we set busy_timeout elsewhere\nc = sqlite3.connect('x.db')\n"
+    ), "a comment mentioning busy_timeout cleared a bare connect"
+    assert not offender("import sqlite3\nc = sqlite3.connect(':memory:')\n"), (
+        "flagged a private in-memory connect"
+    )
 
 
 def test_the_nine_swept_stores_are_covered():

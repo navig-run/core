@@ -213,6 +213,32 @@ class TestAuditTimeWindow:
         self._insert_at(store, f"{self._boundary_date(store)}T00:00:00.000000Z")
         assert store.get_stats()["events_24h"] == 1
 
+    def test_cutoff_keeps_microsecond_precision(self, tmp_path, monkeypatch):
+        # SQLite's %f is milliseconds ("…00.123Z") while rows carry microseconds
+        # ("…00.123500Z"); '5' < 'Z' made a row 0.5 ms NEWER than the cutoff read as
+        # older — dropped from the window and deleted early by prune().
+        from datetime import datetime, timedelta, timezone
+
+        import navig.store.audit as audit_mod
+        from navig.store.base import _to_utc_iso
+
+        # In the past, so a cutoff from the REAL clock could never pass this by accident.
+        fixed = datetime.now(timezone.utc).replace(microsecond=123000) - timedelta(seconds=1)
+
+        class _Frozen(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return fixed
+
+        monkeypatch.setattr(audit_mod, "datetime", _Frozen)
+        store = AuditStore(tmp_path / "audit.db")
+        self._insert_at(store, _to_utc_iso(fixed - timedelta(hours=24, microseconds=-500)))
+        assert store.count_events(hours=24) == 1
+        assert len(store.get_failures(hours=24)) == 1
+
+        self._insert_at(store, _to_utc_iso(fixed - timedelta(days=1, microseconds=-500)))
+        assert store.prune(days=1) == 0  # both rows are 0.5 ms inside the retention window
+
     def test_recent_rows_stay_in_window(self, tmp_path):
         # A clearly-recent row must still count (the fix must not exclude in-window rows).
         store = AuditStore(tmp_path / "audit.db")

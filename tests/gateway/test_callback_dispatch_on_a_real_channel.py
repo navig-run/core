@@ -139,3 +139,36 @@ def test_an_unknown_button_is_still_reported_not_swallowed():
     # the dead buttons this file guards against used to produce.
     told = [a for a in answers if a.strip()]
     assert told, f"an unknown button was acknowledged with nothing said: {answers}"
+
+
+def test_a_kill_confirmation_card_fires_once(monkeypatch):
+    """The card's button must be consumed by the first tap: a second tap of the same
+    card (or one hours later, after the processes restarted) re-ran kill_group with no
+    fresh preview."""
+    import navig.commands.processes as proc
+
+    kills: list[tuple] = []
+
+    def _kill_group(target, **kw):
+        kills.append((target, kw.get("dry_run")))
+        return {"killed": [{"pid": 1}], "skipped": [], "failed": []}
+
+    monkeypatch.setattr(proc, "kill_group", _kill_group)
+    ch = _real_channel()
+    edits: list[dict] = []
+    record = ch._api_call
+
+    async def _api_call(method, params=None, **kw):
+        if method == "editMessageText":
+            edits.append(dict(params or {}))
+        return await record(method, params, **kw)
+
+    ch._api_call = _api_call
+    asyncio.run(ch._cb_handler.handle(_press("kill_confirm:python:term", msg=5)))
+    asyncio.run(ch._cb_handler.handle(_press("kill_confirm:python:term", msg=5)))
+
+    assert kills == [("python", False)], f"one card, one kill — got {kills}"
+    assert any(
+        e.get("message_id") == 5 and e.get("reply_markup") == {"inline_keyboard": []}
+        for e in edits
+    ), f"the confirmation card was not consumed: {edits}"

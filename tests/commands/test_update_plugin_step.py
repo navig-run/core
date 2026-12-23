@@ -1,6 +1,6 @@
-"""The `Plugins` step of `neng update` must not claim work it does not do.
+"""The `Plugins` step of `navig update` must not claim work it does not do.
 
-`neng update` runs real steps — `_step_git` pulls source, `_step_pypi` runs
+`navig update` runs real steps — `_step_git` pulls source, `_step_pypi` runs
 `pip/uv install --upgrade navig`, `_step_reload_daemon` restarts the daemon. The
 Plugins step sat between them titled "Plugins", printing "N user plugin(s)", while
 **nothing in the command upgrades a plugin**: `_step_pypi` names only `navig`.
@@ -15,7 +15,7 @@ The failure path was worse than the note. An exception returned
 `ok=True, note="up to date"` — unable to list plugins, and reporting the strongest
 success available. It now reports failure with the reason.
 
-Neither change moves `neng update`'s exit code: `_run_update` gates that on `r1`
+Neither change moves `navig update`'s exit code: `_run_update` gates that on `r1`
 (the git/pypi step) alone, so `ok` here only changes the icon this step draws.
 """
 

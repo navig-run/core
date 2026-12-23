@@ -1101,6 +1101,73 @@ def test_every_shipped_block_declares_the_binaries_it_runs():
     assert offenders == {}, f"shipped blocks with undeclared binaries: {offenders}"
 
 
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[3] / "registry").is_dir(),
+                    reason="registry/ is not present (standalone core checkout)")
+def test_block_standard_anatomy_example_validates(tmp_path):
+    """BLOCK_STANDARD.md's anatomy example is what authors copy. It shipped with
+    `requires.permissions` (rejected by `_validate_requires`) and template tokens for
+    inputs it never declared, so the copied example failed `navig block verify`."""
+    from navig.blocks.loader import parse_block_file, validate_block
+
+    doc = (_repo_root() / "registry" / "docs" / "BLOCK_STANDARD.md").read_text(encoding="utf-8")
+    fence = "```markdown\n"
+    start = doc.index(fence) + len(fence)
+    end = doc.index("\n```\n", start)
+    example = doc[start:end].replace("\\`\\`\\`", "```") + "\n"
+    bf = tmp_path / "my-block" / "BLOCK.md"
+    bf.parent.mkdir()
+    bf.write_text(example, encoding="utf-8")
+    block = parse_block_file(bf)
+    assert block is not None, "the BLOCK_STANDARD example failed to parse"
+    assert validate_block(block) == []
+
+
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[3] / "registry").is_dir(),
+                    reason="registry/ is not present (standalone core checkout)")
+def test_space_scripts_never_call_the_retired_flow_runner():
+    """`navig flow run` / `workflow run` is a retirement shim that only redirects to a
+    Block and otherwise exits 1 — broadcast-space shipped six npm scripts that could never
+    run. A shipped script may use it only when a Block of that id exists."""
+    import re
+
+    from navig.blocks.loader import discover_blocks
+
+    blocks = {b.id for b in discover_blocks(
+        [_builtin_blocks_dir(), _repo_root() / "registry" / "blocks"])}
+    retired = re.compile(r"navig\s+(?:flow|workflow)\s+run\s+([\w-]+)")
+    offenders = []
+    for pj in sorted((_repo_root() / "registry" / "spaces").glob("*/package.json")):
+        scripts = json.loads(pj.read_text(encoding="utf-8-sig")).get("scripts") or {}
+        for key, cmd in scripts.items():
+            for name in retired.findall(str(cmd)):
+                if name not in blocks:
+                    offenders.append(f"{pj.parent.name}:{key} -> {name}")
+    assert offenders == [], f"scripts calling the retired flow runner: {offenders}"
+
+
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[3] / "registry").is_dir(),
+                    reason="registry/ is not present (standalone core checkout)")
+def test_space_docs_never_point_at_the_retired_flow_runner():
+    """Same retirement shim, documented surface: scribe/project/freelance/social-media
+    runbooks told users to `navig flow run <workflow>` for space workflows that are not
+    Blocks, so every example answered "'<name>' is not a Block". Changelogs may name it."""
+    import re
+
+    from navig.blocks.loader import discover_blocks
+
+    blocks = {b.id for b in discover_blocks(
+        [_builtin_blocks_dir(), _repo_root() / "registry" / "blocks"])}
+    retired = re.compile(r"navig\s+(?:flow|workflow)\s+run\s+([\w-]+)")
+    offenders = []
+    for doc in sorted((_repo_root() / "registry" / "spaces").rglob("*")):
+        if doc.suffix not in {".md", ".json", ".yaml", ".yml"} or doc.name == "CHANGELOG.md":
+            continue
+        for name in retired.findall(doc.read_text(encoding="utf-8-sig", errors="replace")):
+            if name not in blocks:
+                offenders.append(f"{doc.relative_to(_repo_root()).as_posix()} -> {name}")
+    assert offenders == [], f"docs pointing at the retired flow runner: {offenders}"
+
+
 # ── vaulted block inputs actually resolve ────────────────────────────────────
 # `{vault.NAME}` inputs resolved through `from navig.vault import get_secret` — a name
 # that never existed, so the import always failed and every vaulted secret silently

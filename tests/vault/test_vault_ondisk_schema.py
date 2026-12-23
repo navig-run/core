@@ -64,7 +64,13 @@ EXPECTED_TABLES = {
     ],
 }
 
-EXPECTED_INDEXES = {"idx_vault_kind", "idx_vault_provider", "uidx_vault_label"}
+# name -> (unique, indexed columns). A name alone is not the contract: uidx_vault_label recreated
+# as non-unique, or pointed at another column, would keep the name and lose the invariant.
+EXPECTED_INDEXES = {
+    "idx_vault_kind": (False, ["kind"]),
+    "idx_vault_provider": (False, ["provider"]),
+    "uidx_vault_label": (True, ["label"]),
+}
 
 
 @pytest.fixture
@@ -81,11 +87,15 @@ def written_vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         data={"api_key": "not-a-real-key"},
         metadata={"note": "schema snapshot"},
     )
-    del vault
+    # VaultStore runs in WAL mode: until close() checkpoints, the new row (and any
+    # plaintext, should encryption regress) can sit in vault.db-wal, not vault.db.
+    vault._store.close()
+    wal = db.with_name(db.name + "-wal")
+    assert not wal.exists() or wal.stat().st_size == 0, "close() left the WAL un-checkpointed"
     return db
 
 
-def _schema(db: Path) -> tuple[dict[str, list[str]], set[str]]:
+def _schema(db: Path) -> tuple[dict[str, list[str]], dict[str, tuple[bool, list[str]]]]:
     con = sqlite3.connect(db)
     try:
         objects = con.execute(
@@ -96,7 +106,15 @@ def _schema(db: Path) -> tuple[dict[str, list[str]], set[str]]:
             for kind, name in objects
             if kind == "table"
         }
-        indexes = {name for kind, name in objects if kind == "index"}
+        indexes = {
+            row[1]: (
+                bool(row[2]),
+                [c[2] for c in con.execute(f"PRAGMA index_info({row[1]})")],
+            )
+            for table in tables
+            for row in con.execute(f"PRAGMA index_list({table})")
+            if not row[1].startswith("sqlite_")
+        }
         return tables, indexes
     finally:
         con.close()
@@ -107,7 +125,8 @@ def test_tables_and_columns_are_unchanged(written_vault: Path) -> None:
     assert set(tables) == set(EXPECTED_TABLES), (
         f"vault.db table set changed: {sorted(set(tables) ^ set(EXPECTED_TABLES))}. "
         f"That is a data-contract change for every existing vault -- it needs a migration "
-        f"in navig/vault/migrate.py, not just an edit to storage.py."
+        f"in navig/vault/migrate.py, not just an edit to the schema in navig_vault/store.py "
+        f"(navig.vault.store _CREATE_SQL)."
     )
     for name, expected in EXPECTED_TABLES.items():
         assert tables[name] == expected, (
@@ -122,7 +141,9 @@ def test_tables_and_columns_are_unchanged(written_vault: Path) -> None:
 def test_indexes_are_unchanged(written_vault: Path) -> None:
     _, indexes = _schema(written_vault)
     assert indexes == EXPECTED_INDEXES, (
-        f"vault.db index set changed: {sorted(indexes ^ EXPECTED_INDEXES)}. "
+        f"vault.db indexes changed (name -> (unique, columns)).\n"
+        f"  expected: {EXPECTED_INDEXES}\n"
+        f"  actual  : {indexes}\n"
         f"uidx_vault_label in particular is a UNIQUENESS constraint -- dropping it lets "
         f"duplicate labels in, and re-adding it later fails against data that already has them."
     )

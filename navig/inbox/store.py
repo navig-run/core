@@ -414,6 +414,18 @@ class InboxStore:
         )
         return _row_to_triage(row) if row else None
 
+    def triage_for_media(self, media_id: int) -> TriageItem | None:
+        """The row for one cataloged media item, if the triage saw it."""
+        row = (
+            self._connect()
+            .execute(
+                "SELECT * FROM triage_items WHERE media_id = ? ORDER BY id DESC LIMIT 1",
+                (media_id,),
+            )
+            .fetchone()
+        )
+        return _row_to_triage(row) if row else None
+
     # ── Stats ────────────────────────────────────────
 
     def stats(self) -> dict[str, Any]:

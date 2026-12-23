@@ -165,11 +165,14 @@ def test_no_prompt_module_is_silent_about_language() -> None:
 def test_the_guard_actually_found_the_modules() -> None:
     """Anti-vacuity, counting a presence. Both assertions above pass over an empty
     list, and a renamed prompt variable or a moved directory produces exactly
-    that. Measured: 4 modules — three that pin, one (`ai_actions`) that mirrors."""
+    that. Measured: 4 modules — three that pin (`away_summary`, `telegram`,
+    `telegram_commands`), one (`ai_actions`) that mirrors."""
     modules = prompt_modules()
     names = {p.name for p in modules}
     assert len(modules) >= 4, f"only found {len(modules)} prompt modules"
-    for expected in ("away_summary.py", "telegram_commands.py", "ai_actions.py"):
+    for expected in (
+        "away_summary.py", "telegram.py", "telegram_commands.py", "ai_actions.py",
+    ):
         assert expected in names, f"{expected} is no longer detected as a prompt module"
 
 

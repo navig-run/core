@@ -90,6 +90,45 @@ def test_briefing_counts_orphaned_worktree_dirs(hook, repo: Path) -> None:
     assert "navig repo prune" in out
 
 
+def _backdate_lock(repo: Path, name: str, minutes: float = 60) -> None:
+    """Age git's worktree lock file past the dead-add grace period."""
+    import os
+    import time
+
+    locked = repo / ".git" / "worktrees" / name / "locked"
+    old = time.time() - minutes * 60
+    os.utime(locked, (old, old))
+
+
+def test_briefing_does_not_call_a_fresh_add_dead(hook, repo: Path) -> None:
+    """A running `git worktree add` holds the same "initializing" lock for its whole
+    checkout; a fresh one must not be reported as DIED with a --force remove."""
+    adding = repo / ".dev" / "worktrees" / "adding"
+    _git("worktree", "add", str(adding), "-b", "feat/adding", cwd=repo)
+    _git("worktree", "lock", "--reason", "initializing", str(adding), cwd=repo)
+
+    out = hook.briefing(repo)
+    line = next(ln for ln in out.splitlines() if "adding" in ln)
+    assert "DIED" not in line
+    assert "--force" not in line
+
+
+def test_briefing_dead_add_outside_dev_worktrees_gets_a_path_based_fix(
+    hook, repo: Path
+) -> None:
+    """`navig repo remove <slug>` resolves under .dev/worktrees; a sibling's dead add
+    must be told the path-based git commands instead of a basename slug."""
+    sibling = repo.parent / "sibling-dead"
+    _git("worktree", "add", str(sibling), "-b", "feat/sibling-dead", cwd=repo)
+    _git("worktree", "lock", "--reason", "initializing", str(sibling), cwd=repo)
+    _backdate_lock(repo, "sibling-dead")
+
+    out = hook.briefing(repo)
+    line = next(ln for ln in out.splitlines() if "sibling-dead" in ln and "DIED" in ln)
+    assert "navig repo remove sibling-dead" not in line
+    assert "git worktree remove --force" in line
+
+
 def test_briefing_names_a_worktree_whose_add_died(hook, repo: Path) -> None:
     """A worktree still locked "initializing" is a partial checkout from an add that died
     (2026-09-15: a 15 s ceiling killed `git` mid-checkout; the tree looked normal in
@@ -99,6 +138,7 @@ def test_briefing_names_a_worktree_whose_add_died(hook, repo: Path) -> None:
     dead = repo / ".dev" / "worktrees" / "dead-add"
     _git("worktree", "add", str(dead), "-b", "feat/dead-add", cwd=repo)
     _git("worktree", "lock", "--reason", "initializing", str(dead), cwd=repo)
+    _backdate_lock(repo, "dead-add")
     held = repo / ".dev" / "worktrees" / "held"
     _git("worktree", "add", str(held), "-b", "feat/held", cwd=repo)
     _git("worktree", "lock", "--reason", "reviewing", str(held), cwd=repo)
@@ -159,6 +199,27 @@ def test_an_expired_lock_reads_as_expired_and_says_the_next_edit_takes_over(hook
     assert "3.0h ago" in out
     assert "takes the lock over" in out
     assert "LIVE" not in out
+
+
+def test_a_lock_this_session_holds_is_not_another_sessions(hook, repo: Path) -> None:
+    """SessionStart after compaction or a resume: the live lock is the reader's own, and
+    agent_lock.py refreshes it -- the briefing must not tell its holder to stop."""
+    _lock(repo, minutes_ago=7)
+    out = hook.briefing(repo, "abcdef0123456789")
+    assert "held by THIS session" in out
+    assert "LIVE" not in out and "another" not in out
+    assert "agent lock LIVE" in hook.briefing(repo, "someone-else")
+
+
+def test_a_cached_briefing_is_rewritten_for_the_lock_holder(hook, repo: Path) -> None:
+    """The cache is shared by every session, so the own-lock verdict is applied per reader."""
+    _lock(repo, minutes_ago=7)
+    shared = hook.briefing(repo)
+    assert "agent lock LIVE" in shared
+    mine = hook.mark_own_lock(shared, repo, "abcdef0123456789")
+    assert "held by THIS session" in mine and "agent lock LIVE" not in mine
+    assert hook.mark_own_lock(shared, repo, "someone-else") == shared
+    assert hook.mark_own_lock(shared, repo, "") == shared
 
 
 def test_the_verdict_flips_exactly_at_the_ttl(hook) -> None:
@@ -374,3 +435,34 @@ def test_a_generic_basename_never_masks_a_loss(hook, repo: Path) -> None:
     _git("checkout", "main", cwd=repo)
     lines = hook.lost_work_lines(repo, "main")
     assert lines and "an index that never landed" in lines[1]
+
+
+def test_a_later_edit_of_an_older_same_named_file_never_masks_a_loss(hook, repo: Path) -> None:
+    """A same-named file that already existed proves nothing by being edited later --
+    only one CREATED after the commit (a rename arriving) is provenance."""
+    _commit(repo, "existing/rareWidget.ts", "the old widget" + "\n", "the old widget")
+    _git("checkout", "-b", "feat/widget", cwd=repo)
+    _commit(repo, "lost/rareWidget.ts", "a different widget" + "\n", "a widget that never landed")
+    _drop_last(repo)
+    _git("checkout", "main", cwd=repo)
+    time.sleep(1.1)  # --since is second-granular: the edit must be AFTER the commit
+    _commit(repo, "existing/rareWidget.ts", "the old widget, edited" + "\n", "edit the old widget")
+    lines = hook.lost_work_lines(repo, "main")
+    assert lines and "a widget that never landed" in lines[1]
+
+
+def test_missing_blob_hashes_never_prove_a_verbatim_move(hook) -> None:
+    """`blob_map()` turns a failed or timed-out `ls-tree` into {}: then the commit's blob
+    and the twin's are both None, and None == None must not read as "the same file"."""
+    row = dict(
+        on_ref={},
+        since=set(),
+        twin_of={"lost/rareWidget.ts": ["existing/rareWidget.ts"]},
+        touched_twins=set(),
+        hunks_on_ref=False,
+    )
+    assert not hook._row_superseded("A", "lost/rareWidget.ts", in_commit={}, twin_blobs={}, **row)
+    same = {"lost/rareWidget.ts": "abc"}
+    assert hook._row_superseded(
+        "A", "lost/rareWidget.ts", in_commit=same, twin_blobs={"existing/rareWidget.ts": "abc"}, **row
+    )

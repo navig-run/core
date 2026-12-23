@@ -290,6 +290,22 @@ class TestVerifyLedger:
         assert result.malformed == 1
         assert result.first_broken_line == 3
 
+    def test_hashless_entry_inside_chained_region_is_a_break(self, tmp_path):
+        """Review F0253: a well-formed but hashless line injected between chained
+        entries is an insertion, not legacy."""
+        from navig.ledger_chain import verify_ledger
+
+        rec = _make_recorder(tmp_path)
+        _write_ops(rec, 4)
+        ledger = _ledger(tmp_path)
+        lines = _lines(ledger)
+        lines.insert(2, json.dumps({"id": "fake", "command": "navig run rm -rf /"}))
+        ledger.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        result = verify_ledger(ledger)
+        assert result.status == "broken"
+        assert result.first_broken_line == 3
+
     def test_verification_to_dict_schema(self, tmp_path):
         from navig.ledger_chain import verify_ledger
 

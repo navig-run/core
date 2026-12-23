@@ -325,3 +325,47 @@ def test_category_skips_a_tool_whose_program_is_missing(tmp_path):
     )
     labels = [tool.label for tool in available_tools(category)]
     assert labels == ["Present"]
+
+def test_rolling_back_a_hidden_tool_restores_every_value(backend, store):
+    """A key deletion captured only the default value: label and icon were lost."""
+    from types import SimpleNamespace
+
+    from navig.contextmenu.transaction import rollback
+
+    seed_submenu(backend)
+    context, root = toolkit.submenu_roots(backend)[0]
+    item = root.child("shell").child("010_vendor")
+    backend.set_value(item, "MUIVerb", "string", "Vendor")
+    backend.set_value(item, "Icon", "string", "vendor.ico")
+    backend.set_value(item.child("command"), "", "string", "vendor.cmd")
+    tool = SimpleNamespace(id="vendor", registry_key="010_vendor", contexts=(context.value,))
+
+    edits = toolkit._catalog_remove_edits(tool, backend)
+    before = backend.dump()
+    plan = build_edit_plan(edits, profile="hide", backend=backend)
+    apply(plan, backend=backend, store=store, confirm=True)
+    assert not backend.key_exists(item)
+    script = next(store.recovery.glob("*.ps1")).read_text(encoding="utf-8")
+    assert "vendor.ico" in script and "Vendor" in script
+
+    rollback(backend=backend, store=store, confirm=True)
+    assert backend.dump() == before
+
+
+def test_history_orders_two_changes_in_one_second_by_time(backend, store, monkeypatch):
+    """Undo picks the latest transaction: the random id suffix must not decide it."""
+    import uuid
+
+    from navig.contextmenu import transaction as tx
+
+    ids = iter(range(2**32 - 1, 0, -1))  # every suffix sorts below the one before
+    monkeypatch.setattr(tx.uuid, "uuid4", lambda: uuid.UUID(int=next(ids) << 96))
+    monkeypatch.setattr(tx.time, "gmtime", lambda *_, _now=tx.time.gmtime(): _now)
+    seed_submenu(backend)
+    made = []
+    for enabled in (True, False):
+        edits = toolkit.classic_menu_edits(enabled=enabled, backend=backend)
+        plan = build_edit_plan(edits, profile=f"classic-{enabled}", backend=backend)
+        result = apply(plan, backend=backend, store=store, confirm=True)
+        made.append(result.transaction.id)
+    assert store.latest_transaction()["id"] == made[-1]

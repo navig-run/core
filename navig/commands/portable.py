@@ -26,5 +26,5 @@ def portable_validate(path: str = typer.Argument(".", help="Path to portable bun
     """Validate a portable NAVIG bundle."""
     from navig import console_helper as ch
 
-    ch.warning("`portable validate` is not implemented — inspect a bundle with: navig backup show")
+    ch.warning("`portable validate` is not implemented — inspect a bundle with: navig backup show <file>")
     raise typer.Exit(1)

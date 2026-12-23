@@ -37,6 +37,7 @@ class TestDebugApp:
             patch("navig.commands.debug_cmd.debug_log_path", return_value=tmp_path / "debug.log"),
             patch("navig.commands.debug_cmd.log_dir", return_value=tmp_path),
             patch("navig.commands.debug_cmd.config_dir", return_value=tmp_path),
+            patch("navig.commands.debug_cmd._configured_override", return_value=None),
         )
 
     def _invoke_isolated(self, tmp_path, args=None):
@@ -87,6 +88,29 @@ class TestDebugApp:
         (tmp_path / "debug.log").write_text("data")
         result = self._invoke_isolated(tmp_path, ["clear", "--yes"])
         assert "cleared" in result.output
+
+    def test_a_configured_debug_log_path_is_read_and_cleared(self, tmp_path):
+        """The writer honours config ``debug_log_path``; the readers must read that file."""
+        from navig.cli import middleware
+
+        custom = tmp_path / "custom" / "my-debug.log"
+        custom.parent.mkdir()
+        custom.write_text("override line\n")
+        cfg = {"debug_log_path": str(custom)}
+        # The writer resolves the same file.
+        assert middleware.configured_debug_log_path(cfg) == custom
+        with (
+            patch("navig.commands.debug_cmd.debug_log_path", return_value=tmp_path / "debug.log"),
+            patch("navig.commands.debug_cmd.log_dir", return_value=tmp_path),
+            patch("navig.commands.debug_cmd.config_dir", return_value=tmp_path),
+            patch.object(middleware, "_resolve_debug_log_flag", return_value=(True, cfg)),
+        ):
+            shown = self._invoke([])
+            tailed = self._invoke(["tail"])
+            cleared = self._invoke(["clear", "--yes"])
+        assert str(custom.name) in shown.output.replace("\n", "")
+        assert "override line" in tailed.output
+        assert cleared.exit_code == 0 and custom.read_text() == ""
 
 
 # ---------------------------------------------------------------------------

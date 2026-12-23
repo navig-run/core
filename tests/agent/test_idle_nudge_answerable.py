@@ -48,8 +48,7 @@ def test_the_button_label_is_localised_in_every_shipped_locale() -> None:
     loc = Path(navig.__file__).parent / "locales"
     for lang in ("en", "ru", "fr"):
         p = loc / f"{lang}.json"
-        if not p.exists():
-            continue
+        assert p.exists(), f"{lang}.json missing from {loc}"
         d = json.loads(p.read_text(encoding="utf-8"))
         val = d.get("engagement.nudge_yes")
         assert val and val.strip(), f"{lang}.json is missing engagement.nudge_yes"

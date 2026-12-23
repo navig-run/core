@@ -138,11 +138,16 @@ async def test_review_flow_through_the_real_router(app: web.Application, monkeyp
         assert details["ok"] and details["kind"] == "proposed"
         assert "+window.__route = 1;" in details["diff"]
 
-        r = await client.post(f"/api/deck/lenses/{lens['id']}/review", json={"action": "approve"})
+        rev = details["revision"]
+        r = await client.post(
+            f"/api/deck/lenses/{lens['id']}/review", json={"action": "approve", "revision": rev}
+        )
         assert (await r.json())["lens"]["enabled"] is True
         assert (await (await client.get("/api/deck/lenses/reviews")).json())["lenses"] == []
 
-        r = await client.post(f"/api/deck/lenses/{lens['id']}/review", json={"action": "approve"})
+        r = await client.post(
+            f"/api/deck/lenses/{lens['id']}/review", json={"action": "approve", "revision": rev}
+        )
         assert r.status == 404  # nothing is waiting any more
         r = await client.post(f"/api/deck/lenses/{lens['id']}/review", json={"action": "nope"})
         assert r.status == 400
@@ -160,9 +165,44 @@ async def test_check_updates_route_stages_and_reports(app: web.Application, monk
         lens_id = (await r.json())["lens"]["id"]
         body = await (await client.post("/api/deck/lenses/check-updates", json={})).json()
         assert [row["status"] for row in body["results"]] == ["staged"]
-        r = await client.post(f"/api/deck/lenses/{lens_id}/review", json={"action": "reject"})
+        details = await (await client.get(f"/api/deck/lenses/{lens_id}/review")).json()
+        r = await client.post(
+            f"/api/deck/lenses/{lens_id}/review",
+            json={"action": "reject", "revision": details["revision"]},
+        )
         kept = (await r.json())["lens"]
         assert kept["pending"] is None and kept["enabled"] is True
+
+
+async def test_a_decision_is_bound_to_the_reviewed_revision(
+    app: web.Application, monkeypatch
+) -> None:
+    """A staged change replaced after the review GET is never what Approve runs."""
+    newer = SRC.replace("==/UserScript==", "@version 2.0.0\n// ==/UserScript==")
+    monkeypatch.setattr("navig.lenses.store.fetch_text", lambda url: newer)
+    monkeypatch.setattr("navig.notify.dispatch", _no_dispatch)
+    async with TestClient(TestServer(app)) as client:
+        url = "https://lenses.example/route.user.js"
+        r = await client.post("/api/deck/lenses", json={"source": SRC, "url": url})
+        lens_id = (await r.json())["lens"]["id"]
+        await client.post("/api/deck/lenses/check-updates", json={})
+        details = await (await client.get(f"/api/deck/lenses/{lens_id}/review")).json()
+        shown = details["revision"]
+
+        # The staged change is replaced after the reviewer saw it.
+        swapped = newer.replace("window.__route = 1;", "window.__route = 'swapped';")
+        (lenses_dir() / lens_id / "pending.user.js").write_text(swapped, encoding="utf-8")
+
+        url_review = f"/api/deck/lenses/{lens_id}/review"
+        r = await client.post(url_review, json={"action": "approve", "revision": shown})
+        assert r.status == 409, await r.text()
+        r = await client.post(url_review, json={"action": "reject", "revision": shown})
+        assert r.status == 409, await r.text()
+        r = await client.post(url_review, json={"action": "approve"})
+        assert r.status == 400  # a decision without a revision is refused outright
+
+        lens = (await (await client.get(f"/api/deck/lenses/{lens_id}")).json())["lens"]
+        assert "swapped" not in lens["source"] and lens["pending"] is not None  # unchanged
 
 
 async def _no_dispatch(*a, **k):  # noqa: ANN002, ANN003

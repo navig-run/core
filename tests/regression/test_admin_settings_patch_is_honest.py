@@ -123,11 +123,42 @@ async def test_every_group_accepts_its_own_known_keys(group: str, key: str) -> N
     assert payload["updated"], f"{group}.{key} was accepted but not written"
 
 
-async def test_an_unknown_GROUP_is_ignored_without_claiming_a_write() -> None:
-    """A top-level group the server does not handle is skipped entirely (the
-    `if "x" in body` guards). That path reports no updates, which is honest — but it
-    must not report updates either."""
+async def test_an_unknown_GROUP_is_rejected_without_claiming_a_write() -> None:
+    """A top-level group the server does not handle used to be skipped entirely
+    (the `if "x" in body` guards): 200 ok/complete, updated [] — the same
+    silent-save shape the unknown-key branch rejects, one level up."""
     status, payload = await _patch({"no_such_group": {"x": True}})
 
-    assert status == 200
-    assert payload["updated"] == []
+    assert status == 400
+    assert payload["ok"] is False
+    assert any("no_such_group" in e for e in payload["errors"])
+
+
+async def test_a_misspelled_top_level_group_is_rejected() -> None:
+    """The defect in its exact reported shape: {"indx": …} matched no group guard,
+    so errors stayed empty and the reply claimed complete: true over nothing saved."""
+    status, payload = await _patch({"indx": {"hybrid_search": True}})
+
+    assert status == 400, "a misspelled group reported success with nothing saved"
+    assert payload["ok"] is False
+    assert any("indx" in e for e in payload["errors"])
+
+
+async def test_a_non_object_value_for_a_known_group_is_rejected() -> None:
+    """{"index": 5} also skipped every guard; a known group with the wrong shape is
+    an error, not a silent no-op."""
+    status, payload = await _patch({"index": 5})
+
+    assert status == 400
+    assert payload["ok"] is False
+    assert any("index" in e for e in payload["errors"])
+
+
+async def test_a_boolean_is_not_accepted_as_a_number() -> None:
+    """`bool` subclasses `int`, so JSON `true` passed the numeric check and was
+    stored as 1 while the contract says "expected number"."""
+    status, payload = await _patch({"index": {"chunk_size": True}})
+
+    assert status == 400, payload
+    assert payload["ok"] is False
+    assert any("chunk_size: expected number" in e for e in payload["errors"])

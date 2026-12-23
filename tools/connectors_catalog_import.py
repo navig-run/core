@@ -942,10 +942,28 @@ def build(records: list[dict], existing: list[CatalogEntry]) -> list[CatalogEntr
             }
         )
 
+    by_id = {e.id: e for e in existing}
+    present: set[str] = set()
+
+    def already_imported(c: dict) -> bool:
+        # A reviewer may correct an entry's name or vendor, so (name, vendor) alone misses a
+        # re-import of the same directory row; the id it was minted under is the other trace.
+        base = slugify(c["name"]) or slugify(c["vendor"]) or "entry"
+        vslug = slugify(c["vendor"])
+        if f"{base}-{vslug}".strip("-") in by_id:
+            return True
+        prior = by_id.get(base)
+        # Same id and same vendor -> the name was edited after import. Same name slug with a
+        # different vendor is a distinct service and keeps getting its suffixed id.
+        return prior is not None and slugify(prior.vendor) == vslug
+
     unique: list[dict] = []
     for c in cands:
         key = (c["name"].lower(), c["vendor"].lower())
         if key in seen or key in have_keys:
+            continue
+        if already_imported(c):
+            present.add(c["name"].lower())
             continue
         seen.add(key)
         unique.append(c)
@@ -958,7 +976,9 @@ def build(records: list[dict], existing: list[CatalogEntry]) -> list[CatalogEntr
     missing = [
         n
         for n in PRIORITY
-        if n not in by_name and n.lower() not in {e.name.lower() for e in existing}
+        if n not in by_name
+        and n.lower() not in {e.name.lower() for e in existing}
+        and n.lower() not in present
     ]
     if missing:
         raise SystemExit(f"PRIORITY names not found in the directory: {missing}")

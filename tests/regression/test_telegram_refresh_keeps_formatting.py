@@ -114,3 +114,39 @@ async def test_capability_tip_renders_as_formatting_not_literal_tags():
     assert "&lt;" not in rendered, f"HTML was escaped into literal tags: {rendered!r}"
     assert f"<b>{feature.name}</b>" in rendered
     assert "<code>" in rendered and feature.example_command in rendered
+
+
+async def test_an_exhausted_rate_limit_is_not_resent_without_markup(monkeypatch):
+    """Every recursive `_api_call` cleared the recorded error and the terminal 429 branch
+    set none, so send_message read the exhausted rate limit as a transport failure and
+    started a second cycle WITHOUT parse_mode — delivering literal tags if it landed."""
+    import asyncio
+
+    from navig.gateway.channels import telegram as tg
+
+    async def _no_sleep(_s):
+        return None
+
+    monkeypatch.setattr(asyncio, "sleep", _no_sleep)
+
+    class _Limited(_Resp):
+        def __init__(self) -> None:
+            super().__init__({"ok": False, "parameters": {"retry_after": 0}})
+            self.status = 429
+
+    class _LimitedSession(_Session):
+        def post(self, url: str, json=None) -> _Resp:
+            self.bodies.append(dict(json or {}))
+            return _Limited() if len(self.bodies) <= tg._API_CALL_MAX_RETRIES + 1 else _Resp(_OK)
+
+    ch, _ = _channel([])
+    session = _LimitedSession([])
+    ch._session = session
+
+    result = await ch.send_message(1, _CARD, parse_mode="HTML")
+
+    assert result is None
+    assert all(b.get("parse_mode") == "HTML" for b in session.bodies), (
+        "an exhausted rate limit triggered a plain-text resend of an HTML card"
+    )
+    assert len(session.bodies) == tg._API_CALL_MAX_RETRIES + 1

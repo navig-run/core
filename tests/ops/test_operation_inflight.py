@@ -245,6 +245,20 @@ class TestPidLiveness:
         ct = psutil.Process(os.getpid()).create_time()
         assert inflight.pid_is_alive(os.getpid(), create_time=ct) is True
 
+    def test_access_denied_create_time_is_alive(self, monkeypatch):
+        # A live PID whose create_time cannot be read is indeterminate → alive, never reaped.
+        import psutil
+
+        class _Denied:
+            def __init__(self, pid):
+                pass
+
+            def create_time(self):
+                raise psutil.AccessDenied(os.getpid())
+
+        monkeypatch.setattr(psutil, "Process", _Denied)
+        assert inflight.pid_is_alive(os.getpid(), create_time=1.0) is True
+
 
 # ---------------------------------------------------------------------------
 # Marker round-trip + malformed tolerance
@@ -299,3 +313,29 @@ def test_reaped_line_is_valid_json_with_interrupted_status(recorder):
     assert len(lines) == 1
     assert lines[0]["status"] == "interrupted"
     assert "hash" in lines[0] and "prev" in lines[0]  # chained
+
+
+def test_abandoned_reaping_claim_is_recovered(recorder):
+    # A reaper killed between claim_marker() and remove_claimed() leaves a dot-prefixed
+    # `.reaping.<pid>` claim; once that reaper is dead the op must still be reaped.
+    rec = _mark(recorder, "navig db drop", pid=_DEAD_PID)
+    marker = inflight.iter_markers(recorder.history_dir)[0]
+    claimed = marker.path.with_name(f".{marker.path.stem}.reaping.{_DEAD_PID}.json")
+    marker.path.rename(claimed)
+
+    reaped = recorder.reap_inflight(max_age_seconds=0.0)
+
+    assert [r["id"] for r in reaped] == [rec.id]
+    assert recorder.get_last_n(10)[0].status is OperationStatus.INTERRUPTED
+    assert not claimed.exists()
+    assert list(inflight.inflight_dir(recorder.history_dir).iterdir()) == []
+
+
+def test_live_reaper_claim_is_left_alone(recorder):
+    _mark(recorder, "navig db drop", pid=_DEAD_PID)
+    marker = inflight.iter_markers(recorder.history_dir)[0]
+    claimed = marker.path.with_name(f".{marker.path.stem}.reaping.{os.getpid()}.json")
+    marker.path.rename(claimed)
+
+    assert recorder.reap_inflight(max_age_seconds=0.0) == []
+    assert claimed.exists()

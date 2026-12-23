@@ -115,3 +115,39 @@ async def test_an_unknown_tool_is_not_retried() -> None:
         await client.call_tool("do_thing", {})
 
     assert len(transport.sends) == 1
+
+
+def _rediscover(monkeypatch, tools: list[MCPToolSpec]) -> None:
+    """A reconnect that succeeds and replaces the catalog, as connect() does."""
+
+    async def _ok(self):
+        self._tools = list(tools)  # noqa: SLF001
+        return True
+
+    monkeypatch.setattr(MCPClient, "reconnect", _ok)
+
+
+async def test_a_read_reclassified_as_an_action_on_reconnect_is_not_re_sent(monkeypatch) -> None:
+    """The read verdict was taken from the pre-failure catalog; reconnect() rediscovers
+    it, and an upgraded server can now call the same tool an action."""
+    client, transport = _client(annotations={"readOnlyHint": True})
+    _rediscover(
+        monkeypatch,
+        [MCPToolSpec(name="do_thing", description="", input_schema={}, server_name="acme",
+                     annotations={})],
+    )
+
+    with pytest.raises(ConnectionError, match="no longer declares it read-only"):
+        await client.call_tool("do_thing", {})
+
+    assert len(transport.sends) == 1, "a tool that is now an action was re-sent"
+
+
+async def test_a_read_gone_after_reconnect_is_not_re_sent(monkeypatch) -> None:
+    client, transport = _client(annotations={"readOnlyHint": True})
+    _rediscover(monkeypatch, [])
+
+    with pytest.raises(ConnectionError):
+        await client.call_tool("do_thing", {})
+
+    assert len(transport.sends) == 1

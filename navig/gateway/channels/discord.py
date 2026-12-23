@@ -140,6 +140,9 @@ class DiscordChannel:
                 self.tree.copy_global_to(guild=guild)
                 await self.tree.sync(guild=guild)
         except Exception as exc:  # noqa: BLE001
+            # Claimed up front so overlapping on_ready calls don't double-sync; a failed
+            # sync must release the claim or the next on_ready never retries it.
+            self._synced.discard(scope)
             logger.warning("Discord: slash command sync failed for %s: %s", getattr(guild, "id", "global"), exc)
 
     async def _ask_agent(self, user_id: int, text: str, metadata: dict[str, Any]) -> str:

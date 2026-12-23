@@ -27,6 +27,7 @@ Usage::
 from __future__ import annotations
 
 import difflib
+import glob
 import logging
 import shutil
 from dataclasses import dataclass
@@ -142,6 +143,30 @@ class FileHistoryStore:
             )
         return sorted(versions)
 
+    def latest_session_for(self, filepath: str | Path) -> str | None:
+        """The session directory holding the newest stored version of *filepath*.
+
+        Checkpoints are keyed by whatever session the writer passed -- today the
+        operation record id -- so the default session for `history files` must come
+        from this store, not from any other notion of "the latest session".
+        """
+        root = self._resolve_cache_root()
+        if not root.is_dir():
+            return None
+        safe_name = Path(filepath).name + _BACKUP_SUFFIX
+        best: tuple[float, str] | None = None
+        for session_dir in root.iterdir():
+            if not session_dir.is_dir():
+                continue
+            for candidate in session_dir.glob(f"*/{glob.escape(safe_name)}"):
+                try:
+                    mtime = candidate.stat().st_mtime
+                except OSError:
+                    continue
+                if best is None or mtime > best[0]:
+                    best = (mtime, session_dir.name)
+        return best[1] if best else None
+
     def restore(self, version: FileVersion) -> bool:
         """Restore *original_path* from the given *version*.
 
@@ -201,18 +226,18 @@ class FileHistoryStore:
         this off left it running, still snapshotting every changed file. Use
         ``coerce_bool``, the canonical config-safe coercion.
 
-        The read also goes through a refreshed manager: ``Config()`` serves the
-        snapshot taken at process start, so in the daemon a toggle needed a restart.
-        This gates a snapshot write (diff + disk I/O) and is called once per file
-        operation, so the ~1.5 ms refresh is negligible against the work it guards.
+        The read is merged-scope (a project's ``.navig/config.yaml`` overrides the
+        global value) and live: ``Config()`` re-reads either file only when its mtime
+        changed, so a toggle needs no restart and an unchanged config costs a ``stat``.
+        It must NOT force ``ConfigManager.refresh_global_config()`` — this runs once
+        per file operation, and every forced reload starts a shadow-verify thread
+        that re-parses the YAML.
         """
         try:
-            from navig.config import get_config_manager
+            from navig.core import Config
             from navig.core.coerce import coerce_bool
 
-            cm = get_config_manager()
-            cm.refresh_global_config()
-            return coerce_bool(cm.get("file_history.enabled"), default=False)
+            return coerce_bool(Config().get("file_history.enabled"), default=False)
         except Exception as exc:  # noqa: BLE001
             logger.debug("file_history enabled-check failed: %r", exc)
             return False

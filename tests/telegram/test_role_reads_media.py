@@ -307,8 +307,77 @@ async def test_a_real_frame_is_extracted_and_described(monkeypatch, tmp_path):
 
     async def fake_image(data):
         seen["bytes"] = len(data)
-        return None, "a red square"
+        return "a red square"
 
-    monkeypatch.setattr(an, "_analyze_image", fake_image)
+    monkeypatch.setattr(an, "_describe_image", fake_image)
     assert await an._describe_frame(clip) == "a red square"
     assert seen["bytes"] > 0
+
+
+async def test_a_frame_is_described_by_vision_only(monkeypatch):
+    """A clip frame is read for what it shows: reverse-image search and landmark
+    lookup cost money on every GIF and their results were thrown away."""
+    import navig.gateway.channels.media_engine.image as img
+
+    serp, landmark = AsyncMock(return_value=[{"x": 1}]), AsyncMock(return_value=[{"y": 2}])
+    monkeypatch.setattr(img, "_stage_serpapi", serp)
+    monkeypatch.setattr(img, "_stage_landmark", landmark)
+    monkeypatch.setattr(img, "_stage_vision", AsyncMock(return_value="a red square"))
+    assert await an._describe_image(b"jpeg") == "a red square"
+    serp.assert_not_awaited()
+    landmark.assert_not_awaited()
+
+
+# ── the temp file keeps the clip's real format ───────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("field", "mime", "suffix"),
+    [
+        ("audio", "audio/mp4", ".m4a"),
+        ("audio", "audio/x-wav", ".wav"),
+        ("audio", "audio/flac", ".flac"),
+        ("audio", "audio/mpeg", ".mp3"),
+        ("audio", "", ".mp3"),
+        ("document", "audio/mp4", ".m4a"),
+        ("document", "audio/x-unknown", ".ogg"),
+    ],
+)
+async def test_an_audio_clip_is_saved_with_its_own_format(monkeypatch, field, mime, suffix):
+    """STT labels the upload by the suffix: an M4A saved as `.mp3` reached the
+    provider as MP3 and could be rejected or misdecoded."""
+    import navig.voice.stt as stt
+
+    seen = {}
+
+    async def fake_transcribe(path, **kw):
+        seen["suffix"] = Path(path).suffix
+        return "hello"
+
+    monkeypatch.setattr(stt, "transcribe", fake_transcribe)
+    monkeypatch.setattr(an, "_download", AsyncMock(return_value=b"audio"))
+    msg = {"message_id": 90, "from": {"id": 555}, field: {"file_id": "A", "file_size": 9, "mime_type": mime}}
+    out = await an.understand_message_media(_channel(), msg)
+    assert out == "an audio clip saying: hello"
+    assert seen["suffix"] == suffix
+
+
+# ── a failed transcription is not silence ────────────────────────────────────
+
+
+async def test_a_raising_transcription_records_why(monkeypatch, tmp_path):
+    import navig.voice.stt as stt
+
+    monkeypatch.setattr(stt, "transcribe", AsyncMock(side_effect=RuntimeError("503")))
+    status: dict = {}
+    assert await an._transcribe_path(tmp_path / "a.wav", status=status) is None
+    assert status["speech_error"] == "transcription failed (RuntimeError)"
+
+
+async def test_a_missing_stt_module_records_why(monkeypatch, tmp_path):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "navig.voice.stt", None)  # import → ImportError
+    status: dict = {}
+    assert await an._transcribe_path(tmp_path / "a.wav", status=status) is None
+    assert "not installed" in status["speech_error"]

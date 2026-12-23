@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -50,7 +52,25 @@ _ENV_MATRIX = [
 ]
 _CLEARED = ("NAVIG_CONFIG_DIR", "NAVIG_DATA_DIR", "NAVIG_SYSTEM_SERVICE", "NAVIG_VAULT_DIR",
             "NAVIG_LOG_DIR", "NAVIG_STORE_DIR", "NAVIG_CACHE_DIR", "LOCALAPPDATA",
-            "XDG_CACHE_HOME", "XDG_STATE_HOME")
+            "XDG_CACHE_HOME", "XDG_STATE_HOME", "INVOCATION_ID")
+
+
+def _neutralise_implicit_service_detection(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make NAVIG_SYSTEM_SERVICE the ONLY thing that can select the service branch.
+
+    `_is_system_service()` has two implicit legs besides the env var: the `navig` system
+    account (a `pwd` lookup) and systemd's INVOCATION_ID under uid 0. Run as that account,
+    or as root inside a unit, and removing the env var still resolves `/etc/navig` -- the
+    guard then fails on correct code, and the matrix's user legs prove nothing. The fake
+    `pwd` entry is an ordinary person, read the same way by core and by every fallback.
+    """
+    monkeypatch.delenv("INVOCATION_ID", raising=False)
+    fake_pwd = types.ModuleType("pwd")
+    person = types.SimpleNamespace(
+        pw_name="parity-user", pw_uid=1000, pw_dir="/home/parity-user"
+    )
+    fake_pwd.getpwuid = lambda _uid: person  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "pwd", fake_pwd)
 
 
 # Path functions that take an argument: called with a representative one.
@@ -96,11 +116,20 @@ def _pairs(mod) -> list[tuple[str, object, object]]:
     return found
 
 
+# The public navig-run/core mirror is a standalone checkout of core/ alone: the plugins and
+# the SDK host live only in the monorepo. Neither present means there is nothing to compare,
+# not a tree that moved — inside the monorepo the anti-vacuity asserts below still bite.
+_IN_MONOREPO = PLUGINS.is_dir() or (REPO / "registry").is_dir()
+
+
+@pytest.mark.skipif(not _IN_MONOREPO,
+                    reason="plugins/ and registry/ are not present (standalone core checkout)")
 def test_every_plugin_compat_path_fallback_matches_core(monkeypatch: pytest.MonkeyPatch) -> None:
     modules = _compat_modules()
     # Anti-vacuity: a discovery that silently finds nothing looks exactly like a clean pass.
     assert modules, f"no plugin _compat.py found under {PLUGINS} — the tree moved"
 
+    _neutralise_implicit_service_detection(monkeypatch)
     checked, offenders = 0, []
     for plugin, mod in modules:
         for name, fallback, core_fn in _pairs(mod):
@@ -141,6 +170,7 @@ def test_the_service_branch_is_actually_exercised(monkeypatch: pytest.MonkeyPatc
     nothing — so a direct write afterwards survives teardown. The suite has a guard for
     exactly this, and it caught the first version of this test.
     """
+    _neutralise_implicit_service_detection(monkeypatch)
     monkeypatch.delenv("NAVIG_CONFIG_DIR", raising=False)
     monkeypatch.setenv("NAVIG_SYSTEM_SERVICE", "1")
     service = core_paths.config_dir()
@@ -151,3 +181,51 @@ def test_the_service_branch_is_actually_exercised(monkeypatch: pytest.MonkeyPatc
         "NAVIG_SYSTEM_SERVICE no longer changes config_dir(), so the parity matrix cannot "
         "detect a missing service branch — the exact bug it was written for."
     )
+
+
+def test_the_service_check_holds_under_the_navig_account_in_a_root_unit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Running as the `navig` system account, as root, inside a systemd unit.
+
+    Every implicit leg of `_is_system_service()` is live here, so without neutralising them
+    both resolutions are `/etc/navig` and the teeth test fails over correct behaviour.
+    """
+    import os
+
+    monkeypatch.setattr(core_paths, "is_unix", lambda: True)
+    monkeypatch.setattr(os, "getuid", lambda: 0, raising=False)
+    monkeypatch.setenv("INVOCATION_ID", "0123456789abcdef")
+    account = types.ModuleType("pwd")
+    account.getpwuid = lambda _uid: types.SimpleNamespace(  # type: ignore[attr-defined]
+        pw_name="navig", pw_uid=998, pw_dir="/var/lib/navig"
+    )
+    monkeypatch.setitem(sys.modules, "pwd", account)
+    monkeypatch.delenv("NAVIG_SYSTEM_SERVICE", raising=False)
+    monkeypatch.delenv("NAVIG_CONFIG_DIR", raising=False)
+    assert core_paths.config_dir() == Path("/etc/navig")    # the implicit legs are live
+
+    test_the_service_branch_is_actually_exercised(monkeypatch)
+
+
+@pytest.mark.skipif(not _IN_MONOREPO, reason="this probe copies the guard OUT of the monorepo")
+def test_a_standalone_core_checkout_skips_the_guard_instead_of_failing(tmp_path: Path) -> None:
+    """The public core mirror runs this suite without plugins/: the guard must skip there.
+
+    It used to assert the SDK host existed and fail, leaving the mirror's CI red on every sync.
+    """
+    import subprocess
+    import sys
+
+    standalone = tmp_path / "core" / "tests" / "quality" / Path(__file__).name
+    standalone.parent.mkdir(parents=True)
+    standalone.write_text(Path(__file__).read_text(encoding="utf-8"), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", str(standalone), "-q", "-p", "no:cacheprovider",
+         "-k", "test_every_plugin_compat_path_fallback_matches_core"],
+        cwd=tmp_path, capture_output=True, text=True, encoding="utf-8", errors="replace",
+        timeout=120,
+    )
+    out = proc.stdout + proc.stderr
+    assert proc.returncode == 0, out
+    assert "1 skipped" in out, out

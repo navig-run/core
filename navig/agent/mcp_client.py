@@ -75,6 +75,15 @@ class MCPServerConfig:
     url: str = ""  # for http
     env: dict[str, str] = field(default_factory=dict)
     enabled: bool = True
+    #: Extra HTTP headers for the http transport (e.g. ``Authorization``). Ignored by stdio.
+    headers: dict[str, str] = field(default_factory=dict)
+
+
+def _str_headers(raw: Any) -> dict[str, str]:
+    """A config ``headers`` mapping as ``{str: str}``; anything else is no headers."""
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): str(v) for k, v in raw.items()}
 
 
 @dataclass
@@ -267,8 +276,9 @@ class _HttpTransport:
     Simplified HTTP transport — each request is an independent POST.
     """
 
-    def __init__(self, url: str):
+    def __init__(self, url: str, headers: dict[str, str] | None = None):
         self._url = url
+        self._headers: dict[str, str] = dict(headers or {})
         self._request_id = 0
         self._lock = asyncio.Lock()
         self._session_id: str | None = None
@@ -301,7 +311,7 @@ class _HttpTransport:
         try:
             import aiohttp
 
-            headers = {"Content-Type": "application/json"}
+            headers = {**self._headers, "Content-Type": "application/json"}
             if self._session_id:
                 headers["Mcp-Session-Id"] = self._session_id
             async with aiohttp.ClientSession() as session:
@@ -326,7 +336,7 @@ class _HttpTransport:
             req = urllib.request.Request(
                 self._url,
                 data=body,
-                headers={"Content-Type": "application/json"},
+                headers={**self._headers, "Content-Type": "application/json"},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=_RPC_TIMEOUT) as response:
@@ -431,7 +441,7 @@ class MCPClient:
         elif self.config.transport == "http":
             if not self.config.url:
                 raise ValueError(f"MCP server {self.config.name!r}: 'url' required for http transport")
-            self._transport = _HttpTransport(self.config.url)
+            self._transport = _HttpTransport(self.config.url, self.config.headers)
         else:
             raise ValueError(f"Unknown MCP transport: {self.config.transport!r}")
 
@@ -597,6 +607,16 @@ class MCPClient:
                     f"the server before trying it again."
                 ) from None
             if await self.reconnect():
+                # reconnect() rediscovered the catalog: a restarted or upgraded server
+                # may have dropped the tool or reclassified it as an action. The
+                # pre-failure verdict is stale, so judge the tool again before resending.
+                if not self._tool_is_declared_read(name):
+                    raise ConnectionError(
+                        f"MCP call {name!r} on {self.config.name!r} was interrupted after "
+                        f"it had been sent, and after reconnecting the server no longer "
+                        f"declares it read-only, so it was not re-sent. It may or may not "
+                        f"have taken effect. Check the server before trying it again."
+                    ) from None
                 result = await self._transport.send_request(  # type: ignore[union-attr]
                     "tools/call",
                     {"name": name, "arguments": arguments or {}},
@@ -695,6 +715,7 @@ class MCPClientPool:
                             url=srv.get("url", ""),
                             env=srv.get("env", {}),
                             enabled=srv.get("enabled", True),
+                            headers=_str_headers(srv.get("headers")),
                         )
                     )
         except Exception as exc:
@@ -713,6 +734,7 @@ class MCPClientPool:
                             url=srv.get("url", ""),
                             env=srv.get("env", {}),
                             enabled=srv.get("enabled", True),
+                            headers=_str_headers(srv.get("headers")),
                         )
                     )
             except Exception as exc:
@@ -748,6 +770,7 @@ class MCPClientPool:
                 continue
             if kind == "http" and srv.get("url"):
                 out.append(MCPServerConfig(name=name, transport="http", url=str(srv["url"]),
+                                           headers=_str_headers(srv.get("headers")),
                                            enabled=srv.get("enabled", True)))
             elif kind == "stdio" and srv.get("command"):
                 command = srv["command"]
@@ -821,8 +844,10 @@ class MCPClientPool:
             return
 
         from navig.mcp.trust import (
+            allowed_tools_for_server,
             classify_tool,
             honor_read_only_hint,
+            tool_is_in_scope,
             trust_for_server,
         )
         from navig.tools.approval import record_external_tool
@@ -831,8 +856,19 @@ class MCPClientPool:
         toolset_name = f"mcp:{server}"
         trust = trust_for_server(server)
         honor_read_only = honor_read_only_hint()
+        allowed = allowed_tools_for_server(server)
 
         for spec in client.tools:
+            # The same scope `MCPClientManager._authorize` enforces: a tool outside
+            # `mcp.trust.servers.<id>.tools` is never offered to the agent, or this
+            # pool would be the way around the operator's allowlist.
+            if not tool_is_in_scope(spec.name, allowed):
+                logger.info(
+                    "MCP tool %r of server %r is outside its configured scope — not registered",
+                    spec.name,
+                    server,
+                )
+                continue
             # The registry key is NAMESPACED (`mcp__<server>__<tool>`), not the raw
             # upstream name. Two reasons, both load-bearing: it stops a server shadowing
             # a first-party tool, and it is how the approval gate — which holds only a

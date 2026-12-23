@@ -69,6 +69,8 @@ from __future__ import annotations
 import ast
 import importlib
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import typer
@@ -123,26 +125,34 @@ SEARCH_ROOTS = ("core/tests", "plugins", "private")
 SKIP_DIRS = {"node_modules", "venv", "site-packages", "__pycache__", "dist", "build", ".archive"}
 
 
-def _prefer_repo_sources() -> None:
+@contextmanager
+def _prefer_repo_sources() -> Iterator[None]:
     """Make an import resolve to the tree being tested, not to what is installed.
 
     Plugins are separate distributions, and a machine can carry a STALE non-editable
     copy in site-packages. Resolving there judges this repo's tests against someone
     else's code: measured on `navig-mobile`, the installed copy predated the `ui`
     sub-app, so 8 invocations of real, declared options read as undefined.
+
+    Scoped to this guard's scan: `sys.path` is restored on exit, so the rest of the
+    pytest process does not resolve its imports differently depending on whether this
+    file happened to be collected.
     """
+    saved = list(sys.path)
     roots = [REPO / "core"]
     roots += sorted((REPO / "plugins").glob("navig-*"))
     roots.append(REPO / "private" / "harbor")
-    for root in roots:
-        if root.is_dir():
-            entry = str(root)
-            if entry in sys.path:
-                sys.path.remove(entry)
-            sys.path.insert(0, entry)
+    try:
+        for root in roots:
+            if root.is_dir():
+                entry = str(root)
+                if entry in sys.path:
+                    sys.path.remove(entry)
+                sys.path.insert(0, entry)
+        yield
+    finally:
+        sys.path[:] = saved
 
-
-_prefer_repo_sources()
 
 # EMPTY on purpose. An entry here asserts a test SHOULD invoke an option its app does
 # not define, which is never true — the option is either a typo, a rename that missed
@@ -363,7 +373,11 @@ def _test_files() -> list[Path]:
 
 
 def _scan() -> tuple[int, int, int, list[str], int]:
-    files = _test_files()
+    with _prefer_repo_sources():
+        return _scan_files(_test_files())
+
+
+def _scan_files(files: list[Path]) -> tuple[int, int, int, list[str], int]:
     invocations = 0
     resolved = 0
     skipped_out_of_tree = 0
@@ -501,3 +515,13 @@ def test_the_scan_still_sees_the_suite_it_polices() -> None:
         "condition (`navig doctor` -> Plugin Sources), and whether they appear at all "
         "depends on what an earlier test in this process imported first."
     )
+
+
+def test_repo_sources_are_preferred_only_inside_the_scan() -> None:
+    """The sys.path override must not outlive the scan that needs it."""
+    before = list(sys.path)
+    plugin_roots = [p for p in (REPO / "plugins").glob("navig-*") if p.is_dir()]
+    with _prefer_repo_sources():
+        # every root is moved to the front, so core sits ahead of anything installed
+        assert sys.path.index(str(REPO / "core")) <= len(plugin_roots) + 1
+    assert sys.path == before

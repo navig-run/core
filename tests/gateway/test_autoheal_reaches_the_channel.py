@@ -133,3 +133,33 @@ def test_the_heal_keyboard_buttons_are_dispatchable():
     )
     for name in ("_run_explain", "_run_investigate", "_answer_callback"):
         assert hasattr(ch, name), f"{name} is reached from _dispatch_heal_callback"
+
+
+def test_the_helpers_use_the_channels_api_call_signature():
+    """TelegramChannel._api_call is ``(method, data=None, *, _retry_count=0)``. The helpers
+    passed the fields as keywords, so every progress send, edit and callback answer raised
+    a TypeError that was swallowed. The stub here has the REAL signature (no ``**kw``)."""
+    ch = TelegramChannel.__new__(TelegramChannel)
+    calls: list[tuple[str, dict]] = []
+    sent: list[str] = []
+
+    async def _api_call(method, data=None, *, _retry_count=0):
+        calls.append((method, data))
+        return {"message_id": 77}
+
+    async def send_message(chat_id, text, **kw):
+        sent.append(text)
+        return {"message_id": 1}
+
+    ch._api_call = _api_call
+    ch.send_message = send_message
+
+    assert asyncio.run(ch._send_progress_message(5, "healing…")) == 77
+    asyncio.run(ch._edit_or_send(5, 77, "fixed"))
+    asyncio.run(ch._answer_callback("cb1", "ok"))
+
+    assert [m for m, _ in calls] == ["sendMessage", "editMessageText", "answerCallbackQuery"]
+    assert calls[0][1] == {"chat_id": 5, "text": "healing…", "parse_mode": "HTML"}
+    assert calls[1][1]["message_id"] == 77
+    assert calls[2][1] == {"callback_query_id": "cb1", "text": "ok"}
+    assert sent == [], "the edit landed, so no fallback message is sent"

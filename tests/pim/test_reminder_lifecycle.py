@@ -404,6 +404,65 @@ def test_the_poller_settles_the_same_reminder_when_nothing_is_suppressed(monkeyp
     )
 
 
+def _reminders_switch(monkeypatch, *, on: bool, todo_ids: frozenset = frozenset()):
+    """Flip the Reminders extension and say which reminder ids belong to a todo."""
+    import navig.gateway.channels.telegram_extensions as ext
+
+    real = ext.is_enabled
+    monkeypatch.setattr(ext, "is_enabled", lambda i: on if i == "reminders" else real(i))
+
+    class _Board:
+        @staticmethod
+        def reminder_is_todo(rid):
+            return int(rid) in todo_ids
+
+    monkeypatch.setattr("navig.store.board.get_board_store", lambda: _Board())
+    monkeypatch.setattr(reminders, "delivery_suppressed", lambda rid: False)
+
+
+def test_a_due_remindme_is_held_while_the_reminders_extension_is_off(monkeypatch):
+    """The extension advertises "reminders already due are not delivered while it is
+    off" — the poller must hold the row (not send, not settle) until it is back on."""
+    from unittest.mock import MagicMock
+
+    from navig.gateway.channels.telegram import TelegramChannel
+
+    row = {"id": 78, "user_id": OPERATOR, "chat_id": OPERATOR, "message": "⏰ Call mom",
+           "remind_at": _due(0)}
+    _reminders_switch(monkeypatch, on=False)
+    store, channel = MagicMock(), MagicMock()
+    asyncio.run(TelegramChannel._deliver_one_reminder(channel, store, row))
+
+    store.complete_reminder.assert_not_called()
+    store.fail_reminder.assert_not_called()
+    store.claim_reminder.assert_not_called()
+    channel.send_message.assert_not_called()
+
+    # Back on: the same row is acted on.
+    _reminders_switch(monkeypatch, on=True)
+    asyncio.run(TelegramChannel._deliver_one_reminder(channel, store, row))
+    assert store.claim_reminder.called, "re-enabled, the held reminder must be delivered"
+
+
+def test_the_reminders_switch_leaves_todo_and_system_rows_alone(monkeypatch):
+    """A todo's ping follows the Todo switch; a habit / deck-app row (user_id 0) its own
+    surface. Only the chat's own reminders wait for the Reminders extension."""
+    _reminders_switch(monkeypatch, on=False, todo_ids=frozenset({5}))
+    assert reminders.held_by_reminders_switch({"id": 6, "user_id": OPERATOR}) is True
+    assert reminders.held_by_reminders_switch({"id": 5, "user_id": OPERATOR}) is False
+    assert reminders.held_by_reminders_switch({"id": 7, "user_id": 0}) is False
+
+
+def test_the_reminders_switch_fails_open(monkeypatch):
+    import navig.gateway.channels.telegram_extensions as ext
+
+    def _boom(_i):
+        raise RuntimeError("registry unavailable")
+
+    monkeypatch.setattr(ext, "is_enabled", _boom)
+    assert reminders.held_by_reminders_switch({"id": 6, "user_id": OPERATOR}) is False
+
+
 # ── cancellation must stay recoverable ───────────────────────────────────────
 
 
@@ -443,3 +502,85 @@ def test_a_row_that_refuses_to_cancel_is_reported(
         "the warning has to name the task, or there is no way to find the rows it "
         f"is warning about: {messages}"
     )
+
+
+class _RowRuntime(_FakeRuntime):
+    """A runtime with real rows: `cancel_reminder` is owner-scoped like RuntimeStore's."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: dict[int, dict[str, Any]] = {}
+        self.raise_for: set[int] = set()
+        self.refuse: set[int] = set()
+
+    def create_reminder(self, user_id: int, chat_id: int, message: str, remind_at: datetime) -> int:
+        rid = super().create_reminder(user_id, chat_id, message, remind_at)
+        self.rows[rid] = {"id": rid, "user_id": user_id, "chat_id": chat_id}
+        return rid
+
+    def get_reminder(self, reminder_id: int) -> dict[str, Any] | None:
+        return self.rows.get(int(reminder_id))
+
+    def cancel_reminder(self, reminder_id: int, user_id: int) -> bool:
+        self.cancelled.append((reminder_id, user_id))
+        if reminder_id in self.raise_for:
+            raise RuntimeError("database is locked")
+        row = self.rows.get(reminder_id)
+        if reminder_id in self.refuse or row is None or row["user_id"] != user_id:
+            return False
+        del self.rows[reminder_id]
+        return True
+
+
+@pytest.fixture
+def row_runtime(monkeypatch) -> _RowRuntime:
+    fake = _RowRuntime()
+    monkeypatch.setattr(reminders, "_runtime_store", lambda: fake)
+    return fake
+
+
+def test_only_the_links_of_cancelled_rows_are_dropped(store, row_runtime, extension_on):
+    """A row that would not cancel is still live; its link is the only way a later edit
+    finds it again, so it must survive while the cancelled rows' links go."""
+    todo = store.create_todo("Dentist", due_at=_due(30), remind_before=["1d"])
+    reminders.reschedule(store, todo, user_id=OPERATOR, chat_id=OPERATOR, now=NOW)
+    ids = _scheduled(store, todo["id"])
+    assert len(ids) == 2, "precondition: a lead ping and a due ping"
+    locked, refused = ids
+    row_runtime.raise_for.add(locked)
+
+    assert reminders.cancel_for(store, todo["id"], user_id=OPERATOR) == 1
+    assert _scheduled(store, todo["id"]) == [locked]
+
+    row_runtime.raise_for.clear()
+    row_runtime.refuse.add(refused)  # already cancelled above; refusing changes nothing
+    assert reminders.cancel_for(store, todo["id"], user_id=OPERATOR) == 1
+    assert _scheduled(store, todo["id"]) == []
+    assert row_runtime.rows == {}
+
+
+def test_a_link_to_a_row_that_is_already_gone_is_dropped(store, row_runtime, extension_on):
+    todo = store.create_todo("Dentist", due_at=_due(3))
+    reminders.reschedule(store, todo, user_id=OPERATOR, chat_id=OPERATOR, now=NOW)
+    row_runtime.rows.clear()  # e.g. cancelled from `/reminders` directly
+    assert reminders.cancel_for(store, todo["id"], user_id=OPERATOR) == 0
+    assert _scheduled(store, todo["id"]) == []
+
+
+def test_a_group_captured_reminder_is_cancelled_from_a_chatless_surface(
+    store, row_runtime, operator, extension_on
+):
+    """`/todo` in a group schedules under the GROUP's id; the CLI and the agent resync
+    as the operator. The owner-scoped cancel refused that row, so it kept firing in the
+    group while a second copy was scheduled in the operator's DM."""
+    group = -100777
+    todo = store.create_todo("Dentist", due_at=_due(3))
+    reminders.reschedule(store, todo, user_id=group, chat_id=group, now=NOW)
+    (group_row,) = _scheduled(store, todo["id"])
+
+    moved = store.update_todo(todo["id"], {"due_at": _due(5)})
+    assert reminders.sync_for_operator(store, moved, now=NOW) == 1
+
+    assert group_row not in row_runtime.rows, "the group's reminder still fires"
+    assert [r["user_id"] for r in row_runtime.rows.values()] == [OPERATOR]
+    assert group_row not in _scheduled(store, todo["id"])

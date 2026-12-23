@@ -333,9 +333,13 @@ class TestBracketedDataSurvivesRendering:
                 Metric(label="net [eth0]", value="1Gb", bar_fill=0.5),
             ])
 
-        rows = [ln for ln in out.getvalue().splitlines() if "█" in ln]
+        from navig.ui import bars
+
+        # SAFE_MODE (e.g. a non-UTF-8 stdout) draws the bar with "#" instead of "█".
+        fill = bars._FILL_SAFE if bars.SAFE_MODE else bars._FILL_RICH
+        rows = [ln for ln in out.getvalue().splitlines() if fill in ln]
         assert len(rows) == 2, out.getvalue()
-        offsets = {ln.index("█") for ln in rows}
+        offsets = {ln.index(fill) for ln in rows}
         assert len(offsets) == 1, f"bars are misaligned across rows: {offsets} in {rows!r}"
 
     def test_model_output_keeps_its_brackets(self):

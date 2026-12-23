@@ -66,3 +66,43 @@ async def test_goals_milestone_allows_valid_space(tmp_path, monkeypatch):
     )
     # Passed the traversal guard (not 400); fails only on milestone-not-found.
     assert resp.status == 404
+
+
+async def test_listed_milestone_id_toggles_with_a_relative_spaces_dir(tmp_path, monkeypatch):
+    """A relative NAVIG_CONFIG_DIR gives a relative spaces dir; the listing builds ids from
+    that lexical path, so the update must too — the resolved path made every listed id 404."""
+    import json
+    from pathlib import Path
+
+    import navig.gateway.deck.routes.apps as apps
+
+    monkeypatch.chdir(tmp_path)
+    spaces = Path("cfg") / "spaces"
+    (spaces / "growth-space").mkdir(parents=True)
+    roadmap = spaces / "growth-space" / "ROADMAP.md"
+    roadmap.write_text("- [ ] task\n", encoding="utf-8")
+    monkeypatch.setattr(apps, "_get_spaces_dir", lambda: spaces)
+    apps._ROADMAP_CACHE.clear()
+
+    listed = json.loads((await apps.handle_deck_apps_goals(_Req({}))).text)
+    goals = listed.get("data", listed)["goals"]
+    milestone_id = goals[0]["milestones"][0]["id"]
+
+    resp = await apps.handle_deck_apps_goals_milestone(
+        _Req({"goal_id": goals[0]["id"], "milestone_id": milestone_id, "done": True})
+    )
+    assert resp.status == 200
+    assert roadmap.read_text(encoding="utf-8") == "- [x] task\n"
+
+
+async def test_goals_milestone_rejects_a_multi_segment_goal_id(tmp_path, monkeypatch):
+    import navig.gateway.deck.routes.apps as apps
+
+    spaces = tmp_path / "spaces"
+    (spaces / "growth-space" / "nested").mkdir(parents=True)
+    monkeypatch.setattr(apps, "_get_spaces_dir", lambda: spaces)
+
+    resp = await apps.handle_deck_apps_goals_milestone(
+        _Req({"goal_id": "growth-space/nested", "milestone_id": "x", "done": True})
+    )
+    assert resp.status == 400  # a goal id is one space name, never a path

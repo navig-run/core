@@ -119,3 +119,45 @@ async def test_initial_block_never_touches_the_network(monkeypatch):
         with pytest.raises(SsrfBlockedError):
             await safe_fetch("http://start.internal/")
     assert called["n"] == 0  # check_url rejected it before any httpx call
+
+
+async def test_cross_origin_redirect_drops_credentials(monkeypatch):
+    # Following redirects by hand bypasses httpx's own cross-origin auth stripping: the
+    # caller's Authorization / auth must not reach a different (policy-allowed) host.
+    seen: dict[str, dict] = {}
+
+    def handler(url, **kw):
+        seen[url] = kw
+        if url == "http://a.example/":
+            return httpx.Response(302, headers={"location": "http://b.example/land"})
+        return httpx.Response(200, text="landed")
+
+    _patch_httpx_get(monkeypatch, handler)
+    with _mock_resolve_map({}, default="8.8.8.8"):
+        resp = await safe_fetch(
+            "http://a.example/",
+            headers={"Authorization": "Bearer s3cret", "Cookie": "sid=1", "Accept": "x/y"},
+            auth=("user", "pw"),
+        )
+    assert resp.status_code == 200
+    first, second = seen["http://a.example/"], seen["http://b.example/land"]
+    assert first["headers"]["Authorization"] == "Bearer s3cret" and first["auth"] == ("user", "pw")
+    assert "auth" not in second
+    names = {k.lower() for k in dict(second["headers"])}
+    assert "authorization" not in names and "cookie" not in names
+    assert "accept" in names  # non-credential headers survive
+
+
+async def test_same_origin_redirect_keeps_credentials(monkeypatch):
+    seen: dict[str, dict] = {}
+
+    def handler(url, **kw):
+        seen[url] = kw
+        if url == "http://a.example/":
+            return httpx.Response(302, headers={"location": "/next"})
+        return httpx.Response(200)
+
+    _patch_httpx_get(monkeypatch, handler)
+    with _mock_resolve_map({}, default="8.8.8.8"):
+        await safe_fetch("http://a.example/", headers={"Authorization": "Bearer t"})
+    assert seen["http://a.example/next"]["headers"]["Authorization"] == "Bearer t"

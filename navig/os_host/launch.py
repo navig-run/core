@@ -104,6 +104,38 @@ def launch_url(code: str, port: int | None = None) -> str:
     return f"http://127.0.0.1:{port or server_port()}/launch#c={code}"
 
 
+# Windows: Edge ships with the OS and Chrome is common, but neither installs onto PATH
+# under the Unix names above — look for the executables and their standard locations.
+_WINDOWS_BROWSERS = ("msedge", "chrome")
+_WINDOWS_INSTALLS = (
+    ("ProgramFiles(x86)", r"Microsoft\Edge\Application\msedge.exe"),
+    ("ProgramFiles", r"Microsoft\Edge\Application\msedge.exe"),
+    ("ProgramFiles", r"Google\Chrome\Application\chrome.exe"),
+    ("ProgramFiles(x86)", r"Google\Chrome\Application\chrome.exe"),
+    ("LOCALAPPDATA", r"Google\Chrome\Application\chrome.exe"),
+)
+
+
+def _on_windows() -> bool:
+    # This module imports nothing else from navig (it runs before the daemon is up), so
+    # it cannot ask navig.platform.capabilities; sys.platform is the same answer.
+    return sys.platform == "win32"
+
+
+def _find_windows_browser() -> str | None:
+    for name in _WINDOWS_BROWSERS:
+        found = shutil.which(name)
+        if found:
+            return found
+    for env, rel in _WINDOWS_INSTALLS:
+        base = os.environ.get(env)
+        if base:
+            candidate = os.path.join(base, rel)
+            if os.path.isfile(candidate):
+                return candidate
+    return None
+
+
 def find_browser(explicit: str = "") -> str | None:
     if explicit:
         return shutil.which(explicit) or (explicit if os.path.isfile(explicit) else None)
@@ -111,6 +143,8 @@ def find_browser(explicit: str = "") -> str | None:
         found = shutil.which(name)
         if found:
             return found
+    if _on_windows():
+        return _find_windows_browser()
     return None
 
 

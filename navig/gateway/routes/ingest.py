@@ -119,12 +119,23 @@ async def _handler(request: "web.Request") -> "web.Response":
         payment_key = str((result.data or {}).get("payment_key") or "")
         pay_claim = f"pay:{payment_key}" if payment_key else ""
         if pay_claim and not signals.claim_event(source_name, pay_claim):
+            # This event's payment is announced by its sibling: settle the event
+            # id for good, or it would turn reclaimable when its lease runs out.
+            signals.mark_delivered(source_name, result.event_id)
             return web.json_response({"ok": True, "duplicate": True})
 
         def _unmark() -> None:
             signals.release_event(source_name, result.event_id)
             if pay_claim:
                 signals.release_event(source_name, pay_claim)
+
+        # The claims are PENDING until this runs: a daemon that dies mid-delivery
+        # leaves them to expire, so the provider's retry is delivered, not acked
+        # as a duplicate.
+        def _settle() -> None:
+            signals.mark_delivered(source_name, result.event_id)
+            if pay_claim:
+                signals.mark_delivered(source_name, pay_claim)
     else:
         replay_key = f"{source_name}:{result.signature}"
         if _seen(replay_key):
@@ -132,6 +143,9 @@ async def _handler(request: "web.Request") -> "web.Response":
 
         def _unmark() -> None:
             _SEEN.pop(replay_key, None)
+
+        def _settle() -> None:
+            pass  # the in-memory replay mark is already final
 
     # A source a plugin claimed for an ACTION (e.g. a voice assistant driving
     # OBS) runs it instead of ringing. Same checks above; only the sink differs.
@@ -145,11 +159,21 @@ async def _handler(request: "web.Request") -> "web.Response":
             _unmark()
             logger.warning("signal '%s': action failed", source_name, exc_info=True)
             return web.json_response({"ok": False, "error": "action_failed"}, status=502)
+        _settle()
         signals.record_hit(source_name)
         return web.json_response({"ok": True, **(reply or {})})
 
     try:
         from navig.notify import dispatch as notify_dispatch
+
+        # The provider's own event id is the identity of this arrival: two real
+        # $19.99 payments are two arrivals, while five taps on a test button (no
+        # identity) still collapse on their identical words. A mail arrival carries its
+        # Message-ID: two mails that render alike stay two entries.
+        dedupe_key = f"{source_name}:{result.event_id}" if result.event_id else None
+        message_id = ((result.data or {}).get("payload") or {}).get("message_id")
+        if dedupe_key is None and isinstance(message_id, str) and message_id:
+            dedupe_key = f"{source_name}:{message_id}:{result.title}"
 
         outcome = await notify_dispatch(
             result.notify_type,
@@ -157,10 +181,7 @@ async def _handler(request: "web.Request") -> "web.Response":
             result.body,
             priority=result.priority,
             data=result.data,
-            # The provider's own event id is the identity of this arrival: two real
-            # $19.99 payments are two arrivals, while five taps on a test button (no
-            # identity) still collapse on their identical words.
-            dedupe_key=f"{source_name}:{result.event_id}" if result.event_id else None,
+            dedupe_key=dedupe_key,
         )
     except Exception:  # noqa: BLE001 — dispatch blew up before delivering anything
         _unmark()  # not delivered → let a retry re-attempt
@@ -180,6 +201,7 @@ async def _handler(request: "web.Request") -> "web.Response":
             {"ok": False, "error": "delivery_failed"}, status=502
         )
 
+    _settle()
     signals.record_hit(source_name)  # best-effort (guarded; never raises)
     return web.json_response(
         {"ok": True, "type": result.notify_type, "delivered": channels}

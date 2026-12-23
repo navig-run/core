@@ -39,7 +39,7 @@ class _FakeGen:
             model="fake-op",
         )
 
-    async def edit(self, path, instruction, mask_path=None):
+    async def edit(self, path, instruction, mask_path=None, provider=None):
         return self._img(instruction, ig.ImageProvider.OPENAI_GPT_IMAGE)
 
     async def remove_background(self, path):

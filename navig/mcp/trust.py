@@ -196,10 +196,15 @@ def namespaced_tool_name(server: str, wire_name: str) -> str:
     real one in the agent registry.
 
     Truncation keeps a deterministic hash suffix so two long names that share a prefix
-    cannot collapse onto one key.
+    cannot collapse onto one key. Lossy sanitization gets the same suffix: ``acme/a``
+    and ``acme?a`` both sanitize to ``acme_a``, and without it the second server's
+    tool would silently replace the first's under one key.
     """
-    base = f"{TOOL_NAME_PREFIX}{_sanitize_segment(server)}__{_sanitize_segment(wire_name)}"
-    if len(base) <= _MAX_TOOL_NAME:
+    server_seg = _sanitize_segment(server)
+    wire_seg = _sanitize_segment(wire_name)
+    base = f"{TOOL_NAME_PREFIX}{server_seg}__{wire_seg}"
+    lossy = server_seg != server or wire_seg != wire_name
+    if not lossy and len(base) <= _MAX_TOOL_NAME:
         return base
     digest = hashlib.sha256(f"{server}\0{wire_name}".encode()).hexdigest()[:8]
     return f"{base[: _MAX_TOOL_NAME - 9]}_{digest}"

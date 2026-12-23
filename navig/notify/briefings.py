@@ -61,10 +61,18 @@ def _compose_raw() -> tuple[str, list[str]]:
         logger.warning("briefing: spaces progress source failed: %s", exc, exc_info=True)
 
     # Finance one-liner — optional closed plugin; absence is normal, not a failure.
+    # Only the plugin itself being missing is "absent"; an installed plugin whose import
+    # fails (a missing transitive module, an incompatible core) is a broken source.
     try:
         from navig_harbor import bizops
-    except ImportError:
+    except ImportError as exc:
         bizops = None  # type: ignore[assignment]
+        if not (
+            isinstance(exc, ModuleNotFoundError)
+            and exc.name in ("navig_harbor", "navig_harbor.bizops")
+        ):
+            failed.append("finance overview")
+            logger.warning("briefing: finance source failed to import: %s", exc, exc_info=True)
     if bizops is not None:
         try:
             snap = bizops.get_overview()

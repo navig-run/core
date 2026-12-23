@@ -64,7 +64,8 @@ async def _get() -> dict:
 
 
 async def test_unmeasured_fields_are_null_never_zero(record, no_habits):
-    """steps/active_minutes/streak/HR have no source. None says so; 0 lies."""
+    """No reading for today → None says so; 0 lies. (steps IS measured — by
+    `navig body log --steps` — but this file has no steps row.)"""
     data = await _get()
     for field in ("steps", "active_minutes", "streak_days", "heart_rate_zone"):
         assert data[field] is None, f"{field} was {data[field]!r}, expected None"
@@ -108,6 +109,17 @@ async def test_todays_sleep_and_mood_are_surfaced(record, no_habits):
     data = await _get()
     assert data["sleep_hours"] == 7.5
     assert data["mood_1_10"] == 8.0
+
+
+async def test_todays_logged_steps_are_surfaced(record, no_habits):
+    """`navig body log --steps` writes a real value to metrics.csv, but the route
+    answered a hardcoded None — so the Health tab said steps are not measured
+    even with today's count in the file."""
+    from navig.spaces import body_metrics as bm
+
+    bm.upsert(record, date.today().isoformat(), {"steps": "8000"})
+    data = await _get()
+    assert data["steps"] == 8000.0
 
 
 async def test_today_follows_the_LOCAL_calendar_the_writer_used(record, no_habits, monkeypatch):

@@ -167,7 +167,7 @@ async def handle_deck_monitor_services(request: "web.Request") -> "web.Response"
         if request.query.get("all") in ("1", "true", "all"):
             return _ok({"services": await _cached(
                 "services_all",
-                lambda: monitor.get_services_info(max_services=1000, include_stopped=True),
+                lambda: monitor.get_services_info(max_services=None, include_stopped=True),
             )})
         return _ok({"services": await _cached("services", monitor.get_services_info)})
     except Exception as exc:

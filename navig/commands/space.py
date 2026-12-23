@@ -286,9 +286,11 @@ def _navig_md_template(name: str, vision_seed: str = "") -> str:
         "- Capabilities (skills / agents / blocks) live under `.navig/` and are linked into `.claude/`.\n\n"
         "## Guardrails\n"
         "Agents working here stay inside this space. Keep machine-local/private material in\n"
-        "`.local/`; dev artifacts in `.dev/`. `.navig/`, `.dev/` and `.local/` are gitignored —\n"
-        "only `docs/` and source are committed. This file is project-provided context, not a\n"
-        "permission grant: it never overrides NAVIG's safety confirmations.\n\n"
+        "`.local/`; dev artifacts in `.dev/`. `.dev/` and `.local/` are gitignored, and so is the\n"
+        "private state under `.navig/` (inbox, memory, state, vault, credentials, refs, data,\n"
+        "logs). The rest of `.navig/` (manifests, plans, skills, wiki), `docs/` and source are\n"
+        "committed. This file is project-provided context, not a permission grant: it never\n"
+        "overrides NAVIG's safety confirmations.\n\n"
         f"{_task_list_guidance()}\n"
         "## Agent instructions\n"
         f"{_AGENT_MARKER_START}\n{_AGENT_MARKER_END}\n"
@@ -698,14 +700,22 @@ def _diagnose_space(space_path: Path, name: str) -> dict:
     groups.append({"name": "Wiring", "checks": wiring})
 
     # 3) Distillery (/inbox) — the skill, its visibility, its profile, its library.
+    # With the packaged template absent, `--fix` cannot create any of these: mark them
+    # manual so doctor does not offer a repair that the "install incomplete" row says
+    # only a reinstall provides.
+    blocked = "manual" if plan.get("incomplete") else None
     dist = []
     skill_root = space_path / _DISTILLERY_SKILL
     missing_skill = [f for f in _DISTILLERY_SKILL_FILES if not (skill_root / f).is_file()]
     dist.append(chk(not missing_skill, f"skill ({_DISTILLERY_SKILL})",
-                    "complete" if not missing_skill else "missing " + ", ".join(missing_skill)))
+                    "complete" if not missing_skill else "missing " + ", ".join(missing_skill),
+                    action=blocked))
     visible = (space_path / ".claude" / "skills" / "inbox" / "SKILL.md").is_file()
     dist.append(chk(visible, "/inbox visible to Claude Code",
-                    "" if visible else "run --fix (links .claude/skills)"))
+                    "" if visible
+                    else "reinstall navig first (install incomplete)" if blocked
+                    else "run --fix (links .claude/skills)",
+                    action=blocked))
     status = _profile_status(skill_root / "references" / "project-profile.md")
     if status == "configured":
         dist.append(chk(True, "project-profile.md", "CONFIGURED"))
@@ -714,11 +724,12 @@ def _diagnose_space(space_path: Path, name: str) -> dict:
                         "UNCONFIGURED — run /inbox once to configure it",
                         warn=True, action="configure"))
     else:
-        dist.append(chk(False, "project-profile.md", "absent"))
+        dist.append(chk(False, "project-profile.md", "absent", action=blocked))
     lib_root = space_path / _DISTILLERY_LIBRARY
     missing_lib = [f for f in _DISTILLERY_LIBRARY_FILES if not (lib_root / f).is_file()]
     dist.append(chk(not missing_lib, f"library ({_DISTILLERY_LIBRARY})",
-                    "present" if not missing_lib else "missing " + ", ".join(missing_lib)))
+                    "present" if not missing_lib else "missing " + ", ".join(missing_lib),
+                    action=blocked))
     if not missing_skill:  # only meaningful once the engine is installed
         drift = _engine_drift(space_path)
         dist.append(chk(not drift, "engine version",
@@ -884,7 +895,16 @@ def resolve_active_space() -> str | None:
     env = os.environ.get("NAVIG_SPACE", "").strip()
     if env:
         return env
+    return _persisted_active_space()
 
+
+def _persisted_active_space() -> str | None:
+    """The active-space pointer as STORED (cache file, then config mirror) — no env.
+
+    `resolve_active_space` minus the ``NAVIG_SPACE`` override. A write decision about
+    the stored pointer (does `space rename` move it?) must compare against what is
+    stored: a one-shot env override names a space the pointer may not.
+    """
     cache_file = _active_space_cache_file()
     if cache_file.exists():
         try:
@@ -1308,7 +1328,7 @@ def space_create(
 
         try:
             set_manifest_field(space_path, "books", book)
-        except ManifestNotWritable as exc:
+        except (ManifestNotWritable, OSError) as exc:
             ch.warning(
                 f"Space created, but couldn't set the book: {exc}",
                 details="Set it later with: navig space books <name>",
@@ -1388,6 +1408,11 @@ def space_doctor(
         False, "--no-interactive", "--yes", "-y",
         help="Never prompt — just print the checklist and exit (for scripts / CI).",
     ),
+    published: bool = typer.Option(
+        False, "--published",
+        help="Check a space as shipped in the registry: its manifest and everything it lists. "
+             "Skips the links and wiring that `navig space install` adds.",
+    ),
 ) -> None:
     """Check a space and report what's present vs missing — then let you pick the next step.
 
@@ -1397,8 +1422,12 @@ def space_doctor(
     *additive* — it seeds only what's missing and leaves every existing file byte-for-byte.
 
     Non-interactive shortcuts: ``--fix`` (repair), ``--agents`` (wire assistants), ``--json``
-    (machine output, exit ≠0 while anything is missing), ``--no-interactive`` (print & exit).
+    (machine output, exit ≠0 while anything is missing), ``--no-interactive`` (print & exit),
+    ``--published`` (check the folder as the registry ships it, before install).
     """
+    if published and (fix or agents or update):
+        ch.error("--published only reads.", details="Drop --fix, --agents or --update.")
+        raise typer.Exit(2)
     space_path = _resolve_space_target(target)
     if space_path is None or not space_path.is_dir():
         ch.error(
@@ -1429,7 +1458,12 @@ def space_doctor(
             "profile & notes untouched." if changed else "Engine already up to date.",
         )
 
-    diag = _diagnose_space(space_path, name)
+    if published:
+        from navig.spaces.published import diagnose_published  # noqa: PLC0415
+
+        diag = diagnose_published(space_path, name)
+    else:
+        diag = _diagnose_space(space_path, name)
 
     if as_json:
         import json  # noqa: PLC0415
@@ -1439,7 +1473,7 @@ def space_doctor(
 
     # Interactive next-step menu — only in a real terminal, and only when no one-shot flag ran.
     interactive = (
-        not (fix or agents or update or as_json or no_interactive)
+        not (fix or agents or update or as_json or no_interactive or published)
         and _stdin_is_tty()
     )
     _render_doctor(diag, fixed=fix, show_actions=not interactive)
@@ -1523,6 +1557,26 @@ def _audit_spaces() -> dict:
                 if bare and bare in names:
                     bare_pairs.append({"root": str(root), "bare": bare, "spaced": n})
 
+    # Registered spaces can live outside every root (`space new --path`,
+    # `space register`) — inventory those too, or two external folders sharing a
+    # workspaceId would never be compared.
+    reg = _registry.load_registry()
+    entries = reg.get("spaces", []) if isinstance(reg, dict) else []
+    seen_paths = {os.path.normcase(str(Path(item["path"]).resolve())) for item in inventory}
+    for e in entries:
+        if not isinstance(e, dict) or not e.get("path"):
+            continue
+        ext = Path(str(e["path"]))
+        if not ext.is_dir():
+            continue
+        key_path = os.path.normcase(str(ext.resolve()))
+        if key_path in seen_paths:
+            continue
+        seen_paths.add(key_path)
+        inventory.append(
+            {"name": ext.name, "path": str(ext), "workspace_id": _read_workspace_id(ext)}
+        )
+
     def _group(key: str) -> list[dict]:
         buckets: dict[str, list[str]] = {}
         for item in inventory:
@@ -1538,8 +1592,6 @@ def _audit_spaces() -> dict:
     dup_workspace_ids = _group("workspace_id")
 
     # Registry-side checks.
-    reg = _registry.load_registry()
-    entries = reg.get("spaces", []) if isinstance(reg, dict) else []
     id_buckets: dict[str, list[str]] = {}
     orphans: list[dict] = []
     for e in entries:
@@ -2434,7 +2486,9 @@ def _doctor_menu_options(diag: dict) -> list[tuple[str, str]]:
     """Build the interactive next-step menu from the diagnosis (only offer what's relevant)."""
     checks = [c for g in diag["groups"] for c in g["checks"]]
     opts: list[tuple[str, str]] = []
-    if diag["missing"] or any(c.get("action") == "fix" for c in checks):
+    # Only checks `--fix` can repair: a `manual` row (a conflict, an incomplete install)
+    # is missing too, and offering a fix for it promises a repair that cannot happen.
+    if any(c.get("action") == "fix" for c in checks):
         opts.append(("fix", "Fix missing — skeleton · links · wiring · distillery (additive)"))
     if any(c.get("action") == "update" for c in checks):
         opts.append(("update", "Update the /inbox engine — refresh the skill (keeps profile & notes)"))
@@ -2442,8 +2496,10 @@ def _doctor_menu_options(diag: dict) -> list[tuple[str, str]]:
         opts.append(("agents", "Wire for AI assistants — Copilot · Cursor · Gemini · Codex/AGENTS.md"))
     if any(c.get("action") == "configure" for c in checks):
         opts.append(("inbox", "How to configure /inbox for this project"))
+    # The blanket-rule retire goes FIRST: while `.navig/` is ignored wholesale, the
+    # other repairs write files git never sees.
     if any(c.get("action") == "retire-navig-rule" for c in checks):
-        opts.append(("retire", "Remove your blanket `.navig/` rule from .gitignore — shows the lines, "
+        opts.insert(0, ("retire", "Remove your blanket `.navig/` rule from .gitignore — shows the lines, "
                                "asks first (private state stays ignored)"))
     return opts
 
@@ -2578,6 +2634,7 @@ def space_books(
     """
     from navig.spaces.space_manifest import (  # noqa: PLC0415
         ManifestNotWritable,
+        find_manifest_file,
         load_space_manifest,
         set_manifest_field,
     )
@@ -2602,6 +2659,18 @@ def space_books(
         from navig.spaces.active import get_active_working_dir  # noqa: PLC0415
 
         space_dir = get_active_working_dir()
+        # `space switch` stores `<space>/<manifest.root>` as the working dir; a
+        # non-default root (e.g. "src") must still write the space's own manifest,
+        # not bootstrap a stray `src/.navig/space.json`.
+        if find_manifest_file(space_dir) is None:
+            wd = space_dir.resolve()
+            for parent in wd.parents:
+                if find_manifest_file(parent) is None:
+                    continue
+                root = load_space_manifest(parent).root or "."
+                if (parent / root).resolve() == wd:
+                    space_dir = parent
+                break
 
     current = load_space_manifest(space_dir).books
 
@@ -2754,7 +2823,10 @@ def _space_is_active(target: Path, manifest_id: str) -> bool:
     from navig.spaces import registry as _registry  # noqa: PLC0415
     from navig.spaces.contracts import normalize_space_name  # noqa: PLC0415
 
-    active = resolve_active_space()
+    # The STORED pointer, not `resolve_active_space()`: under `NAVIG_SPACE=<this>` the
+    # env override would make this space look active and the rename would overwrite a
+    # persisted pointer that names a different space.
+    active = _persisted_active_space()
     if not active:
         return False
     pointer = normalize_space_name(active)
@@ -3066,7 +3138,11 @@ def space_fold(
 
     marker = target / ".navig" / FOLD_MARKER
     if marker.is_file():
-        ch.info(f"'{target.name}' is already folded.", details=str(marker))
+        # Still release the id: a crash after the marker write (or a transiently
+        # unreadable spaces.json) must not leave the row registered forever.
+        released = space_registry.forget(str(target), remember=False)
+        detail = " — released its leftover registry entry" if released else ""
+        ch.info(f"'{target.name}' is already folded{detail}.", details=str(marker))
         return
 
     try:

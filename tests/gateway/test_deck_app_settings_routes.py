@@ -9,6 +9,8 @@ ConfigSingleton re-init (the singleton caches config_dir at first touch).
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 pytestmark = pytest.mark.integration
@@ -195,3 +197,54 @@ async def test_write_emits_apps_settings_update(isolated_config):
     assert events == [
         ("apps_settings_update", {"id": "remote", "settings": {"default_host": "vps-1"}})
     ]
+
+
+async def test_overlapping_writes_do_not_lose_each_others_keys(isolated_config, monkeypatch):
+    """Two POSTs racing on one app: read → merge → save must be serialized.
+
+    Both handlers run _persist in independent worker threads; without a lock both
+    read the same old dict and the later cfg.save() drops the other's merged key —
+    a lost user setting and a broken shallow-merge contract.
+
+    The hook makes the overlap deterministic: the FIRST read to finish waits for
+    the second one, so with no lock both have the old dict before either merges.
+    With the lock the second read cannot start until the first persist finishes,
+    so the wait can only time out — the test then simply proves both keys land.
+    """
+    import threading
+
+    from navig.gateway.deck.routes import app_settings as as_mod
+
+    real_read = as_mod._read_settings
+    done_lock = threading.Lock()
+    reads_done: list[str] = []
+    second_read = threading.Event()
+
+    def hooked_read(app_id: str) -> dict:
+        result = real_read(app_id)  # read BEFORE waiting: the old dict, always
+        with done_lock:
+            reads_done.append(app_id)
+            first = len(reads_done) == 1
+        if first:
+            second_read.wait(timeout=0.5)  # serialized: no second read is coming
+        else:
+            second_read.set()
+        return result
+
+    monkeypatch.setattr(as_mod, "_read_settings", hooked_read)
+
+    async with TestClient(TestServer(_app())) as client:
+        await asyncio.gather(
+            client.post(
+                "/api/deck/apps/remote/settings", json={"settings": {"alpha": 1}}
+            ),
+            client.post(
+                "/api/deck/apps/remote/settings", json={"settings": {"beta": 2}}
+            ),
+        )
+        status, body = await _get(client, "/api/deck/apps/remote/settings")
+
+    assert status == 200
+    assert body["settings"] == {"alpha": 1, "beta": 2}, (
+        "an overlapping write was dropped by the last save"
+    )

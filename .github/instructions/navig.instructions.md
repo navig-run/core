@@ -726,7 +726,7 @@ bash installers/install_navig_macos.sh
 
 ```powershell
 # Windows
-powershell -ExecutionPolicy Bypass -File .\scripts\install_navig_windows.ps1
+powershell -ExecutionPolicy Bypass -File .\installers\install_navig_windows.ps1
 ```
 
 ### Installer Token Automation (MANDATORY)

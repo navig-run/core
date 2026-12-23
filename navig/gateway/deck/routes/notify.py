@@ -399,7 +399,7 @@ async def handle_notify_telegram_route(request: "web.Request") -> "web.Response"
         if "silent" in body:
             v = body.get("silent")
             telegram_routes.set_silent(type_key, None if v is None else bool(v))
-        return _ok(telegram_routes.all_routes()[type_key])
+        return _ok(telegram_routes.route_info(type_key))
     except ValueError as exc:
         return _err(str(exc), 400)
     except Exception as exc:

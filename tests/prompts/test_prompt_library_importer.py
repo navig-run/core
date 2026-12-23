@@ -153,6 +153,30 @@ def test_workflow_steps_form_an_ordered_collection(library, store):
     assert "all-in-one" in store.get("dev/workflows/polish/app-quality/all-in-one").tags
 
 
+def test_same_named_workflows_in_different_domains_stay_apart(library, store):
+    from navig.prompts.delivery import next_step
+
+    for domain in ("alpha", "beta"):
+        folder = library / domain / "workflows" / "release"
+        folder.mkdir(parents=True)
+        (folder / "01-plan.md").write_text(f"# {domain} plan\n\nplan it\n", encoding="utf-8")
+    (library / "alpha/workflows/release/02-ship.md").write_text("# a ship\n\nship\n", encoding="utf-8")
+    (library / "beta/workflows/release/03-check.md").write_text("# b check\n\ncheck\n", encoding="utf-8")
+    # Same domain, same folder name, another category.
+    other = library / "alpha" / "ops" / "workflows" / "release"
+    other.mkdir(parents=True)
+    (other / "02-ops.md").write_text("# ops step\n\nops\n", encoding="utf-8")
+    import_library(library, store=store)
+
+    facets = [c for c in store.facets()["collections"] if c["name"] == "release"]
+    assert {(c["domain"], c["category"], c["count"]) for c in facets} == {
+        ("alpha", "workflows", 2), ("alpha", "ops", 1), ("beta", "workflows", 2),
+    }
+    first = store.get("alpha/workflows/release/01-plan")
+    assert next_step(first, store=store).id == "alpha/workflows/release/02-ship"
+    assert [s.domain for s in store.collection_steps("release", domain="beta")] == ["beta", "beta"]
+
+
 def test_reimport_is_a_noop(library, store):
     import_library(library, store=store)
     again = import_library(library, store=store)
@@ -195,3 +219,17 @@ def test_detect_and_fill_variables():
 def test_parse_handles_crlf_and_bom():
     rec = parse_prompt_text("﻿# Title\r\n\r\nBody [X1]\r\n", Path("human/health/x.md"))
     assert rec.title == "Title" and rec.body == "Body [X1]" and rec.category == "health"
+
+
+def test_non_ascii_paths_get_distinct_ids():
+    """Two Cyrillic files once both slugged to "" and the second import replaced the first."""
+    a = parse_prompt_text("# A\n\nBody\n", Path("русский/первый.md"))
+    b = parse_prompt_text("# B\n\nBody\n", Path("русский/второй.md"))
+    assert a.id and b.id and a.id != b.id
+
+
+def test_symbol_only_paths_fall_back_to_a_stable_path_id():
+    a = parse_prompt_text("# A\n\nBody\n", Path("??/!!.md"))
+    b = parse_prompt_text("# B\n\nBody\n", Path("??/##.md"))
+    assert a.id.startswith("prompt-") and a.id != b.id
+    assert a.id == parse_prompt_text("# A\n\nBody\n", Path("??/!!.md")).id

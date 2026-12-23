@@ -259,3 +259,12 @@ def test_the_release_workflow_refuses_a_tag_the_tree_does_not_build() -> None:
     assert guard < src.index("pip install -e"), "before the install, let alone the build"
     step = src[guard: src.index("- name:", guard + 10)]
     assert "GITHUB_REF_NAME#v" in step and "core/pyproject.toml" in step and "exit 1" in step
+
+
+def test_the_workflow_tolerates_the_hand_release_having_run_first() -> None:
+    """tools/release.sh pushes the tag and then publishes, so this workflow runs beside it."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "skip-existing: true" in text
+    assert "overwrite_files: false" in text
+    assert "ref: main" in text
+    assert "git pull --rebase -X theirs origin main" in text

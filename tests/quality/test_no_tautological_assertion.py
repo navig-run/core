@@ -84,11 +84,23 @@ def _test_files() -> list[Path]:
     return found
 
 
+# Nodes whose second evaluation may differ from the first: identical source text does not
+# mean both branches see the same value (`next(it) is None or next(it) is not None` can be
+# False), so an operand containing one is never a tautology this guard can prove.
+_UNSTABLE_NODES = (ast.Call, ast.Await, ast.Yield, ast.YieldFrom, ast.NamedExpr)
+
+
+def _is_unstable(node: ast.AST) -> bool:
+    return any(isinstance(n, _UNSTABLE_NODES) for n in ast.walk(node))
+
+
 def _is_x_or_not_x(test: ast.expr) -> str | None:
     """Name the tautology when ``test`` is an ``or`` of a thing and its own negation."""
     if not (isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or) and len(test.values) == 2):
         return None
     left, right = test.values
+    if _is_unstable(left) or _is_unstable(right):
+        return None
 
     # `a is None or a is not None`  /  `a == b or a != b`  /  `a in b or a not in b`
     if isinstance(left, ast.Compare) and isinstance(right, ast.Compare):
@@ -158,3 +170,20 @@ def test_no_assertion_is_true_for_every_possible_value():
         "default — redirect the dependency and assert that it is followed, rather than "
         "widening the assertion until it is always true."
     )
+
+
+def _detect(src: str) -> str | None:
+    return _is_x_or_not_x(ast.parse(src, mode="eval").body)
+
+
+def test_detector_flags_stable_operands():
+    assert _detect("x is None or x is not None")
+    assert _detect("a.b == c or a.b != c")
+    assert _detect("x or not x")
+
+
+def test_detector_skips_operands_that_may_evaluate_differently():
+    # `it = iter([1, None])` makes this False: the two calls return different values.
+    assert _detect("next(it) is None or next(it) is not None") is None
+    assert _detect("f() or not f()") is None
+    assert _detect("(y := g()) is None or (y := g()) is not None") is None

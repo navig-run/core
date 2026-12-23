@@ -204,3 +204,52 @@ async def test_open_controller_guards_cdp_desktop_pane(monkeypatch):
 
     ctrl = await _open_controller(stealth=False, cdp_url="http://127.0.0.1:9222")
     assert ctrl._context.handler is not None, "desktop-pane (CDP) controller must get the guard"
+
+
+# ── WebSockets: route() never sees them, route_web_socket() must guard them ──
+
+
+class _FakeWsTarget(_FakeTarget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.ws_handler = None
+
+    async def route_web_socket(self, pattern: str, handler) -> None:
+        self.ws_handler = handler
+
+
+class _FakeWs:
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.action: str | None = None
+
+    async def close(self, **_kw) -> None:
+        self.action = "close"
+
+    def connect_to_server(self) -> None:
+        self.action = "connect"
+
+
+async def _ws_verdict(target: _FakeWsTarget, url: str) -> str | None:
+    ws = _FakeWs(url)
+    await target.ws_handler(ws)
+    return ws.action
+
+
+async def test_guard_registers_a_websocket_route(monkeypatch):
+    target = _FakeWsTarget()
+    await install_ssrf_route_guard(target, _policy(monkeypatch))
+    assert target.ws_handler is not None, "ws:// must not bypass the SSRF guard"
+
+
+async def test_guard_closes_internal_websockets(monkeypatch):
+    target = _FakeWsTarget()
+    await install_ssrf_route_guard(target, _policy(monkeypatch))
+    assert await _ws_verdict(target, "ws://127.0.0.1:8765/socket") == "close"
+    assert await _ws_verdict(target, "wss://169.254.169.254/x") == "close"
+
+
+async def test_guard_connects_public_websockets(monkeypatch):
+    target = _FakeWsTarget()
+    await install_ssrf_route_guard(target, _policy(monkeypatch))
+    assert await _ws_verdict(target, "wss://93.184.216.34/live") == "connect"

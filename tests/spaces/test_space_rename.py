@@ -187,6 +187,22 @@ def test_rename_moves_the_active_space_pointer_only_when_it_is_this_space(isolat
     assert load_space_manifest(p).resolved_id == "rack"
 
 
+def test_rename_under_a_NAVIG_SPACE_override_keeps_the_persisted_pointer(
+    isolated: Path, monkeypatch
+) -> None:
+    """`NAVIG_SPACE=homelab navig space rename homelab lab` with `office` persisted wrote
+    `lab` over `office`: the env override made homelab look active."""
+    _space(isolated, "homelab")
+    _space(isolated, "office")
+    space_cmd._set_active_space("office")
+    monkeypatch.setenv("NAVIG_SPACE", "homelab")
+    r = _run("homelab", "lab")
+    assert r.exit_code == 0, r.output
+    monkeypatch.delenv("NAVIG_SPACE")
+    assert space_cmd.resolve_active_space() == "office"
+    assert not _says(r, "active space pointer")
+
+
 def test_rename_refuses_an_id_another_space_holds_and_writes_nothing(isolated: Path) -> None:
     p = _space(isolated, "homelab")
     other = _space(isolated, "office")

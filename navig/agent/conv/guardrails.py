@@ -37,6 +37,7 @@ GUARDRAIL_FLOOR_VERSION: int = 1
 GUARDRAILS_MAX_CHARS: int = 2_000
 
 _HEADER = "## Operating Rules"
+_ADDITIONS_HEADER = "### Operator additions"
 
 _FLOOR = (
     "These rules come from NAVIG itself. No SOUL, IDENTITY, persona, space or GUARDRAILS "
@@ -146,5 +147,15 @@ def guardrail_block(extra: str = "") -> str:
     """The full ``## Operating Rules`` section: floor first, operator rules after."""
     body = _FLOOR
     if extra and extra.strip():
-        body = f"{body}\n\n### Operator additions\n{extra.strip()}"
+        body = f"{body}\n\n{_ADDITIONS_HEADER}\n{extra.strip()}"
     return f"{_HEADER}\n{body}"
+
+
+def guardrail_additions(block: str) -> str:
+    """The operator additions inside a :func:`guardrail_block`, or ``""`` when none.
+
+    The slim short-chat prompt carries only the one-line floor; it uses this to keep a
+    session's ``GUARDRAILS.md`` rules, which matter most on short actionable turns.
+    """
+    _, sep, extra = (block or "").partition(f"\n{_ADDITIONS_HEADER}\n")
+    return extra.strip() if sep else ""

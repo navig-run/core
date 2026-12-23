@@ -311,6 +311,8 @@ class CronParser:
             hour = 0
         else:
             hour = int(base)
+            if ampm and not 1 <= hour <= 12:
+                return None  # "13pm" / "0pm" is malformed, not 13:00 or 12:00
             if ampm == "pm" and hour != 12:
                 hour += 12
             elif ampm == "am" and hour == 12:
@@ -421,6 +423,10 @@ class CronParser:
         day, month = parts[2], parts[3]
         if not (day.isdigit() and month.isdigit()):
             return None
+        # A restricted day-of-week ORs with the day-of-month (see _date_matches):
+        # '0 9 7 10 1' also fires every Monday in October, so it is not one date.
+        if not parts[4].startswith("*"):
+            return None
         return int(day), int(month)
 
     @classmethod
@@ -452,6 +458,16 @@ class CronParser:
         """
         if not schedule or not schedule.strip():
             return False, "schedule is empty"
+        # An `at <time>` clause that does not resolve ("daily at 13pm", "at 25:00")
+        # must not fall back to the loose `daily` interval and fire at whatever
+        # time-of-day the job happened to be created.
+        if re.search(r"\bat\s+(?:noon|midnight|\d)", schedule.lower()) and (
+            cls._parse_time_of_day(schedule.lower().strip()) is None
+        ):
+            return False, (
+                f"unrecognized time in schedule {schedule!r} — use e.g. 'daily at 9am', "
+                "'daily at 21:00' (12-hour times run 1–12 with am/pm)"
+            )
         if cls.parse(schedule) is not None:
             return True, None  # natural-language interval
         if cls._to_cron(schedule) is not None:
@@ -637,7 +653,9 @@ class CronParser:
             return False
         day_ok = cls._matches_field(dt.day, day, 1, 31)
         dow_ok = cls._matches_weekday(dt.weekday(), weekday)
-        if day != "*" and weekday != "*":
+        # Vixie cron: a field that starts with '*' ('*', '*/1', '*/2') counts as
+        # unrestricted for this rule, so '0 9 */1 * 1' is Mondays only.
+        if not day.startswith("*") and not weekday.startswith("*"):
             return day_ok or dow_ok
         return day_ok and dow_ok
 
@@ -723,8 +741,14 @@ class CronParser:
                         continue
                     a_s, b_s = range_s.split("-", 1)
                     a, b = int(a_s), int(b_s)
+                    if b == 7:
+                        # An upper bound of 7 is Sunday at the END of the week: "0-7" is
+                        # every day and "5-7" is Fri-Sun. Folding it to 0 collapsed both.
+                        days = (cron_dow, 7) if cron_dow == 0 else (cron_dow,)
+                        if any(a <= d <= 7 and (d - a) % step == 0 for d in days):
+                            return True
+                        continue
                     a = 0 if a == 7 else a  # 7 == Sunday == 0
-                    b = 0 if b == 7 else b
                     if a <= b:
                         if a <= cron_dow <= b and (cron_dow - a) % step == 0:
                             return True  # e.g. 1-5/2 = Mon,Wed,Fri
@@ -803,6 +827,11 @@ class CronService:
         # a manual run_job_now() (or two manual runs) can't double-execute the same job.
         self._running_jobs: set[str] = set()
 
+        # The disk version of a job an external writer edited WHILE it ran. The live object
+        # is kept so the in-flight run stays attached; its configuration is merged from
+        # here when the run finishes, so the completion save does not undo the edit.
+        self._pending_reload: dict[str, CronJob] = {}
+
         # Background job tasks the loop has fired but not awaited. The loop dispatches
         # due jobs fire-and-forget (so one slow job can't stall the whole tick), so we
         # must hold a strong reference — else the event loop may GC a pending task
@@ -874,8 +903,28 @@ class CronService:
             self._jobs_readable = False
             return
 
+        jobs_data = data.get("jobs", [])
+        if not isinstance(jobs_data, list):
+            # Valid JSON, wrong schema (`"jobs": null`, an object): iterating it either
+            # raised outside the per-entry guard (the service could not even construct)
+            # or silently yielded nothing, and the boot save then wrote an empty list over
+            # the store. Same rule as a corrupt file: keep the bytes, start empty.
+            logger.error(
+                "cron: schedule store has a %s where the job list belongs; quarantined as "
+                "%s.corrupt and starting empty",
+                type(jobs_data).__name__,
+                jobs_path.name,
+            )
+            try:
+                (jobs_path.parent / (jobs_path.name + ".corrupt")).write_text(
+                    json.dumps(data, ensure_ascii=False), encoding="utf-8"
+                )
+            except OSError:
+                pass
+            jobs_data = []
+
         new_jobs: dict[str, CronJob] = {}
-        for job_data in data.get("jobs", []):
+        for job_data in jobs_data:
             try:
                 job = CronJob.from_dict(job_data)
                 new_jobs[job.id] = job
@@ -889,12 +938,21 @@ class CronService:
         # next tick. Keep the live instance so completion still lands in self.jobs. Only
         # preserve a job the reload STILL contains — a job an external edit removed is not
         # resurrected (its completion save then simply won't include it). An external edit
-        # to a *running* job's schedule is applied after that run finishes.
+        # to a *running* job's configuration is kept in _pending_reload and merged into the
+        # live object when that run finishes (_apply_pending_reload). A pending edit for a job
+        # no longer running (its run was cancelled before merging) is superseded by this
+        # fresh load and must not be merged into a later run.
+        self._pending_reload = {
+            k: v for k, v in self._pending_reload.items() if k in self._running_jobs
+        }
         for job_id in self._running_jobs:
             if job_id in new_jobs:
                 live = self.jobs.get(job_id)
                 if live is not None:
+                    self._pending_reload[job_id] = new_jobs[job_id]
                     new_jobs[job_id] = live
+            else:
+                self._pending_reload.pop(job_id, None)
         self.jobs = new_jobs
         self._job_counter = data.get("counter", 0)
         try:
@@ -922,8 +980,8 @@ class CronService:
                 job.next_run = CronParser.calculate_next(job.schedule)
         logger.info("cron: reloaded %s jobs after an external edit to cron_jobs.json", len(self.jobs))
 
-    def _save_jobs(self) -> None:
-        """Save jobs to disk atomically.
+    def _save_jobs(self) -> bool:
+        """Save jobs to disk atomically. True only when the store was actually written.
 
         Refuses when the last load could not READ the store (a transient lock): the
         in-memory view may be incomplete, and writing it would overwrite schedules we
@@ -935,10 +993,10 @@ class CronService:
                 "cron: not saving — the schedule store was unreadable at the last load; "
                 "refusing to overwrite it (will retry once it reads cleanly)"
             )
-            return
+            return False
 
         if not self._write_allowed():
-            return
+            return False
 
         data = {
             "counter": self._job_counter,
@@ -949,11 +1007,12 @@ class CronService:
             atomic_write_json(data, jobs_path)  # temp-file + fsync + atomic replace, with retry
         except OSError as exc:
             logger.error("cron: failed to save schedule store: %s", exc)
-            return
+            return False
         try:  # remember our own write so _reload_if_changed skips it
             self._jobs_file_mtime = jobs_path.stat().st_mtime
         except OSError:
             pass
+        return True
 
     def _log_run(self, job: CronJob, trigger: str, started_at: datetime, duration_s: float) -> None:
         """Append one execution record to the run-history JSONL (best-effort)."""
@@ -1422,6 +1481,7 @@ class CronService:
             logger.info("Running cron job: %s", job.name)
 
             start_time = datetime.now()
+            prior = (job.last_run, job.last_status, job.next_run)
             job.last_run = start_time
             job.last_status = JobStatus.RUNNING
 
@@ -1435,7 +1495,16 @@ class CronService:
             # correct because its command never started. The persisted RUNNING status is how
             # start() detects an interrupted run on the next boot.
             job.next_run = CronParser.calculate_next(job.schedule, start_time)
-            self._save_jobs()
+            if not self._save_jobs():
+                # The claim is the whole at-most-once guarantee: unpersisted, a restart
+                # after the command starts reloads the past next_run and runs it again.
+                # Do not execute. The occurrence stays due, so the next tick retries the
+                # claim once the store is writable again.
+                job.last_run, _, job.next_run = prior
+                job.last_status = JobStatus.PENDING
+                job.last_output = "Not run: the run claim could not be persisted"
+                logger.error("cron: not running %s — its run claim was not persisted", job.name)
+                return
 
             try:
                 # Run the command
@@ -1493,6 +1562,10 @@ class CronService:
                         },
                     )
 
+            # An external edit that landed mid-run (disable, reschedule, new command)
+            # applies now — before next_run is computed from the schedule and saved.
+            self._apply_pending_reload(job)
+
             # Calculate next run
             job.next_run = CronParser.calculate_next(job.schedule)
 
@@ -1520,6 +1593,20 @@ class CronService:
 
             self._log_run(job, trigger, start_time, (datetime.now() - start_time).total_seconds())
             self._save_jobs()
+
+    # The fields an external writer owns; run state (last_*, next_run, retry_count) stays
+    # with the live object that just executed.
+    _CONFIG_FIELDS = ("name", "schedule", "command", "enabled", "timeout_seconds",
+                      "max_retries", "space")
+
+    def _apply_pending_reload(self, job: CronJob) -> None:
+        """Merge the configuration an external edit wrote while *job* was running."""
+        disk = self._pending_reload.pop(job.id, None)
+        if disk is None:
+            return
+        for name in self._CONFIG_FIELDS:
+            setattr(job, name, getattr(disk, name))
+        logger.info("cron: applied an external edit to %s made while it ran", job.name)
 
     async def _execute_job_command(self, job: CronJob) -> str:
         """Execute the job's command."""
@@ -1560,9 +1647,15 @@ class CronService:
                 # HERE, from the job's own name — and only when it is still the
                 # built-in default, so a message the operator wrote themselves is
                 # never overwritten by a translation.
-                from navig.spaces.health import localized_reminder
+                # A translation problem must never cost the reminder: on any
+                # localizer failure the baked text goes out unchanged.
+                try:
+                    from navig.spaces.health import localized_reminder
 
-                message = localized_reminder(job.name, message)
+                    message = localized_reminder(job.name, message)
+                except Exception:  # noqa: BLE001
+                    logger.debug("habit reminder: localization failed for %s",
+                                 job.name, exc_info=True)
 
                 from navig.store.runtime import get_runtime_store
 
@@ -1690,6 +1783,17 @@ class CronService:
         job = self.jobs.get(job_id)
         if not job:
             return None
+
+        if job.id in self._running_jobs:
+            # _run_job() would return at once and last_status still reads RUNNING, which
+            # used to come back as "job failed" while the real run was still going.
+            return {
+                "success": False,
+                "already_running": True,
+                "output": "",
+                "error": "job is already running",
+                "job": job.to_dict(),
+            }
 
         logger.info("Manual trigger: %s", job.name)
         await self._run_job(job, trigger="manual")

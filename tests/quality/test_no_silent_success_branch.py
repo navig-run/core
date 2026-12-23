@@ -150,16 +150,37 @@ def _offenders() -> tuple[list[str], int]:
                 continue
             if _returns_a_value(fn):
                 continue
-            for node in ast.walk(fn):
-                if not isinstance(node, ast.If) or node.orelse:
-                    continue
-                call = _mutating_call(node.test)
-                if call and _announces_success_only(node.body):
-                    found.append(
-                        f"{path.name}:{node.lineno}  in {fn.name}()  "
-                        f"if {call}(...): success  — no else"
-                    )
+            for lineno, call in _silent_success_branches(fn):
+                found.append(
+                    f"{path.name}:{lineno}  in {fn.name}()  "
+                    f"if {call}(...): success  — no else"
+                )
     return found, scanned
+
+
+def _own_nodes(node: ast.AST):
+    """Nodes of *node*'s own body — nested defs are scanned as functions in their own right."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            continue
+        yield child
+        yield from _own_nodes(child)
+
+
+def _silent_success_branches(fn: ast.AST) -> list[tuple[int, str]]:
+    """(line, call) for each ``if <mutation>(...): ch.success(...)`` with no else in *fn*.
+
+    Only *fn*'s own body: a nested value-returning helper is out of scope, and the
+    outer loop already visits every nested def on its own.
+    """
+    out: list[tuple[int, str]] = []
+    for node in _own_nodes(fn):
+        if not isinstance(node, ast.If) or node.orelse:
+            continue
+        call = _mutating_call(node.test)
+        if call and _announces_success_only(node.body):
+            out.append((node.lineno, call))
+    return out
 
 
 def test_no_failed_operation_is_reported_by_silence() -> None:
@@ -269,3 +290,28 @@ def test_helpers_are_out_of_scope() -> None:
         "        ch.success('gone')\n"
     )
     assert _returns_a_value(command) is False
+
+
+def test_a_nested_helper_is_not_charged_to_its_command() -> None:
+    """A value-returning helper defined inside a command stays out of scope.
+
+    The branch scan used to `ast.walk` the command, descending into the helper and
+    reporting its branch under the command — failing valid code.
+    """
+    command = _fn(
+        "def cmd(x):\n"
+        "    def _try(y):\n"
+        "        if db.delete(y):\n"
+        "            ch.success('gone')\n"
+        "        return True\n"
+        "    _try(x)\n"
+    )
+    assert _returns_a_value(command) is False
+    assert _silent_success_branches(command) == []
+
+    own = _fn(
+        "def cmd(x):\n"
+        "    if db.delete(x):\n"
+        "        ch.success('gone')\n"
+    )
+    assert _silent_success_branches(own) == [(2, "delete")]

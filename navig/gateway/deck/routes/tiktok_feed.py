@@ -70,19 +70,39 @@ async def _transcript(ta, url: str) -> None:
     from navig.core.ocr import language_override
     from navig.gateway.channels.telegram_catalog_analyzer import analyze_video_file
 
+    read_status: dict = {}
     async with ta._fetched(url) as clip:
         with language_override(ta._language()):
-            spoken, on_screen, _note_code = await analyze_video_file(
+            spoken, on_screen, note = await analyze_video_file(
                 Path(clip.path), language=ta._language() or None,
-                max_ocr_frames=ta._OCR_FRAMES, auto_detect=True,
+                max_ocr_frames=ta._OCR_FRAMES, auto_detect=True, status=read_status,
             )
+    title = ta._t("tiktok.transcript.title")
+    # "Nothing found" and "I had no tool to look with" are different answers: the
+    # same notes and caveats the Telegram transcript reports.
+    if note == "ffmpeg_unavailable":
+        await _note("transcript", title, f"{ta._t('tiktok.err.no_ffmpeg')}\n\n{url}")
+        return
     sections = []
     if (spoken or "").strip():
         sections.append(f"Spoken\n{spoken.strip()}")
     if (on_screen or "").strip():
         sections.append(f"On-screen text\n{on_screen.strip()}")
-    body = "\n\n".join(sections) or ta._t("tiktok.transcript.nothing_video")
-    await _note("transcript", ta._t("tiktok.transcript.title"), f"{body}\n\n{url}")
+    speech_caveat = ""
+    if not (spoken or "").strip():
+        error = read_status.get("speech_error")
+        speech_caveat = (
+            ta._t("tg.tt.speech_failed", subject=ta._word("Speech"), error=error)
+            if error
+            else ta._video_speech_caveat(ta._word("Speech"))
+        )
+    caveat = " ".join(x for x in (ta._ocr_caveat(ta._word("On-screen text")), speech_caveat) if x)
+    if not sections:
+        empty = "no_speech" if note == "ocr_unavailable" else "nothing_video"
+        sections.append(ta._t(f"tiktok.transcript.{empty}"))
+    if caveat:
+        sections.append(caveat)
+    await _note("transcript", title, "\n\n".join(sections) + f"\n\n{url}")
 
 
 async def _run(action: str, url: str) -> None:

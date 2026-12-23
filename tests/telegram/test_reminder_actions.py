@@ -101,6 +101,38 @@ async def test_a_second_press_on_a_done_ping_says_so_without_touching_it() -> No
     assert channel.answers == ["Already handled"]
 
 
+def _delivered() -> int:
+    """A reminder the poller has sent: claimed, then completed by the settle step."""
+    reminder_id = _reminder()
+    store = get_runtime_store()
+    assert store.claim_reminder(reminder_id)
+    store.complete_reminder(reminder_id)
+    return reminder_id
+
+
+@pytest.mark.asyncio
+async def test_a_delivered_ping_can_still_be_snoozed() -> None:
+    reminder_id = _delivered()
+    channel = _Channel()
+
+    await _press(f"rem:snooze:{reminder_id}", channel)
+
+    assert int(get_runtime_store().get_reminder(reminder_id)["completed"]) == 0
+    assert channel.answers == ["⏰ Back in an hour"]
+
+
+@pytest.mark.asyncio
+async def test_done_on_a_delivered_ping_is_final() -> None:
+    reminder_id = _delivered()
+    channel = _Channel()
+
+    await _press(f"rem:done:{reminder_id}", channel)
+    await _press(f"rem:snooze:{reminder_id}", channel)
+
+    assert int(get_runtime_store().get_reminder(reminder_id)["completed"]) == 1
+    assert channel.answers == ["✅ Done", "Already handled"]
+
+
 @pytest.mark.asyncio
 async def test_an_unreadable_id_answers_instead_of_raising() -> None:
     channel = _Channel()

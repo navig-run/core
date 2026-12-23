@@ -274,6 +274,62 @@ async def test_handle_reason_prepends_photo_context_to_the_enriched_message():
     assert captured["original"] == "когда продление?"
 
 
+def _llm_capturing_channel(captured: dict):
+    """A channel whose LLM turn records the message it was handed."""
+
+    async def _on_message(*_args, **kwargs):
+        captured["llm"] = kwargs.get("message")
+        captured["raw"] = (kwargs.get("metadata") or {}).get("raw_user_message")
+        return "ok"
+
+    class _Channel(TelegramChannel):
+        async def send_message(self, *a, **k):
+            return {"message_id": 5}
+
+        async def edit_message(self, *a, **k):
+            return {"message_id": 5}
+
+        async def _send_response(self, *a, **k):
+            return None
+
+        async def _keep_typing(self, *a, **k):
+            return None
+
+    return _Channel("test-token", on_message=_on_message, require_auth=False)
+
+
+async def test_handle_code_prepends_photo_context_to_the_llm_only():
+    """'debug this screenshot' classifies CODE — the agent must still see the OCR."""
+    captured: dict = {}
+    channel = _llm_capturing_channel(captured)
+    metadata = {"photo_context": "[Photo attached — OCR]\nTypeError: x is undefined"}
+    await channel._handle_code(
+        "debug this screenshot", 1, 2, metadata, None, None, False
+    )
+
+    assert captured["llm"].startswith("[Photo attached — OCR]")
+    assert captured["llm"].endswith("debug this screenshot")
+    assert captured["raw"] == "debug this screenshot"
+
+
+async def test_handle_act_prepends_photo_context_to_the_llm_only(monkeypatch):
+    """'scan this invoice' classifies ACT — the tools run on the clean caption, the
+    agent gets the OCR."""
+    import navig.gateway.channels.telegram as tg
+
+    monkeypatch.setattr(tg, "select_tools_for_text", lambda _t: [])
+    captured: dict = {}
+    channel = _llm_capturing_channel(captured)
+    metadata = {"photo_context": "[Photo attached — OCR]\nInvoice #42 total 99 EUR"}
+    await channel._handle_act(
+        "scan this invoice", 1, 2, metadata, None, None, False
+    )
+
+    assert captured["llm"].startswith("[Photo attached — OCR]")
+    assert "scan this invoice" in captured["llm"]
+    assert captured["raw"] == "scan this invoice"
+
+
 def test_compose_photo_context_block_caps_ocr_and_skips_empty():
     from navig.gateway.channels.telegram import (
         _PHOTO_OCR_AGENT_CHARS,

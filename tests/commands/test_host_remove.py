@@ -160,3 +160,40 @@ def test_selectors_naming_another_host_are_left_alone(cfg, tmp_path):
     assert result.exit_code == 0, result.output
     assert cfg.get_active_host() == "other"
     assert cfg.global_config.get("default_host") == "other"
+
+
+
+def test_removing_a_project_active_host_keeps_the_global_pointer(cfg, tmp_path):
+    """get_active_host() resolves project-local config BEFORE the global pointer, so a host
+    active only in this project used to delete the pointer file naming a DIFFERENT host —
+    silently clearing the user's global `navig host use` choice."""
+    _add(cfg, "foo")
+    _add(cfg, "bar")
+    cfg.active_host_file.parent.mkdir(parents=True, exist_ok=True)
+    cfg.active_host_file.write_text("bar", encoding="utf-8")
+    (tmp_path / ".navig").mkdir(exist_ok=True)
+    (tmp_path / ".navig" / "config.yaml").write_text("active_host: foo\n", encoding="utf-8")
+    assert cfg.get_active_host() == "foo", "fixture did not make foo project-active"
+
+    result = CliRunner().invoke(host_app, ["remove", "foo", "--force"])
+
+    assert result.exit_code == 0, result.output
+    assert cfg.active_host_file.read_text(encoding="utf-8").strip() == "bar"
+
+
+def test_removing_a_server_active_in_project_keeps_the_global_pointer(cfg, tmp_path, monkeypatch):
+    """The mirrored `remove_server` path had the same source-blind unlink."""
+    import navig.commands.server as server_mod
+
+    monkeypatch.setattr(server_mod, "config_manager", cfg)
+    _add(cfg, "foo")
+    _add(cfg, "bar")
+    cfg.active_host_file.parent.mkdir(parents=True, exist_ok=True)
+    cfg.active_host_file.write_text("bar", encoding="utf-8")
+    (tmp_path / ".navig").mkdir(exist_ok=True)
+    (tmp_path / ".navig" / "config.yaml").write_text("active_host: foo\n", encoding="utf-8")
+
+    server_mod.remove_server("foo", {"yes": True})
+
+    assert not cfg.host_exists("foo")
+    assert cfg.active_host_file.read_text(encoding="utf-8").strip() == "bar"

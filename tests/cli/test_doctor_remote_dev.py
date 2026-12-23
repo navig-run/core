@@ -565,3 +565,42 @@ def test_json_output_exits_zero_only_when_every_capability_is_ready(
     payload = json.loads(capsys.readouterr().out)
     assert exit_info.value.exit_code == 0
     assert payload["neuron_off_ready"] is True
+
+
+def test_dictionary_nodes_from_the_gateway_count_as_online() -> None:
+    nodes = [{"hostname": "brain", "status": "online"}]
+    rows = {r.name: r for r in rd.probe_runtime_nodes(fetcher=lambda: (nodes, ""))}
+    assert rows["runtime_node_online"].status is rd.Status.PASS
+    assert "brain" in rows["runtime_node_registered"].evidence
+
+
+def test_a_store_naming_only_this_machine_leaves_the_fleet_unknown() -> None:
+    here = rd.socket.gethostname()
+    rows = {r.name: r for r in rd.probe_runtime_nodes(_Store([_Node(here, "online")]))}
+    assert rows["fleet_registry_readable"].status is rd.Status.UNKNOWN
+
+
+def test_a_malformed_host_file_does_not_abort_the_registry_read(tmp_path) -> None:
+    (tmp_path / "bad.yaml").write_text("a: [unclosed\n", encoding="utf-8")
+    (tmp_path / "good.yaml").write_text("host: example.test\n", encoding="utf-8")
+    assert [h["name"] for h in rd.read_host_registry(tmp_path)] == ["good"]
+
+
+def test_the_remote_repo_path_is_one_shell_word() -> None:
+    assert rd._quote_remote_path("~/projects/navig") == "~/projects/navig"
+    assert rd._quote_remote_path("/srv/NAVIG projects/navig") == "'/srv/NAVIG projects/navig'"
+    assert rd._quote_remote_path("~/a;rm -rf x") == "~/'a;rm -rf x'"
+
+
+def test_reading_a_setting_writes_nothing(tmp_path, monkeypatch) -> None:
+    from navig.platform import paths
+
+    home = tmp_path / "cfg"
+    monkeypatch.setattr(paths, "config_dir", lambda: home)
+    monkeypatch.setattr(paths, "invocation_cwd", lambda: tmp_path / "project")
+    assert doctor._remote_dev_config_value("remote_dev.ssh_alias", "outpost") == "outpost"
+    assert not home.exists()
+
+    home.mkdir()
+    (home / "config.yaml").write_text("remote_dev:\n  ssh_alias: box\n", encoding="utf-8")
+    assert doctor._remote_dev_config_value("remote_dev.ssh_alias", "outpost") == "box"

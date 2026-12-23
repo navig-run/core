@@ -15,6 +15,7 @@ and ``request_registry`` (questions / proposals). Registered in
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 try:
     from aiohttp import web
@@ -61,6 +62,58 @@ def _approval_to_unified(req: dict) -> dict:
     }
 
 
+def _durable_approvals(known: set) -> list[dict]:
+    """Approvals asked before a restart that a late answer can still act on.
+
+    The manager's in-memory view is empty after every restart, while the on-disk journal
+    and resume record still hold what was asked — and ``ApprovalManager.respond`` resolves
+    an answer from that record. Listing only the in-memory view hid those asks from the
+    deck. Only entries with a resume record are listed: answering one without it would do
+    nothing.
+    """
+    try:
+        from navig.approval import journal, resume
+
+        pending = journal.list_pending()
+    except Exception:  # noqa: BLE001 — a durable read must never break the inbox
+        logger.debug("durable approvals unreadable", exc_info=True)
+        return []
+    out: list[dict] = []
+    for rid, entry in pending.items():
+        if rid in known or not isinstance(entry, dict) or resume.peek(rid) is None:
+            continue
+        out.append(
+            _approval_to_unified(
+                {
+                    "id": rid,
+                    "command": entry.get("command", ""),
+                    "channel": entry.get("channel", "cli"),
+                    "user_id": entry.get("user_id", "anon"),
+                    "level": entry.get("level"),
+                    "created_at": _iso(entry.get("asked_at")),
+                    "expires_at": _iso(entry.get("expires_at")),
+                }
+            )
+        )
+    return out
+
+
+def _iso(ts: object) -> str | None:
+    try:
+        return datetime.fromtimestamp(float(ts)).isoformat() if ts else None  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _is_durable_approval(request_id: str) -> bool:
+    try:
+        from navig.approval import resume
+
+        return resume.peek(request_id) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
 async def handle_deck_requests_list(request: "web.Request") -> "web.Response":
     """Return all pending requests (approvals + questions) as one list.
 
@@ -79,6 +132,7 @@ async def handle_deck_requests_list(request: "web.Request") -> "web.Response":
                 out.append(_approval_to_unified(r))
         except Exception:
             logger.debug("approval get_pending failed", exc_info=True)
+        out.extend(_durable_approvals({r.get("id") for r in out}))
 
     # Questions / route-asks / proposals
     reg = getattr(gw, "request_registry", None) if gw else None
@@ -120,6 +174,23 @@ async def handle_deck_requests_respond(request: "web.Request") -> "web.Response"
             )
         ok = await am.respond(request_id, bool(approved), reason=custom)
         return _ok({"resolved": bool(ok)}) if ok else _err("request not found", 404)
+
+    # Asked before a restart: nothing waits in memory, but the manager resolves a late
+    # answer from the durable record (an approval re-enters the turn, a denial consumes
+    # it). Its False return means "no live waiter", not "unknown id".
+    if am is not None and request_id and _is_durable_approval(request_id):
+        if approved is None:
+            approved = (choice == "approve") or (
+                isinstance(choice, list) and "approve" in choice
+            )
+        await am.respond(request_id, bool(approved), reason=custom)
+        try:
+            from navig.approval import journal
+
+            journal.clear_pending(request_id)
+        except Exception:  # noqa: BLE001 — the answer already landed
+            logger.debug("journal clear failed for %s", request_id, exc_info=True)
+        return _ok({"resolved": True, "late": True})
 
     # Registry path — questions / proposals.
     if reg is not None and reg.get(request_id):

@@ -73,7 +73,7 @@ def test_all_services_snapshot_raises_the_row_cap(monkeypatch):
     """Regression (live 2026-07-12): with >40 running services and running-first
     ordering, the default cap hid every stopped service from the all-view — only
     the count changed. The snapshot must raise the cap when all_services=True."""
-    seen: list[tuple[int, bool]] = []
+    seen: list[tuple[int | None, bool]] = []
 
     def fake_services(max_services: int = 40, include_stopped: bool = False):
         seen.append((max_services, include_stopped))
@@ -85,7 +85,7 @@ def test_all_services_snapshot_raises_the_row_cap(monkeypatch):
         monkeypatch.setattr(monitor_cmd, name, lambda: {})
     monitor_cmd.get_all_monitoring()
     monitor_cmd.get_all_monitoring(all_services=True)
-    assert seen == [(40, False), (1000, True)]
+    assert seen == [(40, False), (None, True)]
 
 
 # ── Route param plumbing + cache-key separation ──────────────────────────────
@@ -274,3 +274,35 @@ async def test_monitor_warm_up_runs_on_startup(monkeypatch):
         assert monitor_routes._cache["all"][1] == {"warm": True}
     finally:
         await client.close()
+
+
+def test_unbounded_services_list_keeps_the_stopped_tail(monkeypatch):
+    """Review regression: a fixed 1000 cap on the all-services view drops the stopped
+    tail on a host with more services than that; ``max_services=None`` lists them all."""
+
+    class _Svc:
+        def __init__(self, i: int):
+            self._name = f"svc{i:04d}"
+            self._status = "running" if i % 2 else "stopped"
+
+        def name(self):
+            return self._name
+
+        def display_name(self):
+            return self._name
+
+        def status(self):
+            return self._status
+
+    class _Psutil:
+        @staticmethod
+        def win_service_iter():
+            return [_Svc(i) for i in range(1500)]
+
+    monkeypatch.setattr(monitor_cmd.platform, "system", lambda: "Windows")
+    monkeypatch.setattr(monitor_cmd, "psutil", _Psutil)
+    monkeypatch.setattr(monitor_cmd, "_psutil_available", lambda: True)
+    info = monitor_cmd.get_services_info(max_services=None, include_stopped=True)
+    assert info["count"] == 1500
+    assert len(info["services"]) == 1500
+    assert sum(1 for s in info["services"] if s["status"] == "stopped") == 750

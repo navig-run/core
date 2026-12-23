@@ -38,8 +38,7 @@ gh api \
       "test (3.10)",
       "test (3.11)",
       "test (3.12)",
-      "test (3.13)",
-      "test-go"
+      "test (3.13)"
     ]
   },
   "enforce_admins": false,
@@ -74,7 +73,7 @@ echo ""
 echo "==> Done. Branch '${BRANCH}' on ${REPO} is protected."
 echo "    PRs require:"
 echo "    - 1 approving review (stale reviews dismissed, CODEOWNERS respected)"
-echo "    - All 6 CI checks to pass: secret-scan, test (3.10), test (3.11), test (3.12), test (3.13), test-go"
+echo "    - All 5 CI checks to pass: secret-scan, test (3.10), test (3.11), test (3.12), test (3.13)"
 echo "    - Branch up-to-date with main before merge"
 echo "    Force pushes and deletions are disabled."
 echo "    enforce_admins: disabled (maintainer can merge emergency fixes without CI gate)"

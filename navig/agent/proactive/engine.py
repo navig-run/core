@@ -48,6 +48,10 @@ class ProactiveEngine:
         self.email: EmailProvider | None = MockEmail()
         self.email_providers: dict = {}  # label -> EmailProvider (multi-account)
         self.running = False
+        # The exact callback start() registered. `self.run_checks` builds a NEW bound
+        # method on every access and the hook registry unregisters by identity, so
+        # stop() must hand back this same object or the handler is never removed.
+        self._check_hook = None
 
         # Initialize TriggerManager
         from navig.commands.triggers import TriggerManager
@@ -97,14 +101,35 @@ class ProactiveEngine:
                 self._ledger = AlertLedger()
             if not self._ledger.claim(key):
                 return False
+        except Exception:  # noqa: BLE001 — an alert must never break the check loop
+            import logging
+
+            logging.getLogger(__name__).debug("proactive alert failed: %s", key, exc_info=True)
+            return False
+        try:
             from navig.notify.router import dispatch
 
-            await dispatch(type_key, title, body, data={"source": "proactive", **(data or {})})
+            result = await dispatch(
+                type_key, title, body, data={"source": "proactive", **(data or {})}
+            )
+            # `dispatch` isolates channel failures and returns them as `ok: False`
+            # instead of raising. When every channel it tried failed, give the claim
+            # back so the next poll retries — otherwise one locked notification store
+            # silently suppresses this alert for good. No channels at all (master
+            # off, muted) is the operator's choice and stays claimed.
+            channels = (result or {}).get("channels") or []
+            if channels and not any(c.get("ok") for c in channels):
+                self._ledger.release(key)
+                return False
             return True
         except Exception:  # noqa: BLE001 — an alert must never break the check loop
             import logging
 
             logging.getLogger(__name__).debug("proactive alert failed: %s", key, exc_info=True)
+            try:
+                self._ledger.release(key)
+            except Exception:  # noqa: BLE001
+                pass
             return False
 
     def set_calendar_provider(self, provider: CalendarProvider):
@@ -127,7 +152,8 @@ class ProactiveEngine:
         ch.info("[Proactive] Engine started. Polling every 60s...")
 
         # Register core hooks
-        register_hook("proactive:check", self.run_checks)
+        self._check_hook = self.run_checks
+        register_hook("proactive:check", self._check_hook)
 
         while self.running:
             await self.run_checks(None)
@@ -140,7 +166,9 @@ class ProactiveEngine:
         # start → stop → start cycle that did not unregister would leave TWO run_checks
         # handlers on "proactive:check" — every trigger would then run the full calendar/
         # email scan twice (the is_checking guard resets between sequential handlers).
-        unregister_hook("proactive:check", self.run_checks)
+        if self._check_hook is not None:
+            unregister_hook("proactive:check", self._check_hook)
+            self._check_hook = None
         ch.info("[Proactive] Engine stopped.")
 
     async def run_checks(self, event: HookEvent | None):
@@ -354,9 +382,21 @@ class ProactiveEngine:
         from navig.config import get_config_manager
 
         cm = get_config_manager()
+        global_config = cm.global_config or {}
+
+        def _section(name: str) -> dict:
+            # `navig proactive setup` writes `proactive.<name>`; older configs (and the
+            # docs before it) used a top-level `<name>`. Reading only the top level kept
+            # every setup-made provider on the mocks, so the watcher never started.
+            proactive = global_config.get("proactive")
+            nested = proactive.get(name) if isinstance(proactive, dict) else None
+            if isinstance(nested, dict) and nested.get("provider"):
+                return nested
+            top = global_config.get(name)
+            return top if isinstance(top, dict) else {}
 
         # Calendar
-        cal_conf = cm.global_config.get("calendar", {})
+        cal_conf = _section("calendar")
         provider_name = cal_conf.get("provider")
         if provider_name == "google":
             try:
@@ -375,12 +415,17 @@ class ProactiveEngine:
                 # and reported like any other provider failure.
                 from navig.agent.proactive.google_calendar import GoogleCalendar
 
-                self.calendar = GoogleCalendar()
+                creds = cal_conf.get("credentials_path")
+                self.calendar = (
+                    GoogleCalendar(credentials_path=os.path.expanduser(str(creds)))
+                    if creds
+                    else GoogleCalendar()
+                )
             except Exception as e:
                 ch.warning(f"Failed to init Google Calendar: {e}")
 
         # Email (single provider from global config)
-        email_conf = cm.global_config.get("email", {})
+        email_conf = _section("email")
         email_provider_name = email_conf.get("provider")
         if email_provider_name:
             addr = email_conf.get("address") or os.environ.get("NAVIG_EMAIL_ADDRESS")
@@ -410,7 +455,10 @@ class ProactiveEngine:
                 pwd = os.environ.get("NAVIG_EMAIL_PASSWORD")
             if not pwd:
                 pwd = email_conf.get("password")
-                if pwd:
+                # `navig proactive setup` stores a `${VAR}` reference, never the secret.
+                if isinstance(pwd, str) and pwd.startswith("${") and pwd.endswith("}"):
+                    pwd = os.environ.get(pwd[2:-1], "")
+                elif pwd:
                     ch.warning(
                         "Using plaintext email password from config. "
                         "Run 'navig email setup <provider>' to migrate to vault."
@@ -422,7 +470,7 @@ class ProactiveEngine:
                         email_provider_name,
                         addr,
                         pwd,
-                        host=email_conf.get("host"),
+                        host=email_conf.get("host") or email_conf.get("imap_host"),
                         port=email_conf.get("port"),
                     )
                 except Exception as e:

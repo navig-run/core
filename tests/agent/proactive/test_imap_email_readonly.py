@@ -29,6 +29,7 @@ class _FakeIMAP:
     def __init__(self):
         self.select_calls: list = []
         self.fetch_specs: list = []
+        self.fetched_uids: list = []
 
     def __enter__(self):
         return self
@@ -44,11 +45,19 @@ class _FakeIMAP:
         return ("OK", [b"2"])
 
     def search(self, charset, criterion):
-        return ("OK", [b"1 2"])  # two UNSEEN message ids
+        return ("OK", [b"1 2"])  # sequence numbers: shift on every expunge
 
     def fetch(self, msg_id, spec):
         self.fetch_specs.append(spec)
         return ("OK", [(b"X (BODY[] {%d}" % len(_RAW), _RAW), b")"])
+
+    def uid(self, command, *args):
+        if command == "SEARCH":
+            return ("OK", [b"4101 4107"])  # two UNSEEN UIDs: stable across expunges
+        if command == "FETCH":
+            self.fetched_uids.append(args[0])
+            return self.fetch(args[0], args[1])
+        raise AssertionError(f"unexpected UID command {command}")
 
 
 @pytest.fixture
@@ -85,3 +94,11 @@ async def test_list_unread_still_parses_messages(fake_imap):
     assert msgs[0].subject == "Hi there"
     assert msgs[0].sender == "alice@example.com"
     assert msgs[0].read is False
+
+
+async def test_list_unread_ids_are_stable_uids_not_sequence_numbers(fake_imap):
+    # The engine keys its once-only ledger on msg.id; a sequence number renumbers
+    # after an expunge, re-announcing unchanged mail. The id must be the UID.
+    msgs = await _provider().list_unread(limit=5)
+    assert {m.id for m in msgs} == {"4101", "4107"}
+    assert sorted(fake_imap.fetched_uids) == [b"4101", b"4107"]

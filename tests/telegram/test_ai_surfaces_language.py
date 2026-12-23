@@ -92,6 +92,20 @@ class TestTranslateTarget:
         assert "French" in seen["system"]
         assert "into English" not in seen["system"], seen["system"]
 
+    async def test_configured_default_on_text_already_in_it_offers_english(self, monkeypatch):
+        """Intended: with no named target, 🌍 on a message already in the operator's
+        language would otherwise do nothing, so it translates into English."""
+        from navig.telegram import ai_actions
+
+        _Cfg.store["user.language"] = "Russian"
+        seen = _capture_prompt(monkeypatch)
+
+        await ai_actions.run_text_action("translate", "привет", is_owner=True)
+
+        assert "into Russian" in seen["system"], seen["system"]
+        assert "already in that language, translate it into English" in seen["system"]
+        assert "unchanged" not in seen["system"]
+
     async def test_unconfigured_keeps_the_original_english_default(self, monkeypatch):
         """No preference set ⇒ behaviour is exactly what it was before."""
         from navig.telegram import ai_actions

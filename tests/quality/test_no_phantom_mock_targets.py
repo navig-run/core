@@ -228,13 +228,39 @@ def test_the_guard_does_not_flag_ordinary_patches(tmp_path: Path) -> None:
 # ── monkeypatch's equivalent escape hatch ────────────────────────────────────────
 
 
+_NON_LITERAL = "<non-literal target>"
+
+
+def _string_loop_vars(tree: ast.Module) -> dict[str, list[str]]:
+    """``for target in ("a.b.c", "a.b.d"):`` -> ``{"target": ["a.b.c", "a.b.d"]}``.
+
+    Patching each of a literal tuple of targets in a loop is a real shape in this
+    suite; every element is checked rather than the whole loop passing unseen.
+    """
+    out: dict[str, list[str]] = {}
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.For) and isinstance(node.target, ast.Name)):
+            continue
+        if not isinstance(node.iter, (ast.Tuple, ast.List)):
+            continue
+        elts = node.iter.elts
+        if elts and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in elts):
+            out.setdefault(node.target.id, []).extend(e.value for e in elts)
+    return out
+
+
 def _raising_false_targets(path: Path) -> list[tuple[int, str]]:
-    """`monkeypatch.setattr("a.b.c", …, raising=False)` — string targets only.
+    """`monkeypatch.setattr("a.b.c", …, raising=False)` — string-form targets.
 
     The object form (`monkeypatch.setattr(mod, "attr", …, raising=False)`) cannot be
-    resolved statically, so it is out of scope rather than guessed at.
+    resolved statically, so it is out of scope rather than guessed at. A string-form
+    target held in a module-level constant is resolved through it (as the
+    ``create=True`` scanner does); any other non-literal string-form target is reported
+    as ``<non-literal target>`` — it cannot be checked, so it must not pass silently.
     """
     tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+    consts = _string_consts(tree)
+    loop_vars = _string_loop_vars(tree)
     out: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
@@ -248,10 +274,26 @@ def _raising_false_targets(path: Path) -> list[tuple[int, str]]:
             for kw in node.keywords
         ):
             continue
-        if node.args and isinstance(node.args[0], ast.Constant):
-            target = node.args[0].value
+        if not node.args:
+            continue
+        first = node.args[0]
+        if isinstance(first, ast.Constant):
+            target = first.value
             if isinstance(target, str) and "." in target:
                 out.append((node.lineno, target))
+            continue
+        if isinstance(first, ast.Name) and first.id in consts:
+            if "." in consts[first.id]:
+                out.append((node.lineno, consts[first.id]))
+            continue
+        if isinstance(first, ast.Name) and first.id in loop_vars:
+            out.extend((node.lineno, t) for t in loop_vars[first.id] if "." in t)
+            continue
+        # Object form passes (obj, name, value) to setattr and (obj, name) to delattr;
+        # fewer positionals means the first one IS the dotted target, built some other way.
+        object_form_arity = 3 if node.func.attr == "setattr" else 2
+        if len(node.args) < object_form_arity:
+            out.append((node.lineno, _NON_LITERAL))
     return out
 
 
@@ -304,3 +346,28 @@ def test_every_raising_false_target_could_be_resolved() -> None:
         "these `raising=False` targets could not be imported, so they were NOT "
         "checked:\n  " + "\n  ".join(unresolved)
     )
+
+
+def test_the_raising_false_scan_resolves_indirect_targets(tmp_path: Path) -> None:
+    """A constant-held target resolves; an expression-built one fails closed."""
+    src = tmp_path / "test_indirect.py"
+    src.write_text(
+        '_TARGET = "navig.missing.attr"\n'
+        "def test_x(monkeypatch, mod, prefix):\n"
+        "    monkeypatch.setattr(_TARGET, 1, raising=False)\n"
+        '    monkeypatch.setattr(f"{prefix}.attr", 1, raising=False)\n'
+        '    monkeypatch.delattr(prefix + ".attr", raising=False)\n'
+        '    monkeypatch.setattr(mod, "attr", 1, raising=False)  # object form: skipped\n'
+        '    monkeypatch.delattr(mod, "attr", raising=False)  # object form: skipped\n'
+        '    for t in ("navig.a.b", "navig.a.c"):\n'
+        "        monkeypatch.setattr(t, 1, raising=False)\n",
+        encoding="utf-8",
+    )
+    assert sorted(_raising_false_targets(src)) == [
+        (3, "navig.missing.attr"),
+        (4, _NON_LITERAL),
+        (5, _NON_LITERAL),
+        (9, "navig.a.b"),
+        (9, "navig.a.c"),
+    ]
+    assert _resolve(_NON_LITERAL) is None  # so it lands in the "could not be resolved" gate

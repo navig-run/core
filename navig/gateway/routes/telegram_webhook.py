@@ -133,6 +133,12 @@ def _webhook_handler(gw: NavigGateway, seen_update_ids: collections.OrderedDict)
         try:
             accepted = await telegram_channel.handle_webhook_update(update, secret_header)
             if not accepted:
+                # A refused update must not be remembered. Its id was recorded above,
+                # before the secret was checked, and update ids are sequential: anyone
+                # who could reach this route could post the NEXT ids with no secret and
+                # have Telegram's real updates skipped as "already processed".
+                if update_id is not None:
+                    seen_update_ids.pop(update_id, None)
                 return web.json_response({"error": "Rejected"}, status=403)
         except Exception as e:
             logger.error("Webhook handler error: %s", e)

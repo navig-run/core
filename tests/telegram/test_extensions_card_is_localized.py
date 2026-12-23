@@ -171,3 +171,39 @@ def test_the_probe_actually_rendered_something(russian) -> None:
     for name, text in rendered.items():
         assert len(text) > 200, f"{name} rendered {len(text)} characters — did it build?"
     assert "Расширения" in rendered["list"]
+
+
+def test_a_translated_count_is_escaped_for_html(monkeypatch) -> None:
+    """The card is sent with parse_mode=HTML: a '<' or '&' in a translation must
+    not break it."""
+    real = extension_actions._t
+    monkeypatch.setattr(
+        extension_actions,
+        "_t",
+        lambda key, **kw: "a < b & c" if key == "tgext.card.count" else real(key, **kw),
+    )
+    listing, _kb = extension_actions.build_list()
+    assert "a &lt; b &amp; c" in listing
+    assert "a < b" not in listing
+
+
+def test_toggling_on_an_extension_without_commands_does_not_repeat_the_state(
+    monkeypatch,
+) -> None:
+    from types import SimpleNamespace
+
+    import navig.modules.registry as registry
+
+    monkeypatch.setattr(
+        registry,
+        "get_registry",
+        lambda: SimpleNamespace(set_enabled=lambda module_id, enabled: True),
+    )
+    monkeypatch.setattr(i18n, "current_language", lambda: "en")
+    i18n.shared().reset()
+    ext = next(e for e in EXTENSIONS if not e.commands)
+    changed, toast = extension_actions._apply_toggle(ext, currently=False)
+    i18n.shared().reset()
+    assert changed
+    assert "—" not in toast, toast
+    assert toast.split().count("on") == 1, toast

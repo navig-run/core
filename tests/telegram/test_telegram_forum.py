@@ -7,7 +7,14 @@ import pytest
 from navig.gateway.channels.telegram_forum import (
     _COMMAND_TOPIC_MAP,
     TelegramForumMixin,
+    _persist_topic,
 )
+
+
+@pytest.fixture(autouse=True)
+def _own_data_dir(monkeypatch, tmp_path):
+    """Each test gets its own persisted topic store."""
+    monkeypatch.setenv("NAVIG_DATA_DIR", str(tmp_path))
 
 # ---------------------------------------------------------------------------
 # Helpers — real subclass so internal helpers call through to real impl
@@ -117,36 +124,45 @@ async def test_is_forum_result_is_cached():
 @pytest.mark.asyncio
 async def test_ensure_topic_creates_when_not_found():
     ch = _make_channel()
-    # _find_existing_topic: getForumTopics returns empty list
-    # _create_topic: createForumTopic returns new thread
-    ch._api_call = AsyncMock(side_effect=[
-        {"topics": []},                           # getForumTopics
-        {"message_thread_id": 7, "name": "DB"},   # createForumTopic
-    ])
+    ch._api_call = AsyncMock(return_value={"message_thread_id": 7, "name": "DB"})
     tid = await TelegramForumMixin._ensure_topic(ch, -100, "Database")
     assert tid == 7
+    # Only createForumTopic: the Bot API has no topic-listing method to call first.
+    assert [c.args[0] for c in ch._api_call.await_args_list] == ["createForumTopic"]
 
 
 @pytest.mark.asyncio
-async def test_ensure_topic_reuses_existing():
+async def test_ensure_topic_reuses_a_persisted_topic():
+    _persist_topic(-100, "Database", 5)
     ch = _make_channel()
-    ch._api_call = AsyncMock(return_value={
-        "topics": [{"name": "Database", "message_thread_id": 5}]
-    })
     tid = await TelegramForumMixin._ensure_topic(ch, -100, "Database")
     assert tid == 5
+    ch._api_call.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_ensure_topic_cached_on_second_call():
     ch = _make_channel()
-    ch._api_call = AsyncMock(return_value={
-        "topics": [{"name": "Commands", "message_thread_id": 9}]
-    })
+    ch._api_call = AsyncMock(return_value={"message_thread_id": 9})
     await TelegramForumMixin._ensure_topic(ch, -100, "Commands")
     await TelegramForumMixin._ensure_topic(ch, -100, "Commands")
-    # getForumTopics called only once (second call hits cache)
     assert ch._api_call.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_restart_reuses_the_topic_instead_of_creating_a_duplicate():
+    """A fresh channel (empty memory cache) must not call createForumTopic again."""
+    first = _make_channel()
+    first._api_call = AsyncMock(return_value={"message_thread_id": 11})
+    assert await TelegramForumMixin._ensure_topic(first, -100, "Docker") == 11
+
+    fresh = _make_channel()
+    assert await TelegramForumMixin._ensure_topic(fresh, -100, "Docker") == 11
+    fresh._api_call.assert_not_awaited()
+    # Other chats and topics are unaffected.
+    other = _make_channel()
+    other._api_call = AsyncMock(return_value={"message_thread_id": 12})
+    assert await TelegramForumMixin._ensure_topic(other, -200, "Docker") == 12
 
 
 # ---------------------------------------------------------------------------

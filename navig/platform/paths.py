@@ -673,6 +673,28 @@ def find_app_root(verbose: bool = False) -> Path | None:
         current = parent
 
 
+def project_root() -> Path | None:
+    """The project whose ``.navig/`` holds its local skills, blocks, prompts and NAVIG.md.
+
+    :func:`find_app_root`, plus the one layout it answers ``None`` for on purpose:
+    ``NAVIG_CONFIG_DIR=<project>/.navig`` with the cwd inside ``<project>``. There
+    ``base_dir`` already resolves to that directory, but the project-local discoverers
+    asked only ``find_app_root()`` and so dropped everything under it. The real
+    ``~/.navig`` is still never a project.
+    """
+    root = find_app_root()
+    if root is not None:
+        return root
+    try:
+        cfg = config_dir().resolve()
+        if cfg.name != ".navig" or cfg == (home_dir() / ".navig").resolve():
+            return None
+        Path.cwd().resolve().relative_to(cfg.parent)
+    except (OSError, ValueError):
+        return None
+    return cfg.parent if cfg.is_dir() else None
+
+
 def _warn(msg: str) -> None:
     """Emit a warning via console_helper, falling back to stderr."""
     try:

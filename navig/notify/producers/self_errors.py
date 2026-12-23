@@ -97,6 +97,12 @@ class _Throttle:
         n, self._suppressed = self._suppressed, 0
         return n
 
+    def restore_suppressed(self, n: int) -> None:
+        """Give back a drained count whose notification reached nobody, so the next
+        one that does go out still reports the storm."""
+        if n > 0:
+            self._suppressed += n
+
 
 class NotifyErrorHandler(logging.Handler):
     def __init__(self, loop: asyncio.AbstractEventLoop, *, level: int = logging.ERROR) -> None:
@@ -128,16 +134,16 @@ class NotifyErrorHandler(logging.Handler):
             if suppressed:
                 body += f"\n\n(+{suppressed} further error(s) suppressed by the rate limit)"
             # Hop onto the loop thread; the handler may fire from any thread.
-            self._loop.call_soon_threadsafe(self._schedule, key, title, body)
+            self._loop.call_soon_threadsafe(self._schedule, key, title, body, suppressed)
         except Exception:  # a logging handler must NEVER raise
             pass
 
-    def _schedule(self, key: str, title: str, body: str) -> None:
+    def _schedule(self, key: str, title: str, body: str, suppressed: int = 0) -> None:
         # Runs in the loop thread → there is a running loop. spawn() keeps a
         # strong ref so the self-error push can't be GC'd before it runs.
-        spawn(self._send(key, title, body))
+        spawn(self._send(key, title, body, suppressed=suppressed))
 
-    async def _send(self, key: str, title: str, body: str) -> None:
+    async def _send(self, key: str, title: str, body: str, *, suppressed: int = 0) -> None:
         try:
             from navig.notify import dispatch
 
@@ -148,6 +154,8 @@ class NotifyErrorHandler(logging.Handler):
                 # Nobody was told, so give the budget back: otherwise this error's
                 # cooldown is burnt and the next identical one is suppressed too.
                 self._throttle.rollback(key)
+                # ...and the suppressed count it carried, or the retry under-reports.
+                self._throttle.restore_suppressed(suppressed)
         except Exception:
             # Deliberately NO rollback here. dispatch() is contracted not to raise
             # (a down channel returns {ok: False}), so reaching this means a bug in

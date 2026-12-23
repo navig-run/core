@@ -397,14 +397,22 @@ class TunnelManager:
             self._log(f"[SUCCESS] Tunnel stopped: {server_name}")
             return True
 
-        except (psutil.NoSuchProcess, psutil.AccessDenied) as e:
+        except psutil.AccessDenied as e:
+            # The process may still be alive and holding the port. Keep its cache entry,
+            # so a retried restart still sees it running and refuses instead of starting
+            # a second tunnel over an untracked survivor.
             self._log(f"[WARNING] Failed to stop tunnel process: {e}")
-            # Clean up anyway
+            return False
+
+        except psutil.NoSuchProcess:
+            # It exited between the status check and the kill — nothing is left
+            # running, so this is a clean stop (a restart must not abort on it).
             tunnels = self._load_tunnels()
             if server_name in tunnels:
                 del tunnels[server_name]
                 self._save_tunnels(tunnels)
-            return False
+            self._log(f"[SUCCESS] Tunnel already exited: {server_name}")
+            return True
 
     def restart_tunnel(self, server_name: str | None = None) -> dict[str, Any]:
         """Restart tunnel.

@@ -97,6 +97,7 @@ class ExecutionPlan:
                 "succeeded": len(self.succeeded),
                 "failed": len(self.failed),
                 "skipped": sum(1 for s in self.steps if s.status == "skipped"),
+                "denied": sum(1 for s in self.steps if s.status == "denied"),
             },
         }
 
@@ -217,7 +218,9 @@ class PlanExecuteAgent:
                 return plan
 
         # ── Phase 3: Execute ──
-        await self._execute(plan, toolset=toolset, max_retries=max_retries)
+        await self._execute(
+            plan, toolset=toolset, max_retries=max_retries, max_steps=max_steps
+        )
 
         plan.total_elapsed_ms = (time.monotonic() - t0) * 1000
 
@@ -330,8 +333,15 @@ class PlanExecuteAgent:
         plan: ExecutionPlan,
         toolset: str | list[str] = "core",
         max_retries: int = 1,
+        max_steps: int | None = None,
     ) -> None:
-        """Execute plan steps sequentially via the tool registry."""
+        """Execute plan steps sequentially via the tool registry.
+
+        ``max_steps`` bounds the TOTAL steps executed, revised plans included: a
+        revision replaces the remaining steps, and without the cap a failure in step 1
+        of a ``--max-steps 2`` run could execute a ten-step replacement.
+        """
+        cap = max_steps if max_steps is not None and max_steps > 0 else None
         from navig.agent.agent_tool_registry import _AGENT_REGISTRY, is_failure_result
 
         # Build vault injector for credential-secured tools (F-17)
@@ -423,7 +433,7 @@ class PlanExecuteAgent:
                             idx + 1, step, remaining[idx + 1:], toolset
                         )
                         if revised:
-                            remaining = remaining[: idx + 1] + revised
+                            remaining = (remaining[: idx + 1] + revised)[:cap]
                             max_retries -= 1
                 else:
                     step.status = "success"
@@ -440,7 +450,7 @@ class PlanExecuteAgent:
                         idx + 1, step, remaining[idx + 1:], toolset
                     )
                     if revised:
-                        remaining = remaining[: idx + 1] + revised
+                        remaining = (remaining[: idx + 1] + revised)[:cap]
                         max_retries -= 1
 
             idx += 1
@@ -561,6 +571,7 @@ def format_plan_report(plan: ExecutionPlan) -> str:
     summary = plan.to_dict()["summary"]
     lines.append(
         f"**Summary:** {summary['succeeded']}/{summary['total']} succeeded, "
-        f"{summary['failed']} failed, {summary['skipped']} skipped"
+        f"{summary['failed']} failed, {summary['denied']} denied, "
+        f"{summary['skipped']} skipped"
     )
     return "\n".join(lines)

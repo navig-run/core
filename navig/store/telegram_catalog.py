@@ -31,6 +31,11 @@ logger = logging.getLogger(__name__)
 # Media kinds we recognise (mirrors Telegram message fields).
 MEDIA_KINDS = ("photo", "video", "animation", "voice", "audio", "document", "sticker", "video_note")
 
+# raw_json of a deletion TOMBSTONE: a row recording that a message NAVIG never
+# cataloged was deleted. Compared by exact string, so a reader can tell it apart
+# without parsing every payload (and a corrupt payload can never match it).
+_TOMBSTONE_RAW = '{"tombstone": true}'
+
 
 class TelegramCatalogStore(BaseStore):
     """Per-message / per-media catalog of the bot's Telegram rooms."""
@@ -103,6 +108,9 @@ class TelegramCatalogStore(BaseStore):
             );
             CREATE INDEX IF NOT EXISTS idx_tg_msg_chat ON tg_messages (chat_id, message_id DESC);
             CREATE INDEX IF NOT EXISTS idx_tg_msg_kind ON tg_messages (chat_id, kind);
+            -- Partial: every FTS search excludes deleted messages by id, and without
+            -- this that subquery scanned the whole table on each search.
+            CREATE INDEX IF NOT EXISTS idx_tg_msg_deleted ON tg_messages (id) WHERE deleted = 1;
             """
         )
         # Media organization: tags + category (idempotent ALTER for existing DBs).
@@ -375,7 +383,10 @@ class TelegramCatalogStore(BaseStore):
         an unknown message apart — older than the watch (expected) versus a chat
         NAVIG never saw at all (a gap worth knowing about)."""
         row = self._read_one(
-            "SELECT MIN(created_at) AS first FROM tg_messages WHERE chat_id = ?", (chat_id,)
+            # A tombstone is not a watched message: it is written AT deletion time,
+            # so counting it would claim NAVIG had watched a never-seen chat.
+            "SELECT MIN(created_at) AS first FROM tg_messages WHERE chat_id = ? "
+            "AND raw_json IS NOT ?", (chat_id, _TOMBSTONE_RAW),
         )
         return (row["first"] if row else None) or None
 
@@ -453,19 +464,36 @@ class TelegramCatalogStore(BaseStore):
 
     def mark_message_deleted(
         self, chat_id: int, message_id: int, *, reason: str | None = None,
+        tombstone_kind: str | None = None,
     ) -> bool:
         """Soft-delete a message, stamping WHEN (and WHY, when known).
 
         ``deleted_at`` is only set on the first mark: Telegram can re-deliver a
         deletion, and refreshing the stamp would drag an old deletion back into a
         digest window and report it twice. ``deleted_reason`` follows the same
-        first-mark-wins rule, for the same reason."""
+        first-mark-wins rule, for the same reason.
+
+        ``tombstone_kind`` records a deletion of a message NAVIG never cataloged:
+        with no row to mark, the deletion would otherwise leave no trace, and the
+        digest (which reads only catalog rows) would never announce it. The
+        tombstone carries no content, only that the message existed and went."""
+        now = _utcnow()
         cur = self._write(
             "UPDATE tg_messages SET deleted = 1, "
             "deleted_at = COALESCE(deleted_at, ?), "
             "deleted_reason = CASE WHEN deleted = 1 THEN deleted_reason ELSE ? END "
             "WHERE chat_id = ? AND message_id = ?",
-            (_utcnow(), reason, chat_id, message_id),
+            (now, reason, chat_id, message_id),
+        )
+        if cur.rowcount > 0:
+            return True
+        if tombstone_kind is None:
+            return False
+        cur = self._write(
+            "INSERT OR IGNORE INTO tg_messages "
+            "(chat_id, message_id, kind, deleted, deleted_at, deleted_reason, raw_json) "
+            "VALUES (?, ?, ?, 1, ?, ?, ?)",
+            (chat_id, message_id, tombstone_kind, now, reason, _TOMBSTONE_RAW),
         )
         return cur.rowcount > 0
 
@@ -557,6 +585,19 @@ class TelegramCatalogStore(BaseStore):
              "count": int(r["n"] or 0), "mine": int(r["mine"] or 0)}
             for r in rows
         ]
+
+    def business_connection_for(self, chat_id: int) -> str | None:
+        """The business connection id on the newest cataloged message of *chat_id*."""
+        rows = self._read_all(
+            "SELECT raw_json FROM tg_messages WHERE chat_id = ? AND kind = 'business'"
+            " ORDER BY message_id DESC LIMIT 20",
+            (chat_id,),
+        )
+        for row in rows:
+            data = safe_json_loads(row["raw_json"], {})
+            if isinstance(data, dict) and data.get("connection_id"):
+                return str(data["connection_id"])
+        return None
 
     def list_messages(
         self,
@@ -995,6 +1036,8 @@ def _message_dict(row: sqlite3.Row) -> dict[str, Any]:
         "deleted_reason": (row["deleted_reason"] if "deleted_reason" in keys else None),
     }
     if "raw_json" in keys:
+        # True for a deletion of a message NAVIG never saw — no content to show.
+        d["tombstone"] = row["raw_json"] == _TOMBSTONE_RAW
         payload = safe_json_loads(row["raw_json"], None)
         if isinstance(payload, dict) and payload.get("content"):
             d["content"] = str(payload["content"])

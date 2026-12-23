@@ -60,9 +60,21 @@ logger = logging.getLogger(__name__)
 # The TTL matches the per-instance TTL (``_PLAN_CTX_TTL`` in agent.conv.agent),
 # so ``/plans update`` propagation is bounded exactly as before — this only
 # shares the snapshot across instances, it does not make it staler.
+#
+# A hit is served only while the plan files and inbox it read are unchanged: the deck's
+# doc save, task toggle and inbox approve write those files from many places, and a
+# fresh PlanContext used to reread them at once — the shared cache must not hide them.
 _GATHER_CACHE_TTL = 300.0
-_GATHER_CACHE: dict[tuple, tuple[float, dict[str, Any]]] = {}
+_GATHER_CACHE: dict[tuple, tuple[float, dict[str, Any], Path, tuple]] = {}
 _GATHER_LOCK = threading.Lock()
+
+
+def _stat_mark(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
 
 
 def clear_gather_cache() -> None:
@@ -143,10 +155,15 @@ class PlanContext:
         _now = time.time()
         with _GATHER_LOCK:
             hit = _GATHER_CACHE.get(cache_key)
-            if hit is not None and (_now - hit[0]) < _GATHER_CACHE_TTL:
-                return hit[1]
+        if (
+            hit is not None
+            and (_now - hit[0]) < _GATHER_CACHE_TTL
+            and self._freshness(hit[2]) == hit[3]
+        ):
+            return hit[1]
 
         space_path = self._resolve_space_path(space_name, errors)
+        freshness = self._freshness(space_path)
 
         # current_phase + dev_plan are quick local file reads; do them
         # eagerly so we can derive phase_title for the wiki search.
@@ -230,8 +247,27 @@ class PlanContext:
             "errors": errors,
         }
         with _GATHER_LOCK:
-            _GATHER_CACHE[cache_key] = (time.time(), snapshot)
+            _GATHER_CACHE[cache_key] = (time.time(), snapshot, space_path, freshness)
         return snapshot
+
+    def _freshness(self, space_path: Path) -> tuple:
+        """A stat of every place the plan and inbox readers look — cheap, no reads."""
+        from navig.spaces.plan_files import PLAN_DIRS
+
+        candidates = [
+            (space_path / folder / name) if folder else (space_path / name)
+            for name in ("CURRENT_PHASE.md", "DEV_PLAN.md")
+            for folder in PLAN_DIRS
+        ]
+        candidates += [
+            space_path / ".navig" / "plans" / "phases" / "CURRENT_PHASE.md",
+            self.cwd / ".navig" / "plans" / "phases" / "CURRENT_PHASE.md",
+            self.cwd / ".navig" / "CURRENT_PHASE.md",
+            self.cwd / ".navig" / "plans" / "DEV_PLAN.md",
+            self.cwd / ".navig" / "inbox",
+            space_path / ".navig" / "inbox",
+        ]
+        return tuple(_stat_mark(p) for p in candidates)
 
     # ─────────────────────────────────────────────────────────
     # Private readers

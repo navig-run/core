@@ -75,6 +75,33 @@ def test_cjk_matches_on_a_full_token(idx: SessionEventIndex) -> None:
     assert len(idx.search("s1", "已更新")) == 1
 
 
+def test_a_multi_char_cjk_query_is_not_broadened_to_its_unigrams(
+    idx: SessionEventIndex,
+) -> None:
+    # The stored rows carry unigrams; OR-ing the QUERY's unigrams made "中国" match every
+    # row containing 中 or 国.
+    for text in ("中国新闻", "英国天气", "中文文档", "韩国料理"):
+        idx.record("s1", "note", text)
+    assert [e.text for e in idx.search("s1", "中国")] == ["中国新闻"]
+    assert [e.text for e in idx.search("s1", "中文文档")] == ["中文文档"]
+
+
+def test_a_single_cjk_char_still_matches_inside_a_run(idx: SessionEventIndex) -> None:
+    idx.record("s1", "note", "中国新闻")
+    idx.record("s1", "note", "英国天气")
+    assert sorted(e.text for e in idx.search("s1", "国")) == ["中国新闻", "英国天气"]
+
+
+def test_a_mixed_query_ors_words_and_cjk_runs(idx: SessionEventIndex) -> None:
+    idx.record("s1", "note", "deploy 中国新闻")
+    idx.record("s1", "note", "rollback done")
+    idx.record("s1", "note", "英国天气")
+    assert sorted(e.text for e in idx.search("s1", "rollback 中国")) == [
+        "deploy 中国新闻",
+        "rollback done",
+    ]
+
+
 def test_search_is_scoped_to_session(idx: SessionEventIndex) -> None:
     idx.record("s1", "note", "secret one belongs to session one")
     idx.record("s2", "note", "secret two belongs to session two")
@@ -322,6 +349,35 @@ def test_record_survives_none_lastrowid() -> None:
 
     ix._conn = _NullRowidConn(conn)  # type: ignore[assignment]
     assert ix.record("s1", "note", "x") == -1  # returned, not raised
+
+
+def test_a_failed_commit_is_rolled_back_not_left_open(tmp_path) -> None:
+    """``commit()`` can raise ``database is locked`` after a successful INSERT. Returning
+    -1 without a rollback left the write transaction open (blocking other writers), and
+    the next successful commit persisted the event reported as lost."""
+    conn = sqlite3.connect(str(tmp_path / "idx.db"), check_same_thread=False)
+    ix = SessionEventIndex(conn)
+
+    class _CommitFailsOnce:
+        def __init__(self, inner: sqlite3.Connection) -> None:
+            self._inner = inner
+            self.fail = True
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(self._inner, name)
+
+        def commit(self) -> None:
+            if self.fail:
+                self.fail = False
+                raise sqlite3.OperationalError("database is locked")
+            self._inner.commit()
+
+    ix._conn = _CommitFailsOnce(conn)  # type: ignore[assignment]
+
+    assert ix.record("s1", "note", "reported lost") == -1
+    assert conn.in_transaction is False
+    assert ix.record("s1", "note", "kept") > 0
+    assert [e.text for e in ix.recent("s1")] == ["kept"]
 
 
 def test_usable_from_another_thread(idx: SessionEventIndex) -> None:
@@ -578,8 +634,27 @@ def test_flag_reads_config_through_coerce_bool(monkeypatch) -> None:
         def get(key: str, default: object = None) -> object:
             return "false" if key == "memory.session_index.enabled" else default
 
+        get_live = get
+
     monkeypatch.setattr("navig.config.get_config_manager", lambda *a, **k: _CM())
     assert session_index_enabled() is False
+
+
+def test_flag_sees_an_external_config_write(monkeypatch) -> None:
+    """A CLI ``navig config set memory.session_index.enabled true`` lands in another
+    process; the daemon's snapshot (``get``) never sees it, the live reader does."""
+
+    class _CM:
+        @staticmethod
+        def get(key: str, default: object = None) -> object:
+            return default  # the process-lifetime snapshot, taken before the write
+
+        @staticmethod
+        def get_live(key: str, default: object = None) -> object:
+            return "true" if key == "memory.session_index.enabled" else default
+
+    monkeypatch.setattr("navig.config.get_config_manager", lambda *a, **k: _CM())
+    assert session_index_enabled() is True
 
 
 def test_flag_is_off_when_config_is_unreadable(monkeypatch) -> None:
@@ -693,6 +768,19 @@ def test_event_kind_marks_a_read_vs_an_action() -> None:
     a_read = next(iter(READ_ONLY_TOOLS))
     assert event_kind_for_tool(a_read) == "tool_result"
     assert event_kind_for_tool("write_file") == "action"
+
+
+@pytest.mark.parametrize(
+    "tool", ["background_task_status", "background_task_output", "navig_docker_logs"]
+)
+def test_a_volatile_read_is_still_a_read(tool: str) -> None:
+    # Excluded from the speculation cache (results change externally), but a status
+    # check must not be shown to the model as "[action]" after a compaction.
+    from navig.agent.speculative import READ_ONLY_TOOLS
+    from navig.memory.session_index import event_kind_for_tool
+
+    assert tool not in READ_ONLY_TOOLS  # still never speculated
+    assert event_kind_for_tool(tool) == "tool_result"
 
 
 def test_unknown_tool_is_treated_as_an_action() -> None:
@@ -918,3 +1006,158 @@ def test_a_fresh_index_is_stamped_without_a_rebuild(tmp_path) -> None:
     ix.record("s1", "note", "中文文档")
     assert len(ix.search("s1", "文")) == 1
     ix.close()
+
+
+def test_the_rebuild_snapshot_and_replacement_share_one_write_transaction(tmp_path) -> None:
+    """The row snapshot used to run outside any transaction, so another process could
+    insert between the SELECT and the DROP and lose that event to the rebuild."""
+    import sqlite3 as _sq
+
+    from navig.memory.session_index import _SCHEMA
+
+    db = str(tmp_path / "v1.db")
+    con = _sq.connect(db)
+    con.execute(_SCHEMA)
+    con.execute(
+        "INSERT INTO session_events(session_id, kind, ts, text, search) VALUES (?,?,?,?,?)",
+        ("s1", "note", 1.0, "legacy row", "legacy row"),
+    )
+    con.execute("CREATE TABLE session_index_meta (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("INSERT INTO session_index_meta VALUES ('expansion_version','1')")
+    con.commit()
+    con.close()
+
+    seen: list[tuple[str, bool]] = []
+
+    class _Spy(_sq.Connection):
+        def execute(self, sql, *args):  # type: ignore[override]
+            seen.append((sql.strip().split()[0].upper() + " " + sql.strip().split()[1].upper(),
+                         self.in_transaction))
+            return super().execute(sql, *args)
+
+    conn = _sq.connect(db, factory=_Spy, check_same_thread=False)
+    ix = SessionEventIndex(conn)
+
+    in_tx = dict(seen)
+    assert in_tx.get("DROP TABLE") is True, seen
+    snapshot = [tx for stmt, tx in seen if stmt == "SELECT SESSION_ID,"]
+    assert snapshot == [True], f"the snapshot ran outside the write transaction: {seen}"
+    assert ix.stats("s1")["events"] == 1
+    assert not conn.in_transaction  # committed, not left holding the lock
+    ix.close()
+
+
+# --- a failed schema upgrade is retried, not cached ------------------------------
+
+
+def test_a_locked_migration_is_retried_on_the_next_accessor_call(monkeypatch) -> None:
+    """A transient lock during the upgrade used to be swallowed, caching an index whose
+    every ``record`` then failed on the missing ``search`` column for the process life."""
+    import sqlite3 as _sq
+    import time
+
+    from navig.memory import session_index as si
+
+    db = si._index_path()
+    db.parent.mkdir(parents=True, exist_ok=True)
+    old = _sq.connect(str(db))
+    old.execute(
+        "CREATE VIRTUAL TABLE session_events USING fts5("
+        "  session_id UNINDEXED, kind UNINDEXED, ts UNINDEXED, text,"
+        "  tokenize = 'porter unicode61')"
+    )
+    old.execute(
+        "INSERT INTO session_events(session_id, kind, ts, text) VALUES (?,?,?,?)",
+        ("s1", "note", time.time(), "legacy row"),  # recent: retention must not purge it
+    )
+    old.commit()
+    old.close()
+
+    failures = {"left": 1}
+
+    class _LockedOnce(_sq.Connection):
+        def execute(self, sql, *args):  # type: ignore[override]
+            if sql.startswith("DROP TABLE session_events") and failures["left"]:
+                failures["left"] -= 1
+                raise _sq.OperationalError("database is locked")
+            return super().execute(sql, *args)
+
+    real_connect = _sq.connect
+    monkeypatch.setattr(
+        si.sqlite3, "connect", lambda *a, **k: real_connect(*a, factory=_LockedOnce, **k)
+    )
+
+    assert get_session_index() is None  # the failed upgrade is not cached …
+    ix = get_session_index()  # … so the next call retries it
+    assert ix is not None
+    cols = [r[1] for r in ix._conn.execute("PRAGMA table_info(session_events)").fetchall()]
+    assert "search" in cols
+    assert ix.record("s1", "note", "after the retry") > 0
+    assert ix.stats("s1")["events"] == 2
+
+
+def test_a_closed_shared_index_is_reopened_by_the_accessor() -> None:
+    """``close()`` (or ``with get_session_index() as ix``) used to leave a dead instance
+    cached, so every later op silently degraded for the rest of the process."""
+    first = get_session_index()
+    assert first is not None
+    first.record("s1", "note", "before the close")
+    with first:
+        pass  # the documented context-manager interface closes it
+
+    second = get_session_index()
+    assert second is not None
+    assert second is not first
+    assert second.record("s1", "note", "after the close") > 0
+    assert second.stats("s1")["events"] == 2
+
+
+def test_retention_is_reapplied_while_the_process_keeps_running(monkeypatch) -> None:
+    """The age purge ran only when the singleton opened, so a long-lived daemon kept
+    events past ``retention_days`` until it restarted."""
+    import time as _t
+
+    from navig.memory import session_index as si
+
+    monkeypatch.setattr(si, "session_index_enabled", lambda: True)
+    monkeypatch.setattr(si, "_PRUNE_EVERY", 5)
+    index = get_session_index()  # opened (and purged) BEFORE the old event exists
+    assert index is not None
+    index.record("s1", "note", "aged out while running", ts=_t.time() - 90 * 86400)
+
+    for i in range(10):
+        si.record_event("s1", "tool_result", f"event {i}")
+
+    texts = [e.text for e in index.recent("s1", limit=50)]
+    assert "aged out while running" not in texts
+    assert "event 9" in texts
+
+
+def test_an_interleaved_session_is_capped_even_when_it_never_ticks(monkeypatch) -> None:
+    """The tick is a table-wide rowid: when session B always inserts the Nth row, only B
+    was pruned and A grew past ``max_events`` without limit."""
+    from navig.memory import session_index as si
+
+    monkeypatch.setattr(si, "session_index_enabled", lambda: True)
+    monkeypatch.setattr(si, "_PRUNE_EVERY", 10)
+    monkeypatch.setattr(
+        si, "_int_setting",
+        lambda key, default: 15 if key == si._MAX_EVENTS_KEY else (0 if key == si._MAX_TOTAL_KEY else default),
+    )
+    for n in range(1, 101):
+        si.record_event("B" if n % 10 == 0 else "A", "tool_result", f"event {n}")
+
+    index = get_session_index()
+    assert index is not None
+    assert index.stats("A")["events"] <= 15 + 9  # bounded by the cap plus one tick's slack
+    assert "event 99" in index.recent("A")[0].text  # and it kept the newest
+
+
+def test_prune_over_cap_spares_sessions_under_the_cap(idx: SessionEventIndex) -> None:
+    for i in range(6):
+        idx.record("big", "note", f"big {i}")
+    idx.record("small", "note", "small 0")
+    assert idx.prune_over_cap(keep=3) == 3
+    assert idx.stats("big")["events"] == 3
+    assert idx.stats("small")["events"] == 1
+    assert idx.prune_over_cap(keep=0) == 0  # disabled

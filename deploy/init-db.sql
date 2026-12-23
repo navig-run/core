@@ -42,9 +42,20 @@ CREATE TABLE IF NOT EXISTS navig_audit (
     actor           VARCHAR(255),
     target          VARCHAR(255),
     details         JSONB DEFAULT '{}',
+    channel         VARCHAR(255),
+    host            VARCHAR(255),
+    session_id      VARCHAR(255),
+    status          VARCHAR(64),
+    duration_ms     BIGINT,
+    -- Idempotency key from the mirror: a retried flush cannot duplicate a row.
+    event_uuid      UUID,
     created_at      TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- A table from an older version of this file has no event_uuid yet.
+ALTER TABLE navig_audit ADD COLUMN IF NOT EXISTS event_uuid UUID;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_event_uuid
+    ON navig_audit (event_uuid);
 CREATE INDEX IF NOT EXISTS idx_audit_action
     ON navig_audit (action);
 CREATE INDEX IF NOT EXISTS idx_audit_created

@@ -34,6 +34,11 @@ def test_real_booleans_pass_through(value):
         (0, False, False),
         (2, False, True),
         (-1, False, True),
+        (1.0, False, True),  # a decimal JSON number decodes as float
+        (0.0, True, False),
+        (1e0, False, True),  # so does an exponent
+        (0e0, True, False),
+        (0.5, False, True),
     ],
 )
 def test_json_numbers_are_honoured_not_discarded(value, default, expected):

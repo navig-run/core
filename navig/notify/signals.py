@@ -57,6 +57,9 @@ PROVIDERS = ("stripe",)  # None = NAVIG HMAC signing
 # here, so a source's own row stays "the ring for money coming in".
 PROVIDER_ALERT_TYPE = "finance_alert"
 _SEEN_RETENTION_DAYS = 7
+# How long an in-flight (pending) claim blocks a redelivery before it is treated
+# as abandoned — a delivery takes seconds; Stripe's first retry comes minutes later.
+_CLAIM_LEASE_SECONDS = 600
 
 
 # ── Pure core (no NAVIG imports beyond constants — safe to extract) ───────────
@@ -512,11 +515,17 @@ def update_source(
 
 
 def claim_event(source: str, event_id: str) -> bool:
-    """Record a provider event as delivered; False = already seen (a redelivery).
+    """Claim a provider event for delivery; False = already seen (a redelivery).
 
     Durable (notify.db): a Stripe retry days later, or after a daemon restart,
-    is still recognised. Pair with ``release_event`` when delivery then fails,
-    so the provider's retry is let through instead of swallowed as a duplicate.
+    is still recognised. The claim starts PENDING — it guards a concurrent
+    duplicate while the delivery is in flight — and becomes permanent only via
+    ``mark_delivered``. Pair with ``release_event`` when delivery fails, so the
+    provider's retry is let through instead of swallowed as a duplicate.
+
+    A pending claim older than ``_CLAIM_LEASE_SECONDS`` belongs to a delivery
+    that died with its process (no release, no mark): it is reclaimable, so the
+    provider's retry delivers the event instead of being acked as a duplicate.
     """
     store.init_db()
     c = store.conn()
@@ -525,12 +534,35 @@ def claim_event(source: str, event_id: str) -> bool:
             "DELETE FROM notify_signal_seen WHERE seen_at < datetime('now', ?)",
             (f"-{_SEEN_RETENTION_DAYS} days",),
         )
+        c.execute(
+            "DELETE FROM notify_signal_seen WHERE source = ? AND event_id = ? "
+            "AND status = 'pending' AND seen_at < datetime('now', ?)",
+            (source, event_id, f"-{_CLAIM_LEASE_SECONDS} seconds"),
+        )
         cur = c.execute(
-            "INSERT OR IGNORE INTO notify_signal_seen (source, event_id, seen_at) "
-            "VALUES (?, ?, datetime('now'))",
+            "INSERT OR IGNORE INTO notify_signal_seen (source, event_id, seen_at, status) "
+            "VALUES (?, ?, datetime('now'), 'pending')",
             (source, event_id),
         )
     return cur.rowcount > 0
+
+
+def mark_delivered(source: str, event_id: str) -> None:
+    """Promote a pending ``claim_event`` to delivered. Best-effort — never raises.
+
+    Left pending, a delivered event would turn reclaimable after the lease and a
+    provider retry would announce it twice.
+    """
+    try:
+        c = store.conn()
+        with c:
+            c.execute(
+                "UPDATE notify_signal_seen SET status = 'delivered' "
+                "WHERE source = ? AND event_id = ?",
+                (source, event_id),
+            )
+    except Exception:  # noqa: BLE001 — worst case a late retry is delivered again
+        logger.warning("could not mark signal event %s/%s delivered", source, event_id, exc_info=True)
 
 
 def release_event(source: str, event_id: str) -> None:

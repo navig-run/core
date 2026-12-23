@@ -13,6 +13,12 @@ from navig import console_helper as ch
 proactive_app = typer.Typer(help="Proactive assistance (calendar, email)")
 
 
+def _section(parent: object, key: str) -> dict:
+    """``parent[key]`` when it is a mapping, else ``{}`` (null or scalar placeholders)."""
+    value = parent.get(key) if isinstance(parent, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
 @proactive_app.command("start")
 def start_proactive_agent(
     interval: int = typer.Option(60, "--interval", "-i", help="Poll interval in seconds"),
@@ -59,13 +65,15 @@ def proactive_status():
     # command could not read them.
     config = cm.get_global_config() or {}
 
-    proactive_cfg = config.get("proactive", {})
+    # A placeholder (`proactive:`) or a scalar (`proactive: false`) is "not configured",
+    # never an AttributeError: only a mapping is traversed.
+    proactive_cfg = _section(config, "proactive")
 
     ch.info("Proactive Agent Status")
     ch.console.print()
 
     # Calendar
-    calendar_cfg = proactive_cfg.get("calendar", {})
+    calendar_cfg = _section(proactive_cfg, "calendar")
     if coerce_bool(calendar_cfg.get("enabled"), default=False):
         provider = calendar_cfg.get("provider", "mock")
         ch.console.print(f"  [green]✓[/green] Calendar: {provider}")
@@ -73,7 +81,7 @@ def proactive_status():
         ch.console.print("  [dim]○ Calendar: not configured[/dim]")
 
     # Email
-    email_cfg = proactive_cfg.get("email", {})
+    email_cfg = _section(proactive_cfg, "email")
     if coerce_bool(email_cfg.get("enabled"), default=False):
         provider = email_cfg.get("provider", "mock")
         ch.console.print(f"  [green]✓[/green] Email: {provider}")
@@ -100,19 +108,25 @@ def proactive_setup(
     from navig.core.yaml_io import atomic_write_yaml, load_yaml_for_update
 
     cm = get_config_manager()
-    global_config_file = cm.global_config_dir / "config.yaml"
+    # The path the manager itself reads and writes (it honours the config/config.yaml
+    # fallback layout), never a hand-built one beside it.
+    global_config_file = cm.global_config_path
+    if not global_config_file.exists():
+        # Seed the base config first. A file holding only `proactive` reads as a finished
+        # onboarding (any config.yaml does), and the install never gets its base keys.
+        cm._load_global_config(validate=False)
 
     # Read-modify-write through the shared guard — never wipe a locked/unreadable config.
     config = load_yaml_for_update(global_config_file)
 
-    if "proactive" not in config:
+    if not isinstance(config.get("proactive"), dict):
         config["proactive"] = {}
 
     proactive = config["proactive"]
 
     # Calendar setup
     if calendar_type:
-        if "calendar" not in proactive:
+        if not isinstance(proactive.get("calendar"), dict):
             proactive["calendar"] = {}
 
         proactive["calendar"]["enabled"] = True
@@ -148,7 +162,7 @@ def proactive_setup(
 
     # Email setup
     if email_type:
-        if "email" not in proactive:
+        if not isinstance(proactive.get("email"), dict):
             proactive["email"] = {}
 
         proactive["email"]["enabled"] = True

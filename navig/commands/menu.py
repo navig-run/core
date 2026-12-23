@@ -84,13 +84,29 @@ def _ai_env() -> dict[str, str] | None:
         for provider in ("anthropic", "openai"):
             key = mgr.get_api_key(provider)
             if key:
-                env = os.environ.copy()
-                env["NAVIG_MENU_AI_PROVIDER"] = provider
-                env["NAVIG_MENU_AI_KEY"] = key
-                return env
+                return _menu_ai_env(provider, key)
     except Exception:  # noqa: BLE001
         pass  # no vault / no key / provider stack unavailable — engine falls back gracefully
+    try:
+        # Onboarding's AI-provider step stores the key in the VAULT under
+        # `<provider>/api_key`, which auth-profiles never sees — the normal setup path.
+        from navig.connectors.secrets import vault_secret  # noqa: PLC0415
+
+        for provider in ("anthropic", "openai"):
+            for label in (f"{provider}/api_key", f"{provider}/api-key"):
+                key = vault_secret(label)
+                if key:
+                    return _menu_ai_env(provider, key)
+    except Exception:  # noqa: BLE001
+        pass
     return None
+
+
+def _menu_ai_env(provider: str, key: str) -> dict[str, str]:
+    env = os.environ.copy()
+    env["NAVIG_MENU_AI_PROVIDER"] = provider
+    env["NAVIG_MENU_AI_KEY"] = key
+    return env
 
 
 def _ensure_module_manifest() -> None:

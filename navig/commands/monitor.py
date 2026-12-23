@@ -485,12 +485,14 @@ def get_uptime_info() -> dict[str, Any]:
     }
 
 
-def get_services_info(max_services: int = 40, include_stopped: bool = False) -> dict[str, Any]:
+def get_services_info(max_services: int | None = 40, include_stopped: bool = False) -> dict[str, Any]:
     """Services list. Windows: psutil; Linux: systemctl.
 
     Default = running services only (the dashboard view). ``include_stopped``
     lists every installed service with its real status — the System app's
     "Show all services" setting requests this via ``?services=all``.
+    ``max_services=None`` lists every row: a fixed ceiling on the all-services view
+    would drop the stopped tail again on a host with more services than the cap.
     """
     plat = platform.system().lower()
     out_platform = "windows" if plat == "windows" else ("darwin" if plat == "darwin" else "linux")
@@ -635,7 +637,7 @@ def get_all_monitoring(all_services: bool = False) -> dict[str, Any]:
         # running services would list an identical page and only the count
         # would change (caught live 2026-07-12: 126 running / 320 total).
         "services": get_services_info(
-            max_services=1000 if all_services else 40,
+            max_services=None if all_services else 40,
             include_stopped=all_services,
         ),
         "ports": get_ports_info(),

@@ -119,6 +119,23 @@ def test_config_no_navig_md_is_legacy_verbatim(cfg_env, monkeypatch):
 # ── The operator's task list reaches agents working in a space ───────────────
 
 
+def test_fresh_navig_md_agrees_with_the_scaffold_gitignore(cfg_env):
+    """NAVIG.md told agents `.navig/` was gitignored while the scaffold's .gitignore made
+    it committable (plans, skills, wiki) except its private state."""
+    from navig.commands.space import _scaffold_space_skeleton
+
+    proj = cfg_env / "fresh-git"
+    proj.mkdir()
+    _scaffold_space_skeleton(proj, "fresh-git", dry_run=False)
+
+    body = (proj / "NAVIG.md").read_text(encoding="utf-8")
+    assert "`.navig/`, `.dev/` and `.local/` are gitignored" not in body
+    assert "only `docs/` and source are committed" not in body
+    assert "The rest of `.navig/` (manifests, plans, skills, wiki)" in body
+    ignore = (proj / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert ".navig/" not in ignore and ".navig/vault/" in ignore
+
+
 TASK_HEADING = "## The operator's task list"
 
 

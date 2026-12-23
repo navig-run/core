@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from navig.notify import briefings
+from tests.fixtures.module_eviction import evicted_modules
 
 pytestmark = pytest.mark.asyncio
 
@@ -224,3 +225,24 @@ async def test_force_overrides_the_disabled_setting(sources, captured_dispatch, 
     await briefings.build_and_dispatch_briefing(force=True)
 
     captured_dispatch.assert_awaited_once()
+
+
+async def test_an_installed_plugin_that_fails_to_import_is_reported(
+    sources, captured_dispatch, enabled, monkeypatch, tmp_path
+):
+    """An ImportError raised INSIDE an installed bizops (a missing transitive module) was
+    caught as "plugin absent" and the finance gap went undisclosed."""
+    pkg = tmp_path / "navig_harbor"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "bizops.py").write_text("import navig_dep_that_is_not_installed_xyz\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    sources["dashboard"] = {"text": "all clear"}
+
+    # evicted_modules, not raw monkeypatch.delitem(sys.modules, …): the child imported
+    # inside the eviction must be purged too (tests/quality/test_sys_modules_eviction).
+    with evicted_modules(monkeypatch, ("navig_harbor",)):
+        await briefings.build_and_dispatch_briefing()
+
+    text = _sent_text(captured_dispatch)
+    assert "unavailable: finance overview" in text, text

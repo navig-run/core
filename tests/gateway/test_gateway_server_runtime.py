@@ -602,8 +602,18 @@ async def test_autonomous_init_and_comms(gateway, monkeypatch: pytest.MonkeyPatc
     assert gw.task_queue is not None
     assert gw.task_worker is not None
 
-    run_result = SimpleNamespace(stdout="ok", stderr="", returncode=0)
-    monkeypatch.setattr("subprocess.run", lambda *args, **kwargs: run_result)
+    class _Proc:
+        pid = None
+        returncode = 0
+
+        async def communicate(self):
+            return b"ok", b""
+
+    async def _fake_exec(*argv, **kwargs):
+        assert argv[0] == "navig"
+        return _Proc()
+
+    monkeypatch.setattr("asyncio.create_subprocess_exec", _fake_exec)
     blocked = await gw.task_worker.handlers["run_command"]({"command": "echo not-allowed"})
     allowed = await gw.task_worker.handlers["run_command"](
         {"command": "navig status", "timeout": 5}
@@ -693,6 +703,7 @@ async def test_feature_handlers_and_agent_interface(
         is True
     )
 
+    gw.running = True  # the browser routes refuse work once shutdown has begun
     gw.browser_controller = SimpleNamespace(
         _browser=object(),
         _page=object(),
@@ -1013,3 +1024,43 @@ def test_missions_autonomous_enabled_coerces_config_string(gateway):
     assert gw._missions_autonomous_enabled() is True
     cfg.pop("missions", None)
     assert gw._missions_autonomous_enabled() is False  # default off
+
+
+async def test_missing_telegram_notifier_log_names_the_disabled_toggle(
+    gateway, monkeypatch: pytest.MonkeyPatch, navig_log_capture
+):
+    """The warning claimed the notifier is absent for "exactly two reasons" and logged
+    only whether the channel ran — a running channel with `enable_notifications` off
+    read as an unexplained gap."""
+    gw, _ = gateway
+    dispatch_mod = ModuleType("navig.comms.dispatch")
+    dispatch_mod.configure = lambda **kwargs: None
+    monkeypatch.setitem(sys.modules, "navig.comms.dispatch", dispatch_mod)
+    gw.channels["telegram"] = SimpleNamespace(
+        _notifier=None, enable_notifications=False, allowed_users={42}
+    )
+
+    await gw._init_comms()
+
+    line = next(m for m in navig_log_capture if "NO Telegram notifier" in m)
+    assert "channel running: True" in line
+    assert "enable_notifications: False" in line
+    assert "allowed_users set: True" in line
+
+
+async def test_approval_responder_does_not_retry_a_typeerror_from_respond(gateway):
+    """`except TypeError` meant to absorb old positional-only doubles also swallowed
+    a real TypeError raised inside respond() and ran the approval a second time."""
+    gw, _ = gateway
+    calls: list[tuple] = []
+
+    async def respond(request_id, approved, reason=None):
+        calls.append((request_id, approved))
+        raise TypeError("bug inside respond")
+
+    gw.approval_manager = SimpleNamespace(respond=respond)
+    responder = gw._telegram_approval_responder()
+
+    with pytest.raises(TypeError, match="bug inside respond"):
+        await responder(1, True, "req-1")
+    assert calls == [("req-1", True)], "respond must run exactly once"

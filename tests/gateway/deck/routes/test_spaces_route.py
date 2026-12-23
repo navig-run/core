@@ -53,7 +53,8 @@ async def test_spaces_active_resolves_from_config_when_no_cache_file(isolated):
 
     get_config_manager().set_global("space.active", "cfg-space")
 
-    assert await _get_active(isolated) == "cfg-space"
+    # Normalized like the discovery keys it is matched against ("cfg-space" → "cfg").
+    assert await _get_active(isolated) == "cfg"
 
 
 async def test_spaces_active_reads_cache_file(isolated):
@@ -63,7 +64,7 @@ async def test_spaces_active_reads_cache_file(isolated):
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text("cached-space", encoding="utf-8")
 
-    assert await _get_active(isolated) == "cached-space"
+    assert await _get_active(isolated) == "cached"
 
 
 async def test_spaces_active_falls_back_to_default_when_unset(isolated):
@@ -138,6 +139,29 @@ async def test_spaces_endpoint_reports_pruned_file_count(isolated, monkeypatch):
         proj = next(s for s in body["data"]["spaces"] if s["name"] == "proj")
         assert proj["exists"] is True
         assert proj["file_count"] == 1  # keep.md only — node_modules pruned
+
+
+async def test_navig_space_alias_marks_the_normalized_space_active(isolated, monkeypatch):
+    """NAVIG_SPACE=homelab-space must flag the discovered "homelab" row, not none of them."""
+    from types import SimpleNamespace
+
+    space = isolated / "homelab"
+    (space / ".navig").mkdir(parents=True)
+    fake = SimpleNamespace(path=str(space), canonical_name="homelab", scope="global")
+
+    import navig.spaces.resolver as resolver
+    monkeypatch.setattr(resolver, "discover_space_paths", lambda *a, **k: {"homelab": fake})
+    monkeypatch.setattr(resolver, "get_default_space", lambda: "default")
+    monkeypatch.setenv("NAVIG_SPACE", "homelab-space")
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async with TestClient(TestServer(_app())) as client:
+        r = await client.get("/spaces")
+        body = await r.json()
+    assert body["data"]["active"] == "homelab"
+    (row,) = body["data"]["spaces"]
+    assert row["active"] is True
 
 
 # ─── Bounded counting (a linked NAVIG OS proxies with a 15 s ceiling) ────────

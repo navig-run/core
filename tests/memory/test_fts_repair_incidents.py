@@ -365,3 +365,104 @@ def test_damage_is_judged_before_the_triggers_are_replaced(tmp_path, recorded):
     finally:
         store.close()
     assert [e for e, _ in recorded] == [incidents.FTS_INDEX_REPAIRED]
+
+
+# ── the trigger swap is one transaction ──────────────────────────────────────
+#
+# executescript() autocommits each statement, so a DROP/CREATE pair left bare opens a
+# window in which chunks has no trigger: a concurrent writer's row never reaches
+# chunks_fts, and on a store already stamped with user_version nothing rebuilds it.
+
+
+def _bare_sql(sql: str) -> str:
+    """A traced statement without its leading ``--`` comments or trailing ``;``."""
+    import re
+
+    return " ".join(re.sub(r"--[^\n]*", "", sql).split()).rstrip(";").strip()
+
+
+def test_trigger_replacement_runs_inside_one_transaction(tmp_path, monkeypatch, recorded):
+    import navig.memory.storage as storage_mod
+
+    traced: list[str] = []
+    real_connect = storage_mod.sqlite3.connect
+
+    def _traced_connect(*args, **kwargs):
+        con = real_connect(*args, **kwargs)
+        con.set_trace_callback(lambda sql: traced.append(_bare_sql(sql)))
+        return con
+
+    monkeypatch.setattr(storage_mod.sqlite3, "connect", _traced_connect)
+    storage_mod.MemoryStorage(tmp_path / "index.db").close()
+
+    first_drop = next(i for i, s in enumerate(traced) if s.startswith("DROP TRIGGER"))
+    last_create = max(i for i, s in enumerate(traced) if s.startswith("CREATE TRIGGER"))
+    before = [s for s in traced[:first_drop] if s.startswith(("BEGIN", "COMMIT"))]
+    assert before and before[-1] == "BEGIN IMMEDIATE", traced[:first_drop]
+    assert not [s for s in traced[first_drop:last_create] if s.startswith("COMMIT")], (
+        "the trigger swap committed part-way, exposing a triggerless window"
+    )
+    after = [s for s in traced[last_create:] if s.startswith(("BEGIN", "COMMIT"))]
+    assert after and after[0] == "COMMIT"
+
+
+def test_concurrent_constructors_do_not_race_on_triggers(tmp_path, recorded):
+    import threading
+
+    from navig.memory.storage import MemoryStorage
+
+    path = tmp_path / "index.db"
+    MemoryStorage(path).close()
+    errors: list[BaseException] = []
+
+    def _open() -> None:
+        try:
+            for _ in range(10):
+                MemoryStorage(path).close()
+        except BaseException as exc:  # noqa: BLE001 — collected and asserted below
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_open) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+
+
+def test_a_failed_rebuild_is_retried_on_the_next_open(tmp_path, monkeypatch, recorded):
+    """_init_schema replaces the unsafe triggers before the rebuild runs, so a rebuild
+    that fails erases the evidence. Without a persisted marker the next open sees safe
+    triggers, stamps the store healthy and never repairs the stale index."""
+    from navig.memory.storage import MemoryStorage
+
+    path = tmp_path / "index.db"
+    MemoryStorage(path).close()
+    with sqlite3.connect(str(path)) as con:
+        con.executescript(_BROKEN_CHUNKS_TRIGGER)
+        con.execute("PRAGMA user_version = 0")
+    recorded.clear()
+
+    def _boom(self):
+        raise sqlite3.DatabaseError("simulated rebuild failure")
+
+    with monkeypatch.context() as m:
+        m.setattr(MemoryStorage, "_rebuild_fts", _boom)
+        MemoryStorage(path).close()
+    assert [e for e, _ in recorded] == [incidents.FTS_INDEX_UNREPAIRABLE]
+    assert _user_version(path) != MemoryStorage.FTS_SCHEMA_VERSION
+    recorded.clear()
+
+    rebuilt: list[bool] = []
+    real_rebuild = MemoryStorage._rebuild_fts
+
+    def _spy(self):
+        rebuilt.append(True)
+        real_rebuild(self)
+
+    monkeypatch.setattr(MemoryStorage, "_rebuild_fts", _spy)
+    MemoryStorage(path).close()
+
+    assert rebuilt == [True], "the owed repair was not retried"
+    assert [e for e, _ in recorded] == [incidents.FTS_INDEX_REPAIRED]
+    assert _user_version(path) == MemoryStorage.FTS_SCHEMA_VERSION

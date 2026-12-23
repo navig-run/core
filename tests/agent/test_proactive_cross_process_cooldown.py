@@ -139,7 +139,7 @@ def test_a_missing_state_file_changes_nothing(tmp_path: Path) -> None:
 
 
 def test_a_later_send_is_adopted_after_an_earlier_one(tmp_path: Path) -> None:
-    """The refresh is cached on (mtime, size); a genuine second write must land.
+    """The refresh is cached on (mtime, size, inode); a genuine second write must land.
 
     A cache that went stale would restore the original bug a few seconds later,
     which is precisely the window that matters here.
@@ -207,6 +207,60 @@ def test_two_writes_inside_one_clock_tick_are_both_adopted(tmp_path: Path) -> No
     assert b.stats.last_greeting == 1_800_000_000.654321
 
 
+def test_a_same_tick_write_after_an_unsettled_read_is_adopted_once_settled(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A stamp read INSIDE the settle window must not be cached as consumed.
+
+    B reads the fresh file, then A rewrites it with the same size in the same tick.
+    Once the clock moves past the settle window the stamp still matches what B saw;
+    had B cached it, B would keep A's stale first timestamp for good.
+    """
+    import os
+
+    from navig.agent.proactive import user_state as mod
+
+    a = UserStateTracker(state_dir=tmp_path)
+    b = UserStateTracker(state_dir=tmp_path)
+
+    a.stats.last_greeting = 1_800_000_000.123456
+    a._save_state()
+    st1 = _state_file(tmp_path).stat()
+    b.hours_since("greeting")  # unsettled read
+    assert b.stats.last_greeting == 1_800_000_000.123456
+
+    a.stats.last_greeting = 1_800_000_000.654321  # same repr length -> same size
+    a._save_state()
+    os.utime(_state_file(tmp_path), ns=(st1.st_atime_ns, st1.st_mtime_ns))  # same tick
+
+    real_time = time.time
+    monkeypatch.setattr(mod.time, "time", lambda: real_time() + 60)  # now settled
+    b.hours_since("greeting")
+    assert b.stats.last_greeting == 1_800_000_000.654321
+
+
+def test_a_replacement_with_a_colliding_mtime_and_size_is_adopted(tmp_path: Path) -> None:
+    """Review PR #1320: `(mtime, size)` cannot tell two replacements apart when both
+    collide. `_save_state` uses `os.replace`, so the file identity always differs."""
+    import os
+
+    a = UserStateTracker(state_dir=tmp_path)
+    b = UserStateTracker(state_dir=tmp_path)
+    old_ns = time.time_ns() - 60 * 10**9  # well past the settle window
+
+    a.stats.last_greeting = 1_800_000_000.123456
+    a._save_state()
+    os.utime(_state_file(tmp_path), ns=(old_ns, old_ns))
+    b.hours_since("greeting")  # settled read: the stamp is cached
+    assert b.stats.last_greeting == 1_800_000_000.123456
+
+    a.stats.last_greeting = 1_800_000_000.654321  # same repr length -> same size
+    a._save_state()
+    os.utime(_state_file(tmp_path), ns=(old_ns, old_ns))  # identical mtime
+    b.hours_since("greeting")
+    assert b.stats.last_greeting == 1_800_000_000.654321
+
+
 def test_a_settled_file_is_served_from_the_stamp(tmp_path: Path, monkeypatch) -> None:
     """The window above is not a licence to re-read forever: once the file is older
     than any timestamp granularity, an unchanged stamp means no read at all."""
@@ -241,3 +295,63 @@ def test_a_settled_file_is_served_from_the_stamp(tmp_path: Path, monkeypatch) ->
         b.hours_since("greeting")
     assert reads == 0, "an unchanged, settled stamp must not re-read the file"
     assert (time.time() - f.stat().st_mtime) > mod._STAMP_SETTLE_SECONDS
+
+
+def test_two_concurrent_ticks_send_one_greeting(tmp_path: Path, monkeypatch) -> None:
+    """Re-reading the file fixes SEQUENTIAL decisions only.
+
+    When the gateway scheduler and the worker's engine tick at the same instant,
+    both can read the old stamp before either records the send. The barrier below
+    holds each tick between "cooldown checked" and "send recorded" until the other
+    has checked too — without a cross-process lock around that window, both greet.
+    """
+    import threading
+
+    from navig.agent.proactive.engagement import (
+        EngagementAction,
+        EngagementCoordinator,
+    )
+    from navig.agent.proactive.user_state import OperatorState
+
+    barrier = threading.Barrier(2, timeout=1.5)
+    sent: list[EngagementAction] = []
+    coordinators = []
+    for _ in range(2):
+        tracker = UserStateTracker(state_dir=tmp_path)
+        original = tracker.hours_since
+
+        def _racing_hours_since(event_type, _orig=original):
+            value = _orig(event_type)
+            if event_type == "greeting":
+                try:
+                    barrier.wait()
+                except threading.BrokenBarrierError:
+                    pass  # the other tick is serialised behind us — the fixed path
+            return value
+
+        monkeypatch.setattr(tracker, "hours_since", _racing_hours_since)
+        monkeypatch.setattr(tracker, "get_operator_state", lambda: OperatorState.JUST_ARRIVED)
+        coord = EngagementCoordinator(state_tracker=tracker)
+        monkeypatch.setattr(coord, "_is_quiet_hours", lambda: False)
+        for name in (
+            "_evaluate_wrapup",
+            "_evaluate_checkin",
+            "_evaluate_capability_promo",
+            "_evaluate_contextual_tip",
+            "_evaluate_idle_nudge",
+            "_evaluate_feedback_ask",
+        ):
+            monkeypatch.setattr(coord, name, lambda *a, **k: None)
+        coord.register_delivery_callback(lambda result: sent.append(result.action))
+        coordinators.append(coord)
+
+    threads = [threading.Thread(target=c.engagement_tick) for c in coordinators]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+
+    assert sent == [EngagementAction.GREETING], (
+        f"two concurrent ticks delivered {sent!r}; the cooldown check and the send "
+        "record must be one step across processes"
+    )

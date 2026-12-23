@@ -109,6 +109,33 @@ async def test_an_unwritable_config_is_reported_not_celebrated(monkeypatch):
     assert "set to" not in ch.messages[0]
 
 
+
+async def test_a_non_io_save_failure_does_not_blame_the_config(monkeypatch):
+    """Only an OSError means "not writable"; any other failure must not claim it."""
+
+    class _Invalid(_Cfg):
+        def set_global(self, key, value):
+            raise ValueError("schema rejected the value")
+
+    monkeypatch.setattr("navig.config.ConfigManager", _Invalid)
+
+    ch = await _run("/lang Russian")
+
+    assert "Couldn't save" in ch.messages[0], ch.messages
+    assert "not writable" not in ch.messages[0]
+
+
+async def test_an_os_error_is_still_reported_as_not_writable(monkeypatch):
+    class _Readonly(_Cfg):
+        def set_global(self, key, value):
+            raise PermissionError("denied")
+
+    monkeypatch.setattr("navig.config.ConfigManager", _Readonly)
+
+    ch = await _run("/lang Russian")
+
+    assert "not writable" in ch.messages[0], ch.messages
+
 async def test_a_write_that_does_not_stick_is_reported(monkeypatch):
     """Read-back is the point: a silently-dropped write must not read as success."""
 

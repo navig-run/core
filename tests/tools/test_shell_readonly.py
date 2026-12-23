@@ -17,6 +17,10 @@ import pytest
 from navig.tools.shell_readonly import is_read_only, why_not_read_only
 
 READ_ONLY = [
+    "awk '{print $1}' f",
+    "env",
+    "env FOO=1 ls",
+    "env -u X ls -la",
     "navig doctor",
     "navig service status",
     "navig service pids --plain",
@@ -28,6 +32,15 @@ READ_ONLY = [
     "git diff --stat",
     "curl -s https://api.example.com/health",
     "curl -I https://example.com",
+    "curl -sSL -H Accept:json https://example.com",
+    "ip addr",
+    "ip route show",
+    "ip -br addr show",
+    "ip route get 1.1.1.1",
+    "route -n",
+    "route print",
+    "ifconfig -a",
+    "ifconfig eth0",
     "cat /var/log/syslog",
     "tail -n 50 x.log",
     "grep -n error x.log",
@@ -146,6 +159,32 @@ NOT_READ_ONLY = [
     "cmd /c del x",
     "bash -c 'ls' && rm x",  # residue after the payload still counts
     "powershell -Command \"Get-Process | Where-Object { Remove-Item x }\"",  # script block
+    # Executable forms of read verbs: awk's system() runs a command, a program from
+    # a file cannot be judged, and `env CMD` runs CMD.
+    "awk 'BEGIN {system(\"rm -rf /tmp/x\")}'",
+    "awk 'BEGIN{system(\"rm x\")}'",
+    "awk -f prog.awk data",
+    "awk -i inplace '{print}' f",
+    "env rm -rf x",
+    "env FOO=1 rm x",
+    "env -S 'rm x'",
+    # Allow-listed executables in a MUTATING mode: the verb alone said "read".
+    "ip link set eth0 down",
+    "ip route add 10.0.0.0/8 via 192.0.2.1",
+    "ip addr flush dev eth0",
+    "ip netns exec ns1 rm x",
+    "ip -b cmds.txt",
+    "route add default gw 192.0.2.1",
+    "route delete 10.0.0.0",
+    "ifconfig eth0 down",
+    # curl's attached / clustered short flags write a file just like `-o out`.
+    "curl -o/tmp/file https://x",
+    "curl -sSo /tmp/file https://x",
+    "curl -sLO https://x",
+    "curl -dx https://x",
+    "curl -c jar.txt https://x",
+    "curl --cookie-jar jar.txt https://x",
+    "curl --dump-header h.txt https://x",
 ]
 
 

@@ -121,6 +121,61 @@ class TestSoulComponentSurface:
         soul._load_soul_file()
         assert soul._soul_content == "I am the identity file."
 
+    def test_soul_passes_the_active_space_and_folder_to_the_chain(self, monkeypatch, tmp_path):
+        """A zero-argument `resolve_soul()` skipped the space and folder-space
+        candidates, so `navig agent start` ignored both."""
+        import navig.personas.soul_loader as soulmod
+
+        cfg = tmp_path / "cfg"
+        (cfg / "spaces" / "ops").mkdir(parents=True)
+        (cfg / "spaces" / "ops" / "SOUL.md").write_text("I am the space soul.", encoding="utf-8")
+        (cfg / "workspace").mkdir()
+        (cfg / "workspace" / "IDENTITY.md").write_text("identity", encoding="utf-8")
+        monkeypatch.setattr(soulmod, "config_dir", lambda: cfg)
+        monkeypatch.setenv("NAVIG_SPACE", "ops")
+        project = tmp_path / "project"
+        project.mkdir()
+        monkeypatch.setenv("NAVIG_INVOCATION_CWD", str(project))
+
+        from navig.agent.soul import Soul
+
+        soul = Soul.__new__(Soul)
+        soul._soul_content = None
+        soul._soul_loaded_from = None
+        soul._load_soul_file()
+        assert soul._soul_content == "I am the space soul."
+
+        # The folder-space soul outranks IDENTITY.md once the invocation dir is passed.
+        monkeypatch.delenv("NAVIG_SPACE")
+        monkeypatch.setattr("navig.commands.space.resolve_active_space", lambda: None)
+        (project / ".navig").mkdir()
+        (project / ".navig" / "SOUL.md").write_text("I am the project soul.", encoding="utf-8")
+        soul._load_soul_file()
+        assert soul._soul_content == "I am the project soul."
+
+    def test_soul_passes_an_explicitly_chosen_persona(self, monkeypatch):
+        captured: dict = {}
+
+        def fake_resolve(persona_name=None, active_space=None, cwd=None):
+            captured.update(persona=persona_name, space=active_space, cwd=cwd)
+            return SimpleNamespace(raw="persona soul", path=None, source="persona")
+
+        monkeypatch.setattr("navig.personas.soul_loader.resolve_soul", fake_resolve)
+        monkeypatch.setattr("navig.personas.store.get_persona_choice", lambda uid: ("tyler", True))
+
+        from navig.agent.soul import Soul
+
+        soul = Soul.__new__(Soul)
+        soul._load_soul_file()
+        assert captured["persona"] == "tyler"
+        assert soul._soul_content == "persona soul"
+
+        monkeypatch.setattr(
+            "navig.personas.store.get_persona_choice", lambda uid: ("default", False)
+        )
+        soul._load_soul_file()
+        assert captured["persona"] is None, "an unchosen default persona is not an override"
+
 
 # ---------------------------------------------------------------------------
 # Surface 2 — the Telegram voice bot

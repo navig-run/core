@@ -571,7 +571,8 @@ def _sweep_stale_tempdirs() -> None:
                 if (entry / _KEEP_MARKER).exists():
                     continue  # holds a file whose path we printed
                 shutil.rmtree(entry, ignore_errors=True)
-                removed += 1
+                if not entry.exists():  # ignore_errors hides a lock that kept it
+                    removed += 1
             except OSError:
                 continue  # in use, or gone between glob and stat
     except Exception as exc:  # noqa: BLE001 — housekeeping must never break a tap
@@ -1408,6 +1409,7 @@ async def _do_transcript(channel, chat_id: int, url: str) -> None:
     if await _is_photo_post(url):
         await _do_transcript_photo(channel, chat_id, url)
         return
+    read_status: dict = {}
     try:
         await channel.send_message(chat_id, _t("tiktok.read.video"), parse_mode=None)
         async with _fetched(url) as clip:
@@ -1419,8 +1421,11 @@ async def _do_transcript(channel, chat_id: int, url: str) -> None:
             # pinning `ru` on an English clip garbled its first words. Speech detects.
             with language_override(_language()):
                 spoken, on_screen, note = await analyze_video_file(
-                    Path(clip.path), language=_language() or None,
-                    max_ocr_frames=_OCR_FRAMES, auto_detect=True,
+                    Path(clip.path),
+                    language=_language() or None,
+                    max_ocr_frames=_OCR_FRAMES,
+                    auto_detect=True,
+                    status=read_status,
                 )
     except _NO_VIDEO:
         # A `/video/` link that is really a slideshow — the same reader applies.
@@ -1469,9 +1474,15 @@ async def _do_transcript(channel, chat_id: int, url: str) -> None:
     # transcription backend installed, `analyze_video_file` returns an empty
     # transcript and no note for it (it reports only ffmpeg and OCR), so this
     # replied "No speech in this clip" about a clip nothing ever listened to.
+    # A transcription that RAISED (navig-audio missing, a provider error) is the
+    # same lie in another shape: the backend check passes, nothing was heard.
+    speech_error = read_status.get("speech_error")
     caveat = " ".join(x for x in (
-        _ocr_caveat("On-screen text"),
-        ("" if (spoken or "").strip() else _video_speech_caveat("Speech")),
+        _ocr_caveat(_word("On-screen text")),
+        ("" if (spoken or "").strip() else (
+            _t("tg.tt.speech_failed",
+                subject=_word("Speech"), error=speech_error) if speech_error
+            else _video_speech_caveat(_word("Speech")))),
     ) if x)
     if note == "ocr_unavailable":
         if sections:
@@ -1673,8 +1684,8 @@ async def _do_transcript_photo(channel, chat_id: int, url: str) -> None:
     # And "no speech" must not be claimed by an install that cannot listen.
     caveat = " ".join(
         x for x in ((on_screen.capped if on_screen else ""),
-                    _ocr_caveat("Slide text"),
-                    ("" if (spoken or "").strip() else _speech_caveat("Speech"))) if x
+                    _ocr_caveat(_word("Slide text")),
+                    ("" if (spoken or "").strip() else _speech_caveat(_word("Speech")))) if x
     )
     if sections:
         await channel.send_rich_message(

@@ -233,12 +233,18 @@ async def handle_deck_cli_exec(request: "web.Request") -> "web.Response":
             if not raw:
                 break
             counters["lines"] += 1
+            # Cap BEFORE sending: one line can be up to STREAM_LIMIT (8 MiB), so a
+            # post-send check let a single long line through whole.
+            remaining = max(_MAX_BYTES - counters["bytes"], 0)
+            over = len(raw) > remaining
+            if over:
+                raw = raw[:remaining]
             counters["bytes"] += len(raw)
             line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
             if not await send({"type": kind, "line": line}):
                 counters["stop"] = True
                 break
-            if counters["lines"] >= _MAX_LINES or counters["bytes"] >= _MAX_BYTES:
+            if over or counters["lines"] >= _MAX_LINES or counters["bytes"] >= _MAX_BYTES:
                 counters["stop"] = True
                 await send({"type": "status", "stage": "truncated"})
                 break

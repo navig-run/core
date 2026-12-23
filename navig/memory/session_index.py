@@ -111,7 +111,9 @@ _EXPANSION_VERSION = 2
 def _expand_for_search(text: str) -> str:
     """*text* plus, for each CJK run, every single character and every 2-character window.
 
-    Symmetric: applied to what is stored AND to what is queried. ``unicode61`` makes one
+    Applied to what is STORED; the query side requires a run's bigrams together instead
+    (see :func:`_query_term`) so a multi-character query is not broadened to its single
+    characters. ``unicode61`` makes one
     token of an unspaced run, so without this neither "文" nor "中文" can match inside
     "中文文档" — and a segmenting tokenizer is not available (``tokenize='icu'`` raises
     "no such tokenizer" on the build navig ships; verified against PRAGMA compile_options).
@@ -183,10 +185,28 @@ def _match_query(text: str) -> str | None:
     rebuild-migration to be honest. Full-token CJK search works today; CJK *substring*
     search is a measured limitation, not an oversight.
     """
-    tokens = _WORD.findall(_expand_for_search(text).lower())
+    tokens = _WORD.findall(text.lower())
     if not tokens:
         return None
-    return " OR ".join(f'"{tok}"' for tok in tokens)
+    return " OR ".join(_query_term(tok) for tok in tokens)
+
+
+def _query_term(tok: str) -> str:
+    """One MATCH term for *tok*.
+
+    The CJK expansion is asymmetric on the query side: OR-ing a run's unigrams would make
+    "中国" match anything containing 中 or 国 (英国天气, 中文文档). A multi-character run is
+    instead required whole — every 2-character window of it, AND-ed — against the stored
+    bigrams. A 1-character query is a plain token and matches the stored unigram.
+    """
+    runs = _CJK_RUN.findall(tok)
+    if not runs:
+        return f'"{tok}"'
+    bigrams = [run[i : i + 2] for run in runs for i in range(len(run) - 1)]
+    group = " AND ".join(f'"{b}"' for b in dict.fromkeys(bigrams))
+    if len(runs) == 1 and runs[0] == tok:
+        return f"({group})"
+    return f'("{tok}" OR ({group}))'
 
 
 def render_recovery(events: list[SessionEvent], *, max_chars: int = 2000) -> str:
@@ -247,6 +267,7 @@ class SessionEventIndex:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
         self._lock = threading.Lock()
+        self._closed = False
         self.ensure_schema()
 
     # -- construction ---------------------------------------------------------
@@ -267,8 +288,12 @@ class SessionEventIndex:
         (``storage/pragma_profiles.py``, ``store/base.py``).
         """
         conn = sqlite3.connect(path, check_same_thread=False)
-        conn.execute("PRAGMA busy_timeout=5000")
-        return cls(conn)
+        try:
+            conn.execute("PRAGMA busy_timeout=5000")
+            return cls(conn)
+        except BaseException:
+            conn.close()  # a failed schema setup must not leak the file handle
+            raise
 
     def ensure_schema(self) -> None:
         """Create the FTS5 table if absent, and upgrade one written before ``search``.
@@ -324,6 +349,26 @@ class SessionEventIndex:
                 self._conn.commit()
                 return
 
+            # Take the write lock BEFORE the snapshot and hold it through the commit:
+            # Python's sqlite3 opens no transaction for a SELECT or DDL, so another
+            # process (CLI vs daemon) could insert between the SELECT and the DROP and
+            # its rows would be rebuilt away. Re-read the version under the lock — that
+            # process may also have migrated already.
+            if self._conn.in_transaction:
+                self._conn.commit()
+            self._conn.execute("BEGIN IMMEDIATE")
+            cols = [
+                r[1]
+                for r in self._conn.execute("PRAGMA table_info(session_events)").fetchall()
+            ]
+            row = self._conn.execute(
+                "SELECT value FROM session_index_meta WHERE key = 'expansion_version'"
+            ).fetchone()
+            stored = int(row[0]) if row and str(row[0]).isdigit() else (1 if "search" in cols else 0)
+            if stored >= _EXPANSION_VERSION and "search" in cols:
+                self._conn.commit()
+                return  # migrated by someone else while we waited
+
             logger.info(
                 "session index: re-expanding search text (v%s -> v%s)",
                 stored,
@@ -349,7 +394,16 @@ class SessionEventIndex:
             )
             self._conn.commit()
 
-        self._best_effort("migrate_search_column", None, _do)
+        # NOT best-effort: a migration lost to a transient ``database is locked`` would
+        # leave a cached instance whose every ``record`` fails on the missing column for
+        # the life of the process. Raise instead, so the accessor caches nothing and the
+        # next call retries the upgrade.
+        with self._lock:
+            try:
+                _do()
+            except sqlite3.Error:
+                self._rollback_quietly()
+                raise
 
     def _best_effort(self, op: str, default: _T, thunk: Callable[[], _T]) -> _T:
         """Run *thunk* under the instance lock; on a SQLite error, log and return *default*.
@@ -359,12 +413,24 @@ class SessionEventIndex:
         Only ``sqlite3.Error`` is caught — a programming bug (wrong types, a bad SQL string)
         is not an ``sqlite3.Error`` and still surfaces loudly in tests.
         """
-        try:
-            with self._lock:
+        with self._lock:
+            try:
                 return thunk()
+            except sqlite3.Error as exc:
+                logger.warning("SessionEventIndex.%s degraded to best-effort: %s", op, exc)
+                # A failed COMMIT (``database is locked``) leaves the write transaction
+                # open: it would block every other writer, and the next successful commit
+                # would persist the write this call just reported as lost. Roll it back.
+                self._rollback_quietly()
+                return default
+
+    def _rollback_quietly(self) -> None:
+        """Roll back an open transaction after a failed op; never raises."""
+        try:
+            if getattr(self._conn, "in_transaction", False):
+                self._conn.rollback()
         except sqlite3.Error as exc:
-            logger.warning("SessionEventIndex.%s degraded to best-effort: %s", op, exc)
-            return default
+            logger.debug("SessionEventIndex rollback after a failed op also failed: %s", exc)
 
     # -- writes ---------------------------------------------------------------
 
@@ -436,6 +502,40 @@ class SessionEventIndex:
             return int(cur.rowcount)
 
         return self._best_effort("prune", 0, _do)
+
+    def prune_over_cap(self, *, keep: int) -> int:
+        """:meth:`prune` every session holding more than *keep* events. Returns the count.
+
+        The amortised tick is a table-wide rowid, so it lands on whichever session
+        inserted that row; pruning only that one let an interleaved sibling grow past the
+        cap forever. ``keep <= 0`` disables it, matching the per-session knob.
+        """
+        k = int(keep)
+        if k <= 0:
+            return 0
+
+        def _do() -> int:
+            over = [
+                r[0]
+                for r in self._conn.execute(
+                    "SELECT session_id FROM session_events GROUP BY session_id "
+                    "HAVING count(*) > ?",
+                    (k,),
+                ).fetchall()
+            ]
+            removed = 0
+            for sid in over:
+                cur = self._conn.execute(
+                    "DELETE FROM session_events WHERE session_id = ? AND rowid NOT IN "
+                    "(SELECT rowid FROM session_events WHERE session_id = ? "
+                    "ORDER BY rowid DESC LIMIT ?)",
+                    (sid, sid, k),
+                )
+                removed += int(cur.rowcount)
+            self._conn.commit()
+            return removed
+
+        return self._best_effort("prune_over_cap", 0, _do)
 
     def purge_older_than(self, *, days: float) -> int:
         """Delete every event older than *days*, across all sessions. Returns the count.
@@ -556,6 +656,12 @@ class SessionEventIndex:
         close degrade through the usual best-effort path.
         """
         self._best_effort("close", None, self._conn.close)
+        self._closed = True
+
+    @property
+    def closed(self) -> bool:
+        """Whether :meth:`close` has run — the accessor reopens a closed shared index."""
+        return self._closed
 
     # -- context manager ------------------------------------------------------
 
@@ -612,11 +718,14 @@ def get_session_index() -> "SessionEventIndex | None":
     absent, exactly as it carries on when a search returns nothing.
     """
     global _index
-    if _index is not None:
+    # A consumer that closed the shared instance (``close()`` or ``with ... as ix``)
+    # must not disable indexing for the rest of the process: reopen it.
+    if _index is not None and not _index.closed:
         return _index
     with _index_lock:
-        if _index is not None:  # another thread won the race
+        if _index is not None and not _index.closed:  # another thread won the race
             return _index
+        _index = None
         try:
             path = _index_path()
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -713,7 +822,8 @@ def session_index_enabled() -> bool:
         from navig.config import get_config_manager
         from navig.core.coerce import coerce_bool
 
-        return coerce_bool(get_config_manager().get(_ENABLED_KEY, False), default=False)
+        # get_live, not get: the daemon's snapshot never sees a CLI ``navig config set``.
+        return coerce_bool(get_config_manager().get_live(_ENABLED_KEY, False), default=False)
     except Exception as exc:  # noqa: BLE001 — an unreadable config must not enable a feature
         logger.debug("session_index flag unreadable (%s); treating as off", exc)
         return False
@@ -727,14 +837,17 @@ def event_kind_for_tool(tool_name: str) -> str:
     history after a compaction cares far more about the second.
 
     The split reuses ``agent.speculative.READ_ONLY_TOOLS`` — the set the dispatch path
-    already classifies with — rather than a second list here that would drift from it.
+    already classifies with — rather than a second list here that would drift from it,
+    plus ``VOLATILE_READ_TOOLS``: reads that set excludes only because they are unsafe to
+    cache, which would otherwise tell the model a status check changed something.
     An unknown tool is treated as an action, matching the fail-closed reading everywhere
     else in navig: not-known-to-be-a-read is an action.
     """
     try:
-        from navig.agent.speculative import READ_ONLY_TOOLS
+        from navig.agent.speculative import READ_ONLY_TOOLS, VOLATILE_READ_TOOLS
 
-        return "tool_result" if tool_name in READ_ONLY_TOOLS else "action"
+        is_read = tool_name in READ_ONLY_TOOLS or tool_name in VOLATILE_READ_TOOLS
+        return "tool_result" if is_read else "action"
     except Exception:  # noqa: BLE001 — classification must never break a turn
         return "tool_result"
 
@@ -752,12 +865,15 @@ def record_event(session_id: str, kind: str, text: str) -> None:
         return
     seq = index.record(session_id, kind, text[:_MAX_RECORD_CHARS])
 
-    # Bound the session. Amortised: one DELETE per _PRUNE_EVERY inserts, using the
+    # Bound the sessions. Amortised: one pass per _PRUNE_EVERY inserts, using the
     # monotonic rowid as the tick so no counter has to be kept anywhere.
     if seq > 0 and seq % _PRUNE_EVERY == 0:
+        # Age bound too: the open-time purge alone would let a long-lived daemon keep
+        # every event recorded since it started, whatever retention_days says.
+        index.purge_older_than(days=_int_setting(_RETENTION_DAYS_KEY, _DEFAULT_RETENTION_DAYS))
         cap = _int_setting(_MAX_EVENTS_KEY, _DEFAULT_MAX_EVENTS)
         if cap > 0:
-            index.prune(session_id, keep=cap)
+            index.prune_over_cap(keep=cap)  # every over-cap session, not just the ticker
         total = _int_setting(_MAX_TOTAL_KEY, _DEFAULT_MAX_TOTAL)
         if total > 0:
             index.cap_total(keep=total)

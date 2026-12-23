@@ -136,9 +136,10 @@ class NotionConnector(BaseConnector):
     async def health_check(self) -> HealthStatus:
         if not HTTPX_AVAILABLE:
             return HealthStatus(ok=False, message="httpx not installed")
+        import time
+
+        t0 = time.monotonic()
         try:
-            import time
-            t0 = time.monotonic()
             async with httpx.AsyncClient(timeout=10.0) as client:
                 r = await client.get(f"{_API_BASE}/users/me", headers=self._headers())
             latency = int((time.monotonic() - t0) * 1000)
@@ -146,7 +147,8 @@ class NotionConnector(BaseConnector):
             name = r.json().get("name", "OK") if ok else r.text[:100]
             return HealthStatus(ok=ok, latency_ms=latency, message=name)
         except Exception as exc:
-            return HealthStatus(ok=False, message=str(exc))
+            latency = int((time.monotonic() - t0) * 1000)
+            return HealthStatus(ok=False, latency_ms=latency, message=str(exc))
 
     async def disconnect(self) -> None:
         self._access_token = None

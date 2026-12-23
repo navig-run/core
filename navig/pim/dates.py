@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import calendar
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 __all__ = [
     "LEAD_TIMES",
@@ -142,7 +142,8 @@ _MAX_PHRASE_WORDS = 7  # "le lundi 26 octobre 2026 à 10h30"
 
 # Words that may sit in front of a phrase without changing it. They are stripped from
 # the CANDIDATE, not from the title, so "Pay the bill on friday" keeps "Pay the bill".
-_LEADERS = frozenset({"at", "on", "by", "@", "le", "à", "в", "во"})
+# "um" is German ("erinnere mich um 18:00 …"), a language `REMIND_VERBS` accepts.
+_LEADERS = frozenset({"at", "on", "by", "@", "le", "à", "в", "во", "um"})
 
 # Words that turn the number after them into a DURATION ("in 1h30", "dans 2h").
 _DURATION_PREPS = frozenset({"in", "dans", "через"})
@@ -366,7 +367,12 @@ def _parse_day(words: list[str], now: datetime) -> tuple[datetime, bool] | None:
         seconds = _UNIT_SECONDS.get(unit_token)
         if seconds is None:
             return None
-        return now + timedelta(seconds=int(qty_token) * seconds), True
+        delta = timedelta(seconds=int(qty_token) * seconds)
+        if seconds < 86400 and now.tzinfo is not None:
+            # "in 2 hours" is ELAPSED time. Aware arithmetic in a DST zone adds wall-clock
+            # time, so across a fall-back it fired an hour late; add it in UTC instead.
+            return (now.astimezone(timezone.utc) + delta).astimezone(now.tzinfo), True
+        return now + delta, True
 
     # "next monday" / "this friday" / "следующий понедельник" / "эту пятницу"
     if (lowered[0] in _NEXT_PREFIX or lowered[0] in _THIS_PREFIX) and len(lowered) == 2:
@@ -465,25 +471,54 @@ def _add_months(base: datetime, months: int) -> datetime:
     return base.replace(year=year, month=month, day=day)
 
 
-def _roll_forward(when: datetime, now: datetime, *, day_explicit: bool) -> datetime | None:
+def _roll_forward(
+    when: datetime,
+    now: datetime,
+    *,
+    day_explicit: bool,
+    named_today: bool = False,
+    weekday_anchor: bool = False,
+) -> datetime | None:
     """Resolve "9am" typed at 3pm.
 
     With no day named, a time that has already passed means TOMORROW. With a day
     named, it does not — "friday 9am" typed on a Friday afternoon means next Friday,
     which `_next_weekday` handles, and anything else the operator typed a date for is
-    taken at face value.
+    taken at face value. "today 9am" typed at 10am stays in the PAST, so a caller can
+    refuse it — rolling it a week on fired the reminder seven days late.
+
+    ``weekday_anchor`` says the day WAS a bare weekday token; only that one rolls a
+    week when it resolves to today.
     """
     if when > now:
         return when
+    if named_today:
+        return when
     if not day_explicit:
         return when + timedelta(days=1)
-    if when.date() == now.date():
-        return when + timedelta(days=7) if _looked_like_weekday(when, now) else None
+    if weekday_anchor and when.date() == now.date():
+        return when + timedelta(days=7)
     return None
 
 
-def _looked_like_weekday(when: datetime, now: datetime) -> bool:
-    return when.date() == now.date()
+def _is_bare_weekday(words: list[str]) -> bool:
+    """A plain "friday" — the one day phrase where today rolls to next week."""
+    return len(words) == 1 and words[0].lower().strip(",") in _WEEKDAYS
+
+
+#: Day phrases that name the EVENING. With no clock time they default here, not to
+#: `_DEFAULT_HOUR` — "Dîner demain soir" at 09:00 is a different appointment.
+_EVENING_PHRASES = frozenset({
+    "tonight", "ce soir", "demain soir", "сегодня вечером", "завтра вечером",
+})
+_EVENING_HOUR = 19
+
+
+def _default_time(base: datetime, rest: list[str]) -> datetime:
+    """The clock time for a day named without one."""
+    if " ".join(w.lower().strip(",") for w in rest) in _EVENING_PHRASES:
+        return _at(base, hour=_EVENING_HOUR, minute=_DEFAULT_MINUTE)
+    return _at(base, hour=_DEFAULT_HOUR, minute=_DEFAULT_MINUTE)
 
 
 def _try_phrase(phrase: str, now: datetime) -> datetime | None:
@@ -513,21 +548,34 @@ def _try_phrase(phrase: str, now: datetime) -> datetime | None:
         if base.hour or base.minute:
             when = base
         else:
-            when = _at(base, hour=_DEFAULT_HOUR, minute=_DEFAULT_MINUTE)
+            when = _default_time(base, rest)
     else:
         when = _at(base, hour=time_part[0], minute=time_part[1])
 
-    return _roll_forward(when, now, day_explicit=day_explicit)
-
-
-def _continues_a_date(word: str) -> bool:
-    w = word.strip(_EDGE_PUNCT).lower()
-    return bool(
-        (w.isdigit() and len(w) == 4)
-        or w in _MONTHS
-        or _ISO_RE.match(w)
-        or _SLASH_RE.match(w)
+    named_today = _RELATIVE_DAYS.get(" ".join(w.lower().strip(",") for w in rest)) == 0
+    return _roll_forward(
+        when,
+        now,
+        day_explicit=day_explicit,
+        named_today=named_today,
+        weekday_anchor=_is_bare_weekday(rest),
     )
+
+
+def _continues_a_date(before: list[str]) -> bool:
+    """Whether the words just before a candidate suffix END in a calendar date.
+
+    A single title word that merely looks like a month ("Call May tomorrow") or a year
+    is not a date fragment; it takes a day number with the month, or an ISO/slash date.
+    A relative day counts too: "x today 09:00" typed at noon failed as a whole (past),
+    and its bare "09:00" tail must not quietly become tomorrow morning.
+    """
+    tail = [w.strip(_EDGE_PUNCT) for w in before[-3:]]
+    for k in range(1, len(tail) + 1):
+        window = tail[-k:]
+        if _names_a_calendar_date(window) or " ".join(window).lower() in _RELATIVE_DAYS:
+            return True
+    return False
 
 
 def split_due(text: str, now: datetime) -> tuple[str, datetime | None]:
@@ -554,7 +602,7 @@ def split_due(text: str, now: datetime) -> tuple[str, datetime | None]:
         # A suffix that starts in the MIDDLE of a date ("… 5 janvier 2025 10h00" →
         # just "10h00") is not that date: the longer phrase failed because it is in
         # the past, and keeping only its tail would silently move it to tomorrow.
-        if _continues_a_date(words[-size - 1]):
+        if _continues_a_date(words[:-size]):
             continue
         when = _try_phrase(" ".join(words[-size:]), now)
         if when is not None:
@@ -662,11 +710,7 @@ def find_date(text: str, now: datetime) -> tuple[datetime, int, int] | None:
                 # A named day carries no clock time — same rule as _try_phrase:
                 # a duration already timed keeps its time, otherwise default.
                 base = day[0]
-                when = (
-                    base
-                    if (base.hour or base.minute)
-                    else _at(base, hour=_DEFAULT_HOUR, minute=_DEFAULT_MINUTE)
-                )
+                when = base if (base.hour or base.minute) else _default_time(base, rest)
             else:
                 when = _at(day[0], hour=time_part[0], minute=time_part[1])
             if when <= now:
@@ -793,7 +837,9 @@ def extract_when(text: str, now: datetime) -> tuple[datetime, str] | None:
         # the caller can say so. Left to the lenient passes below, "5 janvier 2025
         # 10h00" lost its year and its time and became 5 January NEXT year at 09:00 —
         # a reminder silently moved two years from what was typed.
-        past = find_when(text, now.replace(year=now.year - 50))
+        # The probe's clock is year 4 — the first leap year — so it keeps now's month,
+        # day and time (29 February included) and sits before any year a person types.
+        past = find_when(text, now.replace(year=4))
         if past is not None and names_a_calendar_date(words[past[1] : past[2]]):
             when, start, end = past
             what = _clean_text(words[:start] + words[end:])

@@ -53,19 +53,21 @@ _SUBPROCESS_FUNCS = frozenset(
     {"run", "Popen", "check_output", "call", "check_call", "getoutput", "getstatusoutput", "system"}
 )
 
-# Files that legitimately contain a cmdline-match process primitive — each SAFE for a
-# documented reason. Keyed by path relative to ``core/navig``. A NEW site not listed
-# here fails the build; test_allowlist_has_no_stale_entries proves each stays live.
+# Call sites that legitimately use a cmdline-match process primitive — each SAFE for a
+# documented reason. Keyed by ``<path relative to core/navig>::<enclosing function>``
+# (``<module>`` at top level), so an approval covers the reviewed function and nothing
+# else: a NEW killer added anywhere — including elsewhere in an allowlisted file — fails
+# the build, and test_allowlist_has_no_stale_entries proves each entry stays live.
 _ALLOWLIST: dict[str, str] = {
-    "daemon/single_instance.py": (
+    "daemon/single_instance.py::process_table": (
         "THE sanctioned scoped killer: kill_other_instances scopes every kill by "
         "config_dir_of; the WMI/ps enumeration here only builds the process table it filters"
     ),
-    "daemon/supervisor.py": (
+    "daemon/supervisor.py::NavigDaemon._enumerate_navig_pids": (
         "_kill_orphan_daemons enumerator (_enumerate_navig_pids) — its results are scoped "
         "by config_dir_of before any kill (#669); _verify_daemon_pid reads a specific PID"
     ),
-    "builtins/mini_control/plugin.py": (
+    "builtins/mini_control/plugin.py::cmd_deploy": (
         "a REMOTE `navig run --host <ssh>` pkill of the deployed agent.py on the SSH target "
         "— not a local navig process, cannot reach the operator's brain"
     ),
@@ -81,6 +83,28 @@ def _call_strings(node: ast.AST) -> list[str]:
     ]
 
 
+def _assigned_strings(scope: ast.AST | None, name: str) -> list[str]:
+    """String constants assigned to ``name`` anywhere in ``scope``.
+
+    ``cmd = ["pkill", "-f", "navig.daemon"]; subprocess.run(cmd)`` keeps every string out
+    of the Call node, so the strings are followed back to the assignments in the
+    enclosing function (or module) -- every one of them, which errs toward flagging.
+    """
+    if scope is None:
+        return []
+    found: list[str] = []
+    for n in ast.walk(scope):
+        if isinstance(n, ast.Assign):
+            targets = n.targets
+        elif isinstance(n, (ast.AugAssign, ast.AnnAssign)) and n.value is not None:
+            targets = [n.target]
+        else:
+            continue
+        if any(isinstance(t, ast.Name) and t.id == name for t in targets):
+            found += _call_strings(n.value)
+    return found
+
+
 def _is_subprocess_call(node: ast.AST) -> bool:
     return (
         isinstance(node, ast.Call)
@@ -89,12 +113,18 @@ def _is_subprocess_call(node: ast.AST) -> bool:
     )
 
 
-def _cmdline_match_primitive(node: ast.Call) -> str | None:
+def _cmdline_match_primitive(node: ast.Call, scope: ast.AST | None = None) -> str | None:
     """Return a label if this subprocess call uses a command-line-MATCH process primitive.
 
-    Returns None for specific-PID kills and PID-filtered reads (both safe).
+    ``scope`` is the enclosing function or module; a command passed as a bare name is
+    resolved through its assignments there. Returns None for specific-PID kills and
+    PID-filtered reads (both safe).
     """
-    s = " ".join(_call_strings(node)).lower()
+    strings = _call_strings(node)
+    for arg in [*node.args, *(k.value for k in node.keywords)]:
+        if isinstance(arg, ast.Name):
+            strings += _assigned_strings(scope, arg.id)
+    s = " ".join(strings).lower()
     if "pkill" in s or "pgrep" in s:
         return "pkill/pgrep (cmdline-match process enumeration/kill)"
     # WMI: only a CommandLine *filter* (Where-Object / -like / -match) is a pattern
@@ -141,6 +171,28 @@ def _psutil_kill_loop(node: ast.AST) -> str | None:
     return None
 
 
+def _tree_violations(tree: ast.Module, rel: str) -> list[tuple[str, int, str]]:
+    """``(site, line, why)`` per violation; ``site`` is ``rel::<enclosing qualname>``."""
+    out: list[tuple[str, int, str]] = []
+    stack: list[tuple[ast.AST, str, ast.AST]] = [(tree, "", tree)]
+    while stack:
+        node, qual, scope = stack.pop()
+        why = None
+        if _is_subprocess_call(node):
+            why = _cmdline_match_primitive(node, scope)
+        elif isinstance(node, ast.For):
+            why = _psutil_kill_loop(node)
+        if why:
+            out.append((f"{rel}::{qual or '<module>'}", node.lineno, why))
+        child_qual, child_scope = qual, scope
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            child_qual = f"{qual}.{node.name}" if qual else node.name
+            if not isinstance(node, ast.ClassDef):
+                child_scope = node
+        stack.extend((c, child_qual, child_scope) for c in ast.iter_child_nodes(node))
+    return out
+
+
 def _violations() -> list[tuple[str, int, str]]:
     out: list[tuple[str, int, str]] = []
     for path in _NAVIG_ROOT.rglob("*.py"):
@@ -149,14 +201,7 @@ def _violations() -> list[tuple[str, int, str]]:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
             continue
-        for node in ast.walk(tree):
-            why = None
-            if _is_subprocess_call(node):
-                why = _cmdline_match_primitive(node)
-            elif isinstance(node, ast.For):
-                why = _psutil_kill_loop(node)
-            if why:
-                out.append((rel, node.lineno, why))
+        out += _tree_violations(tree, rel)
     return out
 
 
@@ -262,6 +307,35 @@ def test_detector_ignores_psutil_iter_listing():
     assert _psutil_kill_loop(_first_for(src)) is None
 
 
+def test_detector_flags_pkill_via_local_variable():
+    src = (
+        "def stop():\n"
+        "    cmd = ['pkill', '-f', 'navig.daemon']\n"
+        "    subprocess.run(cmd)\n"
+    )
+    assert _tree_violations(ast.parse(src), "x.py") == [
+        ("x.py::stop", 3, "pkill/pgrep (cmdline-match process enumeration/kill)")
+    ]
+
+
+def test_detector_ignores_a_local_variable_with_a_specific_pid():
+    src = "def stop(pid):\n    cmd = ['taskkill', '/F', '/PID', str(pid)]\n    subprocess.run(cmd)\n"
+    assert _tree_violations(ast.parse(src), "x.py") == []
+
+
+def test_an_allowlisted_file_still_reports_a_new_killer_elsewhere():
+    """The allowlist approves a reviewed FUNCTION, not every future call in its file."""
+    src = (
+        "def process_table():\n"
+        "    subprocess.run(['pgrep', '-af', 'navig'])\n"
+        "def new_sweep():\n"
+        "    subprocess.run(['pkill', '-f', 'navig gateway'])\n"
+    )
+    sites = [site for site, _ln, _why in _tree_violations(ast.parse(src), "daemon/single_instance.py")]
+    assert "daemon/single_instance.py::process_table" in _ALLOWLIST
+    assert [s for s in sites if s not in _ALLOWLIST] == ["daemon/single_instance.py::new_sweep"]
+
+
 def test_detector_ignores_pkill_in_a_hint_string():
     # `pkill` in a help/hint string is not a subprocess call, so it is never a violation.
     assert not _is_subprocess_call(_first_call('ch.info("kill it manually: pkill -f navig gateway")'))
@@ -270,8 +344,9 @@ def test_detector_ignores_pkill_in_a_hint_string():
 def test_allowlist_does_not_excuse_a_psutil_kill_loop():
     # A process_iter kill loop added to an allowlisted module must still fail the build;
     # only that file's documented command-string sites are excused.
+    SITE = "daemon/supervisor.py::NavigDaemon._enumerate_navig_pids"
     why = _psutil_kill_loop(_first_for("for p in psutil.process_iter():\n    p.kill()\n"))
     assert why is not None
-    assert _offenders([("daemon/supervisor.py", 1, why)]) == [("daemon/supervisor.py", 1, why)]
+    assert _offenders([(SITE, 1, why)]) == [(SITE, 1, why)]
     cmd = "pkill/pgrep (cmdline-match process enumeration/kill)"
-    assert _offenders([("daemon/supervisor.py", 2, cmd)]) == []
+    assert _offenders([(SITE, 2, cmd)]) == []

@@ -96,3 +96,35 @@ async def test_both_wrappers_delegate_and_forward_timeout(monkeypatch):
         ("h2", "cmd-b", 45.0),  # db default (DB clients can be slow to connect)
         ("h3", "cmd-c", 7.5),   # explicit
     ]
+
+
+async def test_run_on_host_accepts_a_canonical_hostconfig_file(isolated_cfg, monkeypatch):
+    """A host file in the HostConfig schema (hostname/username/password) must reach SSH.
+
+    `load_host_config` returns that schema's model_dump(); the real ServerDiscovery reads only
+    host/user/ssh_password, so passing it straight through answered "invalid config".
+    """
+    import navig.discovery as disc
+
+    seen: dict = {}
+
+    def _fake_exec(self, command, **kw):
+        seen.update(host=self.host, user=self.user, password=self.ssh_password, port=self.port)
+        return (True, f"ran: {command}", "")
+
+    monkeypatch.setattr(disc.ServerDiscovery, "_execute_ssh", _fake_exec)
+    isolated_cfg.save_host_config(
+        "canon",
+        {
+            "name": "canon",
+            "hostname": "canon.example.com",
+            "port": 2222,
+            "username": "deploy",
+            "password": "pw",
+        },
+    )
+    from navig.gateway.deck.routes._utils import run_on_host
+
+    ok, out, err = await run_on_host("canon", "whoami")
+    assert (ok, out, err) == (True, "ran: whoami", "")
+    assert seen == {"host": "canon.example.com", "user": "deploy", "password": "pw", "port": 2222}

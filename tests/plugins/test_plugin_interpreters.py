@@ -64,10 +64,11 @@ def test_a_current_editable_install_is_ok(tmp_path, monkeypatch):
 
 
 def test_an_old_record_is_stale_and_named_below_the_floor(tmp_path, monkeypatch):
-    (a,) = _audit(_checkout(tmp_path), monkeypatch, ["0.1.0", EDITABLE])
+    root = _checkout(tmp_path)
+    (a,) = _audit(root, monkeypatch, ["0.1.0", EDITABLE])
     assert a.stale == ((DIST, "0.1.0", "0.2.0"),)
     assert a.below_floor == (DIST,)
-    assert a.fix_paths == (f"plugins/{DIST}",)
+    assert a.fix_paths == (str((root / "plugins" / DIST).resolve()),)
 
 
 def test_stale_within_the_floor_is_not_below_it(tmp_path, monkeypatch):
@@ -109,6 +110,26 @@ def test_an_alias_of_the_running_interpreter_is_not_an_other(tmp_path, monkeypat
         monkeypatch, {alias: {"__executable__": sys.executable, "navig": ["3.0.0", EDITABLE]}}
     )
     assert itp.audit_other_interpreters(_checkout(tmp_path), interpreters=[alias]) == []
+
+
+def test_a_sibling_version_in_the_same_directory_is_another_interpreter(tmp_path, monkeypatch):
+    """/usr/bin/python3.11 and /usr/bin/python3.12 share a directory and nothing else.
+    Comparing parents filtered the second one out before it was ever probed."""
+    here = tmp_path / "python3.12"
+    other = tmp_path / "python3.11"
+    for exe in (here, other):
+        exe.write_text("", encoding="utf-8")
+    monkeypatch.setattr(itp.sys, "executable", str(here))
+    assert itp._is_current(str(here))
+    assert not itp._is_current(str(other))
+
+
+def test_pythonw_beside_python_is_the_same_interpreter(tmp_path, monkeypatch):
+    if itp.os.name != "nt":  # pragma: no cover — a Windows-only pairing
+        return
+    monkeypatch.setattr(itp.sys, "executable", str(tmp_path / "pythonw.exe"))
+    assert itp._is_current(str(tmp_path / "python.exe"))
+    assert not itp._is_current(str(tmp_path / "python3.12.exe"))
 
 
 def test_nothing_to_compare_against_outside_a_checkout(tmp_path):
@@ -226,12 +247,20 @@ def test_a_declared_dead_install_is_reinstalled_not_uninstalled(tmp_path, monkey
     """Another Python still points a DECLARED package at a deleted worktree. The fix
     used to be `pip install -e … && pip uninstall -y <it>` — the repair, then its undo."""
     gone = json.dumps({"url": (tmp_path / "gone").as_uri(), "dir_info": {"editable": True}})
-    (a,) = _audit(_checkout(tmp_path), monkeypatch, ["0.2.0", gone])
+    root = _checkout(tmp_path)
+    (a,) = _audit(root, monkeypatch, ["0.2.0", gone])
 
-    assert a.fix_paths == (f"plugins/{DIST}",)
+    # Same absolute-path intent as the sibling above: the printed remedy has to work
+    # from whatever directory the operator pastes it in.
+    repaired = str((root / "plugins" / DIST).resolve())
+    assert a.fix_paths == (repaired,)
     assert a.reinstall == (DIST,)
     assert not a.ok
 
     row, _doctor = _row(a)
-    assert f"{OTHER} -m pip install -e plugins/{DIST}" in row.detail
+    # Built by the same helper doctor uses, so a path needing quotes (a space in the
+    # checkout) is asserted as the remedy really prints it, not as we guess it.
+    from navig.plugins.sources import editable_install_command
+
+    assert editable_install_command(a.fix_paths, executable=OTHER) in row.detail
     assert "pip uninstall" not in row.detail, row.detail

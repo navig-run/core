@@ -29,6 +29,11 @@ logger = logging.getLogger(__name__)
 
 MAX_CONCURRENT = 10
 _PROC_GRACEFUL_TIMEOUT: float = 5.0  # seconds to wait for process termination before SIGKILL
+# get_output() reads at most this many trailing bytes of the output file and
+# returns at most this many characters, so a huge log (or one huge line) can
+# neither stall the event loop nor flood the model context.
+_OUTPUT_TAIL_BYTES: int = 64 * 1024
+_OUTPUT_MAX_CHARS: int = 16_000
 
 
 def _default_output_dir() -> Path:
@@ -232,17 +237,26 @@ class BackgroundTaskManager:
             return "(no output yet)"
 
         try:
-            text = output_path.read_text(encoding="utf-8", errors="replace")
+            with output_path.open("rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                start = max(0, fh.tell() - _OUTPUT_TAIL_BYTES)
+                fh.seek(start)
+                data = fh.read()
         except OSError as exc:
             return f"(error reading output: {exc})"
 
-        lines = text.splitlines()
+        lines = data.decode("utf-8", errors="replace").splitlines()
+        if start > 0 and len(lines) > 1:
+            # The first line is almost certainly cut mid-way by the byte window.
+            lines = lines[1:]
         if not lines:
             return "(empty output)"
 
         tail = max(1, tail)
-        selected = lines[-tail:]
-        return "\n".join(selected)
+        result = "\n".join(lines[-tail:])
+        if len(result) > _OUTPUT_MAX_CHARS:
+            result = "[…truncated]\n" + result[-_OUTPUT_MAX_CHARS:]
+        return result
 
     async def kill(self, task_id: int) -> bool:
         """Kill a running background task.

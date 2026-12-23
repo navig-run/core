@@ -71,11 +71,30 @@ def _python_files() -> list[Path]:
 
 
 def _is_reader_call(node: ast.AST) -> bool:
-    return (
+    """A ``.._load_global_config(...)`` call that returns the schema-FILTERED view.
+
+    ``validate=False`` returns the raw dict (``navig/config.py``), where every key is
+    present, so reading an undeclared key from it is correct and is not a finding.
+    """
+    if not (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr == READER
-    )
+    ):
+        return False
+    raw = [kw.value for kw in node.keywords if kw.arg == "validate"] + node.args[:1]
+    return not any(isinstance(v, ast.Constant) and v.value is False for v in raw)
+
+
+def _reader_calls(text: str) -> int:
+    """How many filtered-view reader CALLS ``text`` makes -- a comment mention is zero."""
+    if READER not in text:
+        return 0
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return 0
+    return sum(1 for node in ast.walk(tree) if _is_reader_call(node))
 
 
 def _const_key(node: ast.AST) -> str | None:
@@ -170,8 +189,10 @@ def test_no_undeclared_key_is_read_through_the_filtered_view() -> None:
         f"only {len(files)} python files found under {[str(r) for r in SCAN_ROOTS]} -- "
         "the scan roots are wrong, so this guard is checking nothing"
     )
-    readers = [p for p in files if READER in p.read_text(encoding="utf-8", errors="replace")]
-    assert readers, (
+    # Counted as parsed CALLS: comments that merely mention the reader would keep a
+    # substring check green after the last real caller was gone.
+    readers = sum(_reader_calls(p.read_text(encoding="utf-8", errors="replace")) for p in files)
+    assert readers > 0, (
         f"no file calls {READER}() any more. If that is genuinely true, delete this "
         "guard and its allowlist rather than leaving a check that can never fire."
     )
@@ -218,6 +239,20 @@ def test_the_detector_actually_detects() -> None:
     )
     keys = {k for k, _ in _keys_read_from_the_filtered_view(ast.parse(sample))}
     assert keys == {"adapters", "cloud", "deploy"}, f"detector missed cases: {keys}"
+
+
+def test_the_reader_floor_counts_calls_not_mentions() -> None:
+    assert _reader_calls(f"# config comes from {READER}() upstream\nx = 1\n") == 0
+    assert _reader_calls(f"def f(cm):\n    return cm.{READER}()\n") == 1
+
+
+def test_a_raw_validate_false_read_is_not_flagged() -> None:
+    """``validate=False`` returns the raw dict: an undeclared key really is there."""
+    for call in ("cm._load_global_config(validate=False)", "cm._load_global_config(False)"):
+        sample = f"def f(cm):\n    cfg = {call}\n    return cfg.get('plugins'), {call}.get('cloud')\n"
+        assert _keys_read_from_the_filtered_view(ast.parse(sample)) == [], call
+    validated = "def f(cm):\n    cfg = cm._load_global_config(validate=True)\n    return cfg.get('plugins')\n"
+    assert [k for k, _ in _keys_read_from_the_filtered_view(ast.parse(validated))] == ["plugins"]
 
 
 def test_a_declared_key_is_not_flagged() -> None:

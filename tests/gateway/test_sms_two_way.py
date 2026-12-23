@@ -37,6 +37,8 @@ class _CM:
     def get(self, key, default=None):
         return self.values.get(key, default)
 
+    get_live = get
+
     def refresh_global_config(self):
         pass
 
@@ -189,15 +191,37 @@ async def test_signature_for_the_loopback_url_fails_when_relayed(env):
     assert env["router"].calls == []
 
 
-async def test_a_long_answer_is_capped_at_three_messages(env):
+async def test_a_long_answer_is_capped_at_three_billed_segments(env):
+    """The cap was three 1500-character SENDS — Twilio bills each as ~10 GSM-7
+    segments, so a "three-segment" reply cost ~30. It is now three SEGMENTS."""
     async def long_reply(**kw):
         return "x" * 10_000
 
     env["router"].route_message = long_reply
     await _post(env, {"From": OWNER, "Body": "tell me everything"})
 
-    assert len(env["adapter"].sent) == 3
-    assert env["adapter"].sent[-1][1].endswith("(full answer on the deck)")
+    assert len(env["adapter"].sent) == 1
+    text = env["adapter"].sent[0][1]
+    assert len(text) <= 3 * 153, "three concatenated GSM-7 segments"
+    assert text.endswith("(full answer on the deck)")
+
+
+def test_a_unicode_answer_is_budgeted_in_ucs2_segments():
+    # Cyrillic forces UCS-2: 67 characters per concatenated segment.
+    chunks = sms_webhook._reply_chunks("привет " * 1000)
+    assert len(chunks) == 1
+    assert len(chunks[0].encode("utf-16-le")) // 2 <= 3 * 67
+    assert chunks[0].endswith("(full answer on the deck)")
+
+
+def test_gsm7_extension_characters_cost_two_septets():
+    chunks = sms_webhook._reply_chunks("{}" * 1000)
+    assert sms_webhook._sms_units(chunks[0], True) <= 3 * 153
+
+
+def test_a_short_answer_is_sent_untouched():
+    assert sms_webhook._reply_chunks("  all good  ") == ["all good"]
+    assert sms_webhook._reply_chunks("ok " * 150) == [("ok " * 150).strip()]  # 449 <= 459
 
 
 async def test_a_failed_turn_still_answers(env):
@@ -241,3 +265,73 @@ def test_old_ids_expire_and_the_memory_stays_bounded(monkeypatch):
         sms_webhook._already_seen({"MessageSid": f"SM{i}"}, now=100.0)
     assert len(sms_webhook._seen_sids) <= sms_webhook._SEEN_MAX
     assert sms_webhook._already_seen({}, now=0.0) is False  # no id → never deduped
+
+
+def test_a_retry_of_the_oldest_cached_id_is_still_recognised(monkeypatch):
+    monkeypatch.setattr(sms_webhook, "_seen_sids", type(sms_webhook._seen_sids)())
+    for i in range(sms_webhook._SEEN_MAX):
+        sms_webhook._already_seen({"MessageSid": f"SM{i}"}, now=1.0)
+    assert sms_webhook._already_seen({"MessageSid": "SM0"}, now=2.0) is True
+
+
+def test_an_unsigned_delivery_never_suppresses_the_signed_one(monkeypatch):
+    monkeypatch.setattr(sms_webhook, "_seen_sids", type(sms_webhook._seen_sids)())
+    form = {"MessageSid": "SMx"}
+    assert sms_webhook._already_seen(form, now=1.0, authentic=False) is False
+    assert sms_webhook._already_seen(form, now=2.0) is False
+    assert sms_webhook._already_seen(form, now=3.0) is True
+    assert sms_webhook._already_seen(form, now=4.0, authentic=False) is True
+
+
+async def test_a_number_revoked_after_the_first_read_is_no_longer_answered(env, monkeypatch):
+    """`get` is the daemon's process-lifetime snapshot; the allowlist must be read live
+    so `navig config set sms.allowed_numbers` revokes a number without a restart."""
+
+    class _StaleCM(_CM):
+        def __init__(self, stale, live):
+            super().__init__(stale)
+            self.live = live
+
+        def get_live(self, key, default=None):
+            return self.live.get(key, default)
+
+    live = {"sms.allowed_numbers": OWNER}
+    cm = _StaleCM({"sms.allowed_numbers": OWNER}, live)
+    monkeypatch.setattr("navig.config.get_config_manager", lambda: cm)
+    assert OWNER in sms_webhook._allowed_numbers()
+
+    live["sms.allowed_numbers"] = "+15550100999"  # the operator revoked OWNER
+    assert OWNER not in sms_webhook._allowed_numbers()
+    await _post(env, {"From": OWNER, "Body": "hi"})
+    assert env["router"].calls == []
+
+
+@pytest.fixture
+def notify_store(tmp_path, monkeypatch):
+    monkeypatch.setenv("NAVIG_DATA_DIR", str(tmp_path))
+    from navig.notify import store
+
+    monkeypatch.setattr(store, "_initialised", False)
+    return store
+
+
+async def test_a_redelivered_text_is_answered_once(env, notify_store):
+    form = {"From": OWNER, "Body": "how full is my disk?", "MessageSid": "SM0123456789abcdef"}
+    await _post(env, form)
+    await _post(env, form)  # Twilio retry, or a replay of the captured signed request
+
+    assert len(env["router"].calls) == 1
+    assert env["adapter"].sent == [(OWNER, "Disk C: is 41% full.")]
+
+
+async def test_a_text_whose_reply_failed_is_released_for_the_retry(env, notify_store):
+    class _Down(_Adapter):
+        async def send_message(self, thread_id, text, attachments=None):
+            return type("R", (), {"ok": False, "error": "down"})()
+
+    env["adapter"] = _Down()
+    form = {"From": OWNER, "Body": "hi", "SmsSid": "SMfeedface"}
+    await _post(env, form)
+    await _post(env, form)
+
+    assert len(env["router"].calls) == 2

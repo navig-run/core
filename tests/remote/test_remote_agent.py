@@ -559,6 +559,70 @@ class TestRemoteTools:
             assert result.success is True
             assert "hello" in result.output
 
+    @staticmethod
+    def _decoded(call_cmd: str) -> str:
+        import base64
+
+        parts = call_cmd.split()
+        return base64.b64decode(parts[parts.index("--b64") + 1]).decode("utf-8")
+
+    async def test_remote_file_read_quotes_for_cmd_exe_on_a_local_windows_host(self):
+        """cmd.exe keeps POSIX single quotes literally, so a path with spaces read on a
+        local Windows host must be double-quoted and parse back to the original path."""
+        import sys
+
+        from navig.agent.tools import remote_tools as rt
+
+        path = "C:\\Program Files\\app\\log.txt"
+        proc = _make_proc(stdout="", returncode=0)
+        with (
+            patch.object(rt, "_target_runs_cmd_exe", return_value=True),
+            patch(
+                "navig.agent.remote_agent.asyncio.create_subprocess_shell", return_value=proc
+            ) as mock_sub,
+        ):
+            await rt.RemoteFileReadTool().run({"path": path, "lines": "50"})
+        decoded = self._decoded(mock_sub.call_args[0][0])
+        assert decoded == 'navig file show "C:\\Program Files\\app\\log.txt" --lines "50"'
+        if sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+
+            argc = ctypes.c_int()
+            fn = ctypes.windll.shell32.CommandLineToArgvW
+            fn.restype = ctypes.POINTER(wintypes.LPWSTR)
+            argv = fn(decoded, ctypes.byref(argc))
+            try:
+                assert argv[3] == path
+            finally:
+                ctypes.windll.kernel32.LocalFree(argv)
+
+    async def test_remote_file_read_keeps_posix_quoting_for_remote_hosts(self):
+        from navig.agent.tools import remote_tools as rt
+
+        proc = _make_proc(stdout="", returncode=0)
+        with (
+            patch.object(rt, "_target_runs_cmd_exe", return_value=False),
+            patch(
+                "navig.agent.remote_agent.asyncio.create_subprocess_shell", return_value=proc
+            ) as mock_sub,
+        ):
+            await rt.RemoteFileReadTool().run({"path": "/var/log/my app.log"})
+        assert self._decoded(mock_sub.call_args[0][0]) == "navig file show '/var/log/my app.log'"
+
+    async def test_remote_file_read_refuses_a_quote_breaking_value_for_cmd_exe(self):
+        from navig.agent.tools import remote_tools as rt
+
+        with (
+            patch.object(rt, "_target_runs_cmd_exe", return_value=True),
+            patch("navig.agent.remote_agent.asyncio.create_subprocess_shell") as mock_sub,
+        ):
+            result = await rt.RemoteFileReadTool().run({"path": 'C:\\x" & calc & "'})
+        assert result.success is False
+        mock_sub.assert_not_called()
+        assert rt._cmd_quote("C:\\dir\\") == '"C:\\dir\\\\"'  # trailing backslash doubled
+        assert rt._cmd_quote("a&b") == '"a&b"'
+
     async def test_remote_host_switch_tool(self):
         from navig.agent.tools.remote_tools import RemoteHostSwitchTool
 

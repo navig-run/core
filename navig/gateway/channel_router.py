@@ -60,6 +60,26 @@ def _stored_persona(metadata: dict[str, Any]) -> str:
         return ""
 
 
+def _session_space(metadata: dict[str, Any]) -> str:
+    """The space whose ``SOUL.md`` this turn should probe: the channel's, else the active one.
+
+    Telegram and the built-in HTTP/WS paths send no ``space`` in their metadata, so
+    forwarding ``""`` meant ``navig space switch ops`` never reached
+    ``~/.navig/spaces/ops/SOUL.md``. An explicit metadata value still wins; with nothing
+    active (or an unreadable store) the space step is skipped, as before.
+    """
+    explicit = str(metadata.get("space", "") or "").strip()
+    if explicit:
+        return explicit
+    try:
+        from navig.commands.space import resolve_active_space
+
+        return resolve_active_space() or ""
+    except Exception as exc:  # noqa: BLE001 — never block a reply on the space lookup
+        logger.debug("active space unavailable: %s", exc)
+        return ""
+
+
 def _session_working_dir() -> "Path | None":
     """Active space working dir, used for folder-space identity + project personas.
 
@@ -300,7 +320,7 @@ class ChannelRouter:
         if hasattr(agent, "set_active_persona"):
             agent.set_active_persona(
                 runtime_persona,
-                space=str(metadata.get("space", "") or ""),
+                space=_session_space(metadata),
                 cwd=_session_working_dir(),
             )
 
@@ -356,8 +376,13 @@ class ChannelRouter:
 
         # Try conversational processing first
         try:
+            # session_key keys the agent's per-conversation tool state (todos): an agent
+            # rebuilt after a cache flush must find the same list, not a random new one.
             response = await agent.chat(
-                message, tier_override=tier_override, on_partial=on_partial,
+                message,
+                tier_override=tier_override,
+                on_partial=on_partial,
+                session_key=session_key,
             )
             if response:
                 # Persist the text-detected language back to metadata so the

@@ -36,14 +36,17 @@ CORE = Path(__file__).resolve().parents[2] / "navig"
 REPO = CORE.parents[1]
 PLUGINS = REPO / "plugins"
 
-# Keyed repo-relative ("core/navig/<rel>" or "plugins/navig-<pkg>/<rel>") -> reason, so a plugin
-# offender allowlists with the same key shape as a core one. Ratcheted by
-# test_allowlist_entries_still_match.
-_ALLOWLIST: dict[str, str] = {
+# Keyed repo-relative ("core/navig/<rel>" or "plugins/navig-<pkg>/<rel>") -> (expected number of
+# matching `with` blocks, reason), so a plugin offender allowlists with the same key shape as a
+# core one. The count scopes the exemption to the known sites: a NEW defeated timeout added to an
+# allowlisted file changes the count and fails, instead of hiding behind the file-level entry.
+# Ratcheted by test_allowlist_entries_still_match.
+_ALLOWLIST: dict[str, tuple[int, str]] = {
     "plugins/navig-matrix/navig_matrix/commands/matrix.py": (
+        1,
         "intentional SIGINT-yield POLL loop — result(timeout=0.1) is a poll interval, not a cap; "
         "`while not future.done()` runs to completion, so the with-exit join is instant. "
-        "(Moved here from core/navig/commands/matrix.py with the module itself.)"
+        "(Moved here from core/navig/commands/matrix.py with the module itself.)",
     ),
 }
 
@@ -104,16 +107,27 @@ def _rel(path: Path) -> str:
     return str(path.relative_to(REPO)).replace("\\", "/")
 
 
-def _file_matches(path: Path) -> bool:
+def _match_count(path: Path) -> int:
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"))
     except SyntaxError:
-        return False
-    return any(_is_defeated_timeout_with(n) for n in ast.walk(tree))
+        return 0
+    return sum(1 for n in ast.walk(tree) if _is_defeated_timeout_with(n))
+
+
+def _allowed_count(rel: str) -> int:
+    entry = _ALLOWLIST.get(rel)
+    return entry[0] if entry else 0
 
 
 def test_no_defeated_timeout():
-    offenders = [_rel(p) for p in _python_files() if _rel(p) not in _ALLOWLIST and _file_matches(p)]
+    offenders = []
+    for p in _python_files():
+        found = _match_count(p)
+        allowed = _allowed_count(_rel(p))
+        if found > allowed:
+            suffix = f" ({found} sites, {allowed} allowlisted)" if allowed else ""
+            offenders.append(_rel(p) + suffix)
     assert not offenders, (
         "`with ThreadPoolExecutor() as ex: … future.result(timeout=N)` DEFEATS the cap — the "
         "with-exit's shutdown(wait=True) JOINS the worker, so a hung call wedges the caller past "
@@ -124,15 +138,18 @@ def test_no_defeated_timeout():
 
 
 def test_allowlist_entries_still_match():
-    """Ratchet: every allowlisted file must STILL contain the pattern; when a site is fixed, its
-    entry must be removed (a file-level allowlist otherwise hides a NEW occurrence)."""
+    """Ratchet: every allowlisted file must STILL contain exactly its counted sites; when one is
+    fixed, its count must drop (and the entry go at zero) so the exemption never outgrows the
+    known sites."""
     stale = []
-    for rel in _ALLOWLIST:
+    for rel, (expected, _reason) in _ALLOWLIST.items():
         path = REPO / rel
         if not path.exists():
             stale.append(f"{rel} (file gone)")
-        elif not _file_matches(path):
-            stale.append(f"{rel} (no longer matches — remove the allowlist entry)")
+            continue
+        found = _match_count(path)
+        if found < expected:
+            stale.append(f"{rel} ({found} of {expected} sites remain — lower or remove the entry)")
     assert not stale, "stale allowlist entries: " + ", ".join(stale)
 
 
@@ -151,8 +168,20 @@ def test_scans_first_party_plugins():
         "moved, repoint REPO/PLUGINS; do not let it pass silently."
     )
     scanned = {_rel(p) for p in _python_files()}
-    assert any(r.startswith("plugins/navig-") for r in scanned), (
-        "the guard is no longer scanning first-party plugins — restore _scanned_roots()"
+    scanned_plugins = {r.split("/")[1] for r in scanned if r.startswith("plugins/navig-")}
+    # Discovered independently of _scanned_roots(): every plugin that ships non-test Python.
+    # `any(...)` passed when the scan narrowed to ONE plugin; every plugin must contribute.
+    skip = {"tests", "test", "scaffold-templates"}
+    expected = {
+        d.name
+        for d in PLUGINS.glob("navig-*")
+        if d.is_dir() and any(not (skip & set(f.relative_to(d).parts)) for f in d.rglob("*.py"))
+    }
+    assert expected, f"no Python-bearing plugin found under {PLUGINS} — the discovery broke"
+    missing = sorted(expected - scanned_plugins)
+    assert not missing, (
+        "the guard is no longer scanning these first-party plugins — restore _scanned_roots(): "
+        + ", ".join(missing)
     )
 
 
@@ -184,3 +213,17 @@ def test_the_rule_catches_a_regression():
         "        return ex.submit(g).result()\n"  # no timeout → not the defeated pattern
     )
     assert not any(_is_defeated_timeout_with(n) for n in ast.walk(no_timeout)), "flagged result()"
+
+
+def test_the_allowlist_counts_sites_not_files(tmp_path):
+    """A second defeated timeout in an allowlisted file must be seen: the exemption is per site."""
+    one = (
+        "def f():\n"
+        "    with ThreadPoolExecutor() as ex:\n"
+        "        return ex.submit(g).result(timeout=5)\n"
+    )
+    path = tmp_path / "mod.py"
+    path.write_text(one, encoding="utf-8")
+    assert _match_count(path) == 1
+    path.write_text(one + one.replace("def f", "def h"), encoding="utf-8")
+    assert _match_count(path) == 2, "a second site in the same file was not counted"

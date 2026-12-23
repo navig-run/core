@@ -128,3 +128,26 @@ def test_the_written_line_carries_the_tag_uninstall_looks_for():
     text = INSTALLER.read_text(encoding="utf-8")
     assert "# navig\\n" in text
     assert "sed -i.bak '/# navig$/d'" in text.replace('\\"', '"')
+
+
+def test_bash_with_a_login_file_still_updates_bashrc(tmp_path):
+    """A new non-login terminal reads `.bashrc`, not the login file."""
+    for name in (".bash_profile", ".bashrc"):
+        (tmp_path / name).write_text("# mine\n", encoding="utf-8")
+    body = 'fix_path "/home/tester/.local/bin"; fix_path "/home/tester/.local/bin"'
+    _run("/bin/bash", tmp_path, body)
+    for name in (".bash_profile", ".bashrc"):
+        assert (tmp_path / name).read_text(encoding="utf-8").count("# navig") == 1, name
+
+
+@pytest.mark.parametrize(
+    ("shell", "login", "interactive"),
+    [("/bin/bash", ".bash_profile", ".bashrc"), ("/bin/zsh", ".zprofile", ".zshrc")],
+)
+def test_the_interactive_rc_gets_the_line_too(tmp_path, shell, login, interactive):
+    """A new non-login terminal reads only the interactive rc."""
+    (tmp_path / login).write_text("# mine\n", encoding="utf-8")
+    (tmp_path / interactive).write_text("# mine\n", encoding="utf-8")
+    _run(shell, tmp_path, 'fix_path "/home/tester/.local/bin"')
+    for name in (login, interactive):
+        assert "# navig" in (tmp_path / name).read_text(encoding="utf-8"), name

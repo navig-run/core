@@ -13,7 +13,11 @@ def sync_status():
     """Show sync status."""
     from navig import console_helper as ch
 
-    ch.warning("`sync` is not implemented — for files use: navig file add / navig file get")
+    ch.warning(
+        "`navig sync status` (cross-node state sync) is not implemented — "
+        "for files use: navig file add / navig file get; "
+        "instruction sync: navig sync instructions"
+    )
     raise typer.Exit(1)
 
 

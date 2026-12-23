@@ -142,7 +142,7 @@ def _pick_chat_model(models: list[str]) -> str:
 
 _FREE_CLOUD_PROVIDERS: list[tuple[str, str, str, str]] = [
     # (env_var, tier_label, model_hint, human_name)
-    ("GROQ_API_KEY", "T1", "llama-3.3-70b-versatile", "Groq (free tier)"),
+    ("GROQ_API_KEY", "T1", "openai/gpt-oss-120b", "Groq (free tier)"),
     ("GITHUB_TOKEN", "T1", "gpt-4o-mini", "GitHub Models (free)"),
     (
         "SILICONFLOW_API_KEY",

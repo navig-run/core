@@ -120,6 +120,16 @@ class TestIdentityIsPerSession:
         agent.set_active_persona("tyler")
         assert agent._soul_ctx is first
 
+    def test_same_key_picks_up_a_watcher_invalidation(self, personas):
+        """A watched-file reload must reach a live session on its next turn."""
+        agent = ConversationalAgent()
+        agent.set_active_persona("tyler")
+        assert "I am Tyler." in agent._soul_ctx.condensed
+        _write(personas / "personas" / "tyler" / "soul.md", "I am Tyler, revised.")
+        agent._soul_loader._invalidate()  # what the file watcher does on change
+        agent.set_active_persona("tyler")
+        assert "I am Tyler, revised." in agent._soul_ctx.condensed
+
     def test_package_default_contributes_no_traits_either(self, personas, monkeypatch):
         """Half a persona is worse than none.
 

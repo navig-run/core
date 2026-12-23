@@ -142,6 +142,13 @@ def slice_ledger(
     return list(recorder.iter_operations(limit=_SCAN_LIMIT, since=since, reverse=False))
 
 
+def ledger_undone(recorder: OperationRecorder) -> dict[str, str]:
+    """Every operation the retained ledger records as successfully undone."""
+    from navig.undo import collect_undone, recent_records
+
+    return collect_undone(recent_records(recorder))
+
+
 # ---------------------------------------------------------------------------
 # Sanitize — secret sweep first, then conservative placeholders
 # ---------------------------------------------------------------------------
@@ -189,6 +196,20 @@ def _looks_opaque_secret(token: str) -> bool:
     return has_alpha and has_digit
 
 
+def _is_secret_flag(token: str) -> bool:
+    """A flag whose FOLLOWING token is secret: the exact list, or any ``--name``
+    the sensitive-key rule matches (``--access-token``, ``--client-secret`` …)."""
+    lowered = token.lower()
+    if lowered in _SECRET_FLAGS:
+        return True
+    if not lowered.startswith("-") or "=" in lowered:
+        return False
+    from navig.reversibility import is_sensitive_config_key
+
+    name = lowered.lstrip("-")
+    return bool(name) and is_sensitive_config_key(name)
+
+
 def sanitize_command(
     command: str,
     *,
@@ -222,7 +243,7 @@ def sanitize_command(
             placeholders.setdefault("<secret>", "")
             secret_next = False
             continue
-        if token.lower() in _SECRET_FLAGS:
+        if _is_secret_flag(token):
             out.append(token)
             secret_next = True
             continue
@@ -269,14 +290,56 @@ def sanitize_command(
     return " ".join(out), placeholders
 
 
+#: Punctuation that free text wraps around a token (``token: <x>,`` / ``'<x>'``).
+_TEXT_PUNCT = ".,;:!?()[]{}<>'\"`"
+
+
 def _sanitize_text(text: str) -> str:
-    """Redact free text (error messages) — patterns only, no tokenization."""
+    """Redact free text (error messages) with the same secret heuristics as commands.
+
+    The base pattern sweep runs first; then each whitespace token gets the
+    command sweep's token rules (opaque tokens, sensitive ``key=value``, the
+    successor of a secret flag, record-time redaction markers). Whitespace is
+    kept as-is, and no instance placeholders are applied — an error message is
+    evidence, not a recipe.
+    """
     try:
         from navig.core.security import redact_sensitive_text
 
-        return redact_sensitive_text(text)
+        text = redact_sensitive_text(text)
     except Exception:  # noqa: BLE001 — sweep must never crash distillation
-        return text
+        pass
+
+    from navig.reversibility import is_sensitive_config_key
+
+    parts = re.split(r"(\s+)", text)
+    secret_next = False
+    for i, part in enumerate(parts):
+        if not part or part.isspace():
+            continue
+        core = part.strip(_TEXT_PUNCT)
+        if secret_next:
+            secret_next = False
+            if core:
+                parts[i] = part.replace(core, "<secret>", 1)
+                continue
+        if not core:
+            continue
+        if _is_secret_flag(core):
+            secret_next = True
+            continue
+        if "=" in core:
+            key, _, value = core.partition("=")
+            if key and (
+                is_sensitive_config_key(key.lstrip("-"))
+                or _REDACTED_MARKER in value
+                or _looks_opaque_secret(value.strip(_TEXT_PUNCT))
+            ):
+                parts[i] = part.replace(core, f"{key}=<secret>", 1)
+                continue
+        if _REDACTED_MARKER in core or _looks_opaque_secret(core):
+            parts[i] = part.replace(core, "<secret>", 1)
+    return "".join(parts)
 
 
 # ---------------------------------------------------------------------------
@@ -418,8 +481,15 @@ def distill(
     *,
     name: str | None = None,
     window_label: str = "",
+    undone: dict[str, str] | None = None,
 ) -> DistillResult:
     """Filter *records* to the successful path and build the recipe.
+
+    *undone* is a target-id → undo-id map computed from the WIDER ledger. An
+    explicit ``--ops`` slice rarely includes the undo entry itself, so the
+    slice alone cannot tell that one of its operations was reverted; callers
+    pass :func:`ledger_undone` for that case. It is merged with whatever undo
+    entries the slice itself contains.
 
     Raises :class:`DistillError` when there is nothing distillable — an empty
     slice, or a slice where nothing succeeded.
@@ -430,7 +500,10 @@ def distill(
     if not records:
         raise DistillError("no operations in the selected slice — nothing to distill")
 
-    undone = collect_undone(list(reversed(records)))  # collect_undone expects newest-first
+    undone = {
+        **(undone or {}),
+        **collect_undone(list(reversed(records))),  # collect_undone expects newest-first
+    }
 
     steps: list[DistilledStep] = []
     pitfalls: list[Pitfall] = []

@@ -349,3 +349,33 @@ def test_root_claude_md_imports_master():
     repo = Path(__file__).resolve().parents[3]
     claude_md = (repo / "CLAUDE.md").read_text(encoding="utf-8")
     assert f"@{s.MASTER_REL}" in claude_md.splitlines()
+
+
+def test_drift_gate_still_checks_without_pyyaml() -> None:
+    """The pre-push drift gate must not skip when the hook's interpreter lacks PyYAML.
+
+    Importing through the ``navig.core`` package ran its initializer, which needs PyYAML,
+    so the script printed "skip — unavailable" and exited 0 — real drift went ungated.
+    """
+    import os
+    import subprocess
+    import sys
+
+    script = _REPO_ROOT / "scripts" / "check-instructions-drift.py"
+    probe = (
+        "import runpy, sys; sys.modules['yaml'] = None; "
+        f"sys.argv = [{str(script)!r}]; runpy.run_path({str(script)!r}, run_name='__main__')"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    out = proc.stdout + proc.stderr
+    assert "unavailable" not in out, out
+    assert ".cursorrules" in out, out
+    assert proc.returncode in (0, 1), out

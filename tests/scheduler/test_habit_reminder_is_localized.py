@@ -98,10 +98,9 @@ async def test_a_localizer_failure_still_delivers_the_reminder(queued, monkeypat
     from navig.spaces.health import BUILTIN_HABITS
 
     english = BUILTIN_HABITS["out"].reminder_message
-    with pytest.raises(RuntimeError):
-        # The executor wraps failures into RuntimeError rather than swallowing
-        # them — a reminder that vanished silently would be worse.
-        await _run(_cmd(english), "habit:out")
+    await _run(_cmd(english), "habit:out")
+    # The baked text still goes out — untranslated beats missed.
+    assert queued == [english]
 
 
 async def test_the_extension_gate_still_blocks_before_any_of_this(monkeypatch):

@@ -220,3 +220,49 @@ def test_a_caller_supplied_policy_still_wins_when_it_builds_the_router(monkeypat
 
     assert "web_fetch" in router._blocked
     assert "bash_exec" not in router._blocked
+
+
+def test_a_block_added_after_the_router_exists_applies_without_a_restart(monkeypatch, tmp_path):
+    """A long-running daemon builds the singleton once; a later block must still apply.
+
+    The router froze its sets at construction and the reader served ConfigManager's
+    process-lifetime snapshot, so `navig config set tools.blocked_tools …` from a terminal
+    left the tool executable until restart — precisely when the operator shuts it off.
+    """
+    import os
+
+    _operator_config(monkeypatch, tmp_path, "tools:\n  blocked_tools: []\n")
+
+    from navig.tools.router import ToolResultStatus, get_tool_router
+    from navig.tools.schemas import ToolCallAction
+
+    router = get_tool_router()
+    assert "web_fetch" not in router._blocked
+
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text("tools:\n  blocked_tools:\n    - web_fetch\n", encoding="utf-8")
+    st = cfg.stat()
+    os.utime(cfg, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))  # another process wrote it
+
+    result = router.execute(ToolCallAction(tool="web_fetch", parameters={}))
+
+    assert result.status is ToolResultStatus.DENIED, (
+        f"a tool blocked after the router was built returned {result.status} — the live "
+        "router kept the policy it started with"
+    )
+
+
+def test_a_failed_policy_reread_keeps_the_last_good_block(monkeypatch, tmp_path):
+    """An unreadable config mid-flight must not lift a block that is in force."""
+    _operator_config(monkeypatch, tmp_path, "tools:\n  blocked_tools:\n    - web_fetch\n")
+
+    from navig.tools import router as router_mod
+    from navig.tools.router import ToolResultStatus, get_tool_router
+    from navig.tools.schemas import ToolCallAction
+
+    router = get_tool_router()
+    monkeypatch.setattr(router_mod, "load_safety_policy", lambda: {})
+
+    result = router.execute(ToolCallAction(tool="web_fetch", parameters={}))
+
+    assert result.status is ToolResultStatus.DENIED

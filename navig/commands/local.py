@@ -128,6 +128,12 @@ def hosts_view(options: dict):
     hosts_path = local_ops.get_hosts_file_path()
     content = local_ops.read_hosts_file()
 
+    # Checked BEFORE the json/plain branches: --json / --raw used to print the read error
+    # as if it were the file's content and exit 0, so scripts never saw the failure.
+    if content.startswith("Permission denied") or content.startswith("Hosts file not found"):
+        ch.error(content)
+        raise typer.Exit(1)
+
     if options.get("json_output"):
         import json
 
@@ -149,10 +155,6 @@ def hosts_view(options: dict):
 
     # Rich display with syntax highlighting
     console.print(f"\n[cyan]📄 Hosts File: {hosts_path}[/cyan]\n")
-
-    if content.startswith("Permission denied") or content.startswith("Hosts file not found"):
-        ch.error(content)
-        raise typer.Exit(1)
 
     # Use Syntax for highlighting
     syntax = Syntax(content, "ini", theme="monokai", line_numbers=True)
@@ -197,8 +199,10 @@ def hosts_edit(options: dict):
     ch.info(f"Opening {hosts_path} in editor...")
     result = local_ops.open_hosts_in_editor()
 
-    if result.exit_code != 0 and result.stderr:
-        ch.error(f"Failed to open editor: {result.stderr}")
+    # Keyed on exit_code alone: an editor can fail without writing stderr (EDITOR=false).
+    if result.exit_code != 0:
+        detail = (result.stderr or "").strip() or f"editor exited {result.exit_code}"
+        ch.error(f"Failed to open editor: {detail}")
         raise typer.Exit(1)
 
 

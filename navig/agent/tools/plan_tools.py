@@ -32,8 +32,8 @@ logger = logging.getLogger(__name__)
 # ─────────────────────────────────────────────────────────────
 
 #: Bound sessions are capped so a long-lived process cannot accumulate
-#: dead sessions; evicting the least-recently-bound one is safe because
-#: plan state is in-memory only (a restart discards it anyway).
+#: dead sessions. Only a binding with no live plan is evicted: a missing
+#: binding lifts the write-gate, so a planning session is never dropped.
 _MAX_BOUND_SESSIONS = 128
 
 #: Slot for single-session callers and the historical no-key API.
@@ -53,8 +53,13 @@ def set_interceptor(interceptor: Any, session_key: str | None = None) -> None:
     key = session_key or _DEFAULT_SESSION_KEY
     _interceptors.pop(key, None)  # re-insert = most-recently-used order
     _interceptors[key] = interceptor
-    while len(_interceptors) > _MAX_BOUND_SESSIONS:
-        _interceptors.pop(next(iter(_interceptors)))
+    excess = len(_interceptors) - _MAX_BOUND_SESSIONS
+    if excess > 0:
+        finished = [
+            k for k, i in _interceptors.items() if k != key and not getattr(i, "is_active", False)
+        ]
+        for stale in finished[:excess]:
+            _interceptors.pop(stale)
 
 
 def release_interceptor(session_key: str | None = None) -> None:

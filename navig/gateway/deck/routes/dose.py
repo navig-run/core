@@ -1,6 +1,10 @@
 """Answer a medication check-in from NAVIG OS — the dose card without Telegram.
 
-    POST /api/deck/health/dose   {item, day, slot?, status: "taken" | "skipped"}
+    POST /api/deck/health/dose   {item, day, slot?, chat?, status: "taken" | "skipped"}
+
+``slot`` is ``HHMM`` (``08:00`` is accepted) and may be omitted when the
+medication has exactly one. ``chat`` is the chat the check-in was asked in (the
+Feed card carries it); without it the operator chat is used.
 
 The same record and the same rules as tapping the Telegram card
 (``navig.checkins.engine._pill_tap``): the answer goes through
@@ -75,6 +79,12 @@ async def handle_health_dose(request: "web.Request") -> "web.Response":
         return _err("day must be YYYY-MM-DD")
     slot = body.get("slot")
     slot = str(slot) if slot not in (None, "") else None
+    chat = body.get("chat")
+    if chat is not None:
+        try:
+            chat = int(chat)
+        except (TypeError, ValueError):
+            return _err("chat must be a number")
 
     from navig.checkins import defs as d
     from navig.checkins import engine, records
@@ -83,7 +93,20 @@ async def handle_health_dose(request: "web.Request") -> "web.Response":
     if item is None or item.kind != d.KIND_DOSE:
         return _err("no such medication check-in", 404)
 
-    chat = _operator_chat()
+    # Records compare slots by exact equality: anything but the item's own HHMM
+    # would file a dose that closes nothing and hides from the double-dose guard.
+    slots = item.slots()
+    if slot is None:
+        if len(slots) != 1:
+            return _err(f"slot is required: one of {', '.join(slots)}")
+        slot = slots[0]
+    elif ":" in slot:
+        hours, _, minutes = slot.partition(":")
+        slot = f"{hours.zfill(2)}{minutes}"
+    if slot not in slots:
+        return _err(f"no {slot} dose for this medication: one of {', '.join(slots)}")
+
+    chat = chat or _operator_chat()
     tz = engine._tz()
     rows = records.read(records.records_path(chat))
     taken = records.taken(rows, item.id, day, slot)

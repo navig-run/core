@@ -344,6 +344,28 @@ def test_a_plugin_scanning_guard_is_wired_where_a_plugin_change_can_reach_it() -
     )
 
 
+DRIFT_GATE_PATH = "tests/quality/test_plugin_version_drift_gate.py"
+
+
+def test_the_plugin_drift_gate_is_in_the_fast_gate() -> None:
+    """Pin the drift gate's wiring by NAME, not only by the shape detector above.
+
+    The detector catches this file because its subject is ``plugins/`` — but the gate it
+    guards is the *only* thing that refuses a source change under a published version
+    between publishes (the 12-plugin 2026-10-17 drift sweep). A membership written down
+    by name also survives the detector changing its mind or the file being allowlisted:
+    if it ever drops out of `sourceGuardArgs`, drift goes back to running nowhere, and
+    this test says exactly which path to put back.
+    """
+    listed = _listed_in_ci()
+    assert DRIFT_GATE_PATH in listed, (
+        f"{DRIFT_GATE_PATH} is not in `sourceGuardArgs` in {CI_RUNNER.name} — the "
+        "plugin version-drift gate would run only in the full suite, so a plugin source "
+        "change under a published version could land between publishes with nothing "
+        "checking it (the exact 12-plugin drift class it exists to stop). Add it back."
+    )
+
+
 def test_the_plugin_subject_detector_tells_a_fixture_from_the_real_tree() -> None:
     """The discriminator, named rather than left implicit.
 
@@ -643,11 +665,56 @@ def _resolve_path_expr(node: ast.AST, here: Path, bound: dict[str, Path]) -> Pat
         func = node.func
         if isinstance(func, ast.Attribute) and func.attr in ("resolve", "absolute"):
             return _resolve_path_expr(func.value, here, bound)
-        if isinstance(func, ast.Name) and func.id == "Path" and node.args:
+        is_path = (isinstance(func, ast.Name) and func.id == "Path") or (
+            isinstance(func, ast.Attribute)
+            and func.attr == "Path"
+            and isinstance(func.value, ast.Name)
+            and func.value.id == "pathlib"
+        )
+        if is_path and node.args:
             arg = node.args[0]
             if isinstance(arg, ast.Name) and arg.id == "__file__":
                 return here
+            # `Path(navig.__file__).parent` -- the package root, the idiom the CI runner
+            # itself recognises; a guard rooted this way walked a tree this check missed.
+            if (
+                isinstance(arg, ast.Attribute)
+                and arg.attr == "__file__"
+                and isinstance(arg.value, ast.Name)
+                and arg.value.id == "navig"
+            ):
+                return REPO / "core" / "navig" / "__init__.py"
         return None
+    return None
+
+
+def _resolve_many(
+    node: ast.AST,
+    here: Path,
+    bound: dict[str, Path],
+    many: dict[str, list[Path]],
+    funcs: dict[str, list[Path]],
+) -> list[Path] | None:
+    """Resolve an expression that names SEVERAL roots: ``[CORE, REPO / "plugins"]``.
+
+    Also a name bound to one, a zero-argument local function returning one, and the
+    filter comprehension ``[r for r in roots if r.exists()]`` over one.
+    """
+    if isinstance(node, (ast.List, ast.Tuple)):
+        found = [p for p in (_resolve_path_expr(e, here, bound) for e in node.elts) if p]
+        return found or None
+    if isinstance(node, ast.Name):
+        return many.get(node.id)
+    if isinstance(node, ast.Call) and not node.args and isinstance(node.func, ast.Name):
+        return funcs.get(node.func.id)
+    if isinstance(node, (ast.ListComp, ast.GeneratorExp)) and len(node.generators) == 1:
+        gen = node.generators[0]
+        if (
+            isinstance(gen.target, ast.Name)
+            and isinstance(node.elt, ast.Name)
+            and node.elt.id == gen.target.id
+        ):
+            return _resolve_many(gen.iter, here, bound, many, funcs)
     return None
 
 
@@ -657,26 +724,48 @@ _WALK_CALLS = ("rglob", "glob", "iterdir")
 def _subject_roots(path: Path, tree: ast.Module) -> set[str]:
     """Repo-relative roots this guard walks. Empty for a test that walks nothing real."""
     bound: dict[str, Path] = {}
+    # Names and zero-argument functions that stand for SEVERAL roots. Assignments are read
+    # from the whole file, not only module level: `roots = [CORE, REPO / "plugins"]` inside
+    # a helper and `for root in _scanned_roots(): root.rglob(...)` is a common guard shape,
+    # and reading module-level names only resolved nothing for it.
+    many: dict[str, list[Path]] = {}
+    funcs: dict[str, list[Path]] = {}
     for _ in range(4):                       # fixpoint: roots defined in terms of roots
-        for node in tree.body:
+        for node in ast.walk(tree):
             if isinstance(node, ast.Assign) and len(node.targets) == 1:
                 target = node.targets[0]
                 if isinstance(target, ast.Name):
                     resolved = _resolve_path_expr(node.value, path, bound)
                     if resolved is not None:
                         bound[target.id] = resolved
+                        continue
+                    several = _resolve_many(node.value, path, bound, many, funcs)
+                    if several:
+                        many[target.id] = several
+            elif isinstance(node, ast.For) and isinstance(node.target, ast.Name):
+                several = _resolve_many(node.iter, path, bound, many, funcs)
+                if several:
+                    many[node.target.id] = several
+            elif isinstance(node, ast.FunctionDef) and not node.args.args:
+                for sub in ast.walk(node):
+                    if isinstance(sub, ast.Return) and sub.value is not None:
+                        several = _resolve_many(sub.value, path, bound, many, funcs)
+                        if several:
+                            funcs[node.name] = several
 
     roots: set[str] = set()
 
     def record(expr: ast.AST) -> None:
         resolved = _resolve_path_expr(expr, path, bound)
-        if resolved is None:
-            return
-        try:
-            rel = resolved.resolve().relative_to(REPO.resolve()).as_posix()
-        except ValueError:                   # outside the repo (tmp_path fixtures)
-            return
-        roots.add("" if rel == "." else rel)
+        candidates = [resolved] if resolved is not None else []
+        if not candidates and isinstance(expr, ast.Name):
+            candidates = many.get(expr.id, [])
+        for one in candidates:
+            try:
+                rel = one.resolve().relative_to(REPO.resolve()).as_posix()
+            except ValueError:               # outside the repo (tmp_path fixtures)
+                continue
+            roots.add("" if rel == "." else rel)
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
@@ -688,9 +777,10 @@ def _subject_roots(path: Path, tree: ast.Module) -> set[str]:
     return roots
 
 
-def _invariant_guard_triggers() -> list[tuple[set[str], set[str]]]:
+def _invariant_guard_triggers(src: str | None = None) -> list[tuple[set[str], set[str]]]:
     """``INVARIANT_GUARDS`` as (path prefixes it fires on, test files it then runs)."""
-    src = CI_RUNNER.read_text(encoding="utf-8")
+    if src is None:
+        src = CI_RUNNER.read_text(encoding="utf-8")
     block = re.search(r"const INVARIANT_GUARDS = \[(.*?)\n\];", src, re.S)
     assert block, (
         f"could not find `const INVARIANT_GUARDS = [...]` in {CI_RUNNER} — the runner was "
@@ -826,6 +916,14 @@ def test_the_root_resolver_still_resolves_something() -> None:
     )
 
 
+def test_the_root_resolver_reads_a_qualified_pathlib_path() -> None:
+    """``pathlib.Path(__file__)`` is the same root as ``Path(__file__)`` — e.g. the tempdir guard."""
+    path = TESTS_ROOT / "quality" / "test_tempdir_ownership.py"
+    tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+    roots = _subject_roots(path, tree)
+    assert "plugins" in roots, f"pathlib.Path(__file__) resolved no root: {sorted(roots)}"
+
+
 def test_the_ci_list_has_no_stale_entries() -> None:
     """A renamed or deleted guard must not linger in the list: pytest would fail the
     whole step on a missing path, which reads as a broken gate rather than a stale line."""
@@ -867,17 +965,19 @@ def _conftest_subject_guards() -> set[str]:
     return found
 
 
-def _conftest_guard_entry() -> str:
-    """The INVARIANT_GUARDS entry keyed on the conftest, as source text."""
-    src = CI_RUNNER.read_text(encoding="utf-8")
-    start = src.find(_CONFTEST_TRIGGER)
-    if start == -1:
-        return ""
-    # To the end of that entry: `tests:` lives between the trigger and the closing `},`,
-    # so requiring both in the SAME slice proves the trigger and the targets are wired
-    # together rather than merely both appearing somewhere in a 3,000-line runner.
-    end = src.find("},", start)
-    return src[start:end] if end != -1 else src[start:]
+def _conftest_guard_targets(src: str | None = None) -> set[str] | None:
+    """Tests run by the INVARIANT_GUARDS entries whose ``when`` predicate fires on the conftest.
+
+    Parsed from the ``when:``/``tests:`` declarations, not a text search: the runner's
+    explanatory comment names the conftest before the real predicate does, so a slice
+    starting at the first mention would stay green after the predicate was repointed.
+    ``None`` means no entry's predicate names the conftest at all.
+    """
+    entries = [tests for prefixes, tests in _invariant_guard_triggers(src)
+               if _CONFTEST_TRIGGER in prefixes]
+    if not entries:
+        return None
+    return set().union(*entries)
 
 
 def test_a_guard_of_the_shared_conftest_runs_when_the_conftest_changes() -> None:
@@ -887,12 +987,12 @@ def test_a_guard_of_the_shared_conftest_runs_when_the_conftest_changes() -> None
         f"expected at least 2 guards importing the shared conftest, found {sorted(guards)} "
         "-- if they were renamed this check is now watching nothing."
     )
-    entry = _conftest_guard_entry()
-    assert entry, (
+    targets = _conftest_guard_targets()
+    assert targets is not None, (
         f"no INVARIANT_GUARDS entry keyed on {_CONFTEST_TRIGGER} in {CI_RUNNER.name}. "
         "Every test depends on that file and nothing else can select its guards."
     )
-    missing = sorted(g for g in guards if g not in entry)
+    missing = sorted(guards - targets)
     assert not missing, (
         "these guards drive the shared conftest's own fixtures, but a change to it does "
         "not run them:\n  " + "\n  ".join(missing)
@@ -900,3 +1000,47 @@ def test_a_guard_of_the_shared_conftest_runs_when_the_conftest_changes() -> None
         "The pytest selection cannot reach them: it maps changed core/navig modules onto "
         "test names, and conftest.py is neither a module nor a test_*.py file."
     )
+
+
+def test_conftest_targets_come_from_the_predicate_not_a_comment() -> None:
+    """A comment naming the conftest must not stand in for a predicate that fires on it."""
+    repointed = (
+        "const INVARIANT_GUARDS = [\n"
+        "  {\n"
+        "    // `core/tests/conftest.py` is the one file every test depends on.\n"
+        '    when: (f) => f === "core/elsewhere.py",\n'
+        '    tests: ["tests/quality/test_env_leak_guard.py"],\n'
+        "  },\n"
+        "];\n"
+    )
+    assert _conftest_guard_targets(repointed) is None
+    wired = repointed.replace("core/elsewhere.py", _CONFTEST_TRIGGER)
+    assert _conftest_guard_targets(wired) == {"tests/quality/test_env_leak_guard.py"}
+
+
+def test_the_root_resolver_follows_the_package_file_idiom() -> None:
+    """``Path(navig.__file__).parent`` walks ``core/navig`` and must resolve as such."""
+    for rel in ("approval/test_gate_manager_wiring.py", "platform/test_asset_paths.py"):
+        path = TESTS_ROOT / rel
+        roots = _subject_roots(path, ast.parse(path.read_text(encoding="utf-8-sig")))
+        assert "core/navig" in roots, f"{rel}: {sorted(roots)}"
+
+
+def test_the_root_resolver_follows_local_root_lists_and_loop_variables() -> None:
+    """``roots = [...]`` inside a helper, walked as ``for root in _roots(): root.rglob``."""
+    path = TESTS_ROOT / "quality" / "test_console_subprocess_encoding.py"
+    roots = _subject_roots(path, ast.parse(path.read_text(encoding="utf-8-sig")))
+    assert {"core/navig", "core/tools", "plugins"} <= roots, sorted(roots)
+
+    here = TESTS_ROOT / "quality" / "test_planted.py"
+    planted = ast.parse(
+        "from pathlib import Path\n"
+        "REPO = Path(__file__).resolve().parents[3]\n"
+        "def _roots():\n"
+        "    roots = [REPO / 'plugins', REPO / 'core' / 'tools']\n"
+        "    return [r for r in roots if r.exists()]\n"
+        "def test_x():\n"
+        "    for root in _roots():\n"
+        "        list(root.rglob('*.py'))\n"
+    )
+    assert _subject_roots(here, planted) == {"plugins", "core/tools"}

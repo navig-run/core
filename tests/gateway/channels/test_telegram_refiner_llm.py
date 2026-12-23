@@ -9,13 +9,16 @@ canonical `navig.llm.run_llm` seam (the same one the deck `/ask` route uses).
 
 from __future__ import annotations
 
+import pytest
+
 import navig.llm.generate as gen_mod
 from navig.gateway.channels.telegram_refiner import RefinementEngine
 
 
 class _Result:
-    def __init__(self, content):
+    def __init__(self, content, finish_reason="stop"):
         self.content = content
+        self.finish_reason = finish_reason
 
 
 def _engine():
@@ -70,3 +73,80 @@ def test_real_seam_exists_not_the_phantom():
     # is gone; the real dispatch seam is callable.
     assert not hasattr(RefinementEngine, "_get_llm")
     assert callable(run_llm)
+
+
+# ── run_llm's error results are failures, not empty successes ────────────────
+
+
+async def test_call_llm_raises_on_an_error_result(monkeypatch):
+    """run_llm does not raise when no provider answers; it returns content='' with
+    an error finish_reason. Dropping that status returned "" as if it were text."""
+    monkeypatch.setattr(
+        gen_mod,
+        "run_llm",
+        lambda m, **k: _Result("", "error:AllFallbackFailed: no provider configured"),
+    )
+
+    with pytest.raises(RuntimeError):
+        await _engine()._call_llm("please refine")
+
+
+async def test_call_llm_raises_on_an_empty_completion(monkeypatch):
+    monkeypatch.setattr(gen_mod, "run_llm", lambda m, **k: _Result("   "))
+
+    with pytest.raises(RuntimeError):
+        await _engine()._call_llm("please refine")
+
+
+class _MemStore:
+    def __init__(self):
+        self.data = {}
+
+    def put(self, key, value, **kw):
+        self.data[key] = value
+
+    def get(self, key):
+        return self.data.get(key)
+
+    def remove(self, key):
+        self.data.pop(key, None)
+
+
+async def test_a_failed_run_llm_leaves_the_session_retryable(monkeypatch):
+    """The defect end to end: an error result used to be read as success —
+    session DONE, pending listener cleared, an empty "Refined Result" sent."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from navig.gateway.channels.telegram_refiner import ClarifySession, ClarifyState
+
+    channel = SimpleNamespace(send_message=AsyncMock())
+    store = _MemStore()
+    store.put("rfn_pending:7:7", {"session_key": "rfn:x"}, ttl=1)
+    engine = RefinementEngine(channel=channel, cb_store=store)
+    session = ClarifySession(
+        state=ClarifyState.CONFIRMING.value,
+        original_text="draft text",
+        topic="",
+        questions=["Q1?"],
+        answers={"0": "a"},
+        current_q=1,
+        refined_text=None,
+        session_key="rfn:x",
+        chat_id=7,
+        user_id=7,
+        message_id=None,
+    )
+    monkeypatch.setattr(
+        gen_mod,
+        "run_llm",
+        lambda m, **k: _Result("", "error:NoProvider: no provider configured"),
+    )
+
+    await engine.refine(session)
+
+    texts = [c.args[1] for c in channel.send_message.call_args_list]
+    assert any("LLM error during refinement" in t for t in texts), texts
+    assert not any("Refined Result" in t for t in texts), "an empty result was announced as refined"
+    assert session.state != ClarifyState.DONE.value, "a failed call marked the session DONE"
+    assert store.get("rfn_pending:7:7") is not None, "the pending listener was cleared on failure"

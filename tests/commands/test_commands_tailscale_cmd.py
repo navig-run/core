@@ -162,6 +162,15 @@ class TestTsStatus:
         assert isinstance(parsed, dict)
         assert "available" in parsed
 
+    def test_global_json_flag_outputs_json(self):
+        """`navig --json tailscale status` sets ctx.obj["json"] — honour it."""
+        cls, _ = _mock_ts()
+        with patch("navig.integrations.tailscale.Tailscale", cls):
+            result = runner.invoke(tailscale_app, ["status"], obj={"json": True})
+        assert result.exit_code == 0, result.output
+        parsed = json.loads(result.output.strip())
+        assert "available" in parsed
+
     def test_json_survives_a_narrow_piped_terminal(self):
         """The real corruption condition, reproduced end to end."""
         import os

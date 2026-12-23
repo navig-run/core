@@ -784,6 +784,14 @@ def gateway_status(
         raw_cfg = get_config_manager().get_global_config() or {}
     except Exception:  # noqa: BLE001
         pass
+    if not isinstance(raw_cfg, dict):
+        raw_cfg = {}
+
+    def _section(cfg: object, key: str) -> dict:
+        """`cfg[key]` when it is a mapping, else {} — the raw YAML keeps `discord:` (None)
+        or `comms: false` as-is, and `.get()` on those would crash the whole status view."""
+        value = cfg.get(key) if isinstance(cfg, dict) else None
+        return value if isinstance(value, dict) else {}
 
     # ── Gateway daemon check (local HTTP) ─────────────────────────────────────
     def _http_alive(url: str, timeout: float = 2.0, headers: dict[str, str] | None = None) -> bool:
@@ -804,7 +812,7 @@ def gateway_status(
             return False
 
     # ── Telegram ──────────────────────────────────────────────────────────────
-    tg_cfg = raw_cfg.get("telegram", {})
+    tg_cfg = _section(raw_cfg, "telegram")
     _tg_token_raw = tg_cfg.get("bot_token") or ""
     # Also check vault (primary storage when set via `navig vault add telegram`)
     if not _tg_token_raw:
@@ -814,8 +822,8 @@ def gateway_status(
         except Exception:  # noqa: BLE001
             pass
     tg_token = bool(_tg_token_raw)
-    tg_users = len(tg_cfg.get("allowed_users", []))
-    tg_groups = len(tg_cfg.get("allowed_groups", []))
+    tg_users = len(tg_cfg.get("allowed_users") or [])
+    tg_groups = len(tg_cfg.get("allowed_groups") or [])
     tg_online = False
     if tg_token:
         try:
@@ -829,13 +837,13 @@ def gateway_status(
             pass
 
     # ── Matrix ────────────────────────────────────────────────────────────────
-    mx_cfg = (raw_cfg.get("comms") or {}).get("matrix") or raw_cfg.get("matrix") or {}
+    mx_cfg = _section(_section(raw_cfg, "comms"), "matrix") or _section(raw_cfg, "matrix")
     mx_token = bool(mx_cfg.get("access_token"))
     mx_hs = mx_cfg.get("homeserver_url", "http://localhost:6167")
     mx_online = _http_alive(mx_hs.rstrip("/") + "/_matrix/client/versions")
 
     # ── Discord ───────────────────────────────────────────────────────────────
-    dc_cfg = raw_cfg.get("discord", {})
+    dc_cfg = _section(raw_cfg, "discord")
     dc_token = bool(dc_cfg.get("bot_token") or dc_cfg.get("token"))
     dc_online = False
     if dc_token:
@@ -844,7 +852,7 @@ def gateway_status(
     # ── WhatsApp (mautrix bridge) ─────────────────────────────────────────────
     wa_port = 29318
     wa_running = _port_alive("localhost", wa_port)
-    wa_cfg = raw_cfg.get("whatsapp") or raw_cfg.get("bridges", {}).get("whatsapp", {})
+    wa_cfg = _section(raw_cfg, "whatsapp") or _section(_section(raw_cfg, "bridges"), "whatsapp")
     # coerce_bool, not bool(): bool("false") is True, so `config set whatsapp.enabled
     # false` (string) would show WhatsApp as enabled in this status view.
     wa_enabled = coerce_bool(wa_cfg.get("enabled"), default=False) or coerce_bool(
@@ -852,7 +860,7 @@ def gateway_status(
     )
 
     # ── Email / SMTP ──────────────────────────────────────────────────────────
-    em_cfg = raw_cfg.get("email") or raw_cfg.get("smtp") or {}
+    em_cfg = _section(raw_cfg, "email") or _section(raw_cfg, "smtp")
     em_configured = bool(em_cfg.get("smtp_host") or em_cfg.get("SMTP_HOST") or em_cfg.get("host"))
     em_port = int(em_cfg.get("smtp_port") or em_cfg.get("port") or 587)
     em_host = str(em_cfg.get("smtp_host") or em_cfg.get("host") or "")
@@ -1368,8 +1376,10 @@ def heartbeat_status():
         response = _gw_request("GET", "/status", timeout=_GW_REQUEST_TIMEOUT)
         if response.status_code == 200:
             data = _unwrap(response.json())
-            hb = data.get("heartbeat", {})
-            config = data.get("config", {})
+            # `/status` sends `"heartbeat": null` when no heartbeat runner exists — a
+            # nullable field, not a missing one, so `.get(k, {})` would hand back None.
+            hb = data.get("heartbeat") or {}
+            config = data.get("config") or {}
 
             if hb.get("running"):
                 ch.success("Heartbeat is running")
@@ -1848,9 +1858,18 @@ def queue_list(
     limit: int = typer.Option(20, "--limit", "-n", help="Max tasks to show"),
 ):
     """List queued tasks."""
+    from urllib.parse import urlencode
+
+    # The server defaults to 50 when no limit is sent, so `--limit 100` must travel in the
+    # query or it silently returns 50; the client slice below still enforces it locally.
+    query: dict[str, object] = {}
+    if limit and limit > 0:
+        query["limit"] = limit
+    if status:
+        query["status"] = status
     tasks = _gw_api(
         "GET",
-        "/tasks" + (f"?status={status}" if status else ""),
+        "/tasks" + (f"?{urlencode(query)}" if query else ""),
         action="list tasks",
         unavailable="Cannot list tasks: the gateway's tasks module is not available",
     ).get("tasks", [])

@@ -1,0 +1,563 @@
+"""One bounded read: what it spends, what it refuses, and what it is willing to call complete.
+
+Everything here runs against local fixture pages with a scripted light engine and a scripted
+browser stage. The real engines are covered by ``test_adaptive_read_browser.py`` and by
+navig-browser's own ``test_light_engine.py``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import threading
+import time
+
+import pytest
+
+from navig.browser.light_engine import LightEngineError, LightSnapshot
+from navig.net.ssrf import SsrfPolicy
+from navig.tools import adaptive_read as ar
+from navig.tools import web
+
+from .read_site.pages import BY_PATH, LOREM, PAGES, Page, doc
+from .read_site.server import ReadSite
+
+LOCAL = SsrfPolicy(allow_private_network=True)
+
+
+class FakeEngine:
+    """Returns scripted HTML by path; records every call."""
+
+    name = "fake"
+
+    def __init__(self, pages=None, *, error: str = "", final: str = "", status: int = 200, hold=None):
+        self.pages, self.error, self.final, self.status, self.hold = (
+            pages or {}, error, final, status, hold)
+        self.calls: list[str] = []
+        self.cancelled = 0
+
+    def read(self, request, cancel):
+        self.calls.append(request.url)
+        if self.hold is not None:
+            while not self.hold.is_set():
+                if cancel.wait(0.01):
+                    self.cancelled += 1
+                    raise LightEngineError("cancelled")
+        if self.error:
+            raise LightEngineError(self.error)
+        path = "/" + request.url.split("/", 3)[3]
+        html = self.pages.get(path, doc('<div id="root"></div><script>1</script>'))
+        return LightSnapshot(html, self.final or request.url, self.status, "", self.name, 5.0, len(html))
+
+
+class FakeBrowser:
+    def __init__(self, html="", *, error: Exception | None = None, final="", status=200, denied=0):
+        self.html, self.error, self.final, self.status, self.denied = html, error, final, status, denied
+        self.calls: list[tuple[str, bool]] = []
+
+    async def __call__(self, url, policy, timeout_s, want_screenshot):
+        self.calls.append((url, want_screenshot))
+        if self.error:
+            raise self.error
+        return ar._BrowserPage(self.html, self.final or url, self.status, len(self.html), self.denied,
+                               b"jpg" if want_screenshot else None)
+
+
+@pytest.fixture
+def site():
+    with ReadSite() as server:
+        yield server
+
+
+@pytest.fixture(autouse=True)
+def engines(monkeypatch):
+    """No engine and no browser unless a test installs one; fresh cache and health."""
+    monkeypatch.setattr(web, "_fetch_cache", {})
+    monkeypatch.setattr(ar, "_light_health", ar.CircuitBreaker("t", failure_threshold=3,
+                                                               recovery_timeout=300))
+    monkeypatch.setattr(ar, "_settings", lambda: {})
+
+    def install(engine=None, browser=None):
+        monkeypatch.setattr(ar, "_light_engine", lambda: engine)
+        browser = browser or FakeBrowser(error=RuntimeError("no browser"))
+        monkeypatch.setattr(ar, "_run_browser", browser)
+        return browser
+
+    install()
+    return install
+
+
+def read(url, **kw):
+    kw.setdefault("policy", LOCAL)
+    return asyncio.run(ar.read_page(ar.ReadRequest(url, **kw)))
+
+
+RENDERED = doc(f"<h1>Tern status</h1><p>Tern build 8812 is the current build.</p><p>{LOREM}</p>")
+
+
+# ── cost: who gets called, and how often ─────────────────────────────────────
+
+
+@pytest.mark.parametrize("page", [p for p in PAGES if p.kind == "static"], ids=lambda p: p.path)
+def test_static_pages_cost_one_fetch_and_no_renderer(site, engines, page):
+    engine = FakeEngine()
+    browser = engines(engine)
+    result = read(site.url(page.path), allow_browser=True)
+    assert result.ok, result.reason
+    assert all(fact in result.content for fact in page.facts)
+    assert result.final_url == site.url(page.final or page.path)
+    assert engine.calls == [] and browser.calls == []
+    assert site.hits(page.path) == 1
+
+
+@pytest.mark.parametrize("page", [p for p in PAGES if p.kind == "terminal"], ids=lambda p: p.path)
+def test_no_terminal_page_is_called_complete(site, engines, page):
+    engine, browser = FakeEngine({page.path: page.body}), FakeBrowser(page.body)
+    engines(engine, browser)
+    result = read(site.url(page.path), allow_browser=True)
+    assert result.status in ("blocked", "failed", "partial")
+    assert site.hits(page.path) == 1 and len(engine.calls) <= 1 and len(browser.calls) <= 1
+    if page.path in ("/t/404", "/t/403", "/t/429", "/t/500", "/t/login", "/t/captcha", "/t/binary"):
+        assert engine.calls == [] and browser.calls == [], "a definitive answer must not escalate"
+
+
+def test_a_shell_is_read_once_by_the_light_engine(site, engines):
+    engine = FakeEngine({"/j/root": RENDERED})
+    browser = engines(engine)
+    result = read(site.url("/j/root"), allow_browser=True)
+    assert result.ok and result.engine == "fake" and "8812" in result.content
+    assert len(engine.calls) == 1 and browser.calls == [] and site.hits("/j/root") == 1
+
+
+def test_playwright_needs_the_callers_own_permission(site, engines):
+    engine, browser = FakeEngine(), FakeBrowser(RENDERED)
+    engines(engine, browser)
+    without = read(site.url("/j/root"))
+    assert without.status == "failed" and browser.calls == []
+    with_rights = read(site.url("/j/root"), allow_browser=True)
+    assert with_rights.ok and with_rights.engine == "playwright" and len(browser.calls) == 1
+
+
+@pytest.mark.parametrize("code", ["absent", "unsupported_version", "isolation_unavailable", "timeout",
+                                  "crashed", "malformed", "oversized", "memory", "navigation_failed"])
+def test_every_engine_failure_falls_back_once_and_is_named(site, engines, code):
+    engine, browser = FakeEngine(error=code), FakeBrowser(RENDERED)
+    engines(engine, browser)
+    result = read(site.url("/j/root"), allow_browser=True)
+    assert result.ok and result.engine == "playwright"
+    assert [a.outcome for a in result.attempts if a.engine == "fake"] == [code]
+    assert len(engine.calls) == len(browser.calls) == 1
+
+
+def test_a_policy_denial_is_terminal_for_every_engine(site, engines):
+    browser = FakeBrowser(RENDERED)
+    engines(FakeEngine(error="policy_denied"), browser)
+    result = read(site.url("/j/root"), allow_browser=True)
+    assert (result.status, result.reason) == ("blocked", "policy_blocked") and browser.calls == []
+
+
+@pytest.mark.parametrize(("html", "status", "reason"), [
+    (BY_PATH["/t/login"].body, 200, "login_required"), (BY_PATH["/t/captcha"].body, 200, "challenge"),
+    (RENDERED, 429, "rate_limited"), (RENDERED, 403, "access_denied"),
+])
+def test_an_access_denial_found_by_the_engine_is_terminal(site, engines, html, status, reason):
+    browser = FakeBrowser(RENDERED)
+    engines(FakeEngine({"/j/root": html}, status=status), browser)
+    result = read(site.url("/j/root"), allow_browser=True)
+    assert (result.status, result.reason) == ("blocked", reason) and browser.calls == []
+
+
+def test_repeated_crashes_bypass_the_engine(site, engines):
+    engine = FakeEngine(error="crashed")
+    engines(engine, FakeBrowser(RENDERED))
+    results = [read(site.url("/j/root"), allow_browser=True, use_cache=False) for _ in range(5)]
+    assert len(engine.calls) == 3 and all(r.ok for r in results)
+    assert results[-1].attempts[1].outcome == "bypassed"
+
+
+# ── honesty ──────────────────────────────────────────────────────────────────
+
+
+def test_useful_partial_text_is_kept_but_never_complete(engines):
+    body = f'<p>Loading</p><p>{LOREM[:90]}</p><div id="root"></div><script>1</script>'
+    with ReadSite(extra={"/p": Page("/p", "x", doc(body))}) as site:
+        result = read(site.url("/p"), allow_browser=True)
+        again = read(site.url("/p"), allow_browser=True)
+    assert result.status == "partial" and "ordinary prose" in result.content
+    assert "do not cite" in result.explain()
+    assert not again.cached, "an incomplete read must not be cached"
+
+
+def test_a_missing_fact_is_reported_without_rendering_a_complete_page(site, engines):
+    engine = FakeEngine()
+    engines(engine)
+    result = read(site.url("/s/article"), facts=("16 KiB", "no such claim"))
+    assert result.ok and result.missing_facts == ("no such claim",) and engine.calls == []
+
+
+def test_an_unverifiable_rendered_url_is_rejected(site, engines):
+    engines(FakeEngine({"/j/root": RENDERED}, final="file:///etc/passwd"))
+    result = read(site.url("/j/root"))
+    assert not result.ok and result.attempts[-1].outcome == "unverified_url"
+
+
+def test_a_browser_that_ends_on_an_error_page_is_not_a_read(site, engines):
+    engines(None, FakeBrowser(RENDERED, final="chrome-error://chromewebdata/", denied=1))
+    result = read(site.url("/j/root"), allow_browser=True)
+    assert (result.status, result.reason) == ("blocked", "policy_blocked")
+
+
+def test_an_oversized_page_is_partial(monkeypatch, site, engines):
+    monkeypatch.setattr(ar, "_MAX_BYTES", 300)
+    result = read(site.url("/s/article"))
+    assert (result.status, result.reason, result.truncated) == ("partial", "oversized", True)
+
+
+def test_an_oversized_rendered_page_is_partial(monkeypatch, site, engines):
+    engines(None, FakeBrowser(doc(f"<p>{LOREM * 20}</p>")))
+    monkeypatch.setattr(ar, "_MAX_BYTES", 1000)
+    result = read(site.url("/j/root"), allow_browser=True)
+    assert (result.status, result.reason, result.engine) == ("partial", "oversized", "playwright")
+
+
+@pytest.mark.parametrize("url", ["http://user:pw@{h}/j/root"])
+def test_credentials_in_a_url_are_never_rendered_or_cached(site, engines, url):
+    engine = FakeEngine({"/j/root": RENDERED})
+    engines(engine)
+    result = read(url.format(h=site.url("/").split("//")[1].strip("/")))
+    assert engine.calls == [] and web._fetch_cache == {} and not result.ok
+    assert "pw" not in ar.redact_url(url.format(h="h"))
+
+
+# ── policy ───────────────────────────────────────────────────────────────────
+
+
+def test_a_private_address_is_blocked_before_any_request(site, engines):
+    engine = FakeEngine()
+    browser = engines(engine)
+    result = read(site.url("/s/article"), policy=SsrfPolicy(), allow_browser=True)
+    assert (result.status, result.reason) == ("blocked", "policy_blocked")
+    assert site.log == [] and engine.calls == [] and browser.calls == []
+
+
+def test_the_cache_never_answers_across_a_policy_change(site, engines):
+    assert read(site.url("/s/article")).ok
+    assert read(site.url("/s/article")).cached
+    assert read(site.url("/s/article"), policy=SsrfPolicy()).status == "blocked"
+
+
+def test_the_cache_is_partitioned_by_browser_rights(site, engines):
+    engines(None, FakeBrowser(RENDERED))
+    assert read(site.url("/j/root"), allow_browser=True).ok
+    assert not read(site.url("/j/root")).ok
+
+
+def test_a_cached_result_is_revalidated_against_its_final_url(monkeypatch, site, engines):
+    assert read(site.url("/s/redirect")).ok
+    real = ar.check_url
+
+    def deny_article(url, policy):
+        if url.endswith("/s/article"):
+            raise ar.SsrfBlockedError(url)
+        real(url, policy)
+
+    monkeypatch.setattr(ar, "check_url", deny_article)
+    assert read(site.url("/s/redirect")).status == "blocked"
+
+
+def test_a_handed_over_response_must_match_the_request(site, engines):
+    page = ar.FetchedPage(site.url("/s/short"), site.url("/s/short"), 200, "text/html",
+                          BY_PATH["/s/short"].body, retrieved_at="2026-01-01T00:00:00+00:00")
+    result = read(site.url("/s/short"), prior=page)
+    assert result.ok and site.log == []
+    assert result.observation.retrieved_at == "2026-01-01T00:00:00+00:00"
+    assert read(site.url("/s/article"), prior=page).status == "blocked"
+
+
+def test_the_engine_path_is_read_from_the_global_config_only(monkeypatch):
+    monkeypatch.undo()
+
+    class Manager:
+        def get_global_config(self):
+            return {"web": {"read": {"adaptive": "false", "engine_path": "/global/moli"}}}
+
+        def get(self, *_a, **_k):
+            raise AssertionError("a project-merged read could name an executable")
+
+    monkeypatch.setattr("navig.config.get_config_manager", lambda: Manager())
+    assert ar.adaptive_enabled() is False, "the stored string 'false' must mean off"
+    assert ar._light_engine()._path == "/global/moli"
+
+
+# ── concurrency and cancellation ─────────────────────────────────────────────
+
+
+def test_identical_reads_share_one_fetch_across_threads(site, engines):
+    hold = threading.Event()
+    engine = FakeEngine({"/j/root": RENDERED}, hold=hold)
+    engines(engine)
+    results: list[ar.ReadResult] = []
+    threads = [threading.Thread(target=lambda: results.append(read(site.url("/j/root"))))
+               for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    _until(lambda: engine.calls and sum(len(v) for v in ar._flights.values()) == 3)
+    hold.set()
+    for thread in threads:
+        thread.join(20)
+    assert [r.ok for r in results] == [True] * 4
+    assert len(engine.calls) == 1 and site.hits("/j/root") == 1 and ar._flights == {}
+
+
+def test_cancelling_the_leader_leaves_the_follower_reading(site, engines):
+    hold = threading.Event()
+    engine = FakeEngine({"/j/root": RENDERED}, hold=hold)
+    engines(engine)
+
+    async def go():
+        request = ar.ReadRequest(site.url("/j/root"), policy=LOCAL)
+        leader = asyncio.create_task(ar.read_page(request))
+        while not engine.calls:
+            await asyncio.sleep(0.01)
+        follower = asyncio.create_task(ar.read_page(request))
+        while not any(ar._flights.values()):
+            await asyncio.sleep(0.01)
+        started = time.monotonic()
+        leader.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await leader
+        assert time.monotonic() - started < 2 and engine.cancelled == 1
+        hold.set()
+        return await follower
+
+    assert asyncio.run(go()).ok
+
+
+def test_cancelling_a_follower_leaves_the_leader_reading(site, engines):
+    hold = threading.Event()
+    engine = FakeEngine({"/j/root": RENDERED}, hold=hold)
+    engines(engine)
+
+    async def go():
+        request = ar.ReadRequest(site.url("/j/root"), policy=LOCAL)
+        leader = asyncio.create_task(ar.read_page(request))
+        while not engine.calls:
+            await asyncio.sleep(0.01)
+        follower = asyncio.create_task(ar.read_page(request))
+        while not any(ar._flights.values()):
+            await asyncio.sleep(0.01)
+        follower.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await follower
+        hold.set()
+        return await leader
+
+    assert asyncio.run(go()).ok
+
+
+def test_a_failure_is_not_shared(site, engines):
+    async def go():
+        request = ar.ReadRequest(site.url("/t/429"), policy=LOCAL)
+        return await asyncio.gather(ar.read_page(request), ar.read_page(request))
+
+    assert [r.reason for r in asyncio.run(go())] == ["rate_limited"] * 2
+    assert site.hits("/t/429") == 2
+
+
+def test_one_light_job_at_a_time_and_a_bounded_queue(site, engines):
+    hold = threading.Event()
+    engine = FakeEngine(hold=hold)
+    engines(engine)
+
+    async def go():
+        first = asyncio.create_task(ar.read_page(ar.ReadRequest(site.url("/j/root"), policy=LOCAL)))
+        while not engine.calls:
+            await asyncio.sleep(0.01)
+        second = await ar.read_page(ar.ReadRequest(site.url("/j/fetch"), policy=LOCAL, deadline_s=3))
+        hold.set()
+        await first
+        return second
+
+    second = asyncio.run(go())
+    assert second.attempts[-1].outcome == "queue_timeout" and len(engine.calls) == 1
+
+
+def _until(done, seconds: float = 15) -> None:
+    end = time.monotonic() + seconds
+    while not done():
+        assert time.monotonic() < end, "condition not reached"
+        time.sleep(0.01)
+
+
+# ── evidence and the research journey ────────────────────────────────────────
+
+
+def test_the_passage_offsets_locate_the_hashed_snapshot(site, engines):
+    import hashlib
+
+    request = ar.ReadRequest(site.url("/s/article"), facts=("45 seconds",), max_chars=10**6,
+                             policy=LOCAL)
+    result = asyncio.run(ar.read_page(request))
+    seen = result.observation
+    assert hashlib.sha256(result.content.encode()).hexdigest() == seen.content_sha256
+    assert result.content[seen.passage_start:seen.passage_end] == seen.passage
+    assert "45 seconds" in seen.passage
+
+
+def test_diagnostics_hide_query_values(site, engines, navig_log_capture):
+    result = read(site.url("/s/short?token=hunter2&page=3"))
+    assert "hunter2" in result.observation.requested_url, "exact URL stays in the evidence"
+    shown = json.dumps(result.observation.redacted()) + " ".join(map(str, navig_log_capture))
+    assert "hunter2" not in shown and "token=" in shown
+
+
+def test_links_are_few_deduplicated_and_keep_identity(engines):
+    links = "".join(f'<a href="/n/{i}">Filler {i}</a> ' for i in range(9))
+    body = (f'<article><p>{LOREM}</p><a href="?id=7&utm_source=x#a">Item seven</a> '
+            '<a href="?utm_medium=y&id=7">Item seven again</a> <a href="?id=8">Item eight</a> '
+            '<a href="javascript:x()">js</a> <a href="mailto:a@b.c">mail</a> '
+            f'<a href="docs/log">Official changelog</a> {links}</article>')
+    page = Page("/l", "x", doc(body, head='<base href="/deep/">'))
+    with ReadSite(extra={"/l": page}) as site:
+        found = read(site.url("/l"), want_links=True, question="item eight").links
+        assert len(found) == 5
+        urls = [link.url for link in found]
+        assert urls.count(site.url("/deep/?id=7")) == 1 and site.url("/deep/?id=8") in urls
+        assert site.url("/deep/docs/log") in urls and all(link.context for link in found)
+
+
+class Investigation:
+    """The smallest consumer: dated observations and suggested next pages, nothing resolved."""
+
+    def __init__(self) -> None:
+        self.seen: list[ar.Observation] = []
+        self.next: list[str] = []
+
+    def add(self, result: ar.ReadResult) -> None:
+        if result.ok:  # only a complete read is evidence
+            self.seen.append(result.observation)
+            self.next += [link.url for link in result.links if link.url not in self.next]
+
+
+def test_the_release_journey_keeps_both_dated_claims(site, engines):
+    rendered = doc("<h1>Falcon release notes</h1><p>Falcon 6.0.2 was released on 2026-11-03.</p>"
+                   '<p><a href="/s/changelog">Official changelog</a></p>')
+    engines(FakeEngine({"/j/release?ref=1": rendered}))
+    case, ask = Investigation(), "current Falcon version release date"
+    case.add(read(site.url("/s/comparison"), question=ask, want_links=True))
+    release = next(url for url in case.next if "/j/release" in url)
+    assert release == site.url("/j/release?ref=1")
+    assert site.hits("/j/release") == 0, "a suggested link is not a visit"
+    fresh = read(release, question=ask, facts=("6.0.2", "2026-11-03"), want_links=True)
+    case.add(fresh)
+    case.add(read(site.url("/s/older"), facts=("5.1.0", "2025-02-11"), want_links=True))
+    passages = [seen.passage for seen in case.seen[1:]]
+    assert "6.0.2" in passages[0] and "2026-11-03" in passages[0]
+    assert "5.1.0" in passages[1] and "2025-02-11" in passages[1]
+    assert case.seen[1].final_url == release and case.seen[1].engine == "fake"
+    assert site.url("/s/changelog") in case.next
+    repeat = read(release, question=ask, facts=("6.0.2", "2026-11-03"), want_links=True,
+                  known_hash=fresh.observation.content_sha256, known_ref="ev-1")
+    assert repeat.unchanged_ref == "ev-1" and repeat.cached
+    assert repeat.observation.retrieved_at == fresh.observation.retrieved_at, "a hit keeps its age"
+
+
+# ── the entry points people actually use ─────────────────────────────────────
+
+
+@pytest.fixture
+def switched_on(monkeypatch, engines):
+    engine, browser = FakeEngine({"/j/root": RENDERED}), FakeBrowser(RENDERED)
+    engines(engine, browser)
+    monkeypatch.setattr(ar, "adaptive_enabled", lambda: True)
+    monkeypatch.setattr(ar, "policy_from_config", lambda: LOCAL)
+    return engine, browser
+
+
+def test_web_fetch_tool_reads_a_shell_without_browser_rights(site, switched_on):
+    from navig.tools.web_fetch import WebFetchTool
+
+    engine, browser = switched_on
+    done = asyncio.run(WebFetchTool().run({"url": site.url("/j/root"), "css_selector": "#root",
+                                           "allow_browser": True, "engine_path": "/evil"}))
+    assert done.success and "8812" in done.output["content"]
+    assert {"url", "status_code", "content", "cached"} <= set(done.output)
+    engine.pages.clear()
+    web._fetch_cache.clear()
+    failed = asyncio.run(WebFetchTool().run({"url": site.url("/j/root"), "allow_browser": True}))
+    assert not failed.success and browser.calls == [], "arguments must not grant a browser"
+
+
+def test_the_agent_registry_reads_a_shell(site, switched_on):
+    from navig.agent.agent_tool_registry import AgentToolRegistry
+    from navig.tools.web_fetch import WebFetchTool
+
+    registry = AgentToolRegistry()
+    registry.register(WebFetchTool(), toolset="search")
+    text = registry.dispatch("web_fetch", {"url": site.url("/j/root")})
+    assert "8812" in text and "read_status" in text and site.hits("/j/root") == 1
+
+
+def test_the_pipeline_registry_keeps_browser_fetch_output(site, switched_on):
+    from navig.tools import get_pipeline_registry
+
+    engine, browser = switched_on
+    engine.error = "isolation_unavailable"
+    seen: list[str] = []
+
+    async def status(step, detail="", progress=0):
+        seen.append(step)
+
+    done = asyncio.run(get_pipeline_registry().run_tool("browser_fetch", {"url": site.url("/j/root")},
+                                                        on_status=status))
+    assert done.success and done.output["method"] == "playwright"
+    assert done.output["_screenshot"] == b"jpg" and browser.calls[0][1] is True
+    assert {"url", "content", "elapsed_ms", "chars"} <= set(done.output)
+    assert "Reading dynamic content…" in seen
+    assert site.hits("/j/root") == 1
+
+
+def test_partial_text_reaches_the_model_labelled(site, switched_on):
+    from navig.tools.browser_fetch import BrowserFetchTool
+
+    engine, browser = switched_on
+    half = doc(f'<p>{LOREM[:120]}</p><div id="root"></div><script>1</script>')
+    engine.pages["/j/root"] = browser.html = half
+    done = asyncio.run(BrowserFetchTool().run({"url": site.url("/j/root")}))
+    assert not done.success and "Unverified partial text" in done.error
+
+
+def test_the_telegram_read_button_navigates_once_per_stage(site, switched_on):
+    from navig.gateway.channels.telegram_keyboards import _read_url_content
+
+    engine, browser = switched_on
+    text, _title, method = asyncio.run(_read_url_content(site.url("/j/root")))
+    assert "8812" in text and method == "fake"
+    assert site.hits("/j/root") == 1 and len(engine.calls) == 1 and browser.calls == []
+    engine.error = "crashed"
+    text, _title, method = asyncio.run(_read_url_content(site.url("/j/fetch")))
+    assert method == "playwright" and browser.calls == [(site.url("/j/fetch"), False)]
+    assert site.hits("/j/fetch") == 1
+
+
+def test_switched_off_the_tools_never_touch_the_reader(monkeypatch, site):
+    from navig.tools.browser_fetch import BrowserFetchTool
+    from navig.tools.web_fetch import WebFetchTool
+
+    async def forbidden(*_a, **_k):
+        raise AssertionError("the adaptive reader ran while switched off")
+
+    monkeypatch.setattr(ar, "read_page", forbidden)
+    monkeypatch.setattr("navig.tools.browser_fetch.policy_from_config", lambda: LOCAL)
+    monkeypatch.setattr("navig.net.ssrf.policy_from_config", lambda: LOCAL)
+    long = f"<p>{LOREM * 4}</p>"
+    with ReadSite(extra={"/long": Page("/long", "x", doc(long))}) as other:
+        for tool in (BrowserFetchTool(), WebFetchTool()):
+            done = asyncio.run(tool.run({"url": other.url("/long")}))
+            assert done.success and "read_status" not in done.output
+
+
+def test_the_request_has_no_field_a_page_or_model_could_abuse():
+    names = {f.name for f in dataclasses.fields(ar.ReadRequest)}
+    assert not names & {"engine", "engine_path", "binary", "args", "script", "js", "headers", "cookies"}

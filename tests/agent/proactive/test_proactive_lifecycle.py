@@ -72,3 +72,26 @@ async def test_second_start_is_idempotent_not_a_second_loop(monkeypatch):
     assert len(hooks_mod._registry.get_handlers("proactive:check")) == 1
 
     await _tear_down(eng, task)
+
+
+async def test_real_bound_method_is_unregistered(monkeypatch):
+    """Without an instance-level patch, each ``self.run_checks`` access is a NEW bound
+    method; the registry unregisters by identity, so stop() must pass the very object
+    start() registered."""
+    hooks_mod.clear_hooks("proactive:check")
+
+    async def _noop_method(self, event=None):
+        return None
+
+    monkeypatch.setattr(ProactiveEngine, "run_checks", _noop_method)
+    eng = ProactiveEngine()
+    assert eng.run_checks is not eng.run_checks  # the premise: distinct bound methods
+
+    task = await _spin_up(eng)
+    await _tear_down(eng, task)
+    assert len(hooks_mod._registry.get_handlers("proactive:check")) == 0
+
+    task = await _spin_up(eng)
+    assert len(hooks_mod._registry.get_handlers("proactive:check")) == 1
+    await _tear_down(eng, task)
+    assert len(hooks_mod._registry.get_handlers("proactive:check")) == 0

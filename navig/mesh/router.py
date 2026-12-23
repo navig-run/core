@@ -302,6 +302,9 @@ async def _forward(peer: NodeRecord, body: dict) -> dict | None:
                 json=body,
                 headers=headers,
                 timeout=aiohttp.ClientTimeout(total=PROXY_TIMEOUT_S),
+                # Never follow a peer's redirect: its target was never LAN-validated
+                # and this request carries the mesh bearer.
+                allow_redirects=False,
             ) as resp,
         ):
             rtt_ms = (time.monotonic() - t0) * 1000

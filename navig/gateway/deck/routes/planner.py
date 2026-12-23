@@ -72,23 +72,17 @@ async def _json(request: "web.Request") -> dict[str, Any] | None:
 def _is_operator(request: "web.Request") -> bool:
     """Local desktop / Bearer key, or a Telegram user who IS the operator.
 
-    The deck middleware already refused anyone outside ``allowed_users`` when an
-    allowlist is set. With no allowlist it lets every valid Telegram user through, so
-    this falls back to the one id the rest of NAVIG treats as the operator.
+    The deck middleware already refused anyone outside ``allowed_users``. Being on the
+    allowlist is not being the operator, though: it can hold other people allowed onto
+    other Deck features, and the Planner is the operator's own tasks, appointments and
+    reminders. So every Telegram user is compared to the one id the rest of NAVIG
+    treats as the operator (``telegram.allowed_users[0]``, then the owner UID).
     """
     if request.get("deck_auth_local"):
         return True
     user_id = request.get("deck_user_id")
     if not user_id:
         return False
-    try:
-        from navig.gateway.deck.auth import _deck_config  # noqa: PLC0415
-
-        allowed = _deck_config.get("allowed_users") or []
-        if _deck_config.get("allowed_users_configured", bool(allowed)):
-            return int(user_id) in {int(x) for x in allowed}
-    except Exception:  # noqa: BLE001
-        logger.debug("planner: deck config unreadable", exc_info=True)
     try:
         from navig.messaging.notify_operator import resolve_operator_chat_id  # noqa: PLC0415
 

@@ -93,6 +93,8 @@ async def test_the_form_matches_what_the_api_accepted():
 
     # The caption rides the FIRST item; that is where Telegram renders an album's.
     assert media[0].get("caption")
+    # ...and asks for HTML, or the caption's markup is shown as literal text.
+    assert media[0].get("parse_mode") == "HTML"
     assert "caption" not in media[1]
 
 
@@ -147,5 +149,14 @@ async def test_a_caption_parse_error_is_retried_without_parse_mode():
     assert len(post.forms) == 2, "the retry did not happen"
     # aiohttp FormData is single-use, so the retry must build a FRESH form.
     assert post.forms[0] is not post.forms[1]
-    retried = json.loads(_fields(post.forms[1])["media"])
+    first = json.loads(_fields(post.forms[0])["media"])
+    assert first[0].get("parse_mode") == "HTML", "the first attempt never asked for HTML"
+    retried_fields = _fields(post.forms[1])
+    retried = json.loads(retried_fields["media"])
     assert "parse_mode" not in retried[0], "the retry kept the parse mode that failed"
+    # A fresh form that dropped an attachment would 400 instead of delivering.
+    assert len(retried) == 2
+    for i, item in enumerate(retried):
+        key = f"file{i}"
+        assert item["media"] == f"attach://{key}"
+        assert retried_fields[key] == _PNG, f"the retry's form is missing {key}"

@@ -25,6 +25,11 @@ from navig.providers.connections import ConnectionStore
 from navig.providers.drivers.base import ValidationResult
 from navig.providers.drivers.fake import FakeDriver
 
+# The real shared-key helpers, captured before the autouse conftest fixture swaps
+# them for an in-memory dict — the tests below drive them against a fake store.
+_REAL_SAVE_SHARED_KEY = connect_mod._save_shared_key
+_REAL_REMOVE_SHARED_KEY = connect_mod._remove_shared_key
+
 
 class FakeVault:
     def __init__(self):
@@ -235,6 +240,67 @@ def test_a_failed_key_rollback_records_an_incident(monkeypatch):
     assert data["had_previous_key"] is True
 
 
+class _FakeAuthProfiles:
+    """Stands in for AuthProfileManager — never the real profile store."""
+
+    fail_save = False
+    keys: dict = {}
+
+    def add_api_key(self, *, provider, api_key):
+        type(self).keys[provider] = api_key
+
+    def remove_profile(self, provider):
+        type(self).keys.pop(provider, None)
+
+    def save(self):
+        if type(self).fail_save:
+            raise OSError("credential store is read-only")
+
+
+@pytest.fixture
+def real_shared_key_helpers(monkeypatch):
+    import navig.providers as providers_pkg
+
+    monkeypatch.setattr(_FakeAuthProfiles, "fail_save", False)
+    monkeypatch.setattr(_FakeAuthProfiles, "keys", {})
+    monkeypatch.setattr(providers_pkg, "AuthProfileManager", _FakeAuthProfiles)
+    monkeypatch.setattr(connect_mod, "_save_shared_key", _REAL_SAVE_SHARED_KEY)
+    monkeypatch.setattr(connect_mod, "_remove_shared_key", _REAL_REMOVE_SHARED_KEY)
+    return _FakeAuthProfiles
+
+
+def test_a_failed_profile_removal_during_rollback_records_an_incident(
+    monkeypatch, real_shared_key_helpers
+):
+    """No previous key (or an env one) rolls back by REMOVING the profile. That
+    removal used to swallow its own failure, so the incident was never recorded."""
+    from navig.core import incidents
+
+    recorded: list = []
+    monkeypatch.setattr(incidents, "record", lambda ev, **d: recorded.append((ev, d)))
+    real_shared_key_helpers.fail_save = True
+
+    connect_mod._restore_shared_key("openai", None, None)  # must not raise
+
+    assert recorded and recorded[0][0] == incidents.SHARED_KEY_ROLLBACK_FAILED
+    assert "read-only" in recorded[0][1]["error"]
+
+
+def test_a_shared_key_write_drops_the_cached_dispatch_credential(real_shared_key_helpers):
+    """A key rotated through `connect add` must be used by the very next dispatch,
+    not after the 15 s credential-cache TTL."""
+    from navig.providers import inference
+
+    for helper in (
+        lambda: connect_mod._save_shared_key("openai", "sk-new"),
+        lambda: connect_mod._remove_shared_key("openai"),
+    ):
+        with inference._cred_meta_lock:
+            inference._cred_cache[("openai", None)] = (1e18, ("sk-old", None))
+        helper()
+        assert ("openai", None) not in inference._cred_cache, "the old key is still served"
+
+
 def test_the_incident_has_an_operator_facing_description():
     """`navig doctor` renders DESCRIPTIONS by name — an id without one prints raw."""
     from navig.core import incidents
@@ -272,3 +338,76 @@ async def test_a_degraded_provider_keeps_the_new_key_and_stays_routable(store, s
     assert Capability.INFERENCE in conn.capabilities, "a transient dropped inference"
     assert shared_keys["openai"] == "sk-new", "a transient rolled the key back"
     assert conn.health_state != HealthState.HEALTHY, "the downgrade must still be visible"
+
+
+# ── a destructive verdict needs BOTH attempts to say INVALID ─────────────
+#
+# The confirming retry used to OVERWRITE the first result, so a first DEGRADED
+# (500 / timeout) followed by an unclassified error that falls through to INVALID
+# counted as a confirmed bad key: the key was rolled back on one INVALID.
+
+
+def _degraded() -> ValidationResult:
+    return ValidationResult(
+        ok=False, health=HealthState.DEGRADED.value, error_message="HTTP 500"
+    )
+
+
+async def test_connect_does_not_roll_back_on_degraded_then_invalid(store, shared_keys):
+    drv = CountingDriver([_degraded(), _fail()])
+
+    conn = await connect_provider("openai-api", api_key="sk-new", store=store, driver=drv)
+
+    assert drv.calls == 2
+    assert conn.auth_state == AuthState.CONNECTED, "one INVALID demoted the connection"
+    assert Capability.INFERENCE in conn.capabilities, "one INVALID dropped inference"
+    assert shared_keys["openai"] == "sk-new", "the key was rolled back on one INVALID"
+
+
+async def test_revalidate_does_not_demote_on_degraded_then_invalid(
+    store, connection, monkeypatch
+):
+    drv = _install(monkeypatch, [_degraded(), _fail()])
+
+    conn = await revalidate(connection.connection_id, store=store)
+
+    assert drv.calls == 2
+    assert conn.auth_state == AuthState.CONNECTED
+    assert Capability.INFERENCE in conn.capabilities
+
+
+# ── every known model retired: keep the key, but not routable ────────────
+
+
+def _all_retired() -> ValidationResult:
+    return ValidationResult(
+        ok=False,
+        health=HealthState.DEGRADED.value,
+        error_code="models_retired",
+        error_message="Every known model id is retired",
+    )
+
+
+async def test_connect_with_every_model_retired_keeps_the_key_but_is_not_routable(
+    store, shared_keys
+):
+    drv = CountingDriver([_all_retired()])
+
+    conn = await connect_provider("openai-api", api_key="sk-new", store=store, driver=drv)
+
+    assert shared_keys["openai"] == "sk-new", "the key was never judged; it must stay"
+    assert conn.auth_state == AuthState.CONNECTED, "not a bad credential"
+    assert Capability.INFERENCE not in conn.capabilities, "routable to retired models"
+    assert not conn.is_routable
+    assert conn.models == [], "the retired manifest refilled the model list"
+
+
+async def test_revalidate_with_every_model_retired_drops_inference(
+    store, connection, monkeypatch
+):
+    _install(monkeypatch, [_all_retired()])
+
+    conn = await revalidate(connection.connection_id, store=store)
+
+    assert conn.auth_state == AuthState.CONNECTED
+    assert not conn.is_routable

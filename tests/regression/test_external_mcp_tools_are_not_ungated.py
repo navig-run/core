@@ -314,3 +314,28 @@ async def test_the_cut_is_not_silent(monkeypatch) -> None:
     assert "advertised" in msg
     # the real numbers, not just the fact that something happened
     assert MAX_TOOLS_PER_SERVER + 5 in args and MAX_TOOLS_PER_SERVER in args
+
+
+def test_the_agent_pool_registers_only_in_scope_tools(monkeypatch) -> None:
+    """`MCPClientPool._register_tools` is the agent's own path to a server's tools; it
+    registered every discovered tool, so the scope `call_tool` enforces was bypassed."""
+    from types import SimpleNamespace
+
+    from navig.agent.agent_tool_registry import _AGENT_REGISTRY
+    from navig.agent.mcp_client import MCPClientPool, MCPServerConfig, MCPToolSpec
+
+    monkeypatch.setattr("navig.mcp.trust.allowed_tools_for_server", lambda _sid: ("a",))
+    client = SimpleNamespace(
+        config=MCPServerConfig(name="scopetest", transport="http", url="https://x"),
+        tools=[
+            MCPToolSpec(name=n, description=n, input_schema={}, server_name="scopetest")
+            for n in ("a", "b")
+        ],
+    )
+    pool = MCPClientPool()
+    try:
+        pool._register_tools(client)  # noqa: SLF001
+        assert _AGENT_REGISTRY.get_entry("mcp__scopetest__a") is not None
+        assert _AGENT_REGISTRY.get_entry("mcp__scopetest__b") is None
+    finally:
+        pool._deregister_tools(client)  # noqa: SLF001

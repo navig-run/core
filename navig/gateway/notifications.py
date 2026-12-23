@@ -354,15 +354,29 @@ class TelegramNotifier(ChannelNotifier):
         must not wedge shutdown.
         """
         self._running = False
-        for task in (self._scheduler_task, self._batch_timer):
-            if task is None or task.done():
-                continue
-            task.cancel()
-            try:
-                await asyncio.wait_for(task, timeout=self._SHUTDOWN_DRAIN_SEC)
-            except (asyncio.CancelledError, asyncio.TimeoutError):
-                pass  # cancelled or too slow to matter; expected during shutdown
+        await self._reap(self._scheduler_task)
+        # Re-read the timer after EACH reap instead of snapshotting it up front: a
+        # flush that fails while we await the scheduler re-arms a successor into
+        # `_batch_timer`, and a snapshot would skip the (now done) old task and
+        # then drop the successor's reference — leaving a retry to run after
+        # stop(). A cancelled flush never re-arms, so this ends; the bound is a
+        # backstop against a pathological chain.
+        for _ in range(self._MAX_DELIVERY_ATTEMPTS + 1):
+            timer = self._batch_timer
+            if timer is None or timer.done():
+                break
+            await self._reap(timer)
         self._batch_timer = None
+
+    async def _reap(self, task: asyncio.Task | None) -> None:
+        """Cancel ``task`` and wait for it, bounded by the shutdown drain."""
+        if task is None or task.done():
+            return
+        task.cancel()
+        try:
+            await asyncio.wait_for(task, timeout=self._SHUTDOWN_DRAIN_SEC)
+        except (asyncio.CancelledError, asyncio.TimeoutError):
+            pass  # cancelled or too slow to matter; expected during shutdown
 
     async def _scheduler_loop(self):
         """Main scheduler loop."""
@@ -674,6 +688,16 @@ class TelegramNotifier(ChannelNotifier):
             # reports the same rejection as an empty message object. A proactive alert
             # that silently fails to deliver is exactly the "healed at 3am, told nobody"
             # trap; at minimum surface it so it's diagnosable instead of looking sent.
+            if getattr(sent, "partial", False):
+                # A long body whose later part was rejected: a prefix is already in the
+                # chat. Requeueing would resend that prefix on every attempt.
+                logger.warning(
+                    "Notification only PARTLY delivered (%s of %s parts) — not retried: %r",
+                    sent.get("delivered"),
+                    sent.get("total"),
+                    notification.title,
+                )
+                return True
             if not sent:
                 logger.warning(
                     "Notification NOT delivered — Telegram rejected the send: %r [%s]",
@@ -877,15 +901,42 @@ class TelegramNotifier(ChannelNotifier):
         self._batch_buffer.clear()
         if not batch:
             return
-        if len(batch) == 1:
-            delivered = await self._send_notification(batch[0])
-        else:
-            delivered = await self._send_batched(batch)
-        if delivered:
-            for n in batch:
+        # A notification carrying an inline keyboard or a card goes out on its own:
+        # the batched digest is titles only, so folding it in would drop its body
+        # AND its buttons (a nudge's answer button, an alert's repair button).
+        actionable = [n for n in batch if n.keyboard or n.card is not None]
+        plain = [n for n in batch if not (n.keyboard or n.card is not None)]
+        failed: list[Notification] = []
+        for n in actionable:
+            if await self._send_notification(n):
                 n.delivery_attempts = 0
-            return
-        self._requeue_batch(batch, rearm=not cancelled)
+            else:
+                failed.append(n)
+        if plain:
+            if len(plain) == 1:
+                delivered = await self._send_notification(plain[0])
+            else:
+                delivered = await self._send_batched(plain)
+            if delivered:
+                for n in plain:
+                    n.delivery_attempts = 0
+            else:
+                failed.extend(plain)
+        if failed:
+            # Back in arrival order, whichever path rejected them.
+            rejected = {id(n) for n in failed}
+            self._requeue_batch([n for n in batch if id(n) in rejected], rearm=not cancelled)
+        # A NORMAL/LOW `send()` that arrived while this flush awaited the network saw
+        # `_batch_timer` (this very task) still running and armed nothing. Give it a
+        # window of its own, unless a requeue above already armed one or this is the
+        # shutdown flush.
+        timer = self._batch_timer
+        if (
+            not cancelled
+            and self._batch_buffer
+            and (timer is None or timer.done() or timer is asyncio.current_task())
+        ):
+            self._batch_timer = asyncio.create_task(self._flush_batch_after_delay())
 
     def _requeue_batch(self, batch: list[Notification], *, rearm: bool = True) -> None:
         """Return a rejected batch to the buffer and re-arm the flush timer."""

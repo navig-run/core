@@ -278,3 +278,37 @@ async def test_a_grant_allows_exactly_the_write_tools_it_lists_and_audits_them(
 async def test_a_grant_that_says_nothing_about_write_tools_leaves_them_as_they_were(_prompting_backend):
     with ap.mission_grant(GRANT):
         assert await ap.gate_agent_tool_call("task_add", parameters={"title": "t"}) is None
+
+
+@pytest.mark.parametrize("bypass", ["yolo", "allow_all"])
+async def test_a_process_wide_bypass_does_not_lift_a_mission_grant(
+    _prompting_backend, monkeypatch, bypass
+):
+    # YOLO is process-global (any chat session can set it) and so is the env
+    # bypass. A mission running alongside must still be limited by its grant.
+    if bypass == "yolo":
+        previous = ap.get_approval_policy()
+        ap.set_approval_policy(ap.ApprovalPolicy.YOLO)
+    else:
+        monkeypatch.setenv("NAVIG_ALLOW_ALL_COMMANDS", "1")
+    try:
+        with ap.mission_grant(GRANT):
+            denial = await ap.gate_agent_tool_call(
+                "bash_exec", parameters={"command": "rm -rf x"}
+            )
+            decision = await ap.get_approval_gate().check(
+                "write_file", "dangerous", parameters={"path": "x"}
+            )
+            sync_decision = ap.check_sync("write_file", "dangerous", parameters={"path": "x"})
+            # A read-only call is still free.
+            assert await ap.gate_agent_tool_call(
+                "bash_exec", parameters={"command": "navig doctor"}
+            ) is None
+    finally:
+        if bypass == "yolo":
+            ap.set_approval_policy(previous)
+
+    assert denial is not None and "Denied inside mission" in denial
+    assert decision == ap.ApprovalDecision.DENIED
+    assert sync_decision == ap.ApprovalDecision.DENIED
+    assert _prompting_backend == []

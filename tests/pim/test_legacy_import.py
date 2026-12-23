@@ -131,3 +131,57 @@ def test_a_corrupt_file_raises_and_is_left_in_place(env) -> None:
     # The file must survive — a failed read must never retire it.
     assert legacy.exists()
     assert not legacy.with_name("tasks.json.imported").exists()
+
+
+def test_a_write_during_the_import_is_not_retired_unimported(env, monkeypatch) -> None:
+    """The legacy deck app still appends to tasks.json. A row it adds while the import
+    runs was never read, so retiring that newer file would hide it from both surfaces."""
+    store, legacy = env
+    _write(legacy, [{"id": "a", "title": "Buy paper", "done": False, "due_at": None}])
+    real_create = service.create_task
+
+    def create_and_race(**kwargs: Any) -> Any:
+        item = real_create(**kwargs)
+        _write(legacy, [
+            {"id": "a", "title": "Buy paper", "done": False, "due_at": None},
+            {"id": "b", "title": "Added meanwhile", "done": False, "due_at": None},
+        ])
+        return item
+
+    monkeypatch.setattr(service, "create_task", create_and_race)
+    report = service.import_legacy_tasks()
+    assert report["imported"] == 1
+    assert report["path"] is None
+    assert legacy.exists(), "the newer file was retired with its new row unimported"
+
+    monkeypatch.setattr(service, "create_task", real_create)
+    again = service.import_legacy_tasks()
+    assert again["imported"] == 1
+    assert not legacy.exists()
+    titles = sorted(t["title"] for t in store.list_todos(include_done=True))
+    assert titles == ["Added meanwhile", "Buy paper"]
+
+
+def test_a_non_string_title_is_skipped_not_fatal(env) -> None:
+    store, legacy = env
+    _write(legacy, [{"id": "a", "title": 5}, {"id": "b", "title": {"x": 1}}, {"id": "c", "title": "ok"}])
+    report = service.import_legacy_tasks()
+    assert (report["imported"], report["skipped"]) == (1, 2)
+    assert [t["title"] for t in store.list_todos(list_id="me")] == ["ok"]
+
+
+def test_a_full_list_skips_the_row_and_keeps_the_file(env, monkeypatch) -> None:
+    """Only an unreadable date earns a dateless retry; a full list must not abort the
+    batch, and the file stays so the refused rows land once there is room."""
+    store, legacy = env
+    monkeypatch.setattr(service, "MAX_OPEN_PER_LIST", 1)
+    _write(legacy, [
+        {"id": "a", "title": "First", "due_at": "not-a-date"},
+        {"id": "b", "title": "Second", "due_at": "2026-10-20T09:00:00+02:00"},
+        {"id": "c", "title": "Third"},
+    ])
+    report = service.import_legacy_tasks()
+    assert (report["imported"], report["skipped"]) == (1, 2)
+    assert report["path"] is None
+    assert legacy.exists(), "rows refused for capacity were retired unimported"
+    assert [t["title"] for t in store.list_todos(list_id="me")] == ["First"]

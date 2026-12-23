@@ -25,6 +25,7 @@ from navig.gateway.routes.common import (
     json_error_response,
     json_ok,
     require_bearer_auth,
+    require_local_or_bearer,
 )
 
 logger = get_debug_logger()
@@ -48,6 +49,8 @@ def register(app, gateway):
     # Memory curation — built-in review page + localhost data API (no SPA needed).
     # Same handlers as the deck-auth /api/deck/memory/* mount; here they're gateway
     # -level so the /memory/review page can call them on 127.0.0.1 without a token.
+    # "On 127.0.0.1" is enforced, not assumed: any other caller needs the gateway token.
+    # These routes used to answer every peer, and the listener is not always loopback.
     from navig.gateway.deck.routes.memory import (
         handle_memory_approve,
         handle_memory_export,
@@ -57,12 +60,25 @@ def register(app, gateway):
         handle_memory_review_page,
     )
 
-    app.router.add_get("/memory/review", handle_memory_review_page)
-    app.router.add_get("/api/memory/facts/pending", handle_memory_pending)
-    app.router.add_post("/api/memory/facts/{fact_id}/approve", handle_memory_approve)
-    app.router.add_post("/api/memory/facts/{fact_id}/reject", handle_memory_reject)
-    app.router.add_get("/api/memory/facts/export", handle_memory_export)
-    app.router.add_post("/api/memory/facts/import", handle_memory_import)
+    def _own_machine_only(handler):  # noqa: ANN001, ANN202
+        async def guarded(request: web.Request) -> web.StreamResponse:
+            refused = require_local_or_bearer(request, gateway)
+            if refused is not None:
+                return refused
+            return await handler(request)
+
+        return guarded
+
+    app.router.add_get("/memory/review", _own_machine_only(handle_memory_review_page))
+    app.router.add_get("/api/memory/facts/pending", _own_machine_only(handle_memory_pending))
+    app.router.add_post(
+        "/api/memory/facts/{fact_id}/approve", _own_machine_only(handle_memory_approve)
+    )
+    app.router.add_post(
+        "/api/memory/facts/{fact_id}/reject", _own_machine_only(handle_memory_reject)
+    )
+    app.router.add_get("/api/memory/facts/export", _own_machine_only(handle_memory_export))
+    app.router.add_post("/api/memory/facts/import", _own_machine_only(handle_memory_import))
     app.router.add_post("/shutdown", _shutdown(gateway))
     app.router.add_post("/message", _message(gateway))
     app.router.add_post("/event", _event(gateway))
@@ -244,21 +260,28 @@ def _status(gw):
                     "jobs": len(gw.cron_service.jobs),
                     "enabled_jobs": sum(1 for j in gw.cron_service.jobs.values() if j.enabled),
                 }
-            return json_ok(
-                {
-                    "status": "running" if gw.running else "stopped",
-                    "uptime_seconds": uptime,
-                    "config": {
-                        "port": gw.config.port,
-                        "host": gw.config.host,
-                        "heartbeat_enabled": gw.config.heartbeat_enabled,
-                        "heartbeat_interval": gw.config.heartbeat_interval,
-                    },
-                    "sessions": {"active": len(gw.sessions.sessions)},
-                    "heartbeat": hb,
-                    "cron": cr,
-                }
-            )
+            payload = {
+                "status": "running" if gw.running else "stopped",
+                "uptime_seconds": uptime,
+                "config": {
+                    "port": gw.config.port,
+                    "host": gw.config.host,
+                    "heartbeat_enabled": gw.config.heartbeat_enabled,
+                    "heartbeat_interval": gw.config.heartbeat_interval,
+                },
+                "sessions": {"active": len(gw.sessions.sessions)},
+                "heartbeat": hb,
+                "cron": cr,
+            }
+            # The event-processor block also rides here: /status is always mounted,
+            # while /api/deck/status is gone when deck.enabled is false — and the
+            # processor still runs (navig doctor falls back to this route).
+            from navig.gateway.deck.routes.core import _event_processor_stats
+
+            events = _event_processor_stats(gw)
+            if events is not None:
+                payload["events"] = events
+            return json_ok(payload)
         except Exception as e:
             logger.exception("Status endpoint error")
             return json_error_response(

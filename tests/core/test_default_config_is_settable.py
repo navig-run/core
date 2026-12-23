@@ -82,7 +82,9 @@ def test_the_defaults_survive_a_round_trip_through_their_own_setters():
         """
 
         def __init__(self) -> None:
-            self.global_config = {"execution": dict(execution)}
+            # Starts empty: pre-seeded with the defaults, a setter that wrote nothing
+            # would still leave the expected values in place and pass the checks below.
+            self.global_config: dict = {}
             self.saved: dict | None = None
 
         def _save_global_config(self, config: dict) -> None:
@@ -102,6 +104,8 @@ def test_the_defaults_survive_a_round_trip_through_their_own_setters():
     settings.set_mode(execution["mode"])
     settings.set_confirmation_level(execution["confirmation_level"])
     assert provider.saved is not None, "the setter never wrote — the test proves nothing"
+    assert provider.saved["execution"]["mode"] == execution["mode"]
+    assert provider.saved["execution"]["confirmation_level"] == execution["confirmation_level"]
 
 
 @pytest.mark.parametrize("key", ["mode", "confirmation_level"])

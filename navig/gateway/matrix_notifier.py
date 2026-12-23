@@ -150,7 +150,7 @@ class MatrixNotifier(ChannelNotifier):
             if not event_id:
                 logger.warning(
                     "Matrix notifier: NOT delivered to %s — the bot returned no event "
-                    "id (not connected or rejected): %r",
+                    "id (not connected, rejected, unexpected response, or send error): %r",
                     room_id,
                     notification.title,
                 )

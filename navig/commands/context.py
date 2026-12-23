@@ -377,6 +377,14 @@ def init_context(opts: dict[str, Any] = None) -> None:
         show_context(opts)
         return
 
+    # `--dry-run` is a GLOBAL flag and arrives here in `opts` — this used to create
+    # .navig/, rename a legacy file and write config.yaml regardless.
+    if is_dry_run(opts):
+        action = "migrate the legacy .navig file into" if migrate_from_legacy else "create"
+        ch.info(f"[yellow]DRY RUN:[/yellow] Would {action} {config_file}")
+        ch.dim("Nothing was written.")
+        return
+
     # Create directory
     navig_dir.mkdir(parents=True, exist_ok=True)
 

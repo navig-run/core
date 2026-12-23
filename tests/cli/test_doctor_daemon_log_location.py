@@ -91,6 +91,25 @@ def test_a_daemon_without_tracking_is_unknown_not_fine(running, monkeypatch, tmp
     assert row[0] == doctor._WARN
 
 
+def test_a_tracking_daemon_that_could_not_resolve_its_log_is_not_told_to_restart(
+    running, monkeypatch, tmp_path
+):
+    """`"log_file": null` is a NEW daemon whose path resolution failed, not an old one:
+    every restart records the same null, so "predates log tracking; restart once" is the
+    wrong remedy. The absent key (above) keeps the restart advice."""
+    monkeypatch.setattr("navig.platform.paths.config_dir", lambda: tmp_path)
+    running["state"] = {"pid": 1, "log_file": None}
+
+    row = _row(doctor.check_daemon_log_location())
+
+    assert row[1] is False and row[0] == doctor._WARN
+    assert "could not resolve" in row.detail
+    assert "predates" not in row.detail
+
+    running["state"] = {"pid": 1}
+    assert "predates" in _row(doctor.check_daemon_log_location()).detail
+
+
 def test_the_supervisor_records_the_same_path_logging_uses(monkeypatch, tmp_path):
     """Mirrored, not re-derived: the recorder must resolve through the SAME
     `ConfigManager.base_dir` the logging setup reads, or the row could name a

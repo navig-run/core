@@ -9,7 +9,1289 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- Do NOT add entries here by hand: drop a fragment in changelog.d/<slug>.<kind>.md (see changelog.d/README.md) -->
 <!-- and fold them in with `npm run changelog:assemble`. Direct edits of this block collide on every rebase. -->
 <!-- This file merges by UNION (.gitattributes): two branches inserting at the same line keep both entries on rebase. -->
-<!-- Run: git log v3.35.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+<!-- Run: git log v3.36.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+
+## [3.36.0] — 2026-12-23
+
+### Added
+- **An opt-in reader for pages drawn by JavaScript** (`web.read.adaptive`, off by default).
+  `web_fetch`, `browser_fetch` and Telegram's Read button then share one reader: one HTTP fetch, and
+  a renderer only when the HTML is an empty shell. It keeps the final URL, retrieval time, a content
+  hash and the supporting passage, and reports partial, sign-in, bot-check and rate-limited pages as
+  what they are. An optional light engine (`web.read.engine_path`, Moli 1.1.33, Linux with
+  bubblewrap) is tried before Playwright. Guide: `docs/dev/adaptive-web-reading.md`.
+- **`navig install` remembers where each asset came from.** An install now records its
+  source, its branch or tag, and the exact commit it fetched (`navig install show <name>`
+  prints it), so three things work that did not: `navig install freeze` prints every asset
+  as a spec pinned to its commit and `navig install add --from <file>` restores that lock
+  file; `navig install update <name>` and `update --all` reinstall from the recorded source
+  without the spec typed again; and `navig install upgrade <name>` takes a name too.
+- **A silent clip says something.** When the character says nothing in a clip, `navig obs publish` captions its post with the show profile's line for that moment (`character.clipCaptions.<kind>.<lang>`) in the stage language, falling back to English, instead of the bare moment name. Spoken lines still win, and the review card shows exactly what the post will say.
+- **`navig space doctor --published` checks a space as the registry ships it.** It confirms the manifest is complete and that every agent, formation, skill and workflow it lists is in the folder. The registry spaces' `validate` scripts use it; the full check always failed on them because install adds the missing parts.
+
+### Fixed
+- **A setting changed in the same clock tick as an earlier write is now noticed.** NAVIG compared only the config file's modification time, so a quick second change could be missed, and the saved startup cache could keep the old value after a restart. It now compares the size as well.
+- **A failed connector health check reports how long it took** (Slack, Notion, GitHub, Google Drive, Linear), so a timeout no longer reads as 0 ms.
+- **`navig install remove` removes every kind it can install.** It knew skills and spaces
+  only, so a block, persona, formation, prompt or webapp could be installed and listed but
+  not removed. A name two kinds share is now refused until the kind is given
+  (`block:<name>`) instead of deleting whichever was found first, and a removed space
+  leaves the spaces registry instead of staying listed with no folder.
+- **`persona:owner/repo` installs a persona.** The prefix was not recognised, so the
+  persona was written into the skills store, where no persona loader looks. The help for
+  `navig install add` also listed six asset types that never existed.
+- **`/trace` latency bars show only the conversation that asked** — other chats, CLI and
+  mission turns no longer appear in them.
+- **Prompt workflows that share a folder name stay separate** — facets, filters and
+  "Next step" now scope a workflow by domain and category, not by name alone.
+- **An NSSM-installed daemon can be restarted from the deck** — `navig service install`
+  registers the on-demand restart task for NSSM too (re-run it on an existing install).
+- **Standing goals** give screens an offset-aware next-cycle time, so a desktop in another
+  timezone than the Brain shows the right hour.
+- **Package maintenance** finds winget on Windows (`where.exe`, not `command -v`).
+- **macOS memory figures** use the host's `vm_stat` page size (16 KiB on Apple Silicon).
+- **The bash installer** also puts `navig` on PATH in `.bashrc`, for non-login terminals.
+- **A dose answered from the Feed is recorded** — it keeps its chat and a real slot.
+- **Unread media is not filed as empty** — the TikTok transcript says when ffmpeg, OCR or
+  speech recognition was unavailable.
+- **Contact exclusions hold** — they survive a lost journal, apply to group runs and spare
+  contacts that are current.
+- **The briefing updates when its refresh finishes** — the deck and NAVIG OS poll while it runs.
+- **Telegram triage respects its limits** — it checks that the extension is enabled and the
+  sender is authorised, and files each media item once.
+- **Process and context-menu reports are accurate** — orphan CPU is tracked per process,
+  `procs --orphans --json` prints only JSON, deleted registry values are captured, transaction
+  ids sort by time, and nothing is written without `--yes`.
+- **`navig serve` charges every completion** — non-streaming requests are now priced and counted
+  per request, a bare provider name picks that provider's first catalog model, and they no longer
+  go through the router's fallback chain.
+- **MCP install hints name real commands** — and installing a space asset is judged as a space.
+- **SMS replay protection keeps signed message ids** — unsigned ones expire first.
+- **A disabled Telegram Business connection is not used**, and a registered one is found again
+  after a restart.
+- **Recall handoff honours your settings** — the configured model, a zero day cap and a zero
+  run budget.
+- **Reminders answered from Telegram stay answered**, snoozed ones can be delivered again, and
+  two reminders with the same text are both sent.
+- **`navig doctor` reports a daemon running older code** than the installed package.
+- **Installers and platform probes** — the installer also updates existing shell rc files; winget,
+  macOS memory, Windows memory, screen capture, `config edit` and plain `sh` are handled correctly.
+- **Truncated Telegram cards keep their tags closed.**
+- **Remote-dev readiness reads the fleet and config safely**, and writes nothing.
+- **Coordination stats count the whole mailbox.**
+- **Turning off rich messages, TikTok cards or music links in any config layer is respected.**
+- **Planning mode is not evicted** while a session is still planning.
+- **A file tool stops its search process at the result cap**, `edit_file replace_all` handles
+  mixed line endings, and a broken plugin no longer stops the command registry export.
+- **Signals ingest keeps distinct messages apart** — an event without an `event_id` is deduplicated by its `message_id` and title, so two arrivals with the same words are both filed.
+- **A managed reinstall or repair keeps the SMS extra.** Both installers deleted the runtime
+  and rebuilt only `navig[interactive]`, so an enabled Twilio channel came back without its
+  SDK and refused to register. `install.sh` and `install.ps1` now probe the old runtime
+  before teardown and reinstall `navig[interactive,sms]` when it had `twilio`.
+- **`export_registry.py --check` no longer reports stale artifacts on timestamps alone.**
+  Each committed artifact is compared against a render carrying its own `generated_at`.
+- **`verify_install.py`'s vault probe stays in its throwaway vault.** An inherited
+  `NAVIG_VAULT_DIR` outranked the temporary config dir, so the probe wrote a `smoke`
+  credential into the caller's real vault; it now overrides both.
+- **Docs:** the release recipe bumps with `--commit` only (`release.sh` tags and pushes),
+  the HANDBOOK firewall quick-ref uses `host security show --firewall`, host editing no
+  longer recommends `host remove` + `host add`, and the portable-config chapter uses
+  `backup export --brain`.
+- **A full or unwritable `%TEMP%` no longer aborts the Windows uninstall.** `install.ps1`
+  allocated its daemon-stop capture files before the guarded block, so the failure skipped
+  the process and service fallbacks and the rest of the uninstall or reinstall.
+- **Changelog assembly is all-or-nothing.** `changelog_assemble.py` stages fragments and
+  replaces `CHANGELOG.md` through a temp file, so a failed write or unlink restores both and
+  a retry cannot fold an entry twice; a hidden `.name.kind.md` fragment is now refused
+  instead of silently skipped, and the release-notes digest is cut to fit the body limit.
+- **`portable validate` points at `navig backup show <file>`.** The bare form only lists
+  exports; the handbook's node, blueprint, origin and portable chapters now say which verbs
+  are stubs (exit 1), which are not registered (exit 2), and what `NAVIG_CONFIG_DIR` does
+  not move (logs, cache, SSH keys).
+- **`changelog_assemble.py --check --release X.Y.Z` no longer writes.** Release mode ignored
+  `--check` and rotated `CHANGELOG.md` and deleted the fragments; `--check` now acts as a dry
+  run there too, as its help promises.
+- **The install smoke's kill-scoping checks now fail when the scoping is gone.** They matched
+  substrings of source, so a docstring mentioning `config_dir` passed for the real filter.
+  `_free_port` and `_kill_orphan_daemons` are now exercised with injected holders and killers,
+  and every `kill_other_instances` call site is read as an AST for its `config_dir=` keyword.
+- **A connector-catalog re-import no longer duplicates a row a reviewer renamed.** A row whose
+  generated id already exists under the same vendor is treated as already imported.
+- **A Windows uninstall waits for a killed daemon-stop child before removing the runtime.** When
+  `service uninstall` timed out, `install.ps1` killed it and moved straight on, so the venv could
+  still be locked by the dying process; it now waits up to 5 s for the child to exit.
+- **A failing `ps` lookup no longer aborts the Linux/macOS uninstall.** Under `inherit_errexit`
+  (or a BusyBox `ps` without `-p`) the ancestor walk in `install.sh` killed the whole script
+  silently; the lookup is now best-effort and the skip list simply ends there.
+- **The install smoke's vault round-trip requires a zero exit.** A probe that printed `OK` and
+  then crashed was counted as a pass; the exit code is now part of the check.
+- **A routed context overflow is retried correctly.** An overflow from a provider with no
+  direct branch (Anthropic, Google, Groq) was hidden behind the local fallback's error, so
+  the trim never ran. The default-model retry now sends the full history first and trims
+  only if that model overflows too.
+- **The agent command guard blocks `rm -fR /` and honours a live kill switch.** `-R` now
+  counts as recursive, and `executor.command_enabled false` takes effect in the running
+  daemon without a restart.
+- **Channel conversations keep their todo list across an agent rebuild.** The channel
+  session key now reaches the agent, so a provider switch no longer empties the list.
+- **Short chat turns keep the operator's `GUARDRAILS.md` rules.** The slim prompt carried
+  only the built-in one-line floor.
+- **Incognito turns no longer write the latency ledger**, which recorded the session key,
+  model and tool names.
+- **Scheduling requests are offered `calendar_find_slots`.** No routing path ever added
+  the calendar toolset.
+- **`navig cost history` includes the main agentic usage** from `navig do` and gateway
+  conversations, not only side calls.
+- **Groq and NVIDIA defaults no longer name retired models** in the probe hint, the
+  provider-pin defaults and the fast-chat list.
+- **gpt-5 and o-series models work through hybrid routing** — the router's OpenAI provider
+  and the agent's direct API fallback now drop `temperature` and send
+  `max_completion_tokens`, as the provider clients already did.
+- **`navig agent plan --max-steps N` caps revised plans too** — a failed step that the planner
+  revised into a longer plan could run more than N steps.
+- **One proactive greeting when two processes tick together** — the cooldown check and the
+  send record now share a cross-process lock on the engagement state.
+- **A proactive alert that reached no channel is retried** — when every channel failed (or
+  dispatch raised), the alert ledger kept the claim and the alert was never sent.
+- **`navig proactive setup` providers are picked up** — the engine now reads
+  `proactive.calendar` / `proactive.email` (top-level keys still work), resolves the
+  `${VAR}` password reference and the `imap_host` the setup writes.
+- **Google Calendar listing with tz-aware times** — `timeMin`/`timeMax` are sent as UTC
+  RFC 3339 instead of an invalid `+02:00Z` value.
+- **Fenced SKILL.md files get their description at runtime** — the conversational skill
+  loader unwraps a whole-file code fence like `navig skill list` does.
+- **`navig agent start` honours the active persona, space and project SOUL.md** — the Soul
+  component now passes them to the shared identity resolver.
+- **Tool output that starts with `[ERROR` is not a failure when the tool succeeded** — plan
+  steps, speculation and the trace use the tool's success bit instead of the text.
+- **A parameter over its limit no longer drops chat history** — errors such as
+  "max_tokens exceeds the maximum" are no longer treated as a context overflow.
+- **Background task output is bounded** — a task that fails at startup after writing a huge
+  log (or one huge line) no longer loads the whole file or floods the agent's tool error;
+  output reads take the last 64 KiB and return at most 16,000 characters.
+- **The Brain honours `agent.brain.model`** — its AI queries pass the configured model to the
+  LLM router instead of falling back to the default route.
+- **Edited soul, persona and guardrail files reach live sessions** — a session re-resolves
+  its identity each turn through the loader's cache, so a watcher reload takes effect.
+- **Escalated runs get the longer HTTP timeout** — after a short chat turns into tool work,
+  the provider client's HTTP read timeout is raised to the 120s tool budget too.
+- **A denied remediation step is not retried** — the operator is asked once, as for primary
+  plan steps.
+- **Conversation history keeps replies that mention `EXPLORE_Q:`** — only a generated
+  trailing marker line is stripped, not a mention in prose or a code sample.
+- **Plan summaries count denied steps** — `navig agent plan` reports totals that add up.
+- **Session-index recovery survives an agent rebuild** — tool results are indexed under the
+  stable chat key, and the turn X-ray reports concurrent approval waits as wall-clock time.
+- **The proactive engine's start/stop cycle no longer leaves a stale hook handler.**
+- **Unread mail is announced once, even after a mailbox cleanup** — the IMAP provider keys
+  messages by their UID, so an expunge that renumbers the inbox no longer re-alerts
+  unchanged mail.
+- **The missing-calendar hint names a real package** — `pip install navig-calendar`
+  replaces the non-existent `navig[calendar]` extra.
+- **Proactive cooldowns no longer miss a same-size write** — a state-file stamp read inside
+  its settle window is never cached, so a second send in the same clock tick is adopted.
+- **Skills stay current in a running daemon** — a workspace's cached skills context reloads
+  when a skill file is installed, edited or removed (checked at most every 5 seconds).
+- **Every force-activated skill is rendered** — scored skills fill only the slots the forced
+  ones leave, so a fourth `manage_skills activate` is no longer silently dropped.
+- **Platform-specific skills stay on their platform** — auto-activation honours the `os` /
+  `platforms` frontmatter, so a Windows-only skill is not injected on Linux or macOS.
+- **`docker ps` is never served stale** — it is no longer cached by the speculative
+  executor, since containers change state outside the agent.
+- **`remote_file_read` works for paths with spaces on a local Windows host** — arguments are
+  double-quoted for cmd.exe instead of POSIX single quotes.
+- **The turn-latency ledger keeps every process's turns** — appends and trims run under a
+  cross-process file lock, so a trim can no longer erase another process's append.
+- **A locked agent worktree is not deleted without force** — `remove(force=False)` refuses a
+  tree protected by `git worktree lock` instead of falling back to `rmtree`.
+- **Identity edits reach a running daemon** — the soul resolve cache keys on the stats of
+  every identity and guardrail file, so an edit to `IDENTITY.md`, a persona or space soul,
+  or `GUARDRAILS.md` applies on the next turn instead of after a restart.
+- **Proactive cooldowns tell two state-file replacements apart** — the refresh stamp adds
+  `st_mtime_ns` and the file identity, so a same-size write with a colliding mtime is read.
+- **The capability summary runs each availability check once** — a cold
+  `capability_summary()` no longer evaluates every tool's `check_fn` twice.
+- **The dashboard tells an interrupted operation from a running one.** An in-flight marker
+  whose process died is shown as "never completed → navig ledger reap" instead of counting
+  as running forever.
+- **`navig db` keeps an explicit `--user root`.** The PostgreSQL `postgres` default now
+  applies only when no user was given, and a host whose SSH user is already `postgres` runs
+  `psql` directly instead of through `sudo -n -u postgres`.
+- **`navig debug`, `tail` and `clear` read the configured debug log.** A `debug_log_path`
+  override in `config.yaml` is resolved the same way by the writer and the readers.
+- **`navig deploy init` points at `navig deploy run`.** Its next steps (and the rollback
+  hint) named `navig host deploy`, which installs NAVIG on a host.
+- **`navig desktop crash-chrome` counts only extension hosts that really restarted.** With
+  `--no-extensions` it reports zero, and a host that survived the kill is not counted.
+- **`navig doctor` is more accurate.** The stopped-daemon log row no longer prints a guessed
+  path, the database sweep clamps each lock wait to the remaining 8 s budget, formation
+  aliases are no longer counted as formations, and the event processor is verified through
+  the gateway's `/status` route when `deck.enabled` is false.
+- **`navig doctor` no longer writes to the install it inspects.** The key-recovery and
+  mesh-token rows read `config.yaml` without creating a default file or a `.corrupt` copy;
+  an unreadable config reports COULD NOT VERIFY.
+- **`navig doctor` checks the gateway's configured bind address.** The port probe binds
+  `gateway.host` (IPv6, LAN, or an unresolvable host) instead of always `127.0.0.1`.
+- **The Repo Guard row warns on an unreadable `.claude/settings.json`** instead of reporting
+  the guard as optional and not installed.
+- **The Skills row names any `SKILL.md` the loader rejected** (unreadable or unsafe), instead
+  of staying green because the builtin skills loaded.
+- **Missing declared engines get a real install command.** The row prints the editable
+  `pip install` for each engine's declared source (navig-sdk is `registry/sdk/python`), and
+  the pyproject is read through `tomli` on Python 3.10.
+- **Editable-install rows are accurate.** Only finders a `.pth` file activates are checked,
+  paths containing braces parse, a single-file module target counts as present, and the
+  uninstall hint names the distribution rather than the import name.
+- **`navig doctor` warns when the builtin skills are missing.** A user, project or plugin
+  skill no longer hides a wheel that shipped without its builtin skill store.
+- **`navig doctor` judges the daemon by the checkout it booted from.** Daemon freshness
+  compares the recorded source dir, so running doctor from another worktree no longer
+  marks a current daemon stale (or a stale one current).
+- **`navig doctor` recognises the Windows console-script gateway.** A gateway launched as
+  `navig.exe gateway start` is no longer reported as a foreign process holding the port.
+- **`navig doctor` shows the Uplink row wherever the gateway runs Lighthouse.** A
+  `cloud.lighthouse_url` with an empty mode, or `NAVIG_LIGHTHOUSE_URL`, now gets the row;
+  mode `lighthouse` with no URL no longer checks a path the gateway never starts. A status
+  reply of the wrong JSON shape is a could-not-verify warning instead of a crash.
+- **`navig doctor` release rows give fixes that run, and never crash on `latest.json`.**
+  Monorepo commands name `core/tools/`, the publish command lists every missing and
+  behind hard dependency, a PyPI JSON 404 is confirmed against the Simple index, and a
+  non-object `latest.json` is reported as unreadable.
+- **`navig doctor` identity rows use the active space's working dir.** A folder-space
+  `SOUL.md` or `GUARDRAILS.md` that reaches the model is now the one reported.
+- **`navig doctor` no longer shows green over logs and markers it could not read.** An
+  unreadable incident log is an Incidents COULD NOT VERIFY row, not "no config rescue was
+  needed", and an unscannable in-flight marker directory is a Ledger warn row instead of a
+  hidden section.
+- **`navig doctor` warns about a second Anchor.** A different or unreadable
+  `navig-anchor.exe` running beside the installed one is now a warning, so it is no longer
+  hidden under "Desktop Apps: all OK".
+- **`navig doctor` gives the right remedy for daemon log and push-queue rows.** A daemon that
+  recorded a null log path is told its config failed to load, not that it predates
+  tracking; a checkout behind a push-queue change both mains already carry is told to
+  rebase instead of reporting drift.
+- **`navig file remove` keeps a declined confirm at exit 0.** Answering "no" is a user
+  choice, not a failed delete; real failures still exit non-zero.
+- **`navig formation sync` writes agents beside the profile it read.** Run from a
+  subdirectory, it now renders into the workspace root's `.navig/agents`, the directory
+  `.claude/agents` points at.
+- **`navig formation sync` removes agents that left the roster.** Generated files in
+  `.navig/agents` whose agent is no longer in the active formation are deleted (dry-run lists
+  them); hand-written agents are never touched.
+- **`navig gateway status` survives an empty or scalar config section.** `discord:` (null) or
+  `comms: false` in `config.yaml` no longer crash the status view.
+- **`navig heartbeat status` reports "not running" when the gateway has no heartbeat.** A
+  `"heartbeat": null` status payload no longer fails with a `NoneType` error.
+- **`navig queue list --limit N` returns up to N tasks.** The limit is sent to the gateway,
+  which otherwise capped every list at 50.
+- **`navig goal resume` stays retryable when scheduling fails.** The goal is rolled back to
+  paused and the command exits 1, instead of leaving an active goal nothing will run.
+- **`navig guard install` keeps non-ASCII paths intact.** The PowerShell script travels as a
+  UTF-8 file, so a Python path or user name outside the console code page is not turned
+  into `?` in the registered task.
+- **`navig habit today --date` rejects a malformed date** instead of reporting an empty day.
+- **`navig habit checkin --close` without `--space` settles the card's own tracker**, not
+  the tracker of whichever space is active when the close runs.
+- **`navig habit review --days N` reads the journal back over the same N days** instead of
+  a fixed seven.
+- **Habit reminders added before the English templates follow the current default.** A job
+  that still carries the old built-in text is localized like the current one; a message the
+  operator wrote is left as is.
+- **`navig host remove` keeps your global active host.** Removing a host that is active only
+  through project config or `NAVIG_ACTIVE_HOST` no longer deletes a pointer naming a different
+  host; the same applies to `navig server remove`.
+- **Bookmark imports only repair titles damaged by the old Safari parser.** A bookmark whose
+  title equals its URL is renamed only when it carries Safari import tags.
+- **`navig install remove` removes installed blocks.** Removing something that is not
+  installed now exits 2 instead of 0.
+- **`navig links open` reports auto-login results accurately.** A confirmed login is shown as
+  success, and a filled-but-unconfirmed form is a warning instead of "Logged in".
+- **`navig links import` stops at the real error for an unreadable source.** It exits 1
+  instead of falling into the JSON parser and failing with an unrelated decode error.
+- **`navig hosts view --json` / `--raw` exit 1 when the hosts file cannot be read**, and
+  `navig hosts edit` exits 1 when the editor fails without writing to stderr.
+- **`navig mcp remove` exits 1, not 2, when saving fails.** The server stays configured.
+- **`navig migrate config` uses the maintainer helper in a source checkout** instead of
+  always taking the built-in fallback.
+- **`navig ledger show` documents its exit 1 on a broken chain.**
+- **`navig miniapp deploy` re-points a prebuilt deck at a new brain for every client.** The
+  baked lighthouse URL is part of the menu button's cache-bust value, so a redeploy with
+  another `--lighthouse-url` is fetched fresh instead of served from Telegram's cache.
+- **`navig miniapp deploy --skip-build` honours a deleted `_headers` or `_redirects`.** A file
+  removed from `public/` is now removed from the reused `out/` instead of being deployed.
+- **`navig miniapp deploy` only builds a real navig deck.** A discovered `apps/deck` from
+  another monorepo is skipped unless it is the `navig-deck` package, and a legacy
+  `navig-deck/out` prebuilt bundle is found again.
+- **`navig miniapp register --url` no longer reads as a broken button.** The override is
+  recorded as `deck.button_url`, and `navig doctor` / `navig miniapp status` accept it.
+- **`navig mode doctor` does not call dead fallbacks usable.** The summary reads `N/M routes
+  usable · K fallback(s) broken` instead of `All M routes usable`.
+- **The all-services monitor view lists every service.** `?services=all`, the deck route and
+  the services check no longer stop at 1000 rows.
+- **`navig mount add` / `remove` report a half-applied change.** When the registry write
+  fails, `add` rolls its junction back and `remove` says the junction is gone but the record
+  remains.
+- **`navig notify send --json` exits 1 when nothing was delivered.** It also releases the
+  duplicate-send claim, so a retry is not suppressed.
+- **`navig os serve` labels a loopback link `This machine only`.** The link is labelled
+  `Same network only` only for a concrete non-loopback address.
+- **`navig os` remote commands keep `--json` machine-readable.** With the daemon down they
+  emit one `daemon_unavailable` JSON error, and `devices` / `requests` exit 1 on a failed
+  read instead of reporting an empty list.
+- **`navig os open` falls back to `/login` only when NAVIG OS answers.** Another service on
+  the port (a 404 or foreign JSON from `/health`) no longer counts as the server.
+- **`navig paths` shows the agent log.** A new `agent log` row points at the
+  `agent/logs/agent.log` that `navig agent logs` reads.
+- **`navig proactive` handles placeholder and missing config.** `proactive:` or
+  `proactive: false` reads as not configured, and `setup` in a fresh profile seeds the base
+  config instead of writing a file that holds only the `proactive` block.
+- **`navig procs --idle` and `navig kill claude-idle` refuse a non-positive `--idle-hours`.**
+  A negative threshold used to mark sessions in use as idle.
+- **`navig receipt list --mission-id` filters before `--limit`.** Older matching receipts are
+  no longer hidden behind newer receipts of other missions.
+- **`navig replay run` no longer points at `navig history replay`,** which re-executes a
+  command; it names the read-only `navig history show <id>`.
+- **`navig repo conflicts` exits 3 when a merge simulation fails.** It no longer reports
+  "All worktree pairs merge cleanly" when the radar did not run.
+- **`navig repo lock release` now recognises your own lock under `CLAUDE_SESSION_ID`.** Claude
+  Code versions that export only that variable were told to `--force` a lock they held.
+- **`navig repo stale` and the session briefing no longer call a running `worktree add` dead.**
+  An `initializing` lock is reported as a dead add only after it has stood 10 minutes with
+  nothing running from the worktree. For a worktree outside `.dev/worktrees/`, the suggested
+  fix is now the path-based `git worktree unlock` / `git worktree remove --force` pair, not a
+  `navig repo remove <basename>` that could hit a different worktree.
+- **`navig repo stale` reports a never-worked branch's real age and skips landed fragments.**
+  The age now comes from the reflog entry instead of the base commit's date, so a branch cut
+  today from an old commit no longer shows as idle for months. Changelog fragments that a
+  squash merge already put on the base branch are no longer counted as work waiting.
+- **`navig repo prune` keeps bare repositories, and its dry run changes nothing.** A bare repo
+  under `.dev/worktrees/` was taken for a plain leftover and deleted by `--yes`. The default
+  dry run also ran the mutating `git worktree prune`, which it no longer does.
+- **`navig repo guard install` warns when its hook scripts are gitignored.** A repo that
+  re-includes only `.claude/settings.json` would otherwise commit wiring to missing scripts.
+- **`navig repo sync` fetches origin before planning and reads file names NUL-delimited.**
+  Its check for dirty files that incoming commits would overwrite used a stale remote tip and
+  missed names that git quotes (non-ASCII, tabs). It could report a file as safe to carry
+  over, then abort part-way through the sync.
+- **`navig repo sweep` and `navig repo land` delete every branch they prove merged.** After any
+  `git branch -d` refusal the ancestry against `origin/main` is checked again, so a branch with
+  no upstream, a local-branch upstream, a stale local `main` or a translated git is no longer
+  left behind.
+- **`navig repo sweep --remote` reads the GitHub PR index once and deletes refs atomically.**
+  The index was fetched three times per run. A batch that a hook half-rejected no longer
+  reports the refs it did delete as failed, and `origin/release/main` is no longer mistaken
+  for the default branch in the "not judged" count.
+- **`navig repo remove` no longer clears a fresh `initializing` lock.** A worktree that a
+  `git worktree add` may still be checking out is refused unless the lock is 10 minutes old
+  with nothing running from it, or `--force` is given. A process in a sibling worktree whose
+  name starts with the same slug (`api-fix` next to `api`) no longer blocks the removal.
+- **`navig repo land --json` exits 1 when the land is refused or incomplete.** A missing,
+  unmerged or partly torn-down branch used to exit 0 with the JSON payload.
+- **`navig repo gates` counts an unparsable lane holder file as busy**, as the lane queue does.
+- **`--dry-run` no longer claims the host lock** for `navig security` firewall, fail2ban and
+  updates commands, `navig backup` system-config, hestia and web-config, and `navig web`
+  site, module and reload commands.
+- **`navig service install` reports components the way the daemon reads them.** A preserved
+  string value such as `"false"` printed `Bot: yes` / `Gateway: yes` for a component the daemon
+  then never started.
+- **`navig service status --json` reports each child's verified liveness.** `alive` is now
+  checked against the live pid (`null` when it cannot be checked), with the state snapshot's
+  value kept as `alive_snapshot`. A child in its restart back-off no longer reads as alive.
+- **`navig signals connect --host --json` prints only the JSON document.** The Base64 progress
+  line and host-lock notes no longer come before it, and a lock conflict comes back as a JSON
+  error.
+- **`navig skill list` names each flagged skill's directory, the target `skill lint` takes.**
+  It printed `category/name`, which is not a path when the frontmatter name differs.
+- **`navig skill lint` fails pseudo-frontmatter only for a leading block of two or more keys.**
+  A single body label such as `**CLI**: npm run build` now gets the no-frontmatter warning
+  instead of failing lint.
+- **`navig history files versions|diff|restore` finds a file's history without `--session`.**
+  The default session now comes from the file-history store (the session holding the newest
+  stored version of that file) instead of a gateway session that never receives backups.
+- **`navig space rename` leaves a persisted active-space pointer alone under `NAVIG_SPACE`.**
+  With `office` stored and `NAVIG_SPACE=homelab`, renaming `homelab` overwrote the pointer.
+- **A new space's `NAVIG.md` states the real git policy.** It said `.navig/` was gitignored;
+  plans, skills and wiki are committed and only private state stays ignored.
+- **`navig space doctor` no longer offers `--fix` when an incomplete install blocks it.** With
+  the packaged scaffold template missing, the /inbox distillery rows are now manual, and the
+  menu offers a fix only for rows `--fix` can repair.
+- **`navig space init --books` stays best-effort when the manifest cannot be written.** A plain
+  write error (a read-only file or folder) now warns instead of failing an otherwise created space.
+- **`navig space audit` checks registered spaces outside every spaces root.** Two external
+  folders sharing a `workspaceId` were never compared, so the audit came back clean.
+- **`navig space books` writes the space's own manifest when its `root` is a subfolder.** It
+  bootstrapped a stray `src/.navig/space.json` that nothing reads.
+- **`navig space doctor` lists the blanket `.navig/` rule retire action first in its menu.**
+- **`navig space fold` on an already-folded space still releases its registry row.** A crash
+  between the marker write and the release could leave the id claimed for good.
+- **`navig store info` suggests a command the item's kind can run.** Locked Bay apps point at
+  `navig store open` (the checkout), connectors and MCP servers at their own flows, instead of
+  `store enable` / `store remove`, which fail for them.
+- **`navig sync status` names what is unimplemented.** It said all of `sync` was, while
+  `navig sync instructions` works.
+- **`navig --json tailscale status` prints JSON.** The root `--json` flag was ignored.
+- **`navig todo when` refuses a past moment, as `todo add --at` does.** It overwrote the date
+  and re-synced away the task's future reminders.
+- **`navig tray uninstall` treats a missing Run key as already uninstalled.** It exited 1 and
+  said the tray would still start at login.
+- **`navig trigger enable|disable <unknown-id>` exits 2 (not found), like `show` and `remove`.**
+  A real write failure on a known trigger still exits 1.
+- **Manually firing a disabled trigger no longer re-arms it.** The fire runs and is counted,
+  but the trigger stays disabled instead of being saved back as enabled.
+- **`navig update`'s post-update doctor step checks Python dependency imports again.** A
+  missing `yaml`, `rich`, `pydantic` or `cryptography` after an update is reported as a
+  warning instead of "no issues".
+- **`navig update source --no-show --json` prints nothing.** `--json` picks the format; it no
+  longer overrides `--no-show`.
+- **`navig body log --weight 87,4` works, as documented.** The option is read as text and
+  parsed by the weight parser, so a comma decimal is no longer rejected up front.
+- **Wiki search skips pages whose real path leaves the wiki.** A symlinked page pointing
+  outside `.navig/wiki` no longer leaks its content through search results or the deck route.
+- **`navig config export` no longer invents an "of N" total when listing the config failed.**
+  The text summary omits the total, and `--json` reports `hosts_found`/`apps_found` as null.
+- **`navig doctor`'s port bindability check no longer sets `SO_REUSEADDR` on Windows.** There
+  it could report a port bindable when another process held it without listening.
+- **Declining the prompt in `navig file edit` / `navig file remove` exits 0.** It is a
+  cancel, not an error; real failures still exit 1.
+- **The tunnel recovery hint names a service:** `navig logs show sshd`, a command that runs.
+- **`navig habit spark` shows the line exactly as written.** A `[` in a line from `sparks.txt`
+  was read as Rich markup in the preview and in the post-send echo, so text vanished or errored.
+- **`navig mcp remove` reports a failed save as exit 1.** The entry was deleted before the save,
+  so a write that failed was classified as "not found" (exit 2).
+- **`navig service restart` re-arms autostart when an elevated retry is cancelled.** A declined
+  UAC prompt after a failed stop left the scheduled task disabled behind a running daemon.
+- **`navig service install --bot` help no longer claims `[default: on]`.** An unspecified flag
+  keeps the current setting; on is only the fresh-install default.
+- **`navig mode doctor` names busy entries as routes, not providers.**
+- **A declined `navig web remove` prompt exits 0.** Only a delete that was confirmed and then
+  failed exits 1; before, a "no" and a failure were both exit 1.
+- **Forum-routed commands keep their photos, albums and voice notes in the topic.** Media
+  and rich-message sends post directly instead of going through `_api_call`, so they never
+  got the forum thread and landed in General while the command's text went to its topic.
+- **A captioned photo classified ACT or CODE now reaches the agent with its OCR.** Only
+  TALK and REASON prepended the photo context, so "scan this invoice" or "debug this
+  screenshot" was answered without the text in the picture.
+- **An unreadable or unconfirmed weigh-in reply no longer deletes the prompt.** The reply
+  is now settled only when it recorded a value. Before, an unreadable answer or a skip was
+  reported as an older weight "recorded" and the prompt the retry needed was gone.
+- **Due `/remindme` reminders wait while the Reminders extension is off.** The extension
+  said due reminders are not delivered while it is off, but the poller sent them anyway.
+  They are held, not dropped, so turning the extension back on delivers them.
+- **Native checklists send the payload the Bot API expects.** `sendChecklist` works only
+  for a business connection and takes a nested `checklist` whose tasks have ids. Without a
+  business connection no call is made, and the reply goes out as text as before.
+- **Video OCR keeps captions that differ by an inserted word, and samples the whole clip.**
+  "we are open today" is no longer dropped as part of "we are not open today". Frames are
+  sampled at even intervals, so one camera cut no longer limits OCR to that single frame.
+- **A process-kill confirmation card works once.** The first tap now removes the button,
+  so tapping the same card again cannot run the kill a second time.
+- **A `/todo` reminder created in a group can be cancelled from the task card.** The
+  reminder was stored under the group's chat id, while the move, done and delete buttons
+  cancel under the tapper's user id, so the reminder stayed scheduled and still fired.
+- **Natural-language requests no longer run switched-off commands.** "show disk usage"
+  still resolved to `/disk` and ran it while the command or its extension was off.
+- **`/explain_ai` works on the Telegram worker path.** The worker's message handler needs
+  a `metadata` argument, and the command never passed it, so every request failed.
+- **Forum topics are reused after a restart instead of created again.** The bot looked up
+  existing topics with a Bot API method that does not exist. Topic ids are now saved in the
+  data directory when a topic is created and read back before creating one.
+- **A double-tap on an LLM or audio button in polling mode runs the job once.** Polling
+  handles updates one at a time, so the second tap arrived after the first job had
+  finished and ran the job again. A finished job now ignores repeat taps for 5 seconds.
+- **Audio speed and slow conversions no longer block the bot.** The download, ffmpeg run
+  and upload run in the background, so other chats keep getting answers while a track is
+  converted.
+- **Cached "Read site" summaries are kept per chat and user.** A second user tapping the
+  same link within the cache window was shown the summary generated for the first user,
+  with that user's session context and language.
+- **A MiMo or OpenRouter voice reply is sent once.** A successful upload counted as a
+  failure, so the reply went on to the next provider and a second voice note was sent.
+- **The Deck's database and remote consoles work with hosts in the canonical schema.**
+  Host files that use `hostname` / `username` / `password` were rejected as invalid config.
+- **A reminder made in the Mini App goes to the chat of the person who made it.** It went
+  to the first user in `telegram.allowed_users`, so a second allowed user's reminder text
+  was sent to someone else. The desktop and Bearer-key callers still use that first user.
+- **Goal milestones can be ticked when the config directory is relative.** The goals list
+  and the update request built milestone ids from different forms of the same path, so
+  every tick returned 404 for a relative `NAVIG_CONFIG_DIR` or a symlinked space.
+- **A check-in is no longer saved without its reminders.** If the scheduler fails while a
+  check-in is saved, a new check-in is removed and an edited one is put back with its
+  jobs, so a retry no longer creates `<id>-2`.
+- **Turning cloud on keeps a Lighthouse uplink working when the hosted relay is denied.**
+  Lighthouse is self-hosted and now skips the relay licence check, as it does at boot. The
+  check also runs before an existing uplink is stopped, so a refusal leaves it running.
+- **Only a JSON `true` confirms a ledger undo.** A string such as `"false"` used to count
+  as confirmation and ran the undo. It now returns the preview.
+- **Approving or rejecting a Lens applies to the version you reviewed.** The decision now
+  carries the revision shown in the review. If the staged change was replaced after that,
+  the answer is 409 and nothing is applied.
+- **`sms.verify_signature` takes effect without restarting the gateway.** The webhook read
+  a cached copy of the config, so turning the setting on from the CLI still let unsigned
+  texts through until the next restart.
+- **Relayed SMS signatures verify when Lighthouse is set only through the environment.**
+  The signed URL now reads `NAVIG_LIGHTHOUSE_URL` when `cloud.lighthouse_url` is not set,
+  like the uplink does. Before, every relayed signature failed in that setup.
+- **Deck space writes answer a malformed JSON body with 400, not a logged 500.** The
+  `/spaces/{id}/apps`, `/app-sections`, `/books` and `/info` routes now decode the body in
+  its own guard; `/info` also refuses a manifest that nests the edited field under `space:`
+  before writing anything, so a 409 no longer leaves shadowed top-level fields behind.
+- **The deck console's 2 MiB output cap holds for one long line.** A single 2-8 MiB line
+  used to be sent whole before the cap was checked; it is now truncated first.
+- **Re-enabling cloud on a Lighthouse install no longer returns 402 and leaves the uplink
+  stopped.** The route exempts Lighthouse (and `$NAVIG_PUBLIC_URL`) from the hosted-relay
+  gate exactly as the gateway does, and checks the gate before stopping the old manager.
+- **Numeric deck fields such as `{"limit": 1e999}` answer 400 instead of a raw 500.**
+- **`/api/deck/spaces` marks the active space when `NAVIG_SPACE` holds an alias** such as
+  `homelab-space`: the resolved name is normalized like the discovered keys.
+- **Customize instructions edit the file the runtime reads.** With a custom
+  `gateway.storage_dir` the route resolves `<storage_dir>/workspace` like the agent does;
+  two saves carrying the same version can no longer both succeed; MCP `agent_tools` counts
+  only tools that are available and not blocked by `tools.blocked_tools`.
+- **The Discord server list in `auto` mode falls back to the other identity** when the
+  preferred token is rejected (401/403), instead of failing the whole list.
+- **The Mesh formation routes follow a later `navig formation init`.** The gateway's
+  formation registry reloads when `profile.json` or the active formation manifest changes,
+  and a formation that fails to load during a council run returns `{ok:false,error}`.
+- **Deck inbox:** promoting a stored URL event no longer returns 403, and routing a binary
+  runs its extraction once, so a failed OCR/STT stage is not repeated in the same request.
+- **An ambiguous deck message send (several routes, no `network`) returns 400, not 500.**
+- **A model-tier write from the deck with an ambiguous Telegram owner returns 409** instead
+  of an `ok: true` that stored the tier for no real user.
+- **Deck trigger routes answer 503 when `triggers.yaml` cannot be read**, instead of an
+  empty list or "trigger not found"; a `schedule` trigger now needs a schedule.
+- **The proactive engine picks up trigger edits made from the deck or the CLI** without a
+  daemon restart.
+- **Renaming an annual cron job or schedule trigger in the editor no longer returns 400**:
+  an unchanged date-pinned schedule needs no fresh `yearly` opt-in.
+- **Telegram notifications with buttons survive the 30-second batch.** A nudge or alert
+  carrying an inline keyboard or card that shared the window with other notifications was
+  folded into the titles-only digest, losing its body and its buttons; it is now sent on
+  its own. `stop()` also reaps a retry flush armed while shutdown was in progress.
+- **A refused restart no longer names the next boot.** When `/api/daemon/restart` cannot
+  hand off (no restart task, or a failed service restart) it withdraws the restart intent it
+  recorded, so a crash minutes later is not blamed on a request that never happened.
+- **A missing bot token is named as the reason a Mini App request was rejected.** The log
+  said "no initData presented" even when the client sent it and the server had no token.
+- **A Stripe event is no longer lost when the daemon dies mid-delivery.** Its claim stays
+  pending until the notification is delivered and expires after ten minutes, so Stripe's
+  retry is delivered instead of acknowledged as a duplicate.
+- **`POST /mcp/connect` picks the WebSocket transport for a `ws://` or `wss://` url** when
+  no transport is given, instead of an SSE transport that could never connect.
+- **`sms.verify_signature` takes effect without a daemon restart.**
+- **An SMS answer costs at most three billed segments.** The old cap was three
+  1500-character sends, which Twilio bills as roughly 30 segments; a longer answer is now
+  one message cut to about 459 plain or 201 Unicode characters, pointing to the deck.
+- **Adding or revoking a number on `sms.allowed_numbers` applies without a restart.** The
+  allowlist is read live, so `navig config set sms.allowed_numbers …` takes effect at once.
+- **A redelivered or replayed SMS is answered once.** The assistant dedupes inbound texts
+  on Twilio's `MessageSid` (durably, in notify.db), so a retry no longer starts a second
+  agent turn and a second billed reply.
+- **Events left pending by a crash are replayed at the next boot.** The stale-backlog
+  discard now runs once; after a processor has run, the queue file is marked and its
+  pending events are recovery data. An event emitted before start is dispatched once.
+- **Remediation backoff survives a busy mission store.** The earlier remediation is found
+  even behind 200 newer board or proactive missions, so the same issues are not asked again
+  at the base interval.
+- **A timed-out `run_command` task no longer leaves its command running.** The child
+  process tree is killed when the task worker's timeout cancels the task.
+- **Heartbeat and scheduled turns use the active space's identity.** A space `SOUL.md`
+  (after `navig space switch`) and a project `.navig/SOUL.md` now apply on the deep path.
+- **The missing-Twilio warning says to restart the daemon** after `pip install twilio`.
+- **Config rescues recorded during boot are pushed.** A deck key restored or re-identified
+  before the monitors start is sent once the config-incident reporter installs.
+- **Session compaction produces a real summary.** It asks the router's summarize mode
+  instead of a model override literally named "fast" that failed on most setups.
+- **A Matrix bot whose login failed is cleaned up on shutdown**, closing its client and
+  store.
+- **The Telegram `app_use` button reports what happened.** The toast is sent after the
+  switch, so a switch that fails says so instead of showing "Switched to …".
+- **A weigh-in prompt is settled only once it is answered, with its own day's value.** An
+  unreadable answer or a first implausible jump keeps the question open, and answering an
+  older prompt no longer quotes a later day's reading.
+- **An edited message whose buttons are all disabled loses its keyboard.** Edits now send
+  an explicit empty keyboard; omitting it had kept the old, disabled buttons live.
+- **Video OCR keeps short captions.** Caption de-duplication matches on word boundaries,
+  so `OK` is no longer swallowed by `Book`; frame files are read off the event loop.
+- **`/todo` in a group schedules reminders for the sender.** Done and delete now cancel
+  the reminder instead of leaving a ghost ping.
+- **`/lang` names the real cause when a save fails.** Only an OS error is reported as an
+  unwritable config.
+- **Deck admin settings reject `true` for a numeric key.** JSON booleans used to pass the
+  number check and were saved as `1`; they now get a 400 with "expected number".
+- **A NORMAL/LOW notification sent during a batch flush is delivered.** A notification
+  buffered while a successful flush was sending now gets its own flush window. Before, it
+  waited until some later notification started a timer.
+- **`POST /mcp/connect` checks the request shape before asking for approval.** A string
+  `args`, a non-string `command` or `url`, or an empty `name` now returns a 400. A list
+  `command` is split into argv, so the approval prompt shows what will actually run.
+- **Telegram approval taps call the approval manager once.** A `TypeError` raised inside
+  `respond()` is no longer swallowed and retried.
+- **The "no Telegram notifier" warning explains why.** It now logs `enable_notifications`
+  and whether `allowed_users` is set, along with whether the channel is running.
+- **A daemon shutdown no longer leaves a browser behind.** Browser routes now return 503
+  once shutdown begins, so a `/browser/navigate` served during teardown can no longer start
+  a Chromium window after the gateway has closed its browser.
+- **Config rescues during boot are pushed.** Incidents recorded before the config-incident
+  reporter is installed are kept, and sent once it is. This covers a failed config load and
+  a deck key restored while the Deck routes register.
+- **Chat replies use the active space's `SOUL.md`.** Telegram and HTTP/WS turns send no
+  space, so `navig space switch ops` never reached `~/.navig/spaces/ops/SOUL.md`. A space
+  given in the channel metadata still takes precedence.
+- **Discord slash commands sync again after a failed attempt.** A failed sync at startup is
+  retried on the next `on_ready`. Before, the bot had no slash commands until a restart.
+- **A Matrix adapter that borrowed the running bot switches to its replacement** after the
+  owner stops that bot, instead of sending to a closed client.
+- **Image descriptions follow `user.language`.** The vision prompt now names the configured
+  language. A description cached in another language is analysed again.
+- **Image analyses without a vision description are cached** when OCR, reverse search or
+  landmark detection found something, so a repeat no longer pays for SerpAPI and Google
+  Vision again. Old cached entries with no description are still analysed again.
+- **Telegram replies whose target is gone are still delivered after rate limiting.** The
+  resend without the reply has its own retry budget, so it still runs after three HTTP 429
+  retries.
+- **A Telegram card is not sent again as raw HTML once the rate limit is exhausted.** That
+  failure is recorded as a definite refusal, so no second attempt is made without
+  `parse_mode`.
+- **The Telegram poller logs only the origin of a registered webhook.** A token or secret
+  in the path, query or userinfo of the URL no longer reaches the gateway log.
+- **Telegram extension switches now stop the feature, not just its commands.** Turning
+  off `telegram.business.shared_todo` sends pending shared-list pings to the owner's DM
+  instead of the Business chat. Paper mail off stops `/courrier` caption intake. Voice
+  notes off stops transcription and spoken replies. AI autopilot off ends an auto mode
+  that was already running.
+- **A stale `/apps` button no longer switches to a deleted app.** The app is checked
+  against the active host first, and the toast reports a missing app instead of a switch.
+- **A replacement Telegram bot is no longer muted by the old bot's update ids.** Persisted
+  update ids are now keyed by bot.
+- **A long notification that was only partly delivered is not resent.** The delivered
+  prefix is no longer posted again on every retry.
+- **A weigh-in receipt is sent before its prompt is deleted.** If the receipt is
+  rejected, the prompt is rewritten in place, so the chat still shows the answer.
+- **Auto-heal progress messages, edits and button acknowledgements reach Telegram.**
+- **Video OCR no longer drops a caption that is part of a longer word.** `I can` followed
+  by `I cannot` keeps both lines.
+- **Audio clips reach speech-to-text in their real format.** An M4A, WAV or FLAC file is
+  saved with its own suffix instead of `.mp3` or `.ogg`, so the provider is not handed a
+  mislabelled upload.
+- **Reading a GIF, video or video sticker no longer pays for unrelated lookups.** The frame
+  is described by the vision model alone, without reverse-image search or landmark calls.
+- **The TikTok Transcript action no longer calls a clip silent when transcription failed.**
+  A transcription error or a missing navig-audio plugin is named in the reply.
+- **A failed evening-log save can be retried by sending the text again.** The prompt stays
+  armed instead of routing the resent text as an ordinary message.
+- **The weekly journal reflection still runs after a short or failed Sunday entry.**
+- **`/trace` reads `daemon.log` even when `debug.log` exists.** Daemon warnings were never
+  shown while a clean `debug.log` was present.
+- **`/workout HH:MM` keeps the right time across a daylight-saving change.**
+- **A refused `/auto_start` says auto mode is unchanged when it is already on.** It used to
+  say "still off" while auto mode kept running.
+- **Inline `/weigh` asks before recording an implausible jump.** `/weigh 188` after 88 kg
+  needs a second send to confirm, the same as the reply path and the CLI.
+- **Reminder times read the way they are said.** "Erinnere mich um 18:00 …" makes a
+  reminder again instead of falling through to chat. An elapsed "today at 9:00" is
+  refused as already passed instead of being scheduled a week late. "in 2 hours" is two
+  real hours, also across a daylight-saving change.
+- **`/habits` with nothing configured shows the empty state in the operator's language**,
+  with the extension banner and the next step, instead of a fixed English line.
+- **A `/format` setting that could not be saved says so.** The card is not redrawn with
+  the new value and the toast reports the failure, so `/format` never uses a preference
+  that only appeared to change.
+- **Settings → Providers & Models shows the tapping user's provider state**, not user 0's.
+- **Tapping an evening-summary button no longer switches auto-reply on** for a user who
+  had no AI session.
+- **A "Read <site>" button keeps the sources from its own search.** A later search with the
+  same link and question no longer replaces the other sources the older button offers.
+- **The mode router discovers installed Ollama models again.** The model probe defaulted to
+  no base URL and asked `None/api/tags`, so every bare call found nothing. It now uses the
+  configured Ollama base.
+- **A local `small_talk` route is no longer sent to a fast cloud provider.** The fast-chat
+  override read only the raw mode. An `ai.default_provider` pin to a local model, or an
+  uncensored route, was replaced by xAI/Groq/Cerebras whenever a key existed. The override
+  is now decided from the route that was actually resolved.
+- **MCP reconnects close the dead transport first.** A dropped server's old subprocess or
+  HTTP session leaked on every reconnect. Its stale tool list and handshake flag also
+  survived. Removing a server now also cancels its pending initial connect retry, which
+  used to wake up and launch the removed server.
+- **The MCP registration approval says when a server is persistent.** A Deck registration
+  is saved to `mcp.servers` and relaunched on every gateway start, and the prompt now says
+  so. The hub's MCP toggle hint now names `mcp.servers`, the list the gateway boots, not
+  `mcp.clients`, which it never reads.
+- **MCP inventory tools redact `Authorization` values.** A null for a required tool
+  argument is rejected unless its schema allows null.
+- **Session-index search is more precise for CJK queries.** A multi-character CJK query
+  used to match rows that shared only one of its characters (`中国` matched `英国天气`). A
+  failed write now rolls back its transaction instead of leaving it open to be committed
+  later.
+- **Memory search no longer loses rows written while the index triggers are replaced.**
+  The chunks_fts triggers were dropped and recreated one autocommitted statement at a
+  time, so a concurrent write could miss the index. The swap is now one transaction.
+- **A failed memory index rebuild is retried on the next open.** A repair-pending marker
+  is recorded before the damaged triggers are replaced, so a rebuild that fails is no
+  longer stamped healthy on the next open.
+- **Mesh peers can no longer redirect the daemon off the LAN.** The peer health probe and
+  the chat forwarder refuse redirects. The LAN guard also rejects AWS's IPv6 metadata
+  address and IPv6 forms that tunnel a public IPv4 (6to4, Teredo, NAT64, IPv4-mapped).
+- **Telegram media batches no longer hold every attachment in memory.** The preflight
+  checks local files without reading them and spools URL media to temp files. Each item
+  is loaded just before it is sent.
+- **A timed-out board card keeps its concurrency slot until its worker really stops.**
+  Releasing the slot at the timeout let hung cards exceed `missions.max_concurrency`.
+- **The breach monitor no longer pays twice for one email.** A batch larger than the vault's
+  email list wrapped around into duplicates. A breach alert that reached no channel is now
+  raised again next cycle instead of being recorded as announced.
+- **A refused per-type Telegram route falls back to the operator's bound DM.** It used to
+  resend to the configured Telegram target, which could be the same chat that refused it.
+- **The heartbeat stops probing routing tiers while hybrid routing is off.** A dead model
+  left in an unused slot no longer becomes a `[HIGH]` issue.
+- **`navig mode doctor` and the heartbeat report real outages again.** A status code
+  only counts as a provider blip when it is a status token, so `localhost:5000` or
+  "500 ms" no longer hide an unreachable endpoint. A transport `ReadError` stays
+  `unreachable` instead of being reported as a slow model.
+- **A model is reported dead only after two matching 404s.** A 404 that first appears on
+  the retry after a 503 now gets its own confirmation call.
+- **The daily catalog check also probes the provider table's first model** when it
+  differs from the manifest's, so the provider-name fallback default cannot retire
+  unnoticed.
+- **A 401 seen on one account no longer moves chats off a provider with other accounts.**
+  The preemptive model fallback leaves sibling accounts to the per-account cooldowns.
+- **The TikTok login hint names the other cause.** A signed-in account that cannot view a
+  private post is told so, instead of being sent to sign in again.
+- **MCP tools describe themselves accurately.** Local-only tools now say
+  `openWorldHint: false` (MCP reads an omitted hint as true), and `navig_search_docs`
+  declares the object it returns rather than an `items` list.
+- **An explicit MCP client disconnect stays disconnected.** The health sweep no longer
+  reconnects an `auto_connect` client the operator disconnected; connect or reconnect
+  resumes it. The reconnect backoff also no longer overflows after ~1,025 failed rounds.
+- **MCP tool arguments are checked more strictly.** Union-typed properties such as
+  `["boolean", "string"]` are validated against every alternative, so `force: 1` is
+  refused; boolean coercion honours `1.0`/`0.0`; `cdp_stop` and `cdp_detach` no longer
+  advertise a 9222 port default that bypassed launched-browser resolution.
+- **External MCP servers whose ids sanitize alike keep distinct tool names** (`acme/a`
+  vs `acme?a`), so one server's tool can no longer replace another's in the registry.
+- **Knowledge-base semantic search binds its tag filters** instead of interpolating them
+  into SQL. An oversized embedding cache file is trimmed on disk when it loads, and the
+  session-index rebuild holds one write lock so a concurrent insert is not lost.
+- **Session index survives a locked upgrade, a closed handle and a long-running daemon.** A
+  schema migration lost to `database is locked` is retried on the next call instead of caching
+  an index whose every write fails; a closed shared index is reopened; retention and the
+  per-session cap are reapplied while the daemon runs (every over-cap session, not just the one
+  that hit the tick); `memory.session_index.enabled` set from the CLI takes effect without a
+  restart; and status checks such as `background_task_status` are recorded as reads.
+- **Mesh peers that were already cached converge immediately.** A hello from a known peer is
+  answered with one rate-limited heartbeat, so an ungracefully restarted node sees its peers
+  before `navig flux scan` reads them — without reopening the hello storm.
+- **Messaging fixes.** Attachment URL downloads use a 60 s read timeout instead of httpx's 5 s
+  default; `configured_channels()` reads the real global config, so Matrix, Discord, WhatsApp
+  and Email show in the TUI; and an over-long Telegram HTML notification is cut with its tags
+  balanced and its length counted in UTF-16, so Telegram delivers it instead of rejecting it.
+- **Missions report honestly.** A runner that raises its own `TimeoutError` is a failed mission
+  with its real error, not a deadline `TIMED_OUT`; and a remediate/proactive mission cancelled
+  before it runs (approval denied or timed out, verifier rejection) still pushes
+  `mission_complete`.
+- **Module catalog fixes.** A bare install no longer lists the Blackbox module when the optional
+  `navig-blackbox` engine is absent, and an override that deliberately sets `hidden=False` or
+  `default_enabled=False` is no longer logged as a dropped field on every boot.
+- **Breach monitor keeps what it found.** A locked vault or malformed `breach/state` is reported
+  (`navig vault breach list` / `status` exit 1) instead of reading as "no findings / never ran",
+  and a scan never saves over a state it could not read; a new leak record survives a full
+  100-record cap instead of being sliced off.
+- **Notification producers settle on verified delivery.** "Brain back online" is sent only when
+  the "Brain offline" alert actually reached someone, even when the uplink returns mid-dispatch;
+  a self-error or config-incident push that reached nobody gives back its suppressed-count, so
+  the retry still reports the storm; and a finance plugin that is installed but fails to import
+  is disclosed in the briefing instead of being treated as absent.
+- **Scheduled briefings survive long stalls and clock corrections.** A host suspended across two
+  midnights no longer drops a briefing on the enclosed day, and a wall clock corrected backwards
+  by more than two hours re-seeds the briefing window instead of suppressing every briefing until
+  wall time catches up.
+- **Stripe notifications are accurate.** One-character email local parts are masked, USD sales
+  carry `total_usd` (and test-mode sales `test`) so the sale ring's minimum applies, and a second
+  partial refund reports its own amount rather than the charge's cumulative total.
+- **Telegram routing covers per-source signal types.** `signal:<source>` types appear in the route
+  map, and setting a route for one no longer fails in the Deck after it was saved.
+- **`navig init` owns its own setup.** The first-run wizard no longer pre-runs ahead of a bare
+  `navig init` (which sent the transcript to stderr and left init saying "already configured"),
+  and an install whose onboarding record says the sigil was created but has no `entity.json`
+  gets its identity re-minted.
+- **`navig os open` on Windows** finds Edge or Chrome in their standard install locations.
+- **TikTok reply errors** use the TikTok action's 🎬 icon in every locale.
+- **Core imports on Python 3.10 again.** `navig.pim`, the board store, check-ins and standing
+  goals imported `datetime.UTC` (3.11+), so every `/todo` path failed on the declared 3.10 floor.
+- **A todo's reminder that would not cancel keeps its link.** Cancelling dropped every link of the
+  task, so a live reminder became untraceable and the next reschedule duplicated it. A reminder
+  captured in a group is now cancelled under its own owner from the CLI and agent surfaces too.
+- **The legacy `tasks.json` import retires only the snapshot it read.** A task the legacy deck app
+  added mid-import was moved into `tasks.json.imported` unimported.
+- **Project-local skills, blocks, prompts and `NAVIG.md` load when `NAVIG_CONFIG_DIR` is the
+  project's own `.navig`.**
+- **Interactive spawns from the daemon or tray get a console.** `spawn_kwargs(interactive=True)`
+  was overridden by the windowless default, hiding an `ssh` password prompt.
+- **`navig doctor`'s plugin runtime inventory** compares interpreter executables (not their
+  directories), judges every declared gateway entry point, dates gateway-log lines before
+  bounding them by the boot, and spells its repair with the daemon's own interpreter.
+- **Plugin source checks work on Python 3.10.** The source parsers read TOML through `tomllib`
+  only, so on 3.10 the stale-install remedy dropped local dependencies and the interpreter audit
+  probed nothing; they now fall back to the `tomli` backport core installs.
+- **A provider key is rolled back only when both validations say it is invalid.** A first 5xx or
+  timeout followed by one unclassified error no longer discards a valid key or drops inference.
+- **Any 5xx status reads as a provider outage.** `HTTP 501`, `(status=520)` and `Gateway
+  Time-out` no longer mark a connection `needs_reauth`, nor does a 503 that mentions an
+  authentication service.
+- **A connection whose every known model is retired is not routable.** The key is kept and no
+  re-auth is asked for, but inference is dropped and the retired manifest no longer refills it.
+- **An unspecified request skips a persisted default model that is known retired**, falling
+  through to the connection's first live model or the provider manifest.
+- **Recall no longer turns automatic link cleanup into an operator unlink.** A link a re-read
+  stopped deriving is retired with `~rel`, so a later derivation restores it.
+- **The scheduler survives a store whose `jobs` is not a list** (quarantined as `*.corrupt`),
+  **keeps an external edit made while a job runs**, **does not run a job whose run claim could
+  not be saved**, and **decodes non-UTF-8 program output** instead of failing a clean run.
+- **Self-heal patches no longer write `pip install` into Python source.** A multi-line
+  suggested fix that combined an install command with code kept the shell row as the first
+  source line; install rows are now dropped and the dependency rides only in requirements.txt.
+- **Board legacy adoption keeps every valid row.** Pre-rename goals and cards were skipped when
+  the new table already held a row, and one dangling reference (a card of a deleted goal)
+  lost the whole table. Rows now merge one by one, canonical rows win their key, and a table
+  with rejected rows keeps its legacy name so the leftovers stay findable.
+- **Prompt ids keep non-ASCII letters.** Cyrillic or Japanese prompt paths slugged to an empty
+  id, so the second import replaced the first; symbol-only paths now fall back to a path hash.
+- **A new recurring Studio post fires.** Created without `run_at`, it was never due; the store
+  now computes its first run from the cron expression.
+- **Reminders in the repeated fall-back hour fire on time.** Converting UTC to local dropped
+  the fold, so 01:30Z in Paris read back as the first 02:30 and fired an hour early.
+- **Due-date parsing.** A same-day date already past ("today 09:00", "aujourd'hui", an ISO
+  date) is no longer moved a week later; only a bare weekday rolls. "demain soir", "ce soir",
+  "tonight" and "завтра вечером" default to 19:00, and a month-like title word ("Call May
+  tomorrow") no longer blocks the due date after it.
+- **Reminders work on 29 February and keep any typed year.** The past-date probe moved the
+  clock's year back, which raised on leap day for every reminder it reached, and missed dates
+  more than fifty years old ("5 janvier 1960 …" was rescheduled to next January).
+- **An operator's own category name is never translated.** A category called "empty" or
+  "uncategorised" rendered as an unrelated UI word; only the shipped seeds are translated.
+- **A long `/todo` list stays within one Telegram message.** The agenda text now stops under
+  the 4096-character limit with an "… and N more" line, keeping the full open count.
+- **The `tasks.json` import no longer aborts on one row.** A non-string title is skipped, only
+  an unreadable date earns the dateless retry, and a row refused because the list is full is
+  skipped with the file kept in place for a later run.
+- **Plan context follows plan edits.** The shared gather cache is served only while the plan
+  files and inbox it read are unchanged, so a deck save or task toggle is seen at once.
+- **The inbox reader ignores symlinks.** List, detail and approve no longer serve or copy a
+  file that resolves outside `.navig/inbox`.
+- **An inbox approval that cannot mark its source done fails.** The routed copy is removed
+  and the call errors instead of reporting "approved" for an item still in the queue.
+- **The Windows accept guard installs on Python 3.10 too.** Its `_start_serving` has no
+  `ssl_shutdown_timeout`, so the guard refused it and one aborted client still closed the listener.
+- **A plugin's own import failure is no longer reported as "install the plugin".**
+  `requires_plugin` now relabels an `ImportError` only when the plugin package is really absent.
+- **`navig doctor`'s plugin-source rows are more accurate.** A UNC editable install
+  (`file://server/share/…`) is no longer called dead; a stale record below only an extra's floor
+  warns and names `core[<extra>]` instead of an error about `pip install -e core`; versions are
+  read from the checkout the install resolves to; repair commands name absolute paths, so they
+  work from any directory; and dead editable installs are reported outside a source checkout.
+- **Anthropic streaming retries a transient 429/529/5xx before the first event**, honouring
+  `Retry-After`, as non-streamed calls already did.
+- **`gpt-5-chat*` models keep the caller's `temperature`** on the OpenAI provider.
+- **Model pickers no longer offer retired models a provider still lists.** The connection catalog
+  and the Telegram model picker now drop ids on the retired list (NVIDIA's 404/410 models).
+- **A rotated BYOK key is used by the very next request.** Writing or removing a shared key drops
+  the 15-second dispatch credential cache, and a failed profile removal during a `connect add`
+  rollback now records the `SHARED_KEY_ROLLBACK_FAILED` incident instead of being swallowed.
+- **Claude subscription model discovery sends the official-CLI headers** (OAuth beta, CLI
+  user-agent, `x-app`), so the live catalog no longer falls back to the short stored list.
+- **Cross-provider fallback tries every routable account of a fallback provider**, so a
+  rate-limited first account no longer hides a healthy sibling.
+- **Dismissing a card's ask refreshes an open Inbox.** A replaced request now notifies the
+  registry's listeners, so the gateway emits `requests_update`.
+- **Cron schedules:** `daily at 13pm` / `0pm` are rejected instead of running at the wrong time,
+  `*/1`-style day fields count as unrestricted for the day-of-month/day-of-week OR rule, and a
+  date with a restricted weekday (`0 9 7 10 1`) is no longer refused as a yearly pin.
+- **Cron day-of-week ranges ending at `7` keep Sunday at the end.** `0 9 * * 0-7` fired only on
+  Sundays and `5-7` lost Friday and Saturday.
+- **Run-now on a job that is already executing says so.** The deck and `/cron/jobs/{id}/run`
+  answered `job failed` while the real run was still going; they now return `already_running`.
+- **`navig doctor --heal` names a working fix for a missing `MESH_TOKEN` with the gateway up**
+  (a restart, report-only) instead of a start that returns at once and mints nothing, and no
+  longer replaces the Plugin Sources `editable plugins` fix with a generic reinstall hint.
+- **Self-heal dependency patches apply to a `requirements.txt` with no final newline.** The diff
+  now carries the `\ No newline at end of file` marker, so `git apply` no longer rejects it.
+- **Skills:** a SKILL.md that opens with a fenced frontmatter example keeps it as Markdown instead
+  of loading the example as its metadata, and one with malformed UTF-8 no longer aborts
+  `navig skill list`.
+- **Audit window reads and retention keep microsecond precision.** Events up to 1 ms newer than
+  the cutoff were left out of counts and deleted early by `prune()`.
+- **A board database whose v3 migration was interrupted opens and finishes migrating** instead of
+  failing every open on an index over a column not yet added.
+- **Unfavoriting a prompt sticks.** Updating a favorited prompt restored the flag; only a
+  re-import now carries the existing favorite over.
+- **Telegram business deletions of messages NAVIG never cataloged are now recorded** as
+  content-free tombstones, so the default digest counts and shows them ("not seen") instead
+  of losing them; the FTS search's deleted-message filter now uses a partial index.
+- **Task queue cleanup no longer strands waiting tasks**: a completed prerequisite stays
+  recorded while an unfinished task still depends on it.
+- **`navig todo` space scans fill the per-space budget with fresh boxes** — items already
+  on the list or dismissed no longer use up the cap.
+- **Habit reminders survive a localizer failure** (sent untranslated rather than dropped),
+  and the plugin runtime inventory reads source pyprojects via `tomli` on Python 3.10.
+- **`navig mesh agents claim` no longer drops a concurrent session's claim.** Claims and
+  releases now hold a lock across load, change and save, so two sessions claiming at once
+  both stay in `agents.json`.
+- **`navig backup watch --notify` keeps one alert state per folder and pattern.** Two folders
+  with the same label (`/mnt/a/backups` and `/mnt/b/backups`) used to share one state entry
+  and send false or missing stale/recovered alerts. State saved under the old label is still
+  read.
+- **Config writes follow a moved `NAVIG_CONFIG_DIR`.** The cached config manager is rebuilt
+  when the config dir changes, so a host save lands in the same tree that listing reads.
+- **A config save after a failed load no longer overwrites the unreadable file.** While the
+  last load of `config.yaml` failed and the file has content, a save is refused (and recorded
+  as a refused wipe) unless the file parses again; then it merges onto the fresh file.
+- **Session cost tracking prices OpenRouter turns.** The provider now reaches the price lookup,
+  so `openai/gpt-4o` via OpenRouter is priced from OpenRouter's list instead of $0.
+- **`navig ledger verify` reports a hashless line inserted after the chain starts.** Only
+  entries before the first chained entry count as legacy.
+- **`navig history export` works again.** The export passed `limit` twice and raised
+  `TypeError`, so no JSON or CSV file was written.
+- **A recorded `navig apply` keeps its full command.** The ledger entry kept only
+  `navig apply <id>`, dropping `--input`, `--workdir`, `--yes` and global flags, so
+  `history replay` ran it with defaults.
+- **`navig skill distill` redacts more secrets.** Any flag whose name looks sensitive
+  (`--access-token`, `--client-secret`, ...) has its value swept. Pitfall error text now gets
+  the same token checks as commands before it is shown or sent to `--ai`.
+- **`navig template enable/disable` refuses to overwrite an unreadable `enabled.json`.** A
+  malformed or locked overlay was read as empty and replaced, erasing every other template's
+  setting while reporting success.
+- **An undo cannot be replayed twice.** Two concurrent confirmed undos of one operation (CLI
+  or the Deck ledger route) both passed the double-undo guard; the target is now re-claimed
+  under a lock with the replay and ledger write, and the loser gets a 409 refusal.
+- **Errors logged while `error_log.json` stays locked are kept.** Each retry reset the
+  in-memory list, so every error logged during the lock was lost when it lifted.
+- **`navig backup watch` no longer reads a future-dated backup as fresh**, and overlapping
+  watch runs no longer drop each other's latch state.
+- **Two processes on a later boot can no longer both send the boot greeting.**
+- **The `file_history.enabled` check honours a project's `.navig/config.yaml`** and no
+  longer forces a config reload (a thread and a YAML parse) on every file operation.
+- **An out-of-range `--port` (`-1`, `65536`) is a clear bind error**, not a traceback.
+- **`navig help <topic> --host prod` renders the guide** instead of failing on `--host`.
+- **MCP `initialize` counteroffers the latest supported protocol revision** (`2025-06-18`) for
+  an unsupported request, and a `navig mcp serve --only` server's instructions no longer
+  recommend tools it does not register.
+- **`navig ledger reap` recovers abandoned `.reaping` claims** left by a killed reaper, and
+  treats a live PID whose start time cannot be read as alive instead of reaping it.
+- **Ledger appends are locked across processes**, so two `navig` processes no longer write the
+  same `prev` hash and break `navig ledger verify`; a failed append keeps its in-flight marker
+  even when a concurrent completion succeeds.
+- **`navig apply <read-verb-id>`** (for example a block named `status`) is recorded as a
+  `workflow_run`, not a read-only query, unless it was a `--dry-run`.
+- **`navig skill distill --ops`** excludes operations that were undone elsewhere in the ledger.
+- **`navig tunnel restart`** keeps tracking a tunnel whose process could not be stopped, so a
+  retry still refuses instead of starting a second tunnel over the survivor.
+- **`navig undo` of a host switch refuses on drift** after a later `navig host use`.
+- **`navig undo` refuses to delete a created file with no recorded post-state hash**, so a
+  legacy `file_create` entry can no longer remove a file edited since it was created.
+- **Template enablement reads `"false"` as disabled**: a hand-edited `enabled.json` string value
+  is parsed as a boolean instead of by truthiness, and is re-saved as a real boolean.
+- **`navig tunnel restart` proceeds when the ssh process exits mid-stop** instead of aborting
+  with "Could not stop the running tunnel" over a process that is already gone.
+- **A stale lighthouse webhook tenant is repaired in every lighthouse setup the gateway runs.**
+  The repair now accepts an empty `cloud.mode` and an edge from `NAVIG_LIGHTHOUSE_URL`, the
+  same rules the gateway uses to start the uplink.
+- **`mark="note"` contact tagging no longer overwrites a contact's surname** with a
+  per-entry `last_name` override. The override applies only when the mark writes the name.
+- **The `/extensions` card escapes its localized count and tier label for HTML**, and
+  turning on an extension that has no commands no longer shows "on — on".
+- **The TikTok temp-dir sweep counts only the directories it actually removed.** A
+  directory that a lock kept on disk is no longer logged as removed.
+- **`navig --dry-run context init` created `.navig/` and wrote `config.yaml` anyway.** The
+  command now previews what it would create (or migrate from a legacy `.navig` file) and
+  writes nothing. The dry-run source guard missed it because it exempted any function that
+  passed `opts` on to another call; it now exempts only wrappers with no mutations of their own.
+- **`navig insights` dropped the `[i]` severity icon, and `navig mesh` the `caps=[…]` list.**
+  Rich read the bracketed values as markup (`[i]` as italic) and printed nothing in their
+  place. Both are escaped now, as is the next-step flag. The Rich markup guard missed them
+  because one closing tag anywhere in a string exempted every bracketed value in it; it now
+  judges each value separately, and also catches a bare `[/]` with no opener.
+- **A failed edge-URL bake in `navig miniapp deploy` leaked a `navig-deck-deploy-*` temp dir.**
+  When copying the prebuilt deck bundle or replacing its sentinel failed, the deploy fell back
+  to the original bundle and left the half-built staging copy behind. The bake now removes it,
+  and the temp-dir ownership guard checks each `mkdtemp()` against its own function.
+- **Parts of the TikTok card still answered in English on a Russian or French install.** The
+  "Full caption" reply, the "open on TikTok" links, the card header, photo-post and album
+  captions, and the OCR and speech caveats are now localized. The localization guard missed
+  them because it scanned only literals written inside a send call; it now follows a sent
+  name back to what was assigned to it.
+- **The release commits pass the main-branch guard.** `version_bump.py --commit` and
+  `release.sh` set `NAVIG_ALLOW_MAIN_COMMIT=1` for their own `git commit`, so the installed
+  pre-commit hook no longer stops a release on `main` before it is tagged. The
+  `release:normal|minor|big` shortcuts no longer tag and push first: `release.sh` refuses a
+  tag that already exists, and now does the tagging itself.
+- **`/trace debug` no longer shows tool-result content.** The step line under a Telegram reply
+  carries the result's size, not its first 120 characters, so a `read_file` on a `.env` or a
+  response carrying a token no longer reaches the chat.
+- **The plan executor's shell `command` action asks for approval.** Under the default
+  `confirm_destructive` policy it ran `shell=True` unprompted; it is now destructive like
+  `run_command`.
+- **The agent's MCP pool honours the operator's settings.** Deck-added HTTP servers now send
+  their configured `headers` (e.g. `Authorization`), and a tool outside
+  `mcp.trust.servers.<id>.tools` is no longer registered for the agent.
+- **Guarded mode honours `decide.min_confidence`.** An answer below the configured confidence
+  is no answer, so the OS asks the user instead of running the call unjudged.
+- **`navig do` safe mode covers every browser click.** Without `--yes`, the agent browser
+  tool now refuses `click-at` (raw coordinates) and `evaluate` (arbitrary JS), which skipped the
+  label check that `click @eN` gets.
+- **A late approval completes the action instead of asking again.** The re-entered turn now
+  carries a single-use grant for exactly the approved tool and parameters, so its call is not
+  sent back to the operator as a fresh approval prompt; a repeat or a changed call still asks.
+- **A device revoked during an OS-relay handshake is refused.** The relay checks the device
+  again once the session has its id, so a revoke that lands mid-handshake ends the session.
+- **`navig connector connect --reconfigure` no longer pretends to rotate an env-backed key.**
+  When an environment variable supplies the field (and overrides the vault), it says so and
+  skips the field instead of writing an unused vault value.
+- **`navig connector disconnect` removes the stored credential.** As the deck already did;
+  the next `list`/`status`/`search` no longer reconnects from the vault.
+- **`navig links open` signs in with the link's attached credential.** It no longer picks a
+  login by domain alone; a credential that is missing from the vault stops the auto-login.
+- **`navig mcp list|info --json` mask credentials passed as server args** (`--api-key VALUE`,
+  `--token=VALUE`, `KEY=VALUE`, `Bearer …`).
+- **A bool or unsupported `telegram.allowed_users` value locks the deck.** It used to read as
+  "no allowlist" and let any valid Telegram user in; it now counts as configured and denies.
+- **The Telegram worker's tool routes have a real approval gate.** It binds an
+  ApprovalManager (deny-all if that fails) before serving `/mcp/tools/{name}/call`, which ran
+  dangerous calls after only a warning.
+- **Telegram media from an unauthorized sender is refused before it is handled.** A
+  `/courrier` photo, a `/read` file, photo vision, voice transcription and the audio card all
+  ran before the access check, so a stranger's DM could file a document into the paperwork
+  space and spend OCR or model budget.
+- **A switched-off Telegram command stays off whatever whitespace follows it.** `/run` then a
+  newline or tab slipped past the per-command and extension switches but still ran.
+- **An empty `telegram.require_auth` keeps authentication on.** The bot and the Deck read an
+  empty value as "open to everyone"; only an explicit false value now turns auth off.
+- **The Deck only counts a request as local when it really is.** A LAN client sending
+  `X-Forwarded-For: 127.0.0.1`, or a remote client behind an appending reverse proxy, got the
+  local bypass and the local-only routes; forwarded headers now need a loopback peer, and
+  every hop has to be loopback.
+- **A Mini App user is identified by their Telegram initData, not the routing key.** With
+  `--no-telegram-only`, every Mini App user was treated as the bypass user, so the allowlist
+  was skipped and per-user settings were stored under the wrong id.
+- **Only the operator reaches the Planner.** A second user on `telegram.allowed_users` could
+  read and change the operator's tasks, appointments and reminders.
+- **Plan rollback keeps your other commits.** It restores `.navig/plans` to the last
+  milestone instead of `git reset --hard`, which discarded later commits outside the plans.
+- **A Deck key the gateway could not save is reported honestly.** The log no longer claims a
+  vault mirror that does not exist, and `navig doctor` shows the incident when neither config
+  nor vault holds the key.
+- **`navig config set telegram.allowed_users 12345` authorizes user 12345.** The gateway split
+  the string into single digits, and a bare negative group id stopped the bot from starting.
+- **An MCP `desktop_snapshot` with `use_vision` is gated like `desktop_screenshot`.** It
+  captures the whole screen through the same path, but skipped the approval gate as "safe".
+- **Standing goals run with an empty command allowlist.** A goal is promised read-only work,
+  yet its mission grant inherited `missions.allowed_commands`, mutating patterns included.
+- **A Claude token lease follows the connection NAVIG OS handed off.** With several Claude
+  subscriptions on the brain, the lease used the brain's default account; the OS now names
+  its connection and the brain never falls back to another account for it.
+- **`navig card move` is a compare-and-swap on the stage the role check saw.** A concurrent
+  move (say review to done) can no longer be overwritten by a move allowed only from the old
+  stage.
+- **Re-sending a post's pinned content hash cannot keep its approval over an edit.** A Studio
+  edit that changed targets or content under the old contract hash published to
+  destinations nobody approved; the hash is now recomputed and the approval invalidated.
+- **The Telegram todo list and its buttons are owner-only.** A member of an allowed group
+  could list, complete or delete the operator's personal tasks.
+- **A mission grant is enforced before the YOLO and `NAVIG_ALLOW_ALL_COMMANDS` bypasses.**
+  Both are process-global, so an AUTO mission next to a YOLO chat ran writes unchecked.
+- **`awk` with `system()` and `env CMD` are no longer read-only shell commands.** Both ran
+  arbitrary commands without an approval card on the chat and mission paths.
+- **`browser_fetch`'s Playwright stage never follows a navigation redirect itself.** The SSRF
+  route guard only saw the first url of a chain, so a 302 to an internal address was
+  rendered; the browser now starts from stage 1's validated final url.
+- **`web.api.get_json` / `post_json` re-check every redirect hop against the SSRF policy.**
+  urllib followed a 30x to cloud metadata or the local daemon with no further check.
+- **A tool blocked after the daemon started is blocked at once.** The live tool router and the
+  agent registry re-read `tools.blocked_tools` when `config.yaml` changes, so a
+  `navig config set tools.blocked_tools …` no longer waits for a restart. A failed re-read keeps
+  the last policy rather than lifting a block.
+- **`tools.require_confirmation` asks the operator.** A listed tool used to be refused by the
+  plan executor as a retried error, and the operator was never asked. It now goes to the
+  approval gate and runs once approved.
+- **A tool approval raised from a Telegram chat can be approved from that chat.** The gateway
+  now passes its session key to the agent, so the gate is filed under `telegram` and the
+  chat's user instead of the agent's random id.
+- **The read-only shell classifier no longer passes `ip`/`route`/`ifconfig` writes or curl's
+  clustered output flags.** `ip link set …`, `route add …`, `ifconfig eth0 down`, `curl -sSo f`,
+  `curl -o/tmp/f` and `curl -c jar` are no longer auto-approved as reads.
+- **An interrupted MCP read is not re-sent if the reconnected server now calls it an action**,
+  or no longer lists the tool.
+- **A GitHub Models key saved through Telegram or the Deck is found.** Both readers now accept
+  a vault credential stored as `api_key` (or `value`), not only `token`.
+- **Upgrading navig upgrades the dependencies it needs.** Core now requires
+  `navig-contacts>=0.3.0` (`navig contacts resolve`), `aiohttp>=3.14.3` below CPython 3.14 and
+  `cryptography>=50.0.0`, so `pip install -U navig` no longer keeps an older or vulnerable copy.
+- **`tools/release.sh` without `--publish` stops before anything public.** It builds and
+  verifies, then exits without pushing, tagging, creating the GitHub Release or recording
+  `latest.json`. It also regenerates the site snapshots into the commit it tags, so that
+  commit passes the snapshot guard.
+- **`lighthouse deploy` warns when the Cloudflare token was not stored.** A vault update that
+  fails (the credential vanished or became unreadable) is now reported as a failed store
+  instead of a silent success.
+- **`navig doctor` spots a stale `deck.api_key` mirror.** Key recovery now checks that the
+  vault mirror holds the key in config; a mirror of a different key shows a STALE warning
+  instead of "a config wipe is survivable".
+- **`cloud key --rotate` warns when the recovery mirror was not updated.** The vault mirror
+  write is checked, so a failed write no longer leaves the retired key recoverable without
+  a word.
+- **`connector connect --reconfigure` keeps the working key when the new one fails.** A
+  replacement that `connect()` rejects is rolled back to the previous vault value.
+- **`navig doctor` no longer migrates the vault.** An empty or older `vault.db` is reported
+  as pending an upgrade, read over a read-only connection, instead of being upgraded.
+- **`navig menu` finds the AI key onboarding stored.** Keys saved in the vault as
+  `<provider>/api_key` now reach the menu engine.
+- **`miniapp status` redacts a key after an existing URL query.** A deck URL registered
+  with `?x=y` no longer prints the deck api_key.
+- **`os serve --print-env` stores nothing.** A dry run on an empty vault no longer saves a
+  generated password it never shows.
+- **`os pair`, `os link` and `os devices` work with `deck.dev_mode` on.** They present
+  the configured `deck.api_key` instead of getting a 401 from the daemon.
+- **`deck.auth_max_age` is capped at 24 hours.** An oversized value no longer makes signed
+  Mini App initData replayable past the schema maximum.
+- **One caller can no longer lock out remote NAVIG OS pairing.** Pairing-code redeems are
+  limited per client address (10 a minute) under a higher install-wide ceiling, so a lost
+  device that keeps the tenant link cannot keep every other pairing attempt at 429.
+- **The deck inbox shows approvals that outlived a daemon restart.** Asks still held in the
+  durable approval record are listed and can be answered from the deck instead of
+  returning 404; an approval re-enters the turn, a denial consumes it.
+- **Echo's voice event stream connects cross-origin.** `/api/voice` now gets the same CORS
+  grant as `/api/events` and `/api/deck` for allowlisted origins.
+- **Unlocking a priced Bay app opens the right checkout.** The Store sends its slug, URL-encoded,
+  not its display name, and a tier-priced entry opens the tier checkout.
+- **`navig signals` Stripe setup no longer duplicates an endpoint.** It pages through every
+  webhook endpoint on the account before deciding to create one.
+- **Finished remote sign-in requests are deleted.** Expired, denied and used access requests
+  are pruned an hour after their deadline, so the local table no longer grows with every
+  sign-in.
+- **`navig blackbox capture` works with an older navig-blackbox engine.** On an engine
+  without `limit` it captures with the engine's default and says `--limit` needs 0.1.2.
+- **The execution-receipt schema requires `title` and `capability`.** A receipt valid under
+  the schema could not be parsed, because the dataclass cannot be built without them.
+- **`navig config show` no longer prints secrets in clear.** Tokens, passwords and API keys
+  (Twilio `auth_token`, `gateway.auth.token`, `mesh_token`, host SSH passwords) are shown as
+  `***REDACTED***`; pass `--include-secrets` to see them. Redaction now also walks a mapping
+  held under a sensitive key, so a redacted config export no longer ships `gateway.auth.token`.
+- **A failed Telegram voice download no longer logs the bot token.** The warning names the
+  Telegram file path instead of the download URL, which embeds the token.
+- **The browser SSRF guard no longer has two ways around it.** `browser_fetch` now renders with
+  service workers blocked (their fetches never reach Playwright routing) and installs the guard
+  on the whole context, and the route guard validates `ws://` / `wss://` connections as their
+  `http(s)` twins, closing any aimed at a private or metadata address.
+- **`browser.allowed_domains` is scoped to the host you wrote.** `payments.vendor.com` no longer
+  admits its sibling `attacker.vendor.com` (the match was widened to the registrable domain);
+  the host itself and its own subdomains still pass, in both the plain and stealth browser.
+- **Mailroom auto-replies hold their scope.** A policy alias `hello@a.example` no longer covers
+  `hello@b.example`, a `dmarc=pass` counts only for the From domain it names and never from ARC
+  results alone, and an approved alias send whose space config has disappeared goes to review.
+- **eBay credentials stay in their environment.** After `ebay env production`, sandbox tokens,
+  app tokens and keysets no longer authenticate, and sandbox location / policy ids are cleared.
+- **A podcast publish refuses a number and slug that name two different episodes** instead of
+  overwriting the audio of whichever row matched first.
+- **`photos views --apply` no longer deletes files it did not create.** Pruning now removes
+  only entries a previous apply recorded in its log, so pointing `--dest` at an existing folder
+  leaves the operator's own files (and folders) where they are.
+- **`navig-mini init` runs a downloaded wizard from a private temp file.** It used a fixed
+  `navig-mini-install.py` name in the shared temp dir that another user could pre-create or swap;
+  it now uses `mkstemp` and removes the file once the wizard exits.
+- **`navig mobile fs pull` needs a consent record**, like `media`: a raw device path is no
+  longer a way around the gate on private files.
+- **The pentest scope gate judges a URL by its host.** URL targets (`fuzz`, `crawl`, `sqlmap`,
+  `wpscan`) for an authorized domain are no longer refused, and `http://evil.com/?.acme.com` no
+  longer passes as `acme.com`.
+- **The social relay client keeps its bearer token on the relay.** A redirect to another origin
+  is refused instead of being followed with the `Authorization` header; `navig-social` also
+  declares `pyyaml`, which `connect` needs to write provider settings on a standalone install.
+- **`navig vault set openai/api-key` updates the provider credential** that LLM requests read,
+  and dotted paths stay inside their profile: `--profile sandbox` no longer overwrites the
+  default value, and `vault get <a.b> --profile …` answers from the profile asked for.
+- **`navig audio publish --upload` works with a vaulted NobiCast session.** A session stored
+  under `nobicast/session` was sent as the redacted `***`; it is now revealed. A renamed episode
+  is also found by its number, so a re-publish reuses the row instead of failing with a 409.
+- **`allowed_domains: ["*"]` allows every host again** in both browser controllers; host
+  scoping had turned the sole wildcard into "nothing is allowed".
+- **An AUTO distribution destination on the operator's allowlist is no longer blocked** by
+  the approval gate; the mode checks for automation policy and high risk still apply.
+- **`navig tt logout` also forgets the legacy `tiktok` vault slot**, `login --from-browser`
+  only accepts a `sessionid` that www.tiktok.com would receive, and the Chromium CDP fallback
+  now reads the `--profile` you asked for instead of `Default`.
+- **`navig email edge secrets` vaults a minted or rotated token only after the Worker accepts
+  it**, so a failed `wrangler secret bulk` no longer leaves reads failing with 401.
+- **`navig-email` declares `httpx`**, which the standalone `navig-email edge …` commands need.
+- **The SSRF guard no longer hands credentials to a cross-origin redirect.** `safe_fetch` and
+  `safe_get` follow redirects by hand, which skipped the HTTP library's rule of dropping
+  credentials when the origin changes. A redirect to another host now loses `auth`,
+  `cookies` and the Authorization, Proxy-Authorization and Cookie headers.
+- **Operator NAT64 prefixes are checked by the SSRF guard.** `net.ssrf.nat64_prefixes` (or
+  `SsrfPolicy(nat64_prefixes=...)`) lists Pref64 networks such as `2001:db8:64::/96`. The
+  guard unwraps the embedded IPv4 in those networks per RFC 6052, as it already did for
+  `64:ff9b::/96`, so they can no longer reach `169.254.169.254`.
+- **Standalone plugin stores enforce foreign keys.** Without navig installed, the navig-sdk
+  `BaseStore` opened SQLite with `foreign_keys` off. `ON DELETE CASCADE` never fired, so
+  deleting a contact left orphan routes and identifiers. It now matches navig's profiles.
+- **`safe_get` keeps cookies across the redirect chain it follows.** Each hop was a fresh
+  `requests.get`, so a cookie an intermediate 302 set (consent, load-balancer affinity,
+  anti-bot) never reached the target and `web_fetch` saw a default page. The chain now
+  runs on one `requests.Session`; the jar stays domain-scoped and every hop is re-checked.
+- **Space docs no longer point at the retired `navig flow run`.** The scribe, project,
+  freelance and social-media runbooks now use `navig ask "run the <name> workflow"`, and
+  the human-space `log-mood` skill merges into today's metrics row instead of appending.
+- **The repo-guard agent lock closes three holes.** `git merge-file` (which overwrites its
+  first file unless `-p`/`--stdout`) and `git merge-index` now need the main-checkout lock,
+  like every other mutating verb. Two sessions that start at the same moment can no longer
+  both claim an absent or expired lock: the claim is an exclusive create, re-decided inside.
+- **The session briefing knows its reader's own lock.** After a compaction or a resume, a
+  live lock held by the session being briefed reads as "held by THIS session" instead of
+  telling its holder that another session is working in the folder.
+- **The lost-work radar needs provenance for a renamed file.** A same-named file on the
+  base counts as the commit's work only when it was created there after the commit (or
+  holds the same blob); a later edit of an older, unrelated same-named file no longer hides
+  an unlanded addition.
+- **The agent lock no longer exempts a main-checkout mutation by text elsewhere in the line.**
+  `git -C /tmp/other status && git checkout main` is judged by the `-C` of the dangerous
+  invocation itself, and `git -C $wt …` is exempt only when the command assigns `$wt` an
+  absolute `.dev/worktrees` path — an unrelated mention in a comment no longer counts.
+- **The session briefing stops miscounting.** A detached HEAD is never listed as a
+  sweepable branch, and a failed `ls-tree` no longer reads a lost commit as superseded.
+- **A chat turn is no longer lost when Windows briefly locks the session file.** A virus scanner or the search indexer holding the file for a moment made saving the turn fail; NAVIG now waits and retries.
+- **A bad option no longer gets a "Did you mean" hint that swaps your command words.**
+- **Handing a Claude login to the brain survives a lost response.** The brain recognises a repeated hand-off of the same login and keeps the bundle it may already have refreshed; NAVIG OS waits longer and asks once more before reporting a failure.
+- **The PostgreSQL audit mirror no longer duplicates rows on a retried flush, and works with the shipped schema.** Each audit event now carries an `event_uuid`; on connect the mirror adds that column and the other missing `navig_audit` columns (additive `ALTER TABLE`).
+- **A hand release no longer fails halfway when the tag workflow gets there first.** `tools/release.sh` and `release.yml` both skip files already on PyPI, leave an existing GitHub Release's assets alone, and replay their `latest.json` commit on a moved `main`.
+
+### Security
+- **`browser_fetch` no longer opens a WebSocket or follows a subresource redirect to a private
+  address.** The browser guard sees only the first request of a redirect chain and no WebSockets.
+  Page navigations already refuse redirects; now every connection of that browser also goes through
+  a local proxy that checks the address it connects to. A browser proxy set for the whole system is
+  no longer used by `browser_fetch`. The agent's interactive browser tool still relies on the
+  first-request guard alone.
+- **A request is local because of its socket, never because a header says so.** The gateway
+  decided "this is the operator's own machine" from `X-Forwarded-For`, `CF-Connecting-IP`
+  or `True-Client-IP` before it looked at the connection, so any machine that could reach
+  the port could send `X-Forwarded-For: 127.0.0.1` and get every `/api/deck/*` route with
+  no credential, along with the routes that are local-only by design (vault, notes,
+  documents, pairing). Behind a reverse proxy that appends to `X-Forwarded-For`, the same
+  header worked from the internet. The connection must now be loopback, and every address
+  any forwarding header claims must be loopback too.
+- **`/api/memory/facts/*` and `/memory/review` answer this machine or the gateway token.**
+  They checked nothing: a network caller could export every stored fact, import its own,
+  and approve or reject pending ones.
+- **`GET /api/events` requires a deck credential.** The stream was open to every caller
+  unless `deck.telegram_only` was on, and under that lock it admitted any Telegram user
+  instead of the allowed ones. A browser passes the deck key as `?key=` (the Deck does);
+  this machine's own apps need nothing. A Deck built before this change and reaching a
+  daemon directly loses live updates until it is rebuilt, and keeps refreshing by polling.
+- **A pushed Telegram update needs the configured webhook secret.** With no secret
+  configured, which is every bot that long-polls, `POST /telegram/webhook` accepted any
+  update, including one carrying the operator's Telegram id. Such updates are refused; a
+  webhook configured without a secret now gets one generated, saved as
+  `telegram.webhook_secret` and registered with Telegram at startup. A refused update no
+  longer marks its id as seen, which let a forged request hide the real one.
+- **`navig-sdk` 2.17.1: login credentials are dropped when a redirect leaves the original site, and private-address blocking covers operator NAT64 prefixes.** These fixes were in the source but had never been published, because the version number had not moved.
+- **A Lighthouse edge now serves only the brain it was deployed for.** `navig lighthouse deploy`/`redeploy` sets `ALLOWED_TENANTS`; any other Bearer key or webhook path is refused before a Durable Object is created (edge 1.9.0). After rotating `deck.api_key`, run `navig lighthouse redeploy`.
 
 ## [3.35.0] — 2026-12-20
 
@@ -3492,7 +4774,6 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   restored at all; a rotation failed with a bare decryption error. The backup now leaves them
   out and names them, the rotation refuses by name, and `navig vault status` lists them.
 - **A fresh install's gateway no longer dies on `cannot import name 'add_sso_login'`.** navig 3.27.0 required `navig-vault>=0.8.0`, but the SSO-login code it imports was added to navig-vault without a version bump, so pip installed PyPI's older 0.8.0 and the gateway and Telegram worker crash-looped on every new machine (found on a clean Ubuntu 24.04 VM). The floors are now `navig-vault>=0.9.0` and `navig-media-core>=0.1.1`, and `scripts/check_plugin_version_drift.py` makes `publish-plugins.mjs` fail when a plugin's source changed under a version PyPI already has.
-- **The LAN join flow works again:** every `/install` route answered 500 (`GatewayConfig` has no `.get()`), so the documented one-liner join was dead on arrival — the handlers now read the real config attributes, and the joiner's `/mesh/ping` authenticates with the fleet mesh_token that flow distributes (it used to be 401'd while the script echoed "joined the mesh!" anyway).
 - **Audio Enhance saw no noise in very noisy recordings.** The noise floor was looked for 25 dB
   under the loud parts, which a recording at ~20 dB SNR never has, so heavy hiss read as "no
   noise"; and event detection found 0 onsets under it. The floor now comes from the quietest
@@ -3527,7 +4808,6 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   `PGPASSWORD`. `navig db shell` lets the client prompt instead. The log redactor now catches
   the attached `-p<password>` form. New: `navig security migrate-host-secrets --purge-backups`
   deletes the plaintext backups once each host provably resolves from the vault.
-- **Bootstrap content is LAN-only:** `/install`, `/install/windows|linux|mac|config` refuse non-private, non-loopback requesters with 403 instead of handing the fleet mesh_token to anyone who can reach the gateway — a gateway accidentally exposed to the internet now serves nothing on these routes. The token remains a peer credential only: it unlocks `/mesh/ping` and `/llm/chat`, never an admin endpoint.
 
 ## [3.27.0] — 2026-10-15
 
@@ -3844,7 +5124,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   "may be renamed without notice" signal, so an outside import turns an internal rename into an
   ImportError on a user's machine at call time, with no review in the change that caused it.
   Four runtime sites were doing this (`navig-devnet` and `navig-games` on `_AGENT_REGISTRY`,
-  `neng-email` on `_load_telegram_token`, `navig-agentctl` on `_utcnow`) and now use the public
+  `navig-email` on `_load_telegram_token`, `navig-agentctl` on `_utcnow`) and now use the public
   forms; the old private names remain as aliases so in-tree callers are unaffected.
   `core/tests/quality/test_plugins_do_not_import_core_privates.py` enforces this as a source guard,
   since it scans `plugins/` — which no `core/navig/**` name-match reaches. The rule and its SemVer
@@ -4818,7 +6098,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   real billing portal (cancel at period end, update your card, download invoices); before,
   it failed in live mode. Checkout no longer leaves a new discount coupon behind on every visit.
   navig.run gains a Terms page, and the privacy policy now explains how payments are handled.
-- **The `Plugins` step of `neng update` no longer implies work it does not do.** It printed
+- **The `Plugins` step of `navig update` no longer implies work it does not do.** It printed
   "N user plugin(s)" under a step titled "Plugins", in a command whose other steps really do
   update things — while `_step_pypi` runs `pip/uv install --upgrade navig` for the **core package
   only** and nothing in the command upgrades a plugin. It now reads "N installed — not upgraded by
@@ -4847,6 +6127,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   maintenance install <package>`.
 
 ### Fixed
+- **The LAN join flow works again:** every `/install` route answered 500 (`GatewayConfig` has no `.get()`), so the documented one-liner join was dead on arrival — the handlers now read the real config attributes, and the joiner's `/mesh/ping` authenticates with the fleet mesh_token that flow distributes (it used to be 401'd while the script echoed "joined the mesh!" anyway).
 - **SMS and WhatsApp notifications now send from every NAVIG process, not only the gateway.**
   The Telegram worker — which serves the Mini App and delivers about half of all due reminders
   — never set up messaging adapters, so an appointment reminder it delivered silently lost its
@@ -5388,7 +6669,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   explicit `plugin:owner/repo` parses to type `plugin`, which `_dest_for` had no branch for — it
   fell through to `store_dir()/skills/<id>`, i.e. a plugin installed where a *skill* loader looks.
   An inferred `github:owner/repo/plugins/x` parses to type `package` and went to
-  `packages_dir()` = `~/.neng/packs`, retired with the handler-pack removal in 2026-07 and scanned
+  `packages_dir()` = `~/.navig/packs`, retired with the handler-pack removal in 2026-07 and scanned
   by nothing. Both printed a success line and installed nothing usable. Both now forward to
   `hub.apply_action("plugin:…", "install")` — the same dispatcher `navig store install` already
   uses, so there is still exactly one install path. Sub-path specs, a non-default `@ref` (the host
@@ -6322,6 +7603,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Workspace names that only repeat their folder read properly.** A recorded name like "company-business" for `company-business-space` now shows as "Company Business" instead of the slug.
 
 ### Security
+- **Bootstrap content is LAN-only:** `/install`, `/install/windows|linux|mac|config` refuse non-private, non-loopback requesters with 403 instead of handing the fleet mesh_token to anyone who can reach the gateway — a gateway accidentally exposed to the internet now serves nothing on these routes. The token remains a peer credential only: it unlocks `/mesh/ping` and `/llm/chat`, never an admin endpoint.
 - **A phone's pairing code or key can never act as a brain link, and back.** Device codes and
   tokens now carry a kind (`remote` or `brain`); each is accepted only where its kind is.
   The relay path that carries a linked machine's calls reaches the deck API only, with a
@@ -6820,9 +8102,9 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **34 commands NAVIG serves were missing from the shipped command manifest, and two more
   surfaced right behind them.** `generated/commands.json` and its three siblings are what
   ship — the completion source, the markdown reference, and anything reading the manifest
-  instead of importing the CLI. They had drifted, so `navig contacts` (15), `navig mobile ui`
-  (17), `navig paperwork` (6) and `navig pipeline` (8) were absent from tab-completion and
-  the reference despite working. Separately, `navig plugin list` / `navig plugins list` had
+  instead of importing the CLI. They had drifted, so 9 `navig contacts` commands, 17 `navig
+  mobile ui`, 6 `navig paperwork` and 2 `navig pipeline` commands were absent from
+  tab-completion and the reference despite working. Separately, `navig plugin list` / `navig plugins list` had
   gained a `--json` flag that was documented nowhere.
 
   The drift accumulated across four independent work areas, none of which regenerated,
@@ -7937,6 +9219,13 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   it means enabling ruff's whole preview channel, and on the same baseline it found 37 where
   this finds 49.)
 - **`navig telegram topics` was dead on every current install.** Telegram moved the
+  forum-topic methods from the `channels` namespace to `messages` and telethon followed in
+  1.44, so the call raised `ImportError: cannot import name 'GetForumTopicsRequest'`. It now
+  resolves the request class from either namespace, and passes `peer=` (the new signature)
+  instead of `channel=`. A second, quieter bug went with it: the single `limit=100` request
+  silently truncated any larger forum — it now pages through all of them, de-duplicating
+  overlapping pages and refusing to spin when the offset stops advancing. `topics` also
+  gained `--limit` and `--json`.
 - **My own command guards recorded seven WORKING commands as broken.** Flag checking read
   `cmd.params`, but Click appends the help option at *parse* time — so `.params` omits it and
   every documented `<cmd> --help` was reported as rejecting a flag it plainly accepts.
@@ -7952,14 +9241,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (only `--format`/`--limit`, and the destination is a required **argument**, not a redirect),
   `clear --keep-days/--status` (all-or-nothing). Each now states the real surface and gives the
   working alternative — `history list --status failed --json` for filtered export,
-  `history show` before an undo. Recorded debt **223 → 203**, nothing added.ram moved the
-  forum-topic methods from the `channels` namespace to `messages` and telethon followed in
-  1.44, so the call raised `ImportError: cannot import name 'GetForumTopicsRequest'`. It now
-  resolves the request class from either namespace, and passes `peer=` (the new signature)
-  instead of `channel=`. A second, quieter bug went with it: the single `limit=100` request
-  silently truncated any larger forum — it now pages through all of them, de-duplicating
-  overlapping pages and refusing to spin when the offset stops advancing. `topics` also
-  gained `--limit` and `--json`.
+  `history show` before an undo. Recorded debt **223 → 203**, nothing added.
 
 
 ### Fixed
@@ -8404,6 +9686,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   prompt files too, counting bare references as well as backticked ones (in a prompt file the whole
   document is instruction to a model). The other 100 prompt sources were clean — a real negative
   result, not an unchecked assumption.
+- **An interrupted MCP call is no longer silently re-sent.** `MCPClient.call_tool` caught
   `ConnectionError` from the transport, reconnected, and re-sent the identical request — but the
   request had already been written and drained, so the server may well have executed it.
   Re-sending applies a write twice. "Outcome unknown" is a distinct state from "it failed", and
@@ -8488,6 +9771,9 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   reservation on the machine that found this (the gateway's 8789 survives only by landing in a
   one-port gap between two reserved blocks).
 - **`MCPTool`/`MCPToolSpec` no longer discard the server's `annotations`.** They parsed only
+  `name`/`description`/`inputSchema`, so `readOnlyHint` — the one field that lets a well-behaved
+  server's read run without prompting — was thrown away at discovery and every third-party tool
+  looked identical to the gate.
 - **Printed advice that names a command NAVIG does not have.** Found by sweeping the tree for
   command text inside string literals and resolving each against the real CLI. `navig doctor`'s
   corrupt-database row — advice given at the worst possible moment — said "restore from a backup
@@ -8509,9 +9795,6 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   live outage. Two new guards resolve the full argv — command path *and* flags — through the real
   Click tree, the flag half being the easier to miss: `host show` resolves perfectly and the entry
   was still broken.
-  `name`/`description`/`inputSchema`, so `readOnlyHint` — the one field that lets a well-behaved
-  server's read run without prompting — was thrown away at discovery and every third-party tool
-  looked identical to the gate.
 - **Deregistering an MCP server now removes the tools it dropped.** `_deregister_tools` derived
   its removal list from the server's *current* tool list, but `refresh_tools` deregisters *before*
   refreshing — so a tool the server had stopped advertising was never removed and stayed callable
@@ -8690,6 +9973,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   rebuilds a stale index once (gated on `PRAGMA user_version`) while recording the self-heal as an
   incident so a repair is never silent. A new guard pins every command the remedy names to a real
   registered CLI verb, so the advice cannot rot into a wild goose chase.
+- **Harbor's test suite wrote into the operator's live `navig doctor` report.** Found by reading
   the real health surface rather than the test output: Config Health showed two ⚠ incidents about a
   space whose manifest "could not be parsed", pointing at
   `…/Temp/pytest-of-<user>/pytest-1166/test_broken_manifest_never_bri0/space/.navig/space.json` —
@@ -9166,13 +10450,13 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   proceeds exactly as before.
 - **📝 Transcript and 🎧 Audio actions on the TikTok card.** A TikTok description is very often a
   single hashtag, so a briefing built from it alone describes almost nothing — the spoken content
-  was unreachable. **Transcript** pulls the audio track only (a fraction of the bytes) and runs it
-  through the existing speech-to-text path; **Audio** sends that track as a playable file. Both
-  reuse the card's `download` permission gate. `engine.fetch_file(audio_only=True)` is the shared
-  primitive, and `brief_meta(transcript=…)` folds a transcript into the briefing when one is
-  supplied. Silence is reported as silence (`No speech detected`) rather than as a failure —
-  a muted clip is a real answer, and calling it an error sends the operator hunting a
-  configuration problem that does not exist.
+  was unreachable. **Transcript** downloads the clip, runs its audio through the existing
+  speech-to-text path and OCRs its on-screen text; **Audio** sends the audio track as a playable
+  file. Both reuse the card's `download` permission gate. `engine.fetch_file(audio_only=True)` is
+  the shared primitive, and `brief_meta(transcript=…)` folds a transcript into the briefing when
+  one is supplied. An empty clip is reported as such ("Nothing to read — no speech and no
+  on-screen text…") rather than as a failure — a muted clip is a real answer, and calling it an
+  error sends the operator hunting a configuration problem that does not exist.
 - **`TelegramChannel.send_audio`** (sendAudio Bot API) — the channel could send a voice note
   (OGG/Opus only) or an inert document, but not a playable audio track with title/performer.
 
@@ -9548,10 +10832,11 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   everything knowable before writing, but a render-time failure can still happen
   mid-walk: a filter erroring on real data, a `source` that vanished between validate
   and generate, a disk error. The tree is now built in a staging directory and merged
-  into the destination only once it is complete, so a failed scaffold leaves nothing —
-  not even an empty directory. `dirs_exist_ok` merges rather than replaces, so
-  generating into a directory that already holds unrelated files still preserves them,
-  and `copy2` carries over the modes applied during staging.
+  into the destination only once it is complete, so a failure while rendering leaves
+  nothing — not even an empty directory. The final merge itself is not atomic: an I/O
+  error during that copy can still leave part of it behind. `dirs_exist_ok` merges
+  rather than replaces, so generating into a directory that already holds unrelated
+  files still preserves them, and `copy2` carries over the modes applied during staging.
   This is the pattern the class already used for the remote path; that path now renders
   straight into its own temp directory instead of staging into a second one.
 - **Every billing webhook acked `ok: true` over a FAILED licence mint.** All three provider

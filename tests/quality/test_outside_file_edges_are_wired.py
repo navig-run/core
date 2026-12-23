@@ -78,8 +78,41 @@ def _reachable_without_an_edge(rel: str) -> bool:
 NOT_WIRED_ON_PURPOSE: dict[tuple[str, str], str] = {}
 
 
+def _is_path_of_this_file(node: ast.AST) -> bool:
+    """``Path(__file__)`` or ``Path(__file__).resolve()`` -- the test file itself."""
+    if (
+        isinstance(node, ast.Call)
+        and not node.args
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "resolve"
+    ):
+        node = node.func.value
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "Path"
+        and len(node.args) == 1
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id == "__file__"
+    )
+
+
 def _parents_index(node: ast.AST) -> int | None:
-    """``Path(__file__).resolve().parents[N]`` -> ``N``."""
+    """``Path(__file__).resolve().parents[N]`` -> ``N``.
+
+    Also the ``.parent`` chain spelling of the same root: ``Path(__file__).parent`` is
+    ``parents[0]``, so K ``.parent`` hops are ``parents[K - 1]``. A test that read
+    ``core/pyproject.toml`` as ``Path(__file__).resolve().parent.parent.parent /
+    "pyproject.toml"`` (``tests/install/test_install.py``) derived nothing, and the
+    version guard ran in no tier when the version changed.
+    """
+    if isinstance(node, ast.Attribute) and node.attr == "parent":
+        hops = 0
+        cur: ast.AST = node
+        while isinstance(cur, ast.Attribute) and cur.attr == "parent":
+            hops += 1
+            cur = cur.value
+        return hops - 1 if _is_path_of_this_file(cur) else None
     if not isinstance(node, ast.Subscript):
         return None
     val = node.value
@@ -108,9 +141,41 @@ def _flatten(node: ast.AST) -> tuple[str, list[str]] | None:
             return None
         segs.append(seg.value)
         cur = cur.left
-    if not isinstance(cur, ast.Name) or not segs:
+    if isinstance(cur, ast.Call) and not cur.args and isinstance(cur.func, ast.Name):
+        base = _helper_key(cur.func.id)    # `_repo_root() / "a"` -- a root-returning helper
+    elif isinstance(cur, ast.Name):
+        base = cur.id
+    else:
         return None
-    return cur.id, list(reversed(segs))
+    if not segs:
+        return None
+    return base, list(reversed(segs))
+
+
+def _helper_key(name: str) -> str:
+    """The ``roots`` key of a zero-argument helper call, kept apart from variable names."""
+    return f"{name}()"
+
+
+def _root_helpers(tree: ast.Module) -> dict[str, int]:
+    """Module-level ``def f(): return Path(__file__).resolve().parents[N]`` -> ``{f: N}``.
+
+    A test that reaches the repo through a helper -- ``_repo_root() / "installers" / ...``
+    in ``tests/installer/test_installer_artifacts.py`` -- names no root variable, so the
+    chain walk saw nothing and the installers it reads selected no test when they changed.
+    """
+    found: dict[str, int] = {}
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef) or node.args.args:
+            continue
+        body = node.body
+        if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+            body = body[1:]                  # a docstring
+        if len(body) == 1 and isinstance(body[0], ast.Return) and body[0].value is not None:
+            n = _parents_index(body[0].value)
+            if n is not None:
+                found[node.name] = n
+    return found
 
 
 def _flatten_anchored_on_file(node: ast.AST) -> tuple[int, list[str]] | None:
@@ -212,11 +277,17 @@ def _subjects(path: Path) -> set[str]:
     # `Path(__file__).parent.parent`, used by 32 files, and exactly one of those also
     # names a directory outside core/ — in a DOCSTRING, quoting the product bug the test
     # is about (`_get_scripts_dir` resolving inside the package). Zero real subjects.
-    roots_a_path = "parents[" in text
+    #
+    # Re-measured since: `tests/install/test_install.py` reads `core/pyproject.toml` as
+    # `Path(__file__).resolve().parent.parent.parent`, a real subject the filter dropped.
+    # So the `.parent` spelling is let through too; `_parents_index` decides precisely.
+    roots_a_path = "parents[" in text or ("__file__" in text and ".parent" in text)
     # The import markers are the literal spellings `_imported_test_infrastructure`
     # recognises. A looser `"tests" in text` matches nearly every file in a directory
     # called tests/ and put the parse back for all of them: 3.7s -> 9.3s, for nothing.
-    imports_infra = "from tests" in text or "import tests" in text
+    # `from ._helper import x` is the relative spelling of the same binding
+    # (`tests/installer/_service_mock.py`, imported by two installer suites).
+    imports_infra = "from tests" in text or "import tests" in text or "from ." in text
     if not roots_a_path and not imports_infra:
         return set()
     try:
@@ -224,9 +295,11 @@ def _subjects(path: Path) -> set[str]:
     except SyntaxError:
         return set()
     if not roots_a_path:                     # import-derived subjects only
-        return _imported_test_infrastructure(tree)
+        return _imported_test_infrastructure(tree, path)
 
-    roots: dict[str, Path] = {}
+    roots: dict[str, Path] = {
+        _helper_key(name): path.resolve().parents[n] for name, n in _root_helpers(tree).items()
+    }
     literals: dict[str, list[str]] = {}
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign) or len(node.targets) != 1:
@@ -237,6 +310,15 @@ def _subjects(path: Path) -> set[str]:
         n = _parents_index(node.value)
         if n is not None:
             roots[target.id] = path.resolve().parents[n]
+            continue
+        value = node.value                  # root = _repo_root()
+        if (
+            isinstance(value, ast.Call)
+            and not value.args
+            and isinstance(value.func, ast.Name)
+            and _helper_key(value.func.id) in roots
+        ):
+            roots[target.id] = roots[_helper_key(value.func.id)]
             continue
         flat = _flatten(node.value)         # ROOT = <known root> / "x"
         if flat and flat[0] in roots:
@@ -294,11 +376,11 @@ def _subjects(path: Path) -> set[str]:
             continue
         found.add(rel)
 
-    found |= _imported_test_infrastructure(tree)
+    found |= _imported_test_infrastructure(tree, path)
     return found
 
 
-def _imported_test_infrastructure(tree: ast.Module) -> set[str]:
+def _imported_test_infrastructure(tree: ast.Module, path: Path | None = None) -> set[str]:
     """Subjects reached by IMPORT rather than by path: ``from tests import conftest``.
 
     The other derivation asks which repo file a test READS. A guard whose subject is test
@@ -308,10 +390,26 @@ def _imported_test_infrastructure(tree: ast.Module) -> set[str]:
 
     Only non-``test_*`` modules under ``tests/`` count: importing a sibling test file is
     ordinary, and that file is already always-run when it changes.
+
+    A RELATIVE import (``from ._service_mock import x``) is resolved against ``path``,
+    the importing file: it binds a helper exactly as the absolute spelling does, and
+    ignoring ``level > 0`` left ``tests/installer/_service_mock.py`` selecting nothing.
     """
     found: set[str] = set()
     dotted: set[str] = set()
     for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.level > 0 and path is not None:
+            try:
+                pkg = path.resolve().parents[node.level - 1]
+                pkg_parts = list(pkg.relative_to(CORE_TESTS.resolve()).parts)
+            except (IndexError, ValueError):  # not inside core/tests
+                continue
+            base = ["tests", *pkg_parts]
+            if node.module:
+                dotted.add(".".join([*base, *node.module.split(".")]))
+            else:                            # `from . import _helper`
+                dotted.update(".".join([*base, a.name]) for a in node.names)
+            continue
         if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             if node.module == "tests":
                 dotted.update(f"tests.{a.name}" for a in node.names)
@@ -489,3 +587,43 @@ def test_exemptions_are_real() -> None:
         "NOT_WIRED_ON_PURPOSE names pairs that no longer exist — delete them:\n  "
         + "\n  ".join(ghosts)
     )
+
+
+def test_the_detector_follows_a_root_returning_helper() -> None:
+    """`_repo_root() / "x"` and `root = _repo_root(); root / "x"` both derive the subject."""
+    tree = ast.parse(
+        "from pathlib import Path\n"
+        "def _root():\n"
+        '    """The core dir."""\n'
+        "    return Path(__file__).resolve().parents[2]\n"
+    )
+    assert _root_helpers(tree) == {"_root": 2}
+    chain = ast.parse('_root() / "installers" / "x.ps1"', mode="eval").body
+    assert _flatten(chain) == (_helper_key("_root"), ["installers", "x.ps1"])
+    # The review's case: both spellings live in this file, and both installers derive.
+    subjects = _subjects(CORE_TESTS / "installer" / "test_installer_artifacts.py")
+    assert {
+        "core/installers/install_navig_windows.ps1",    # _repo_root() / ...
+        "core/tests/installer/install.bats",            # root = _repo_root(); root / ...
+    } <= subjects, subjects
+
+
+def test_the_detector_follows_a_parent_chain() -> None:
+    """``Path(__file__).resolve().parent.parent.parent`` is ``parents[2]``."""
+    chain = ast.parse("Path(__file__).resolve().parent.parent.parent", mode="eval").body
+    assert _parents_index(chain) == 2
+    assert _parents_index(ast.parse("Path(__file__).parent", mode="eval").body) == 0
+    # A `.parent` chain on anything other than this file is not a root.
+    assert _parents_index(ast.parse("Path(navig.__file__).parent", mode="eval").body) is None
+    assert _parents_index(ast.parse("tmp_path.parent.parent", mode="eval").body) is None
+    subjects = _subjects(CORE_TESTS / "install" / "test_install.py")
+    assert "core/pyproject.toml" in subjects, subjects
+
+
+def test_the_detector_resolves_a_relative_helper_import() -> None:
+    """``from ._service_mock import x`` binds ``tests/installer/_service_mock.py``."""
+    subjects = _subjects(CORE_TESTS / "installer" / "test_installer_service.py")
+    assert "core/tests/installer/_service_mock.py" in subjects, subjects
+    tree = ast.parse("from . import _service_mock\nfrom .test_other import x\n")
+    found = _imported_test_infrastructure(tree, CORE_TESTS / "installer" / "test_x.py")
+    assert found == {"core/tests/installer/_service_mock.py"}, found

@@ -287,7 +287,11 @@ async def handle_council_run(request: "web.Request") -> "web.Response":
         timeout_s = max(_MIN_TIMEOUT_S, min(timeout_s, _MAX_TIMEOUT_S))
     stream = bool(body.get("stream"))
 
-    formation = await asyncio.to_thread(_active_formation)
+    try:
+        formation = await asyncio.to_thread(_active_formation)
+    except Exception as exc:  # noqa: BLE001 — keep the deck error envelope
+        logger.warning("council run: active formation failed to load: %s", exc)
+        return _err(f"could not load the active formation: {exc}", 500)
     if formation is None or not formation.loaded_agents:
         return _err(
             "no active formation with loaded agents — initialize one with "

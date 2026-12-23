@@ -26,6 +26,8 @@ AST scan. Precision here comes from naming the two modules explicitly.
 from __future__ import annotations
 
 import ast
+import functools
+import os
 from pathlib import Path
 
 import pytest
@@ -65,33 +67,90 @@ def _module_stem(rel_path: str) -> str:
     return Path(rel_path).stem
 
 
-def _references(rel_path: str, public: set[str]) -> list[str]:
-    """Production files that import the module or any of its public names."""
-    stem = _module_stem(rel_path)
-    target = (_CORE_NAVIG / rel_path).resolve()
-    found: list[str] = []
+_REPO = _CORE_NAVIG.parents[1]
+# Every shipped Python root, not just the kernel: a plugin, an app's Python, core/tools or
+# private/harbor wiring one of these makes the NOT WIRED warning just as false.
+_PRODUCTION_ROOTS = ("core/navig", "core/tools", "plugins", "private", "apps")
+_NOT_PRODUCTION = frozenset({
+    "tests", "test", "build", "dist", "node_modules", ".venv", "venv", "__pycache__", ".lab",
+})
 
-    for path in _CORE_NAVIG.rglob("*.py"):
-        if path.resolve() == target or "__pycache__" in path.parts:
+
+def _production_files(repo: Path) -> list[Path]:
+    out: list[Path] = []
+    for rel in _PRODUCTION_ROOTS:
+        for dirpath, dirnames, filenames in os.walk(repo / rel):
+            dirnames[:] = [d for d in dirnames if d not in _NOT_PRODUCTION]
+            out += [Path(dirpath) / f for f in filenames if f.endswith(".py")]
+    return out
+
+
+def _package_of(path: Path) -> list[str]:
+    """The dotted package a file lives in, by climbing while `__init__.py` exists."""
+    parts: list[str] = []
+    cur = path.parent
+    while (cur / "__init__.py").is_file():
+        parts.insert(0, cur.name)
+        cur = cur.parent
+    return parts
+
+
+def _import_hits(tree: ast.AST, package: list[str], target: str, public: set[str]) -> list[str]:
+    """Imports in ``tree`` that reach dotted module ``target`` or its public names.
+
+    Resolved, not pattern-matched: ``from navig.core import model_routing`` and
+    ``from . import model_routing`` import the module through its PARENT package, and a
+    public name only counts when it comes from the module itself or that parent (a
+    re-export) — ``from navig.other import get_routing_config`` is somebody else's.
+    """
+    parent, _, stem = target.rpartition(".")
+    hits: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package[: len(package) - (node.level - 1)] if node.level > 1 else package
+                module = ".".join([*base, *([node.module] if node.module else [])])
+            else:
+                module = node.module or ""
+            names = {a.name for a in node.names}
+            if module == target or module.startswith(target + "."):
+                hits.append(f"from {module} import …")
+            elif module == parent and stem in names:
+                hits.append(f"from {module} import {stem}")
+            elif module == parent and public & names:
+                hits.append(f"imports {sorted(public & names)} from {module}")
+        elif isinstance(node, ast.Import):
+            if any(a.name == target or a.name.startswith(target + ".") for a in node.names):
+                hits.append(f"import {target}")
+    return hits
+
+
+def _references(rel_path: str, public: set[str], repo: Path = _REPO) -> list[str]:
+    """Production files that import the module or any of its public names."""
+    target_path = (repo / "core" / "navig" / rel_path).resolve()
+    target = "navig." + rel_path.removesuffix(".py").replace("/", ".")
+    found: list[str] = []
+    for path, package, imports in _parsed_imports(repo):
+        if path.resolve() == target_path:
             continue
+        rel = path.relative_to(repo).as_posix()
+        found += [f"{rel}: {hit}" for hit in _import_hits(imports, package, target, public)]
+    return found
+
+
+@functools.lru_cache(maxsize=2)
+def _parsed_imports(repo: Path) -> list[tuple[Path, list[str], ast.Module]]:
+    """Parse the tree ONCE for every parametrized module, keeping only import statements
+    (a whole-tree AST per entry was 4 x 3,000 parses and far more memory than needed)."""
+    out: list[tuple[Path, list[str], ast.Module]] = []
+    for path in _production_files(repo):
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):  # a template / relic, not shipped code
             continue
-
-        rel = path.relative_to(_CORE_NAVIG).as_posix()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module:
-                if stem in node.module.split("."):
-                    found.append(f"{rel}: from {node.module} import …")
-                else:
-                    hit = public & {a.name for a in node.names}
-                    if hit:
-                        found.append(f"{rel}: imports {sorted(hit)}")
-            elif isinstance(node, ast.Import):
-                if any(stem in a.name.split(".") for a in node.names):
-                    found.append(f"{rel}: import …{stem}")
-    return found
+        imports = [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))]
+        out.append((path, _package_of(path), ast.Module(body=imports, type_ignores=[])))
+    return out
 
 
 @pytest.mark.parametrize("rel_path", sorted(_DORMANT))
@@ -118,3 +177,93 @@ def test_the_module_still_exists_and_still_carries_the_warning(rel_path: str):
         f"{rel_path} is listed here as dormant but its docstring no longer says so; "
         "the two must agree or one of them is misleading."
     )
+
+
+def _hits(src: str, package: str = "navig.core") -> list[str]:
+    return _import_hits(
+        ast.parse(src),
+        package.split("."),
+        "navig.core.model_routing",
+        _DORMANT["core/model_routing.py"],
+    )
+
+
+def test_import_detection_sees_every_wiring_form():
+    """The parent-package and relative forms used to slip past the scan."""
+    assert _hits("from navig.core import model_routing\n")
+    assert _hits("from . import model_routing\n")
+    assert _hits("from .model_routing import is_simple_turn\n")
+    assert _hits("from ..core import model_routing\n", package="navig.agent")
+    assert _hits("from navig.core.model_routing import choose_cheap_model_route\n")
+    assert _hits("import navig.core.model_routing\n")
+    assert _hits("from navig.core import get_routing_config\n")  # a re-export
+
+
+def test_a_same_named_import_from_elsewhere_is_not_a_caller():
+    """A generic public name from another module is somebody else's function."""
+    assert _hits("from navig.other import get_routing_config, is_simple_turn\n") == []
+    assert _hits("from navig.other import model_routing\n") == []
+    assert _hits("from . import model_routing\n", package="navig.agent") == []
+
+
+def test_callers_outside_core_navig_are_found(tmp_path: Path):
+    """A plugin, core/tools or an app wiring the module makes the warning false too."""
+    (tmp_path / "core" / "navig" / "core").mkdir(parents=True)
+    (tmp_path / "core" / "navig" / "core" / "model_routing.py").write_text("", encoding="utf-8")
+    pkg = tmp_path / "plugins" / "navig-x" / "navig_x"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "route.py").write_text(
+        "from navig.core.model_routing import choose_cheap_model_route\n", encoding="utf-8"
+    )
+    tests = tmp_path / "plugins" / "navig-x" / "tests"
+    tests.mkdir()
+    (tests / "test_route.py").write_text("from navig.core import model_routing\n", encoding="utf-8")
+    (tmp_path / "core" / "tools").mkdir()
+    (tmp_path / "core" / "tools" / "probe.py").write_text(
+        "import navig.core.model_routing\n", encoding="utf-8"
+    )
+
+    found = _references("core/model_routing.py", _DORMANT["core/model_routing.py"], tmp_path)
+    assert sorted(f.split(":")[0] for f in found) == [
+        "core/tools/probe.py",
+        "plugins/navig-x/navig_x/route.py",
+    ], found
+
+
+def _fake_connectors_repo(tmp_path: Path, importer: str, source: str) -> Path:
+    root = tmp_path / "core" / "navig"
+    for rel in ("connectors/smart_linker.py", importer):
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for pkg in [path.parent, *path.parent.parents]:
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            if pkg == root:
+                break
+    (root / "connectors" / "smart_linker.py").write_text("class SmartLinker: ...\n", "utf-8")
+    (root / importer).write_text(source, encoding="utf-8")
+    return tmp_path
+
+
+@pytest.mark.parametrize(
+    "importer,source",
+    [
+        ("agent/runner.py", "from navig.connectors import smart_linker\n"),
+        ("connectors/hub.py", "from . import smart_linker\n"),
+        ("connectors/sub/deep.py", "from .. import smart_linker\n"),
+    ],
+)
+def test_a_module_imported_by_name_from_its_package_is_seen(
+    tmp_path: Path, importer: str, source: str
+):
+    """The module name sits in ``node.names`` (``node.module`` is the package, or None for
+    a relative import) — a detector reading only ``node.module`` missed every one."""
+    repo = _fake_connectors_repo(tmp_path, importer, source)
+
+    assert _references("connectors/smart_linker.py", {"SmartLinker"}, repo=repo), source
+
+
+def test_a_same_named_module_in_another_package_is_not_a_reference(tmp_path: Path):
+    repo = _fake_connectors_repo(tmp_path, "other/user.py", "from . import smart_linker\n")
+
+    assert not _references("connectors/smart_linker.py", {"SmartLinker"}, repo=repo)

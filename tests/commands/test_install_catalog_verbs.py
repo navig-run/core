@@ -4,8 +4,8 @@ Measured 2026-12-19: `show`, `freeze`, `status`, `search` and `browse` each prin
 "not yet implemented" and returned. `navig install search docker` then added "No assets
 found matching 'docker'" (nothing had been searched) and `--json` printed `[]`; all five
 exited 0. `search` and `browse` now read the Bay catalog that already ships in the
-package; `show` and `status` read what is on disk; `freeze` fails honestly, because an
-install records no version to freeze.
+package; `show` and `status` read what is on disk. `freeze` failed honestly until
+installs recorded their source (`test_install_lifecycle.py`).
 
 Two more faults sat beside them: `install list` named two of the seven kinds
 `install add` writes, and `install remove` deleted a whole Space folder without asking —
@@ -145,18 +145,11 @@ def test_an_install_without_a_catalog_fails_instead_of_reporting_nothing(monkeyp
     assert "[]" not in result.output
 
 
-def test_freeze_does_nothing_yet_and_says_so() -> None:
-    result = runner.invoke(install.install_app, ["freeze"])
-    assert result.exit_code == 1
-    assert "not available yet" in result.output
-
-
-def test_help_lists_the_verbs_that_work_and_not_the_one_that_does_not() -> None:
+def test_help_lists_every_verb_that_works() -> None:
     result = runner.invoke(install.install_app, ["--help"])
     assert result.exit_code == 0
     listed = [line.split()[1] for line in result.output.splitlines() if line.startswith("│ ")]
-    assert {"search", "browse", "list", "show", "status"} <= set(listed)
-    assert "freeze" not in listed
+    assert {"search", "browse", "list", "show", "status", "freeze"} <= set(listed)
 
 
 # ── what is installed: list, show, status, remove ────────────────────────────

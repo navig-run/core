@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import functools
 import logging
+import math
 import os
 import posixpath
 import re
@@ -403,19 +404,27 @@ def _has_suspended_thread(p: "psutil.Process") -> bool:
         return False
 
 
-def _cpu_total(p: "psutil.Process") -> float:
-    """CPU seconds burnt by *p* and every descendant, or 0.0 when unreadable."""
+def _cpu_by_process(pid: int) -> dict[tuple[int, float], float]:
+    """CPU seconds of *pid* and every descendant, keyed by (pid, create time).
+
+    Per process, never summed first: a worker that exits mid-sample would take its
+    lifetime total out of the sum and hide what the rest of the tree burnt.
+    """
+    out: dict[tuple[int, float], float] = {}
     try:
-        total = 0.0
-        for proc in [p, *p.children(recursive=True)]:
+        root = psutil.Process(pid)
+        for proc in [root, *root.children(recursive=True)]:
             try:
                 ct = proc.cpu_times()
+                born = float(proc.create_time())
             except (psutil.NoSuchProcess, psutil.AccessDenied):
                 continue
-            total += float(getattr(ct, "user", 0.0)) + float(getattr(ct, "system", 0.0))
-        return total
-    except (psutil.NoSuchProcess, psutil.AccessDenied, OSError):
-        return 0.0
+            out[(int(proc.pid), born)] = float(getattr(ct, "user", 0.0)) + float(
+                getattr(ct, "system", 0.0)
+            )
+    except (psutil.NoSuchProcess, psutil.AccessDenied, OSError, TypeError, ValueError):
+        return out
+    return out
 
 
 def find_orphan_processes() -> list[ProcInfo]:
@@ -474,25 +483,20 @@ def sample_cpu_delta(procs: list[ProcInfo], seconds: float = 3.0) -> list[ProcIn
     """
     if not _psutil_available() or not procs:
         return procs
-    before: dict[int, float] = {}
+    before: dict[Any, dict[tuple[int, float], float]] = {}
     for row in procs:
-        pid = row.get("pid")
-        try:
-            before[pid] = _cpu_total(psutil.Process(int(pid)))
-        except (psutil.NoSuchProcess, psutil.AccessDenied, TypeError, ValueError):
-            before[pid] = 0.0
+        before[row.get("pid")] = _cpu_by_process(row.get("pid"))
     if seconds > 0:
         time.sleep(seconds)
     for row in procs:
-        pid = row.get("pid")
-        try:
-            after = _cpu_total(psutil.Process(int(pid)))
-        except (psutil.NoSuchProcess, psutil.AccessDenied, TypeError, ValueError):
-            after = 0.0
-        start = before.get(pid, 0.0)
-        row["cpu_before"] = round(start, 2)
-        row["cpu_after"] = round(after, 2)
-        row["cpu_delta"] = round(max(0.0, after - start), 2)
+        after = _cpu_by_process(row.get("pid"))
+        start = before.get(row.get("pid"), {})
+        row["cpu_before"] = round(sum(start.values()), 2)
+        row["cpu_after"] = round(sum(after.values()), 2)
+        # A process born inside the window spent all of its time inside it.
+        row["cpu_delta"] = round(
+            sum(max(0.0, total - start.get(key, 0.0)) for key, total in after.items()), 2
+        )
     return procs
 
 
@@ -945,6 +949,18 @@ def _ancestors(pid: int, ppids: dict[int, int]) -> set[int]:
     return out
 
 
+def check_idle_hours(idle_hours: float) -> float:
+    """``idle_hours`` when it is a usable threshold, else ValueError.
+
+    A negative (or zero, or NaN) threshold makes every session with no running tool
+    and a located transcript read as idle -- `navig kill claude-idle` would reap
+    sessions written to a second ago.
+    """
+    if not math.isfinite(idle_hours) or idle_hours <= 0:
+        raise ValueError(f"--idle-hours must be a positive number of hours, not {idle_hours:g}")
+    return idle_hours
+
+
 def classify_claude_sessions(
     rows: list[ProcInfo],
     idle_hours: float = CLAUDE_IDLE_HOURS,
@@ -969,7 +985,7 @@ def classify_claude_sessions(
     Anything ambiguous is 'unknown'. The session running this code is 'self'.
     """
     now = now if now is not None else time.time()
-    limit_s = idle_hours * 3600
+    limit_s = check_idle_hours(idle_hours) * 3600
     by_sid, by_dir = index if index is not None else transcript_index(claude_config_dirs())
     if children is None or self_chain is None:
         ppids = _ppid_map() if _psutil_available() else {}

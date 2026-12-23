@@ -113,3 +113,13 @@ def test_probe_reports_live_when_only_the_budget_was_too_small(monkeypatch):
 
     assert status == "live", f"a live reasoning model reported as {status}"
     assert "budget" in detail
+
+
+@pytest.mark.parametrize("model", ["gpt-5-chat-latest", "gpt-5-chat"])
+def test_gpt5_chat_variants_keep_their_temperature(model):
+    """The chat variants accept temperature; dropping it silently lost the caller's
+    sampling setting."""
+    out = _sanitize_openai_body(_body(model), provider_name="openai")
+
+    assert out["temperature"] == 0.7
+    assert out["max_completion_tokens"] == 16

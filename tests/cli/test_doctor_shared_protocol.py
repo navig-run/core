@@ -127,6 +127,30 @@ def test_a_twin_that_has_moved_fails_and_names_the_fix(ours, tmp_path, monkeypat
     assert "scripts/heavy-slot-lib.mjs" in line, "the remedy must name what to copy"
 
 
+def test_a_branch_behind_a_change_both_mains_carry_is_told_to_rebase(
+    ours, tmp_path, monkeypatch
+):
+    """The gate's 'behind' verdict: our origin/main and the twin's already agree on the
+    new protocol; only this checkout predates it. The twin test SKIPS that, so the row
+    must not claim every push fails, nor send the developer to copy and repin."""
+    v1 = {f: (ours / f).read_bytes() for f in FILES}
+    moved = {f: f"// v2 — both mains carry this\n{f}\n" for f in FILES}
+    for rel, body in moved.items():
+        (ours / rel).write_bytes(body.encode("utf-8"))
+    _run("add", "-A", cwd=ours)
+    _run("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "v2", cwd=ours)
+    _run("update-ref", "refs/remotes/origin/main", "HEAD", cwd=ours)
+    for rel, body in v1.items():  # this checkout still carries the old, pinned copy
+        (ours / rel).write_bytes(body)
+    twin = _repo(tmp_path, "schema", moved, remote=True)
+    _with_twin(monkeypatch, twin)
+
+    icon, ok, line = _row()
+    assert ok is False and icon == doctor._WARN, "behind is a rebase, not a blocked push"
+    assert "rebase" in line
+    assert "twins drifted" not in line
+
+
 def test_our_copy_changed_without_repinning_fails_first(ours, monkeypatch):
     """Before blaming the twin, say that THIS checkout is the one that drifted."""
     (ours / FILES[0]).write_text("// edited by a branch, pin untouched\n", encoding="utf-8")

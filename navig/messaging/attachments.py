@@ -15,6 +15,11 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+#: A media asset on a slow CDN routinely takes longer than httpx's 5 s default, and a
+#: timeout here fails the whole media send. Read generously; still fail fast on connect.
+_FETCH_TIMEOUT_S = 60.0
+_FETCH_CONNECT_TIMEOUT_S = 10.0
+
 
 async def attachment_bytes(att: dict[str, Any], session: Any = None) -> bytes | None:
     # ``session`` is accepted for backward compatibility but intentionally NOT used
@@ -52,7 +57,13 @@ async def attachment_bytes(att: dict[str, Any], session: Any = None) -> bytes | 
         from navig.net.ssrf import SsrfBlockedError, policy_from_config, safe_fetch
 
         try:
-            resp = await safe_fetch(url, policy_from_config())
+            import httpx
+
+            resp = await safe_fetch(
+                url,
+                policy_from_config(),
+                timeout=httpx.Timeout(_FETCH_TIMEOUT_S, connect=_FETCH_CONNECT_TIMEOUT_S),
+            )
         except SsrfBlockedError as exc:
             logger.warning("attachment url blocked by SSRF policy: %s (%s)", url, exc)
             return None

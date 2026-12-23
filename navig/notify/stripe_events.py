@@ -165,11 +165,17 @@ def format_amount(minor: Any, currency: Any) -> str:
 
 
 def mask_email(email: Any) -> str:
-    """``ada@example.com`` → ``a**@example.com`` — enough to recognise, not to harvest."""
+    """``ada@example.com`` → ``a**@example.com`` — enough to recognise, not to harvest.
+
+    A one-character local part is replaced outright (``a@x`` → ``*@x``): keeping its
+    first character would keep the whole address.
+    """
     text = str(email or "").strip()
     local, at, domain = text.partition("@")
     if not at or not local:
         return ""
+    if len(local) == 1:
+        return f"*@{domain}"
     return f"{local[0]}{'*' * min(len(local) - 1, 6)}@{domain}"
 
 
@@ -184,6 +190,21 @@ def _product(obj: dict[str, Any]) -> str:
             if isinstance(v, str) and v.strip():
                 return v.strip()[:80]
     return ""
+
+
+def _sale_totals(minor: Any, currency: Any, livemode: bool) -> dict[str, Any]:
+    """The numeric fields a ``sale`` ring reads (``sale-sound.ts``): ``total_usd`` for a
+    USD amount — without it a configured minimum treats the sale as unknown and always
+    rings — and ``test`` for a test-mode event, which ignores the minimum by design."""
+    out: dict[str, Any] = {}
+    if str(currency or "").lower() == "usd":
+        try:
+            out["total_usd"] = int(minor) / 100
+        except (TypeError, ValueError):
+            pass
+    if not livemode:
+        out["test"] = True
+    return out
 
 
 def _join(*parts: str) -> str:
@@ -227,7 +248,13 @@ def render(event: dict[str, Any]) -> StripeRender | None:
         country = str((details.get("address") or {}).get("country") or "")
         product = _product(obj)
         mode = "subscription" if obj.get("mode") == "subscription" else ""
-        data = {**base_data, "amount": amount, "customer": who, "product": product}
+        data = {
+            **base_data,
+            "amount": amount,
+            "customer": who,
+            "product": product,
+            **_sale_totals(obj.get("amount_total"), obj.get("currency"), base_data["livemode"]),
+        }
         if isinstance(obj.get("payment_intent"), str) and obj["payment_intent"]:
             data["payment_key"] = obj["payment_intent"]
         return StripeRender(
@@ -243,15 +270,20 @@ def render(event: dict[str, Any]) -> StripeRender | None:
         # (first invoice) or invoice.paid (renewal) announces it.
         if obj.get("invoice"):
             return None
-        amount = format_amount(
-            obj.get("amount_received") or obj.get("amount"), obj.get("currency")
-        )
+        minor = obj.get("amount_received") or obj.get("amount")
+        amount = format_amount(minor, obj.get("currency"))
         meta = obj.get("metadata") if isinstance(obj.get("metadata"), dict) else {}
         who = mask_email(
             obj.get("receipt_email") or meta.get("email") or meta.get("customer_email")
         )
         product = _product(obj) or str(obj.get("description") or "").strip()[:80]
-        data = {**base_data, "amount": amount, "customer": who, "product": product}
+        data = {
+            **base_data,
+            "amount": amount,
+            "customer": who,
+            "product": product,
+            **_sale_totals(minor, obj.get("currency"), base_data["livemode"]),
+        }
         if obj.get("id"):
             data["payment_key"] = str(obj["id"])
         return StripeRender(
@@ -271,7 +303,12 @@ def render(event: dict[str, Any]) -> StripeRender | None:
             kind="sale",
             title=f"{test}🔁 Renewal — {amount}",
             body=_join(f"{who} renewed" if who else "Subscription renewed", amount),
-            data={**base_data, "amount": amount, "customer": who},
+            data={
+                **base_data,
+                "amount": amount,
+                "customer": who,
+                **_sale_totals(obj.get("amount_paid"), obj.get("currency"), base_data["livemode"]),
+            },
         )
 
     if etype == "invoice.payment_failed":
@@ -286,7 +323,19 @@ def render(event: dict[str, Any]) -> StripeRender | None:
         )
 
     if etype == "charge.refunded":
-        amount = format_amount(obj.get("amount_refunded"), obj.get("currency"))
+        # ``amount_refunded`` is the Charge's CUMULATIVE total: a second partial refund
+        # would report the sum. Stripe sends the prior value in previous_attributes —
+        # announce the delta when it is there.
+        refunded = obj.get("amount_refunded")
+        prev = ((event.get("data") or {}).get("previous_attributes") or {}).get(
+            "amount_refunded"
+        )
+        try:
+            if prev is not None and int(refunded) > int(prev):
+                refunded = int(refunded) - int(prev)
+        except (TypeError, ValueError):
+            pass
+        amount = format_amount(refunded, obj.get("currency"))
         who = mask_email((obj.get("billing_details") or {}).get("email") or obj.get("receipt_email"))
         return StripeRender(
             kind="alert",

@@ -117,9 +117,14 @@ def _refresh_passthrough_assets(deck: Path, out_dir: Path, *, log=None) -> list[
     src_dir = deck / "public"
     for name in _PASSTHROUGH_ASSETS:
         src, dst = src_dir / name, out_dir / name
-        if not src.is_file():
-            continue
         try:
+            if not src.is_file():
+                # Deleted from public/ -> must not keep shipping from a reused out/.
+                # Only when public/ exists: no public/ at all is not an instruction.
+                if src_dir.is_dir() and dst.is_file():
+                    dst.unlink()
+                    changed.append(name)
+                continue
             new = src.read_bytes()
             if dst.is_file() and dst.read_bytes() == new:
                 continue
@@ -133,12 +138,15 @@ def _refresh_passthrough_assets(deck: Path, out_dir: Path, *, log=None) -> list[
     return changed
 
 
-def _deck_bundle_signature(out_dir: Path) -> str:
+def _deck_bundle_signature(out_dir: Path, *, extra: str = "") -> str:
     """Short signature of the built deck's content-hashed asset filenames.
 
     Next.js names its chunks by content hash, so the sorted set of asset names is
     a stable fingerprint of the bundle that changes iff the deck build changes.
     Used to cache-bust the Telegram Mini App button URL (see ``_connect_url``).
+    ``extra`` folds in what changes contents without renaming files: the lighthouse
+    URL baked into a prebuilt bundle rewrites chunks in place, so without it a
+    re-point at another brain would keep the old ``v=`` and the cached bundle.
     Never raises — an unreadable dir just yields ``""`` (no bust)."""
     try:
         static = out_dir / "_next" / "static"
@@ -147,6 +155,8 @@ def _deck_bundle_signature(out_dir: Path) -> str:
             return ""
         import hashlib
 
+        if extra:
+            names.append(f"extra:{extra}")
         return hashlib.sha1("\n".join(names).encode("utf-8")).hexdigest()[:12]
     except Exception:  # noqa: BLE001
         return ""
@@ -271,7 +281,12 @@ def redact_key_in_url(url: str) -> str:
             return url
         pairs = parse_qsl(parts.query, keep_blank_values=True)
         if not any(k == "key" for k, _ in pairs):
-            return url
+            # A base registered WITH a query (`https://d/?x=y`) yields
+            # `?x=y/connect?key=…`: parse_qsl reads the key as part of x's value, so
+            # mask any raw `key=` occurrence rather than echo the credential.
+            import re
+
+            return re.sub(r"([?&]key=)[^&#]*", r"\1REDACTED", url)
         # A placeholder with no URL-special characters: "<redacted>" survives
         # urlencode as "%3Credacted%3E", which is unreadable in a status line.
         masked = [(k, "REDACTED" if k == "key" else v) for k, v in pairs]
@@ -346,6 +361,8 @@ def miniapp_button_health(*, timeout: float = 6.0) -> tuple[bool, str, bool] | N
         deck_url = str(cm.get("deck.public_url", "") or "").strip().rstrip("/")
         want_sig = str(cm.get("deck.bundle_sig", "") or "").strip()
         want_key = str(cm.get("deck.api_key", "") or "").strip()
+        # `miniapp register --url` (a custom domain / alias for the same deck).
+        button_url = str(cm.get("deck.button_url", "") or "").strip().rstrip("/")
     except Exception as exc:  # noqa: BLE001 — a health check must never crash its caller
         return (False, f"COULD NOT VERIFY ({exc})", True)
 
@@ -368,7 +385,11 @@ def miniapp_button_health(*, timeout: float = 6.0) -> tuple[bool, str, bool] | N
     live = str((info.get("web_app") or {}).get("url") or "").strip()
     parts = urlsplit(live)
     live_origin = f"{parts.scheme}://{parts.netloc}" if parts.netloc else live
-    if live_origin.rstrip("/") != deck_url:
+    accepted = {deck_url}
+    if button_url:
+        bparts = urlsplit(button_url)
+        accepted.add(f"{bparts.scheme}://{bparts.netloc}" if bparts.netloc else button_url)
+    if live_origin.rstrip("/") not in accepted:
         return (
             False,
             f"points at {live_origin} but your deck is deployed at {deck_url} — "
@@ -509,13 +530,30 @@ def _find_deck_dir(explicit: str = "") -> Path | None:
         if len(here.parents) > up:
             candidates.append(here.parents[up] / "apps" / "deck")
             candidates.append(here.parents[up] / "navig-deck")  # dead-path-ok: legacy polyrepo checkout
-    for c in candidates:
+    # An operator-named dir is taken at its word; a DISCOVERED one must actually be
+    # the deck — any other monorepo can hold an apps/deck, and running its
+    # `cf:build` would fail or upload the wrong app instead of using the prebuilt.
+    trusted = int(bool(explicit)) + int(bool(env))
+    for i, c in enumerate(candidates):
         try:
-            if (c / "package.json").is_file():
+            pkg = c / "package.json"
+            if pkg.is_file() and (i < trusted or _is_navig_deck_package(pkg)):
                 return c.resolve()
         except OSError:
             continue
     return None
+
+
+def _is_navig_deck_package(pkg: Path) -> bool:
+    """True when ``pkg`` is the navig-deck package.json (by name or build contract)."""
+    try:
+        data = json.loads(pkg.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+    scripts = data.get("scripts")
+    return data.get("name") == "navig-deck" or (isinstance(scripts, dict) and "cf:build" in scripts)
 
 
 def _find_prebuilt_deck_out(explicit: str = "") -> Path | None:
@@ -576,6 +614,11 @@ def _find_prebuilt_deck_out(explicit: str = "") -> Path | None:
             "apps/deck/python/navig_deck/static",
             "core/deck-static",
             "deck-static",
+            # Legacy polyrepo layout, tried after every monorepo path.
+            "navig-deck/out",  # dead-path-ok: legacy polyrepo checkout
+            "navig-deck/dist",  # dead-path-ok: legacy polyrepo checkout
+            "navig-deck/python/navig_deck/static",  # dead-path-ok: legacy polyrepo checkout
+            "navig-core/deck-static",  # dead-path-ok: legacy polyrepo checkout
         ):
             cand = root / rel
             if _ok(cand):
@@ -622,6 +665,7 @@ def _bake_lighthouse_into_prebuilt(out_dir: Path, lighthouse_url: str, *, log=No
     if not hits:
         return out_dir  # no sentinel — deck uses its runtime Settings override
 
+    staging: Path | None = None
     try:
         staging = Path(tempfile.mkdtemp(prefix="navig-deck-deploy-"))
         dest = staging / out_dir.name
@@ -634,6 +678,10 @@ def _bake_lighthouse_into_prebuilt(out_dir: Path, lighthouse_url: str, *, log=No
         return dest
     except Exception as exc:  # noqa: BLE001
         _emit(f"Could not bake edge URL into the prebuilt bundle ({exc}); deploying as-is.")
+        # The caller only cleans up a staging dir it was handed; on this path it gets the
+        # original dir back, so the half-built copy is ours to remove.
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
         return out_dir
 
 
@@ -873,7 +921,8 @@ def run_miniapp_deploy(
         # Content signature of the just-built bundle → cache-busts the Telegram Mini
         # App button URL so a redeploy is actually fetched (Telegram's WebView cache
         # ignores Cache-Control). Persisted so `miniapp register` reuses the same sig.
-        bundle_sig = _deck_bundle_signature(out_dir)
+        # A baked prebuilt bundle keeps its filenames, so fold the baked URL in.
+        bundle_sig = _deck_bundle_signature(out_dir, extra=lh if out_dir != pre_bake_dir else "")
         if bundle_sig:
             try:
                 cfg.set("deck.bundle_sig", bundle_sig, scope="global")
@@ -1056,6 +1105,25 @@ def miniapp_deploy(
     ch.dim(f"Your deck link (use anywhere): {res['url']}")
 
 
+def _record_button_url(url: str) -> None:
+    """Remember an explicit ``register --url`` override as ``deck.button_url``.
+
+    The health check accepts that origin alongside ``deck.public_url``; without it a
+    custom domain serving the same deck reads as a permanent origin mismatch whose
+    remedy (register again) recreates it. A register without ``--url`` clears it.
+    """
+    try:
+        from navig.core import Config
+
+        cfg = Config()
+        if str(cfg.get("deck.button_url") or "").strip() == url:
+            return
+        cfg.set("deck.button_url", url, scope="global")
+        cfg.save(scope="global")
+    except Exception as exc:  # noqa: BLE001 — the button is set; this is bookkeeping
+        logger.debug("could not record deck.button_url: %r", exc)
+
+
 @app.command("register")
 def miniapp_register(
     url: str = typer.Option(
@@ -1136,6 +1204,7 @@ def miniapp_register(
         raise typer.Exit(code=1)
 
     ch.success("Mini App menu button registered.")
+    _record_button_url(resolved_url if url.strip() else "")
     _sweep_chat_overrides(token)
 
     if description:

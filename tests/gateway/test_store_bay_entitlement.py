@@ -65,3 +65,27 @@ def test_price_cents_derived_from_nested_pricing(monkeypatch):
     items = _collect(monkeypatch, _Status(tier="free"))
     assert items["webapp:Paid App"].detail["price_cents"] == 1900   # priceUsd 19 → cents
     assert items["webapp:Free App"].detail["price_cents"] is None
+
+
+def test_unlock_checks_out_the_slug_not_the_display_name(monkeypatch):
+    import navig.hub.aggregator as agg
+
+    items = _collect(monkeypatch, _Status(tier="free"))
+    monkeypatch.setattr(agg, "collect_store", lambda *a, **k: list(items.values()))
+    res = agg.apply_action("webapp:Paid App", "unlock")
+    assert res["url"] == "https://api.navig.run/api/checkout?item=paid-app"
+
+
+def test_a_tier_priced_entry_checks_out_its_tier(monkeypatch):
+    import navig.hub.aggregator as agg
+    import navig.hub.bay as bay
+
+    _collect(monkeypatch, _Status(tier="free"))
+    monkeypatch.setattr(bay, "fetch_bay_catalog", lambda *, refresh=False: [
+        {"kind": "app", "slug": "max-app", "name": "Max App",
+         "pricing": {"model": "tier", "includedInTier": "max"}},
+    ])
+    items = agg._bay_apps()
+    monkeypatch.setattr(agg, "collect_store", lambda *a, **k: items)
+    res = agg.apply_action("app:Max App", "unlock")
+    assert res["url"] == "https://api.navig.run/api/checkout?tier=max"

@@ -106,11 +106,50 @@ def test_leader_says_so_when_no_one_is_elected():
     assert "no leader" in "\n".join(ch.sent).lower()
 
 
+def test_an_offline_leader_is_not_reported_as_the_leader():
+    """A cached leader past 120 s of missed heartbeats arrives health=offline
+    (eviction waits 900 s); registry.get_leader() rejects it, and /leader must too —
+    otherwise a dead node is announced as the current leader."""
+    body = _envelope(self_role="leader")
+    body["data"]["self"]["health"] = "offline"
+    ch = _Chan(body)
+    asyncio.run(ch._handle_mesh_leader(1))
+    assert "no leader" in "\n".join(ch.sent).lower(), ch.sent
+
+
+def test_a_live_leader_is_still_reported():
+    body = _envelope(self_role="leader")
+    body["data"]["self"]["health"] = "alive"
+    ch = _Chan(body)
+    asyncio.run(ch._handle_mesh_leader(1))
+    assert "workstation" in "\n".join(ch.sent)
+
+
 def test_mesh_status_reports_role_and_peer_count():
     ch = _Chan(_envelope())
     asyncio.run(ch._handle_mesh_toggle(1, "/mesh"))
     out = "\n".join(ch.sent)
     assert "leader" in out and "peers: 1" in out
+
+
+def test_mesh_status_reads_the_config_flag_not_the_self_record(monkeypatch):
+    """/mesh/peers answers with the registry's self record even when discovery was
+    never created — bool(self) reported "active" for every successful request,
+    including with mesh.enabled=false."""
+    import types
+
+    import navig.config as cfg_mod
+
+    monkeypatch.setattr(
+        cfg_mod,
+        "get_config_manager",
+        lambda: types.SimpleNamespace(global_config={"mesh": {"enabled": "false"}}),
+    )
+    ch = _Chan(_envelope(self_role="leader"))
+    asyncio.run(ch._handle_mesh_toggle(1, "/mesh"))
+    out = "\n".join(ch.sent)
+    assert "inactive" in out, out
+    assert "⚫" in out
 
 
 @pytest.mark.parametrize("cmd,expect", [("/mesh on", "true"), ("/mesh off", "false")])

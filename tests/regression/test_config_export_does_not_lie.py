@@ -256,3 +256,53 @@ def test_a_fresh_install_with_no_hosts_is_not_a_failure(
     assert payload["success"] is True
     assert payload["complete"] is True
     assert payload["hosts"] == 0 and payload["hosts_found"] == 0
+
+
+class _EnumerationFailsLaterCM(_FakeCM):
+    """Collection succeeds; the summary's own enumeration of the config dir raises."""
+
+    def __init__(self, config_dir: Path | None = None) -> None:
+        super().__init__(config_dir)
+        self._calls = 0
+
+    def list_hosts(self) -> list[str]:
+        # `_collect_configs` enumerates twice (hosts, then apps); the third call is
+        # the summary's own count.
+        self._calls += 1
+        if self._calls > 2:
+            raise OSError("malformed host file")
+        return ["good"]
+
+    def load_host_config(self, host: str) -> dict:
+        return {"host": "1.2.3.4"}
+
+
+def test_a_failed_enumeration_reports_no_invented_denominator(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """When `list_hosts()` fails at summary time the "of N" total is unknown — it must
+    be null in --json, not the exported count dressed up as the on-disk count."""
+    payload = _run_export(monkeypatch, tmp_path, _EnumerationFailsLaterCM())
+
+    assert payload["hosts"] == 1
+    assert payload["hosts_found"] is None and payload["apps_found"] is None
+    assert payload["complete"] is False
+    assert any("could not enumerate" in f for f in payload["failures"])
+
+
+def test_a_failed_enumeration_prints_no_of_n_in_the_text_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import navig.config as config_mod
+    from navig.commands import config_backup
+
+    monkeypatch.setattr(config_mod, "get_config_manager", lambda: _EnumerationFailsLaterCM())
+    lines: list[str] = []
+    monkeypatch.setattr(config_backup.ch, "dim", lambda m, *a, **k: lines.append(str(m)))
+
+    config_backup.export_config(
+        {"output": str(tmp_path / "out.json"), "format": "json", "yes": True}
+    )
+
+    counts = [ln for ln in lines if ln.strip().startswith(("Hosts:", "Apps:"))]
+    assert counts and not any(" of " in ln for ln in counts), counts

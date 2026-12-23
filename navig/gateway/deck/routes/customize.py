@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -129,32 +130,54 @@ INSTRUCTION_FILES: dict[str, str] = {
 
 _MAX_INSTRUCTION_BYTES = 256 * 1024
 
+#: Serializes the version check and the write of an instruction save: atomic REPLACE
+#: does not make the preceding mtime comparison atomic, so two saves carrying the same
+#: ``expected_mtime_ns`` could both pass it and the later one would silently win.
+_INSTRUCTION_WRITE_LOCK = threading.Lock()
 
-def _instruction_dirs() -> list[Path]:
-    """Read order the runtime uses: the user workspace first, then the config one."""
+
+def _instruction_dirs(storage_dir: Path | None = None) -> list[Path]:
+    """Read order the runtime uses: the user workspace first, then the gateway's one.
+
+    ``_build_agent_context`` reads ``[user_workspace_dir(), gateway.storage_dir /
+    "workspace"]``; *storage_dir* is the running gateway's (a customized
+    ``gateway.storage_dir``), and without one the default storage — the config
+    workspace — stands in.
+    """
     from navig.platform.paths import workspace_dir
     from navig.workspace_ownership import user_workspace_dir
 
+    second = Path(storage_dir) / "workspace" if storage_dir is not None else workspace_dir()
     out: list[Path] = []
-    for d in (user_workspace_dir(), workspace_dir()):
+    for d in (user_workspace_dir(), second):
         if d not in out:
             out.append(d)
     return out
 
 
-def _resolve_instruction(name: str) -> Path:
+def _gateway_storage_dir(request: "web.Request") -> Path | None:
+    """The running gateway's ``storage_dir``, or ``None`` (CLI, tests, boot race)."""
+    try:
+        gateway = request.app.get("gateway") if hasattr(request, "app") else None
+    except Exception:  # noqa: BLE001 — a request without an app is simply "no gateway"
+        gateway = None
+    sd = getattr(gateway, "storage_dir", None) if gateway is not None else None
+    return Path(sd) if isinstance(sd, (str, Path)) else None
+
+
+def _resolve_instruction(name: str, storage_dir: Path | None = None) -> Path:
     """The file the runtime would read (first existing), else where a save will create it."""
-    dirs = _instruction_dirs()
+    dirs = _instruction_dirs(storage_dir) if storage_dir is not None else _instruction_dirs()
     for d in dirs:
         if (d / name).is_file():
             return d / name
     return dirs[0] / name
 
 
-def _load_instructions() -> dict[str, Any]:
+def _load_instructions(storage_dir: Path | None = None) -> dict[str, Any]:
     items = []
     for name, loaded in INSTRUCTION_FILES.items():
-        path = _resolve_instruction(name)
+        path = _resolve_instruction(name, storage_dir)
         exists = path.is_file()
         stat = path.stat() if exists else None
         items.append({
@@ -209,12 +232,22 @@ def _load_hooks() -> dict[str, Any]:
 
 
 def _agent_tool_counts() -> dict[str, int]:
-    """``server -> tools the AGENT can call`` (registry toolset ``mcp:<server>``)."""
-    from navig.agent.agent_tool_registry import _AGENT_REGISTRY
+    """``server -> tools the AGENT can call`` (registry toolset ``mcp:<server>``).
 
+    Same predicates as ``AgentToolRegistry.available_names``: a tool whose ``check_fn``
+    fails, or that ``tools.blocked_tools`` blocks, is refused at dispatch — so it is not
+    counted as callable here either.
+    """
+    from navig.agent.agent_tool_registry import (
+        _AGENT_REGISTRY,
+        _is_available,
+        _operator_block_filter,
+    )
+
+    is_blocked = _operator_block_filter()
     counts: dict[str, int] = {}
     for entry in _AGENT_REGISTRY.entries():
-        if entry.toolset.startswith("mcp:"):
+        if entry.toolset.startswith("mcp:") and _is_available(entry) and not is_blocked(entry.name):
             server = entry.toolset[4:]
             counts[server] = counts.get(server, 0) + 1
     return counts
@@ -391,12 +424,13 @@ async def handle_customize_overview(request: "web.Request") -> "web.Response":
     from navig.gateway.deck.routes.skills import load_skills
 
     live = _live_clients(request)
+    storage_dir = _gateway_storage_dir(request)
 
     def _read() -> dict[str, Any]:
         skills, skills_err = load_skills()
         sections = {
             "agents": _section(_load_agents),
-            "instructions": _section(_load_instructions),
+            "instructions": _section(lambda: _load_instructions(storage_dir)),
             "hooks": _section(_load_hooks),
             "mcp": _section(lambda: _load_mcp(live)),
             "tools": _section(_load_tools),
@@ -419,7 +453,8 @@ async def handle_customize_agents(request: "web.Request") -> "web.Response":
 
 
 async def handle_customize_instructions(request: "web.Request") -> "web.Response":
-    return _ok(await asyncio.to_thread(_section, _load_instructions))
+    storage_dir = _gateway_storage_dir(request)
+    return _ok(await asyncio.to_thread(_section, lambda: _load_instructions(storage_dir)))
 
 
 def _instruction_name(request: "web.Request") -> str | None:
@@ -431,7 +466,7 @@ async def handle_customize_instruction_get(request: "web.Request") -> "web.Respo
     name = _instruction_name(request)
     if name is None:
         return _err(f"unknown instruction file (allowed: {', '.join(INSTRUCTION_FILES)})", 404)
-    path = _resolve_instruction(name)
+    path = _resolve_instruction(name, _gateway_storage_dir(request))
     if not path.is_file():
         return _ok({"name": name, "path": str(path), "exists": False, "content": "",
                     "mtime_ns": None})
@@ -463,21 +498,22 @@ async def handle_customize_instruction_save(request: "web.Request") -> "web.Resp
     if expected is not None and not isinstance(expected, int):
         return _err("expected_mtime_ns must be an integer or null")
 
-    path = _resolve_instruction(name)
+    path = _resolve_instruction(name, _gateway_storage_dir(request))
 
     def _write() -> dict[str, Any] | None:
         from navig.core.yaml_io import atomic_write_text
 
-        current = path.stat().st_mtime_ns if path.is_file() else None
-        if expected is not None and current != expected:
-            return None
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if current is not None:
-            atomic_write_text(path.with_name(path.name + ".bak"),
-                              path.read_text(encoding="utf-8"))
-        atomic_write_text(path, content)
-        return {"name": name, "path": str(path), "mtime_ns": path.stat().st_mtime_ns,
-                "backup": str(path.with_name(path.name + ".bak")) if current else None}
+        with _INSTRUCTION_WRITE_LOCK:
+            current = path.stat().st_mtime_ns if path.is_file() else None
+            if expected is not None and current != expected:
+                return None
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if current is not None:
+                atomic_write_text(path.with_name(path.name + ".bak"),
+                                  path.read_text(encoding="utf-8"))
+            atomic_write_text(path, content)
+            return {"name": name, "path": str(path), "mtime_ns": path.stat().st_mtime_ns,
+                    "backup": str(path.with_name(path.name + ".bak")) if current else None}
 
     try:
         saved = await asyncio.to_thread(_write)

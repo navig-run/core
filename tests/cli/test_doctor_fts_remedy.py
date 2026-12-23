@@ -147,7 +147,8 @@ _PROSE = {
     "lists", "them", "and", "or", "is", "to", "the", "a", "in", "for", "with",
     "reads", "shows", "writes", "first", "then", "if", "when", "that", "it",
 }
-_CANDIDATE = re.compile(r"navig ((?:[a-z][a-z0-9-]*)(?: [a-z][a-z0-9-]*){0,2})")
+# `navig anchor.exe` is a process name, not a command.
+_CANDIDATE = re.compile(r"navig ((?:[a-z][a-z0-9-]*)(?: [a-z][a-z0-9-]*){0,2})(?![a-z0-9-]|\.exe)")
 
 
 def _doctor_source() -> Path:

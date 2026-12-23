@@ -26,6 +26,13 @@ def register(app, gateway):
 
 
 def _chk(gw):
+    # Once shutdown has begun (`stop()` clears `running` first), refuse browser work: the
+    # HTTP runner is torn down only after the browser is closed, so a /browser/navigate
+    # served in that window would relaunch Chromium and orphan it when the daemon exits.
+    if not getattr(gw, "running", True):
+        return json_error_response(
+            "Gateway is shutting down", status=503, code="shutting_down"
+        )
     if not gw.browser_controller:
         return json_error_response(
             "Browser module not available", status=503, code="module_unavailable"

@@ -784,7 +784,7 @@ class TestStmtCache:
 
 class TestModuleSingleton:
     def test_get_engine_returns_same_instance(self, monkeypatch):
-        # The singleton lives in navig.storage.ENGINE, not in the navig.storage package.
+        # The singleton is navig.storage.engine._engine, not in the navig.storage package.
         # This test used to assign `navig.storage._engine = None`, which created an
         # attribute nothing reads: the reset never happened, `e1 is e2` passed on whatever
         # engine an earlier test had already built, and the `close_all()` at the bottom

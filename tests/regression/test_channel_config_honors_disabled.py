@@ -60,3 +60,21 @@ def test_channel_config_agrees_with_gateway_status() -> None:
         )
         channel_config_says = "WhatsApp" in configured_channels({"whatsapp": wa_cfg})
         assert gateway_says == channel_config_says, value
+
+
+def test_the_no_argument_path_reads_the_real_global_config(monkeypatch) -> None:
+    """The TUI calls ``configured_channels()`` with no args. It used to read
+    ``navig.core.Config().global_config`` — an attribute the ConfigSingleton does not
+    have — so it fell back to ``{}`` and Discord/Matrix/WhatsApp/Email never showed."""
+
+    class _CM:
+        @staticmethod
+        def get_global_config() -> dict:
+            return {"discord": {"bot_token": "x"}, "email": {"smtp_host": "mail.example"}}
+
+    monkeypatch.setattr("navig.config.get_config_manager", lambda *a, **k: _CM())
+    monkeypatch.setattr(
+        "navig.messaging.secrets.resolve_telegram_bot_token", lambda *a, **k: None
+    )
+    names = configured_channels()
+    assert "Discord" in names and "Email" in names

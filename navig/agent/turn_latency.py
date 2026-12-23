@@ -24,8 +24,11 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import threading
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -54,24 +57,77 @@ def record(entry: dict[str, Any]) -> None:
     if not entry:
         return
     try:
+        from navig.memory.controls import is_incognito
+
+        # Incognito means nothing saved — and a row carries the session key, model,
+        # prompt size and tool names, outliving the discarded incognito agent.
+        if is_incognito():
+            return
         row = dict(entry)
         row.setdefault("ts", time.time())
         line = json.dumps(row, ensure_ascii=False, default=str)
         with _lock:
             path = _path()
             path.parent.mkdir(parents=True, exist_ok=True)
-            with open(path, "a", encoding="utf-8") as fh:
-                fh.write(line + "\n")
-            _appends_since_trim += 1
-            if _appends_since_trim >= _TRIM_EVERY:
-                _appends_since_trim = 0
-                _trim(path)
+            # The file lock spans append AND trim: a trim rewrites a snapshot, so
+            # another process's append landing between its read and its write
+            # would be erased.
+            with _locked(path):
+                with open(path, "a", encoding="utf-8") as fh:
+                    fh.write(line + "\n")
+                _appends_since_trim += 1
+                if _appends_since_trim >= _TRIM_EVERY:
+                    _appends_since_trim = 0
+                    _trim(path)
     except Exception as exc:  # noqa: BLE001 — telemetry never breaks a turn
         logger.debug("turn_latency.record failed: %s", exc)
 
 
+@contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    """Serialise ledger writes across PROCESSES (the thread lock covers one only).
+
+    Degrades to unlocked writing when the lock cannot be taken: the worst case is
+    then the pre-existing race on a trim, never a failed turn.
+    """
+    handle = None
+    try:
+        handle = open(path.with_suffix(path.suffix + ".lock"), "a+b")  # noqa: SIM115
+        if sys.platform == "win32":
+            import msvcrt  # noqa: PLC0415
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)  # ~10 s, then OSError
+        else:
+            import fcntl  # noqa: PLC0415
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    except OSError as exc:
+        logger.debug("turn_latency lock unavailable, writing unlocked: %s", exc)
+        if handle is not None:
+            handle.close()
+            handle = None
+    try:
+        yield
+    finally:
+        if handle is not None:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt  # noqa: PLC0415
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl  # noqa: PLC0415
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass  # closing the handle releases it anyway
+            handle.close()
+
+
 def _trim(path: Path) -> None:
-    """Keep the newest KEEP lines. Caller holds the lock."""
+    """Keep the newest KEEP lines. Caller holds the thread lock and the file lock."""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
         if len(lines) <= KEEP:
@@ -81,14 +137,22 @@ def _trim(path: Path) -> None:
         logger.debug("turn_latency trim failed: %s", exc)
 
 
-def read_last(n: int = 20) -> list[dict[str, Any]]:
-    """The newest *n* turns, **newest first**. Never raises."""
+def read_last(
+    n: int = 20, *, session_filter: Callable[[str], bool] | None = None
+) -> list[dict[str, Any]]:
+    """The newest *n* turns, **newest first**. Never raises.
+
+    *session_filter* receives each row's session key; rows it rejects are skipped
+    and the scan goes further back until *n* matches are found.
+    """
     try:
         path = _path()
         if not path.is_file():
             return []
         with _lock:
-            raw = path.read_text(encoding="utf-8").splitlines()[-max(n, 1) :]
+            raw = path.read_text(encoding="utf-8").splitlines()
+        if session_filter is None:
+            raw = raw[-max(n, 1) :]
     except Exception as exc:  # noqa: BLE001
         logger.debug("turn_latency.read_last failed: %s", exc)
         return []
@@ -102,7 +166,15 @@ def read_last(n: int = 20) -> list[dict[str, Any]]:
             row = json.loads(line)
         except ValueError:
             continue
-        if isinstance(row, dict):
+        if not isinstance(row, dict):
+            continue
+        if session_filter is not None:
+            if not session_filter(str(row.get("session") or "")):
+                continue
+            out.append(row)
+            if len(out) >= max(n, 1):
+                break
+        else:
             out.append(row)
     return out
 

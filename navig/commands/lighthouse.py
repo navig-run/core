@@ -117,6 +117,22 @@ def _ensure_api_key(cfg) -> str:
     return deck_key.ensure_in_config(cfg)
 
 
+def _edge_tenant(cfg) -> str:
+    """The tenant this install may register on the edge, or "" for none.
+
+    A client of a Brain holds its own key, which must never be what the edge is
+    restricted to. No key is minted here: an install without one registers nothing.
+    """
+    if str(cfg.get("brain.role", "") or "").strip().lower() == "client":
+        return ""
+    key = str(cfg.get("deck.api_key", "") or "").strip()
+    if not key:
+        return ""
+    from navig.cloud import api_key_hash
+
+    return api_key_hash(key)
+
+
 def webhook_may_be_set() -> tuple[bool, str]:
     """May THIS machine point the bot at a webhook?
 
@@ -222,16 +238,21 @@ def run_lighthouse_deploy(
             "but a later `navig lighthouse redeploy` will need --token again."
         )
 
+    cfg = _config()
     result = ld.deploy(
-        token=token, account_id=account_id, worker_name=worker_name, fresh=fresh
+        token=token,
+        account_id=account_id,
+        worker_name=worker_name,
+        fresh=fresh,
+        tenant=_edge_tenant(cfg),
     )
 
-    cfg = _config()
     cfg.set("cloud.enabled", True, scope="global")
     cfg.set("cloud.mode", "lighthouse", scope="global")
     cfg.set("cloud.lighthouse_url", result.url, scope="global")
     cfg.set("cloud.lighthouse_account_id", result.account_id, scope="global")
     cfg.set("cloud.lighthouse_worker", worker_name, scope="global")
+    cfg.set("cloud.lighthouse_tenant_gate", result.tenant_gate, scope="global")
     cfg.save(scope="global")
 
     # First-party producer: announce the deploy (deck feed always; Telegram when

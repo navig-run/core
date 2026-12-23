@@ -71,20 +71,27 @@ def test_it_ignores_pytest_s_own_bookkeeping() -> None:
     next(gen, None)  # must not raise
 
 
+_ENCODING_VARS = pytest.mark.parametrize(
+    "key,value,changed", [("PYTHONIOENCODING", "utf-8", "latin-1"), ("PYTHONUTF8", "1", "0")]
+)
+
+
 @pytest.mark.skipif(os.name != "nt", reason="the CLI sets the encoding vars only on Windows")
-def test_it_tolerates_the_cli_s_one_time_encoding_setdefault() -> None:
+@_ENCODING_VARS
+def test_it_tolerates_the_cli_s_one_time_encoding_setdefault(
+    key: str, value: str, changed: str
+) -> None:
     """`navig.cli` sets PYTHONIOENCODING/PYTHONUTF8 once via setdefault on Windows.
 
     That is the product configuring its own stdio so `ch.success("✓")` does not crash a
     cp1252 console -- idempotent, and triggered by whichever test imports the CLI first.
     Flagging it would fail seven unrelated guards for something no test did.
     """
-    key = "PYTHONIOENCODING"
     had = os.environ.pop(key, None)
     try:
         gen = _driver()
         next(gen)
-        os.environ[key] = "utf-8"      # the setdefault the CLI performs
+        os.environ[key] = value        # the setdefault the CLI performs
         next(gen, None)                # must not raise
     finally:
         os.environ.pop(key, None)
@@ -92,15 +99,17 @@ def test_it_tolerates_the_cli_s_one_time_encoding_setdefault() -> None:
             os.environ[key] = had
 
 
-def test_but_changing_a_product_owned_var_is_still_a_leak() -> None:
+@_ENCODING_VARS
+def test_but_changing_a_product_owned_var_is_still_a_leak(
+    key: str, value: str, changed: str
+) -> None:
     """Tolerating the one-time appearance must not make the variable invisible."""
-    key = "PYTHONIOENCODING"
     had = os.environ.get(key)
-    os.environ[key] = "utf-8"
+    os.environ[key] = value
     try:
         gen = _driver()
         next(gen)
-        os.environ[key] = "latin-1"    # a CHANGE, not a first-time setdefault
+        os.environ[key] = changed      # a CHANGE, not a first-time setdefault
         with pytest.raises(AssertionError, match="left os.environ modified"):
             next(gen, None)
     finally:

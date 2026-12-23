@@ -376,6 +376,66 @@ class TestUndoEngine:
             with pytest.raises(UndoRefused, match="already undone"):
                 ensure_undoable(target_rec, undone)
 
+    def test_concurrent_execute_undo_of_one_target_replays_once(self, tmp_path):
+        """Two callers that both passed the pre-check against the same snapshot:
+        execute_undo re-claims the target under its lock, so exactly one replays."""
+        import threading
+        import time
+
+        import navig.undo as undo_mod
+        from navig.undo import (
+            UndoRefused,
+            collect_undone,
+            ensure_undoable,
+            execute_undo,
+            recent_records,
+        )
+
+        rec = _make_recorder(tmp_path)
+        target = _record_config_change(rec)
+        stub = _StubConfigManager({"log_level": "DEBUG"})
+        real_perform = undo_mod.perform_undo
+        replays: list[str] = []
+
+        def slow_perform(record):
+            replays.append(record.id)
+            time.sleep(0.2)  # widen the window between replay and ledger write
+            return real_perform(record)
+
+        snapshot = recent_records(rec)
+        undone = collect_undone(snapshot)
+        ensure_undoable(snapshot[0], undone)  # both callers pass this, same snapshot
+
+        barrier = threading.Barrier(2)
+        outcomes: list[str] = []
+
+        def worker():
+            barrier.wait()
+            try:
+                execute_undo(rec, snapshot[0])
+                outcomes.append("ok")
+            except UndoRefused:
+                outcomes.append("refused")
+
+        with (
+            patch("navig.config.get_config_manager", return_value=stub),
+            patch.object(undo_mod, "perform_undo", slow_perform),
+        ):
+            threads = [threading.Thread(target=worker) for _ in range(2)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=10)
+
+        assert sorted(outcomes) == ["ok", "refused"]
+        assert replays == [target.id]
+        succeeded = [
+            e
+            for e in _entries(_ledger(tmp_path))
+            if (e.get("args") or {}).get("undo_of") == target.id and e["status"] == "success"
+        ]
+        assert len(succeeded) == 1
+
     def test_drift_refusal_when_value_changed_since(self, tmp_path):
         from navig.undo import UndoRefused, check_drift, recent_records
 
@@ -522,6 +582,30 @@ class TestUndoEngine:
         assert stub.active_host_calls == ["staging"]
         assert stub.cfg["active_host"] == "staging"
 
+    def test_host_switch_undo_refuses_after_a_later_host_use(self, tmp_path):
+        # Review F0262: `navig host use B` writes only the active-host cache, so the
+        # global key still names the recorded host. The drift check must see the cache.
+        from navig.operation_recorder import OperationRecord, OperationStatus, OperationType
+        from navig.undo import UndoRefused, check_drift, recent_records
+
+        rec = _make_recorder(tmp_path / "hist")
+        rec.record(
+            OperationRecord(
+                command="navig config set active_host prod",
+                operation_type=OperationType.HOST_SWITCH,
+                status=OperationStatus.SUCCESS,
+                undo_data={"previous_host": "staging", "new_host": "prod"},
+            )
+        )
+        stub = _StubConfigManager({"active_host": "prod"}, hosts=("staging", "prod", "dev"))
+        stub.active_host_file = tmp_path / "active_host.txt"
+        stub.active_host_file.write_text("dev", encoding="utf-8")  # a later `host use dev`
+        with patch("navig.config.get_config_manager", return_value=stub):
+            with pytest.raises(UndoRefused, match="active host changed"):
+                check_drift(recent_records(rec)[0])
+            stub.active_host_file.write_text("prod", encoding="utf-8")
+            check_drift(recent_records(rec)[0])  # cache agrees → no drift
+
     def test_candidates_exclude_undo_entries_and_flag_states(self, tmp_path):
         from navig.undo import find_candidates
 
@@ -579,6 +663,28 @@ class TestUndoEngine:
         target.write_text("after", encoding="utf-8")
         perform_undo(record)
         assert target.read_text(encoding="utf-8") == "before"
+
+    def test_legacy_file_create_without_post_hash_is_refused(self, tmp_path):
+        """Review F0263: a created file with no recorded hash may have been edited
+        since — undoing it would delete newer content with no drift check."""
+        from navig.operation_recorder import OperationRecord, OperationStatus, OperationType
+        from navig.undo import UndoRefused, check_drift, recent_records
+
+        target = tmp_path / "created.md"
+        target.write_text("edited by the user since", encoding="utf-8")
+
+        rec = _make_recorder(tmp_path / "hist")
+        rec.record(
+            OperationRecord(
+                command="navig skill distill",
+                operation_type=OperationType.FILE_CREATE,
+                status=OperationStatus.SUCCESS,
+                undo_data={"file_path": str(target)},
+            )
+        )
+        with pytest.raises(UndoRefused, match="post-state fingerprinting"):
+            check_drift(recent_records(rec)[0])
+        assert target.is_file()
 
 
 # ---------------------------------------------------------------------------

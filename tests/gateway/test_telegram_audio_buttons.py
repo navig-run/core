@@ -109,6 +109,50 @@ def test_pressing_speed_uploads_the_converted_track(src_file):
     assert "1.5x" in data["title"]
 
 
+def test_a_non_track_source_is_transcoded_for_send_audio():
+    """The audio card accepts .wav/.flac/.ogg/.wma/.aiff documents, but the edited
+    track goes up through sendAudio, whose track format is MP3/M4A — keeping the
+    source extension converted the file only to have the upload refused."""
+    fh = tempfile.NamedTemporaryFile(suffix=".wav", delete=False)
+    fh.write(b"\x00" * 32)
+    fh.close()
+    src = fh.name
+    seen = {}
+    try:
+
+        async def fake_multipart(method, data, files):
+            seen["method"] = method
+            seen["filename"] = files["audio"][0]
+            return {"ok": True, "result": {"message_id": 7}}
+
+        async def fake_download(file_id):
+            return src
+
+        def fake_speed(source, dest, rate):
+            seen["dest_ext"] = os.path.splitext(dest)[1]
+            open(dest, "wb").write(b"converted")
+            return _Result(str(dest))
+
+        ch = _bare_channel()
+        ch._api_call_multipart = fake_multipart
+        ch._download_telegram_file = fake_download
+
+        with patch("navig.media.audio_edit.speed", fake_speed):
+            ok, detail = asyncio.run(
+                ch._edit_audio_and_reply(123, "FILEID", "speed", meta={"title": "Song"})
+            )
+    finally:
+        try:
+            os.unlink(src)
+        except OSError:
+            pass
+
+    assert ok is True, detail
+    assert seen["dest_ext"] == ".mp3", "the ffmpeg output must be a track format"
+    assert seen["method"] == "sendAudio"
+    assert seen["filename"].endswith(".mp3"), seen["filename"]
+
+
 def test_an_oversize_file_is_refused_before_anything_is_downloaded():
     """The ceiling is read off the channel, so a broken binding would download 2 GB."""
     ch = _bare_channel()

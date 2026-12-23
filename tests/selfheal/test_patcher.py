@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -255,6 +257,28 @@ class TestBuildPatchIsPure:
         assert "+++ b/requirements.txt" in patch_str
         assert "+tenacity" in patch_str
 
+    def test_requirements_without_final_newline_still_applies(self, tmp_path: Path) -> None:
+        # No EOL on the last record: difflib emitted "-httpx==0.27" bare, gluing it to the
+        # "+httpx==0.27" line, and `git apply --check` rejected the patch as corrupt.
+        git = shutil.which("git")
+        if git is None:
+            pytest.skip("git not installed")
+        subprocess.run([git, "init", "-q", str(tmp_path)], check=True)
+        _write(tmp_path, "navig/commands/example.py", "x = 1\n")
+        _write(tmp_path, "requirements.txt", "httpx==0.27")
+
+        patch_str = build_patch([_make_finding(suggested_fix="pip install tenacity")], tmp_path)
+
+        assert "\\ No newline at end of file" in patch_str
+        patch_file = tmp_path / "heal.patch"
+        patch_file.write_bytes(patch_str.encode("utf-8"))
+        check = subprocess.run(
+            [git, "-C", str(tmp_path), "apply", "--check", str(patch_file)],
+            capture_output=True,
+            text=True,
+        )
+        assert check.returncode == 0, check.stderr
+
     def test_existing_dependency_is_not_duplicated(self, tmp_repo: Path) -> None:
         _write(tmp_repo, "navig/commands/example.py", "x = 1\n")
         _write(tmp_repo, "requirements.txt", "httpx==0.27\n")
@@ -275,3 +299,16 @@ class TestBuildPatchIsPure:
 
         _assert_structurally_valid(patch_str)
         assert "+pip install tenacity" not in patch_str
+
+    def test_install_row_is_stripped_from_a_multiline_fix(self, tmp_repo: Path) -> None:
+        """A combined install + import fix keeps the import row and drops the shell row."""
+        _write(tmp_repo, "navig/commands/example.py", "import json\n")
+        _write(tmp_repo, "requirements.txt", "httpx==0.27\n")
+
+        fix = "pip install tenacity\nfrom tenacity import retry"
+        patch_str = build_patch([_make_finding(line=1, suggested_fix=fix)], tmp_repo)
+
+        _assert_structurally_valid(patch_str)
+        assert "+pip install tenacity" not in patch_str
+        assert "+from tenacity import retry" in patch_str
+        assert "+tenacity" in patch_str  # the dependency still rides in requirements.txt

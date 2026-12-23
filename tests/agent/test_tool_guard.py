@@ -15,12 +15,14 @@ import pytest
 from navig.agent import decide, tool_guard
 
 
-def _outcome(p_yes: dict[str, float], *, live: bool = True) -> decide.Outcome:
+def _outcome(
+    p_yes: dict[str, float], *, live: bool = True, min_confidence: float = 0.5
+) -> decide.Outcome:
     answers = {
         qid: decide.Decision(answer="yes" if p >= 0.5 else "no", confidence=max(p, 1 - p), probs={"yes": p, "no": 1 - p})
         for qid, p in p_yes.items()
     }
-    return decide.Outcome(use=tool_guard.USE_ID, answers=answers, live=live, min_confidence=0.5, latency_ms=12)
+    return decide.Outcome(use=tool_guard.USE_ID, answers=answers, live=live, min_confidence=min_confidence, latency_ms=12)
 
 
 def _patch(monkeypatch, result):
@@ -66,6 +68,16 @@ def test_a_clearly_safe_call_has_no_risks(monkeypatch):
 )
 def test_no_usable_answer_is_none_never_an_empty_risk_list(monkeypatch, result):
     _patch(monkeypatch, result)
+    assert asyncio.run(tool_guard.judge_tool_call(CALL)) is None
+
+
+def test_an_answer_below_the_configured_confidence_is_no_answer(monkeypatch):
+    """`decide.min_confidence` raised to 0.8: a 0.49/0.51 split is not an answer, and
+    reading the raw answers turned it into an empty risk list — the call ran unjudged."""
+    _patch(
+        monkeypatch,
+        _outcome({"irreversible": 0.49, "outside_workspace": 0.02, "external": 0.01}, min_confidence=0.8),
+    )
     assert asyncio.run(tool_guard.judge_tool_call(CALL)) is None
 
 

@@ -167,6 +167,22 @@ def test_blackbox_capture_passes_its_limit_to_the_bundle():
     assert seen.get("limit") == 7, f"--limit 7 reached the bundle as {seen.get('limit')} (was hardcoded 2000)"
 
 
+def test_blackbox_capture_still_works_on_an_engine_without_limit():
+    """The extra allows navig-blackbox 0.1.0, whose create_bundle has no `limit`."""
+    from navig.commands.blackbox import blackbox_app
+    seen = {}
+
+    def old_create_bundle(since_hours=24.0, blackbox_dir=None, log_files=None):
+        seen["since_hours"] = since_hours
+        b = MagicMock(); b.event_count = lambda: 0; b.crash_count = lambda: 0
+        return b
+
+    with patch("navig.blackbox.bundle.create_bundle", old_create_bundle):
+        result = CliRunner().invoke(blackbox_app, ["capture", "-n", "7"], obj={})
+    assert result.exception is None, f"capture crashed on an older engine: {result.exception!r}"
+    assert "since_hours" in seen
+
+
 # ── update source --no-show ──────────────────────────────────────────────────
 
 
@@ -181,3 +197,59 @@ def test_update_source_no_show_says_nothing():
     assert quiet.exit_code == 0, quiet.output
     assert quiet.output.strip() == "", f"--no-show printed: {quiet.output!r}"
     assert "pypi" in loud.output, "the default must still show the source"
+
+
+def test_update_source_no_show_wins_over_json():
+    """`--json` selects the format; it must not bypass `--no-show`'s silence."""
+    from navig.commands.update import update_app
+    with patch("navig.config.get_config_manager") as cm:
+        cm.return_value.get.side_effect = lambda k, d=None: {"update.source": {"type": "pypi"},
+                                                            "update.channel": "stable"}.get(k, d)
+        quiet = CliRunner().invoke(update_app, ["source", "--no-show", "--json"], obj={})
+        loud = CliRunner().invoke(update_app, ["source", "--json"], obj={})
+    assert quiet.exit_code == 0, quiet.output
+    assert quiet.output.strip() == "", f"--no-show --json printed: {quiet.output!r}"
+    assert '"pypi"' in loud.output, "--json alone must still print the source"
+
+
+def _hestia_remove(args, *, confirm: bool, result: bool):
+    """Drive `web remove` with the remote delete stubbed to *result*."""
+    from navig.commands.webserver import web_hestia_app
+    calls, prompts = [], []
+
+    def _delete_user(name, obj):
+        calls.append(("user", name, obj.get("force")))
+        return result
+
+    def _delete_domain(user, domain, obj):
+        calls.append(("domain", domain, obj.get("force")))
+        return result
+
+    with patch("navig.commands.hestia.delete_user_cmd", _delete_user), \
+         patch("navig.commands.hestia.delete_domain_cmd", _delete_domain), \
+         patch("navig.console_helper.confirm_action",
+               lambda msg, *a, **k: prompts.append(msg) or confirm):
+        out = CliRunner().invoke(web_hestia_app, ["remove", *args], obj={})
+    return out, calls, prompts
+
+
+@pytest.mark.parametrize("args", [["user", "alice"], ["domain", "x.test", "--user", "alice"]])
+def test_hestia_remove_declined_is_exit_0_and_deletes_nothing(args):
+    """A declined prompt is not a failure. delete_*_cmd returns False for both, so the
+    wrapper turned a "no" into exit 1."""
+    out, calls, prompts = _hestia_remove(args, confirm=False, result=False)
+    assert out.exit_code == 0, out.output
+    assert prompts and calls == []
+
+
+@pytest.mark.parametrize("args", [["user", "alice"], ["domain", "x.test", "--user", "alice"]])
+def test_hestia_remove_confirmed_but_failed_is_exit_1(args):
+    out, calls, prompts = _hestia_remove(args, confirm=True, result=False)
+    assert out.exit_code == 1, out.output
+    assert len(prompts) == 1 and calls and calls[0][2] is True  # asked once, not twice
+
+
+def test_hestia_remove_force_never_prompts():
+    out, calls, prompts = _hestia_remove(["user", "alice", "--force"], confirm=False, result=True)
+    assert out.exit_code == 0, out.output
+    assert prompts == [] and calls == [("user", "alice", True)]

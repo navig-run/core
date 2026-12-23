@@ -88,6 +88,7 @@ def test_a_second_press_while_converting_does_not_start_a_second_conversion():
             pytest.fail("the second press blocked — it began a duplicate conversion instead of being refused")
         ch.gate.set()
         await first
+        await _drain()
         return ch, h
 
     ch, h = asyncio.run(run())
@@ -97,18 +98,54 @@ def test_a_second_press_while_converting_does_not_start_a_second_conversion():
     )
 
 
-def test_the_slot_is_released_so_a_later_press_works():
+async def _drain():
+    """Let the detached conversion task(s) run to completion."""
+    for _ in range(5):
+        await asyncio.sleep(0)
+
+
+def test_the_press_returns_before_the_conversion_finishes():
+    """Polling handles updates serially: awaiting a 300 s conversion inline would stall
+    every chat. The press acknowledges and returns; the conversion runs detached."""
+
+    async def run():
+        ch = _Channel()
+        h = _handler(ch)
+        _seed_cache("sid5")
+        await asyncio.wait_for(_press(h, "sid5"), timeout=2)
+        returned_while_converting = not ch.gate.is_set() and bool(h._jobs_inflight)
+        ch.gate.set()
+        await _drain()
+        return ch, h, returned_while_converting
+
+    ch, h, returned_while_converting = asyncio.run(run())
+    assert returned_while_converting, "the press waited for the conversion"
+    assert len(ch.calls) == 1
+    assert not h._jobs_inflight, "the key was not released when the job finished"
+
+
+def test_the_slot_is_released_so_a_later_press_works(monkeypatch):
+    from navig.gateway.channels import telegram_keyboards as tk
+
+    clock = [1000.0]
+    monkeypatch.setattr(tk.time, "monotonic", lambda: clock[0])
+
     async def run():
         ch = _Channel()
         h = _handler(ch)
         _seed_cache("sid2")
         ch.gate.set()                      # complete immediately
         await _press(h, "sid2")
-        await _press(h, "sid2")            # a fresh request after the first finished
+        await _drain()
+        await _press(h, "sid2")            # the queued twin of a double-tap: refused
+        await _drain()
+        clock[0] += CallbackHandler._JOB_DEBOUNCE_S + 0.1
+        await _press(h, "sid2")            # a fresh request after the window
+        await _drain()
         return ch, h
 
     ch, h = asyncio.run(run())
-    assert len(ch.calls) == 2, "a press after the previous one finished must be honoured"
+    assert len(ch.calls) == 2, "expected the first and the post-window press only"
     assert not h._jobs_inflight, "the in-flight set leaked an entry"
 
 
@@ -123,12 +160,14 @@ def test_a_raising_conversion_still_releases_the_slot():
         ch = _Boom()
         h = _handler(ch)
         _seed_cache("sid3")
-        with pytest.raises(RuntimeError):
-            await _press(h, "sid3")
-        return h
+        await _press(h, "sid3")
+        await _drain()
+        return ch, h
 
-    h = asyncio.run(run())
+    ch, h = asyncio.run(run())
     assert not h._jobs_inflight, "a raising conversion left the button wedged"
+    assert not getattr(h, "_jobs_done", {}), "a failed job must not debounce a retry"
+    assert ch.messages and ch.messages[-1].startswith("⚠️"), "the failure must be reported"
 
 
 def test_the_two_modes_are_independent():
@@ -144,6 +183,7 @@ def test_the_two_modes_are_independent():
         await asyncio.sleep(0.05)
         ch.gate.set()
         await asyncio.gather(first, second)
+        await _drain()
         return ch
 
     ch = asyncio.run(run())

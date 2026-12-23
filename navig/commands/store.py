@@ -421,14 +421,37 @@ def _store_info(
         t.add_row("error", f"[red]{item.detail['error']}[/red]")
     ch.console.print(t)
 
-    nudge = {
+    nudge = _info_nudge(item)
+    if nudge:
+        ch.dim(f"\n  {nudge}")
+
+
+def _info_nudge(item) -> str | None:
+    """The next-step line for `store info` — only a command that kind can satisfy.
+
+    enable/disable/install/remove are module/plugin verbs; Bay apps, connectors and
+    MCP servers have their own flows, so a state-only nudge would advertise a
+    command that fails for them.
+    """
+    _, _, name = item.id.partition(":")
+    if item.kind == "connector":
+        return f"connect → navig connector connect {name}"
+    if item.kind == "mcp":
+        return f"toggle → mcp.clients.{name}.enabled in config, or navig mcp"
+    if item.kind in {"webapp", "app"}:
+        if "unlock" in item.actions:
+            return f"unlock → navig store open {item.id}"
+        if "open" in item.actions:
+            return f"open → navig store open {item.id}"
+        return None
+    if item.kind not in {"module", "plugin"}:
+        return None
+    return {
         "unwired": f"wire it → navig store enable {item.id}",
         "wired": f"unwire → navig store disable {item.id}",
         "available": f"install → navig store install {item.id}",
         "broken": f"remove/reinstall → navig store remove {item.id}",
     }.get(item.state)
-    if nudge:
-        ch.dim(f"\n  {nudge}")
 
 
 def _apply(item_id: str, action: str) -> None:

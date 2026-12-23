@@ -47,7 +47,7 @@ def test_rows_honour_env_overrides(monkeypatch, tmp_path):
 
 
 def test_config_logs_row_surfaces_the_second_log_dir(monkeypatch, tmp_path):
-    """Half the tree writes to config_dir()/logs (agent.log, tray.log, router traces);
+    """Half the tree writes to config_dir()/logs (tray.log, router traces);
     `navig paths` used to hide it. It must be shown, and distinct from the OS log dir."""
     from navig.platform import paths as p
 
@@ -58,6 +58,16 @@ def test_config_logs_row_surfaces_the_second_log_dir(monkeypatch, tmp_path):
     rows = dict(_path_rows())
     assert rows["logs (config)"] == p.config_dir() / "logs"
     assert rows["logs (config)"] != rows["logs"]  # genuinely a different directory
+
+
+def test_agent_log_row_is_the_file_navig_agent_logs_reads(monkeypatch, tmp_path):
+    """agent.log is under config_dir()/agent/logs — not in either log directory row."""
+    monkeypatch.setenv("NAVIG_CONFIG_DIR", str(tmp_path / "cfg"))
+    from navig.commands.agent import _get_agent_config_dir
+
+    rows = dict(_path_rows())
+    assert rows["agent log"] == _get_agent_config_dir() / "logs" / "agent.log"
+    assert rows["agent log"] == tmp_path / "cfg" / "agent" / "logs" / "agent.log"
 
 
 def test_config_logs_row_collapses_when_it_equals_log_dir(monkeypatch, tmp_path):

@@ -265,3 +265,60 @@ async def test_start_with_replay_requeues_pending(tmp_path):
         assert [e.event_type for e in received] == ["board_update"]
     finally:
         await q2.stop()
+
+
+async def _received_after_start(q, received):
+    for _ in range(200):
+        if received:
+            break
+        await asyncio.sleep(0.01)
+
+
+async def test_auto_replay_discards_a_backlog_that_predates_the_processor(tmp_path):
+    q = SystemEventQueue(storage_path=tmp_path)
+    await q.emit("board_update", {"kind": "stale"})  # no processor ever ran
+
+    q2 = SystemEventQueue(storage_path=tmp_path)
+    try:
+        await q2.start(replay_pending=None)
+        assert q2._pending == {}
+        assert [e.error for e in q2._history][0].startswith("discarded")
+    finally:
+        await q2.stop()
+
+
+async def test_auto_replay_recovers_an_event_left_pending_by_a_crash(tmp_path):
+    """The stale-backlog discard is one-time: once a processor ran against the
+    queue file, a pending event is recovery data and the next boot replays it."""
+    q = SystemEventQueue(storage_path=tmp_path)
+    await q.start(replay_pending=None)
+    q._processor_task.cancel()  # the process dies before the event is handled
+    try:
+        await q._processor_task
+    except asyncio.CancelledError:
+        pass
+    await q.emit("board_update", {"kind": "in-flight"})
+
+    q2 = SystemEventQueue(storage_path=tmp_path)  # next boot
+    received = []
+    q2.subscribe("*", lambda evt: received.append(evt))
+    try:
+        await q2.start(replay_pending=None)
+        await _received_after_start(q2, received)
+        assert [e.payload for e in received] == [{"kind": "in-flight"}]
+    finally:
+        await q2.stop()
+
+
+async def test_replay_does_not_dispatch_a_pre_start_emit_twice(tmp_path):
+    q = SystemEventQueue(storage_path=tmp_path)
+    received = []
+    q.subscribe("*", lambda evt: received.append(evt))
+    await q.emit("board_update", {"n": 1})  # this process, before start
+    try:
+        await q.start(replay_pending=True)
+        await _received_after_start(q, received)
+        await asyncio.sleep(0.1)
+        assert len(received) == 1
+    finally:
+        await q.stop()

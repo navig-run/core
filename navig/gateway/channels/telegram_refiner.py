@@ -414,13 +414,23 @@ class RefinementEngine:
         `navig.llm.run_llm` is the same seam the deck ``/ask`` route and agents
         use. It is synchronous, so it is dispatched off the event loop; callers
         wrap this in try/except and handle failures.
+
+        ``run_llm`` does NOT raise when no provider is configured or every
+        fallback fails — it answers with empty ``content`` and an
+        ``error:…`` finish_reason (generate.py). Returning ``""`` here made
+        ``refine()`` treat that as success: session DONE, listener cleared, an
+        empty "Refined Result" sent instead of the LLM-error path.
         """
         import asyncio
 
         from navig.llm.generate import run_llm
 
         result = await asyncio.to_thread(run_llm, [{"role": "user", "content": prompt}])
-        return (result.content or "").strip()
+        content = (result.content or "").strip()
+        reason = str(getattr(result, "finish_reason", "") or "")
+        if reason.startswith("error") or not content:
+            raise RuntimeError(f"LLM generation failed ({reason or 'empty response'})")
+        return content
 
     async def _ask_question(self, session: ClarifySession) -> None:
         """Send the current question to the user."""

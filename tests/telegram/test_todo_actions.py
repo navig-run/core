@@ -42,6 +42,8 @@ def store(tmp_path: Path, monkeypatch) -> BoardStore:
     # No reminder table in these tests — scheduling has its own suite, and reaching a
     # real RuntimeStore here would make every card test depend on it.
     monkeypatch.setattr("navig.pim.reminders._runtime_store", lambda: None)
+    # The tapping user (42, see `tap`) is the install's owner; the list is owner-only.
+    monkeypatch.setattr("navig.telegram.os_access_actions.owner_chat_id", lambda: 42)
     return st
 
 
@@ -509,3 +511,33 @@ async def test_close_settles_the_card_instead_of_leaving_buttons_live(store: Boa
     assert method == "editMessageText"
     assert payload["text"] == "<i>✕ Call the accountant</i>"
     assert payload["reply_markup"] == {"inline_keyboard": []}
+
+
+# ── owner only ───────────────────────────────────────────────────────────────
+
+async def test_a_group_member_who_is_not_the_owner_cannot_delete_a_todo(store: BoardStore) -> None:
+    # An allowed group admits every member; the todo list is the owner's alone.
+    todo = todo_actions.capture("Pay rent", now=NOW)
+    assert todo is not None
+    channel = _Channel()
+    toast = await tap(channel, f"td:d:{todo['id']}", user_id=7)
+    assert "owner" in toast.lower()
+    assert store.get_card(todo["id"]) is not None, "a non-owner tap must change nothing"
+    assert channel.calls == [], "nor redraw the card with the owner's list"
+
+
+def test_with_no_owner_configured_the_list_is_refused(store: BoardStore, monkeypatch) -> None:
+    monkeypatch.setattr("navig.telegram.os_access_actions.owner_chat_id", lambda: None)
+    assert todo_actions.owner_refusal(42)
+    assert todo_actions.owner_refusal(None)
+
+
+async def test_the_todo_command_refuses_a_non_owner(store: BoardStore) -> None:
+    from navig.gateway.channels.telegram_commands import TelegramCommandsMixin
+
+    todo_actions.capture("Pay rent", now=NOW)
+    channel = _Channel()
+    await TelegramCommandsMixin._handle_todo(channel, chat_id=100, text="/todo", user_id=7)
+    assert len(channel.calls) == 1
+    assert "owner" in channel.last_text.lower()
+    assert "Pay rent" not in channel.last_text

@@ -112,31 +112,41 @@ def _vault():
     return get_vault()
 
 
+class BreachStateUnreadable(RuntimeError):
+    """The stored breach state exists but could not be read (locked vault, bad payload)."""
+
+
 def load_state() -> dict[str, Any]:
-    """Read the state from the vault; ``{}``-shaped default when absent/unreadable.
+    """Read the state from the vault; ``{}``-shaped default when it is absent.
 
     Reads via ``get_bytes`` — the RAW payload. ``get_secret`` parses the payload
     as a single-secret item and hands back the *first value* of the JSON object
     (``version: 1`` → ``"1"``), which silently turned every successful scan into
     "never ran" at the status view.
 
-    An unreadable vault is NOT a fresh state — the caller can't tell "" from
-    "locked" here, so :func:`scan_once` distinguishes them by attempting the
-    write path and reporting honestly.
+    Only a missing label (the first run) or no vault at all reads as the default.
+    Anything else — a locked vault, an undecryptable or malformed payload — raises
+    :class:`BreachStateUnreadable`: treating it as empty made ``list`` report no
+    findings, ``status`` report "never ran", and the next scan overwrite the state.
     """
     try:
         v = _vault()
         if v is None:
             return _empty_state()
-        data = json.loads(v.get_bytes(STATE_LABEL).decode("utf-8"))
+        raw = v.get_bytes(STATE_LABEL)
+    except KeyError:  # the label was never written — the common "first run"
+        return _empty_state()
+    except Exception as exc:  # noqa: BLE001 — locked / undecryptable: not a fresh state
+        raise BreachStateUnreadable(f"breach state unreadable: {type(exc).__name__}") from exc
+    try:
+        data = json.loads(raw.decode("utf-8"))
         if not isinstance(data, dict):
             raise ValueError("state is not an object")
-        state = _empty_state()
-        state.update(data)
-        return state
-    except Exception as exc:  # noqa: BLE001 — missing label is the common "first run"
-        logger.debug("breach: state read fell back to default: %s", exc)
-        return _empty_state()
+    except Exception as exc:  # noqa: BLE001
+        raise BreachStateUnreadable(f"breach state unreadable: {type(exc).__name__}") from exc
+    state = _empty_state()
+    state.update(data)
+    return state
 
 
 def save_state(state: dict[str, Any]) -> None:
@@ -151,7 +161,7 @@ def save_state(state: dict[str, Any]) -> None:
 def _merge_records(existing: list[dict], new_records: list[dict], email: str) -> list[dict]:
     """Union by fingerprint, newest first, capped per email."""
     seen = {record_fingerprint(email, r) for r in existing if isinstance(r, dict)}
-    merged = list(existing)
+    fresh: list[dict] = []
     for rec in new_records:
         if not isinstance(rec, dict):
             continue
@@ -159,8 +169,9 @@ def _merge_records(existing: list[dict], new_records: list[dict], email: str) ->
         if fp in seen:
             continue
         seen.add(fp)
-        merged.append(rec)
-    return merged[:_MAX_RECORDS_PER_EMAIL]
+        fresh.append(rec)
+    # Fresh records go FIRST: appended, a full list's cap sliced every new leak off.
+    return (fresh + list(existing))[:_MAX_RECORDS_PER_EMAIL]
 
 
 def build_notification(new_by_email: dict[str, list[dict]]) -> tuple[str, str]:
@@ -197,6 +208,9 @@ def _cycle_batch(emails: list[str], state: dict[str, Any], batch_size: int) -> l
     """The slice this cycle scans, rotating through the cursor (wrapping)."""
     if not emails:
         return []
+    # Never wider than the list: a wrap past a batch that already holds every email
+    # would repeat them, and each repeat is another paid lookup in the same cycle.
+    batch_size = min(batch_size, len(emails))
     cursor = int(state.get("cursor") or 0) % len(emails)
     batch = emails[cursor : cursor + batch_size]
     if len(batch) < batch_size:  # wrap around the end so rotation is seamless
@@ -241,7 +255,13 @@ async def scan_once(
 
     from navig.connectors import bootstrap as connectors_bootstrap
 
-    state = load_state()
+    try:
+        state = load_state()
+    except BreachStateUnreadable as exc:
+        # Never scan into (and then save over) a state we could not read.
+        logger.warning("breach: %s", exc)
+        summary["error"] = str(exc)
+        return summary
 
     all_emails = extract_emails() if emails is None else []
     targets = emails if emails is not None else _cycle_batch(
@@ -265,6 +285,10 @@ async def scan_once(
     notified: dict[str, list[str]] = dict(state.get("notified") or {})
     findings: dict[str, list[dict]] = dict(state.get("findings") or {})
     new_by_email: dict[str, list[dict]] = {}
+    # Fingerprints of this cycle's fresh records: marked announced only once the alert
+    # reached a channel. Persisting them before dispatch made an outage of every
+    # channel classify an undelivered breach as announced, never to be retried.
+    pending: dict[str, set[str]] = {}
     error: str | None = None
     connector = None
     from navig.connectors.cyberaigen.connector import scrub_endpoint
@@ -299,9 +323,7 @@ async def scan_once(
                     # A manual `breach check` (notify=False) only STORES: it must
                     # not mark records announced, or the monitor would never
                     # raise them for something the operator has not seen yet.
-                    notified[email] = known | {
-                        record_fingerprint(email, r) for r in fresh
-                    }
+                    pending[email] = {record_fingerprint(email, r) for r in fresh}
             summary["checked"] += 1
 
     state["findings"] = findings
@@ -330,10 +352,11 @@ async def scan_once(
 
     if notify and error is None and new_by_email:
         from navig.notify import dispatch
+        from navig.notify.delivery import all_channels_failed
 
         title, body = build_notification(new_by_email)
         try:
-            await dispatch(
+            outcome = await dispatch(
                 "breach_alert",
                 title,
                 body,
@@ -346,6 +369,20 @@ async def scan_once(
             )
         except Exception as exc:  # noqa: BLE001 — a failed send must not kill the loop
             logger.warning("breach: could not send breach_alert: %s", exc)
+        else:
+            if isinstance(outcome, dict) and all_channels_failed(outcome):
+                logger.warning(
+                    "breach: breach_alert reached no channel; it will be raised again "
+                    "next cycle"
+                )
+            else:
+                for email, fps in pending.items():
+                    notified[email] = set(notified.get(email) or []) | fps
+                state["notified"] = {k: sorted(v) for k, v in notified.items() if v}
+                try:
+                    save_state(state)
+                except Exception as exc:  # noqa: BLE001 — announced again next cycle
+                    logger.warning("breach: could not record the announced breach: %s", exc)
 
     if notify and error is not None:
         if (

@@ -96,8 +96,8 @@ def test_a_dirty_file_the_sync_would_overwrite_blocks(monkeypatch):
     plan = _plan(
         monkeypatch,
         branch="main",
-        dirty=" M core/navig/x.py\n",
-        incoming="core/navig/x.py\n",
+        dirty=" M core/navig/x.py\0",
+        incoming="core/navig/x.py\0",
     )
     assert plan["blocked"] and "core/navig/x.py" in plan["blocked"]
     assert "overwritten" in plan["blocked"]
@@ -114,8 +114,8 @@ def test_an_unrelated_dirty_file_does_not_block(monkeypatch):
     plan = _plan(
         monkeypatch,
         branch="main",
-        dirty=" M .vscode/settings.json\n",
-        incoming="core/navig/llm/router.py\ncore/navig/llm/guard.py\n",
+        dirty=" M .vscode/settings.json\0",
+        incoming="core/navig/llm/router.py\0core/navig/llm/guard.py\0",
     )
     assert plan["blocked"] is None
     assert plan["actions"] == ["pull --ff-only"]
@@ -127,19 +127,45 @@ def test_an_unreadable_incoming_diff_stays_conservative(monkeypatch):
     plan = _plan(
         monkeypatch,
         branch="main",
-        dirty=" M core/navig/x.py\n",
+        dirty=" M core/navig/x.py\0",
         incoming="",
         incoming_rc=128,
     )
     assert plan["blocked"] and "could not be read" in plan["blocked"]
 
 
-def test_dirty_paths_reads_renames_and_quotes():
-    assert R._dirty_paths(" M a.py\n") == ["a.py"]
-    # both sides of a rename move on checkout, so both count
-    assert R._dirty_paths("R  old.py -> new.py\n") == ["old.py", "new.py"]
-    assert R._dirty_paths('R  "a b.py" -> "c d.py"\n') == ["a b.py", "c d.py"]
-    assert R._dirty_paths("\n\n") == []
+def test_dirty_paths_reads_renames_and_raw_names():
+    assert R._dirty_paths(" M a.py\0") == ["a.py"]
+    # both sides of a rename move on checkout, so both count (-z: new, then old)
+    assert R._dirty_paths("R  new.py\0old.py\0") == ["new.py", "old.py"]
+    assert R._dirty_paths("R  c d.py\0a b.py\0 M e.py\0") == ["c d.py", "a b.py", "e.py"]
+    assert R._dirty_paths("") == []
+
+
+def test_a_dirty_non_ascii_file_the_sync_would_overwrite_blocks(monkeypatch):
+    """git quotes a non-ASCII name in line output (`"caf\\303\\251.py"`), and stripping
+    the quotes on one side only made the collision miss. Both sides are read with -z."""
+    seen: list[list[str]] = []
+
+    class _Res:
+        def __init__(self, stdout: str = "", returncode: int = 0):
+            self.stdout, self.returncode, self.stderr = stdout, returncode, ""
+
+    def fake_git(args, cwd, timeout=None):
+        seen.append(list(args))
+        if args[:2] == ["rev-parse", "--abbrev-ref"]:
+            return _Res("main\n")
+        if args[0] == "status":
+            return _Res(" M café.py\0" if "-z" in args else ' M "caf\\303\\251.py"\n')
+        if args[0] == "diff":
+            return _Res("café.py\0" if "-z" in args else '"caf\\303\\251.py"\n')
+        return _Res()
+
+    monkeypatch.setattr(R, "_git", fake_git)
+    monkeypatch.setattr(R, "default_branch", lambda root: "main")
+    monkeypatch.setattr(R, "read_lock", lambda root: None)
+    plan = R.sync_plan(Path("C:/repo"))
+    assert plan["blocked"] and "café.py" in plan["blocked"], plan
 
 
 def test_unpushed_commits_block_the_switch(monkeypatch):
@@ -150,10 +176,17 @@ def test_unpushed_commits_block_the_switch(monkeypatch):
     assert plan["blocked"] and "not on origin" in plan["blocked"]
 
 
-def test_cli_dry_run_reports_without_touching_git(monkeypatch, capsys):
+class _Ok:
+    stdout = ""
+    stderr = ""
+    returncode = 0
+
+
+def test_cli_dry_run_reports_without_touching_the_checkout(monkeypatch, capsys):
     import typer
 
     monkeypatch.setattr(R, "_require_root", lambda repo=None: Path("C:/repo"))
+    monkeypatch.setattr(R, "default_branch", lambda root: "main")
     monkeypatch.setattr(
         R,
         "sync_plan",
@@ -168,12 +201,13 @@ def test_cli_dry_run_reports_without_touching_git(monkeypatch, capsys):
         },
     )
     ran: list = []
-    monkeypatch.setattr(R, "_git", lambda *a, **k: ran.append(a) or None)
+    monkeypatch.setattr(R, "_git", lambda *a, **k: ran.append(a[0]) or _Ok())
 
     R.sync_cmd(repo=None, dry_run=True, json_out=True)
     payload = json.loads(capsys.readouterr().out.strip())
     assert payload["dry_run"] is True and payload["synced"] is False
-    assert ran == []
+    # Only the remote-tracking refresh — no checkout, no pull.
+    assert ran == [["fetch", "origin", "main"]]
 
     monkeypatch.setattr(
         R,
@@ -192,3 +226,38 @@ def test_cli_dry_run_reports_without_touching_git(monkeypatch, capsys):
         R.sync_cmd(repo=None, dry_run=False, json_out=True)
     assert exc.value.exit_code == 1
     assert json.loads(capsys.readouterr().out.strip())["synced"] is False
+
+
+def test_sync_fetches_origin_before_planning_the_collision_check(monkeypatch, capsys):
+    """A stale origin/<default> hides commits pushed since the last fetch, so the plan
+    must be made against a freshly fetched tip — the fetch comes before the diff."""
+    calls: list[str] = []
+
+    class _Res:
+        def __init__(self, stdout: str = "", returncode: int = 0):
+            self.stdout, self.returncode, self.stderr = stdout, returncode, ""
+
+    def fake_git(args, cwd, timeout=None):
+        calls.append(args[0])
+        if args[:2] == ["rev-parse", "--abbrev-ref"]:
+            return _Res("main\n")
+        if args[0] == "status":
+            return _Res(" M core/navig/x.py\0")
+        if args[0] == "diff":
+            # Only a fetched remote knows about the colliding commit.
+            return _Res("core/navig/x.py\0" if "fetch" in calls else "")
+        return _Res()
+
+    monkeypatch.setattr(R, "_require_root", lambda repo=None: Path("C:/repo"))
+    monkeypatch.setattr(R, "_git", fake_git)
+    monkeypatch.setattr(R, "default_branch", lambda root: "main")
+    monkeypatch.setattr(R, "read_lock", lambda root: None)
+
+    import typer
+
+    with pytest.raises(typer.Exit) as exc:
+        R.sync_cmd(repo=None, dry_run=True, json_out=True)
+    assert exc.value.exit_code == 1
+    payload = json.loads(capsys.readouterr().out.strip())
+    assert calls.index("fetch") < calls.index("diff")
+    assert payload["blocked"] and "core/navig/x.py" in payload["blocked"]

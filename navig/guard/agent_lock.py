@@ -41,10 +41,12 @@ hook pipe garbles non-ASCII. Inspect / release the lock: ``navig repo lock``
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -64,11 +66,15 @@ SHELL_TOOLS = {"Bash", "PowerShell"}
 _DANGEROUS_VERBS = frozenset({
     "checkout", "switch", "rebase", "reset", "merge", "pull", "cherry-pick",
     "revert", "clean", "restore", "commit", "add", "rm", "mv", "am", "apply", "stash",
-    # Plumbing that writes the working tree: `merge-file` rewrites its <current-file>,
-    # `checkout-index` and `read-tree -u` check files out. `merge-base`/`merge-tree`
-    # stay exempt -- they only read.
-    "merge-file", "checkout-index", "read-tree",
+    # Plumbing that writes the working tree: `merge-file` rewrites its <current-file>
+    # (unless `-p`/`--stdout` sends the result to stdout -- see `_has_arg` below),
+    # `merge-index` runs a merge program over unmerged index entries, and
+    # `checkout-index` / `read-tree -u` check files out. `merge-base`/`merge-tree`
+    # stay exempt -- the read-only `merge-*` plumbing.
+    "merge-file", "checkout-index", "read-tree", "merge-index",
 })
+#: `git merge-file` options that keep it read-only (the result goes to stdout).
+_MERGE_FILE_STDOUT = ("-p", "--stdout")
 #: Global options whose NEXT token is their value (`git -C "my dir" reset`).
 _GIT_VALUE_FLAGS = frozenset({"-C", "-c", "--exec-path", "--namespace", "--config-env"})
 _GIT_INVOCATION = re.compile(r"(?<![\w.-])git(?:\.exe)?\s+")
@@ -98,6 +104,17 @@ def _read_token(text: str, pos: int, limit: int) -> tuple[str, int, int] | None:
     while end < n and not text[end].isspace():
         end += 1
     return text[pos:end], pos, end
+
+
+def _has_arg(text: str, pos: int, limit: int, wanted: tuple[str, ...]) -> bool:
+    """True when one of `wanted` is an argument between `pos` and `limit`."""
+    while (tok := _read_token(text, pos, limit)) is not None:
+        if tok[0] == "--":
+            return False  # past the options: the rest are file names
+        if tok[0] in wanted:
+            return True
+        pos = tok[2]
+    return False
 
 
 def _dangerous_git_at(cmd: str) -> int | None:
@@ -145,6 +162,8 @@ def _dangerous_git_at(cmd: str) -> int | None:
                         sub = _read_token(cmd, nxt, seg_end)
                         if sub and sub[0] in _STASH_READONLY:
                             break  # `git stash list` / `show`: read-only
+                    if token == "merge-file" and _has_arg(cmd, nxt, seg_end, _MERGE_FILE_STDOUT):
+                        break  # `git merge-file -p`: writes stdout, not the file
                     return offset
                 break  # a safe subcommand: this invocation is judged
     return None
@@ -833,10 +852,16 @@ def _hop(loc: _Loc, hop: Path | None, target: str, at: int) -> _Loc:
     return (base / hop, "", 0) if base is not None else loc
 
 
-def _judge_location(cmd: str, root: Path, loc: _Loc) -> str:
+def _judge_location(cmd: str, root: Path, loc: _Loc, danger_at: int) -> str:
     """Verdict for a dangerous git verb run from `loc` (an unknown directory: base None)."""
     base, ref, ref_at = loc
-    m = _GIT_C_TARGET.search(cmd)
+    # The `-C` of the DANGEROUS invocation only: the first `-C` anywhere in the line
+    # let `git -C /tmp/other status && git checkout main` exempt the checkout.
+    seg_end = next(
+        (s.end() for s in _SEGMENT.finditer(cmd) if s.start() <= danger_at < s.end()),
+        len(cmd),
+    )
+    m = _GIT_C_TARGET.match(cmd, danger_at, seg_end)
     if m:
         target = m.group(1).strip("\"'")
         if _SHELL_VAR.search(target):
@@ -932,7 +957,7 @@ def classify_tool(payload: dict, root: Path) -> str:
             if not _cd_is_certain(cd):
                 moved = states + moved
             states = list(dict.fromkeys(moved))
-        verdicts = [_judge_location(cmd, root, loc) for loc in states]
+        verdicts = [_judge_location(cmd, root, loc, danger_at) for loc in states]
         return "enforce" if "enforce" in verdicts else "exempt"
 
     return "exempt"
@@ -1196,6 +1221,80 @@ def write_lock(
     os.replace(tmp, path)
 
 
+#: How long a claimer waits for a concurrent claim to finish, and when a leftover
+#: claim file (its writer crashed) counts as abandoned.
+_CLAIM_WAIT_S = 2.0
+_CLAIM_STALE_S = 10.0
+
+
+@contextlib.contextmanager
+def _claim_mutex(root: Path):
+    """Serialize claiming an absent or stale lock across hook processes.
+
+    ``write_lock`` is a tmp write + ``os.replace``: two sessions that both read an
+    absent lock would both claim it and both run. The mutex is an exclusive create
+    (``O_CREAT | O_EXCL``) of ``agent.lock.claim``, which exactly one process wins;
+    the winner re-reads the lock inside it, so the loser then sees the new holder.
+    Fail-open like the rest of the hook: a claim that never frees is waited on for
+    ``_CLAIM_WAIT_S`` only, and one older than ``_CLAIM_STALE_S`` is removed.
+    """
+    path = lock_path(root).with_suffix(".lock.claim")
+    held = False
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + _CLAIM_WAIT_S
+        while True:
+            try:
+                os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+                held = True
+                break
+            except FileExistsError:
+                try:
+                    if time.time() - path.stat().st_mtime > _CLAIM_STALE_S:
+                        path.unlink()
+                        continue
+                except OSError:
+                    continue  # the holder just released it: try again
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.02)
+    except OSError:
+        pass
+    try:
+        yield
+    finally:
+        if held:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+
+
+def acquire(root: Path, session_id: str, cmd: str = "", cwd: Path | None = None) -> str | None:
+    """Claim or refresh the lock for *session_id*: the block message, or None when held.
+
+    Claiming an absent or stale lock happens under ``_claim_mutex`` with the decision
+    taken again inside it, so two concurrent first edits cannot both win.
+    """
+    action, lock = lock_decision(read_lock(root), session_id)
+    claiming = action in ("claim", "steal")
+    with _claim_mutex(root) if claiming else contextlib.nullcontext():
+        if claiming:
+            action, lock = lock_decision(read_lock(root), session_id)
+        if action == "block":
+            return block_message(lock or {}, root)
+        # Only a lock this session already held carries an intent of ours to check.
+        previous_expected = (lock or {}).get("expected_branch") if action == "refresh" else None
+        moved, expected = commit_branch_check(cmd, root, previous_expected, cwd) if cmd else (
+            None,
+            previous_expected,
+        )
+        if moved:
+            return moved
+        write_lock(root, session_id, lock, expected=expected)
+        return None
+
+
 def heartbeat(root: Path, session_id: str) -> None:
     """Refresh the lock if THIS session already holds it — never claim.
 
@@ -1280,22 +1379,12 @@ def main() -> int:
             print(sibling_message(root), file=sys.stderr)
             return 2
 
-        action, lock = lock_decision(read_lock(root), session_id)
-        if action == "block":
-            print(block_message(lock or {}, root), file=sys.stderr)
-            return 2
-        # Only a lock this session already held carries an intent of ours to check.
-        previous_expected = (lock or {}).get("expected_branch") if action == "refresh" else None
         cmd = str((payload.get("tool_input") or {}).get("command", ""))
         cwd = Path(payload["cwd"]) if payload.get("cwd") else None
-        moved, expected = commit_branch_check(cmd, root, previous_expected, cwd) if cmd else (
-            None,
-            previous_expected,
-        )
-        if moved:
-            print(moved, file=sys.stderr)
+        refused = acquire(root, session_id, cmd, cwd)
+        if refused:
+            print(refused, file=sys.stderr)
             return 2
-        write_lock(root, session_id, lock, expected=expected)
         return 0
     except Exception:  # noqa: BLE001 — a broken hook must never block work
         return 0

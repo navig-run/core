@@ -445,3 +445,61 @@ class TestRegistryWriteUnderALock:
         assert _registry_path().read_bytes() == untouched, (
             "a write that failed must leave the previous registry byte-for-byte intact"
         )
+
+
+class TestPartialMountUnderALock:
+    """A persistent lock on the registry write must not leave the filesystem changed
+    while the message says nothing was: `add` rolls its junction back, and `remove`
+    says the junction is gone but the record remains."""
+
+    def setup_method(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.runner = CliRunner()
+
+    def teardown_method(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _lock(self, monkeypatch):
+        from navig.core import yaml_io
+
+        monkeypatch.setattr(
+            yaml_io,
+            "_atomic_replace",
+            lambda src, dst: (_ for _ in ()).throw(PermissionError(5, "Access is denied")),
+        )
+
+    def test_add_rolls_back_the_junction_when_the_registry_write_fails(self, monkeypatch):
+        _patch_registry(self.tmp, monkeypatch)
+        import navig.commands.mount as m
+
+        created: list[Path] = []
+        removed: list[Path] = []
+        monkeypatch.setattr(m, "_create_junction", lambda s, t: created.append(t))
+        monkeypatch.setattr(m, "_remove_junction", lambda t: removed.append(t))
+        source = self.tmp / "src"
+        source.mkdir()
+        target = self.tmp / "link"
+        self._lock(monkeypatch)
+
+        result = self.runner.invoke(m.mount_app, ["add", "mylink", str(source), str(target)])
+
+        assert result.exit_code == 1
+        assert removed == created == [target.resolve()]
+        assert "Rolled back" in result.output
+
+    def test_remove_names_the_partial_state_when_the_registry_write_fails(self, monkeypatch):
+        _patch_registry(self.tmp, monkeypatch)
+        import navig.commands.mount as m
+
+        m._save_registry(
+            {"drives": {"mylink": {"label": "mylink", "source": "/s", "target": str(self.tmp / "t")}}}
+        )
+        monkeypatch.setattr(m, "_remove_junction", lambda t: None)
+        self._lock(monkeypatch)
+
+        result = self.runner.invoke(m.mount_app, ["remove", "mylink", "--yes"])
+
+        assert result.exit_code == 1
+        assert "Nothing was changed" not in result.output
+        assert "WAS removed" in result.output
+        assert "mylink" in m._load_registry()["drives"]

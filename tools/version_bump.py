@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -17,9 +18,11 @@ PYPROJECT_PATH = REPO_ROOT / "pyproject.toml"
 VERSION_PATTERN = re.compile(r'(?m)^(version\s*=\s*")(?P<v>\d+\.\d+\.\d+)(")\s*$')
 
 
-def run_git(*args: str) -> str:
+def run_git(*args: str, env: dict[str, str] | None = None) -> str:
     cmd = ["git", *args]
-    result = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    result = subprocess.run(
+        cmd, cwd=REPO_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env
+    )
     if result.returncode != 0:
         raise RuntimeError(result.stderr.strip() or f"git {' '.join(args)} failed")
     return result.stdout.strip()
@@ -112,7 +115,13 @@ def git_commit(version: str, *, changelog: bool = True) -> None:
         # The fragments the rotation consumed are deletions; `-A` scoped to the one
         # directory stages exactly those and nothing else in the tree.
         run_git("add", "-A", "changelog.d")
-    run_git("commit", "-m", f"chore(release): bump version to {version}")
+    # The release commit is the one deliberate commit on main: the installed pre-commit
+    # branch guard (scripts/ci-local.mjs) refuses every other, so name the exception for
+    # this one git process only.
+    run_git(
+        "commit", "-m", f"chore(release): bump version to {version}",
+        env={**os.environ, "NAVIG_ALLOW_MAIN_COMMIT": "1"},
+    )
 
 
 def git_tag(version: str) -> str:

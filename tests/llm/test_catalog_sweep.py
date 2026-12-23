@@ -627,3 +627,36 @@ def test_a_transient_probe_is_not_reported_as_a_live_unpriced_model():
     printed.clear()
     ai_cmd._report_unpriced(console, rows)
     assert any("xai:grok-stale" in line for line in printed), printed
+
+
+def test_heads_cover_the_table_head_when_it_differs_from_the_manifest(monkeypatch, no_network):
+    """Provider-name fallback selects the TABLE's head; a manifest-only dedupe never
+    probed it, so it could retire without the daily check noticing."""
+    from navig.providers.registry import get_provider
+    from navig.providers.types import BUILTIN_PROVIDERS
+
+    _keys(monkeypatch, {"openai"})
+    manifest_head = get_provider("openai").models[0]
+    table_head = BUILTIN_PROVIDERS["openai"].models[0].id
+    assert manifest_head != table_head, "fixture premise: openai's two heads differ"
+
+    liveness.probe_catalog_heads()
+
+    assert ("openai", manifest_head) in no_network
+    assert ("openai", table_head) in no_network
+    assert len(no_network) == 2
+
+
+def test_equal_heads_still_cost_one_call(monkeypatch, no_network):
+    from navig.providers.registry import get_provider
+    from navig.providers.types import BUILTIN_PROVIDERS
+
+    same = [pid for pid, cfg in BUILTIN_PROVIDERS.items()
+            if cfg.models and get_provider(pid) is not None
+            and (get_provider(pid).models or [None])[0] == cfg.models[0].id]
+    assert same, "fixture premise: some provider shares one head across both lists"
+    _keys(monkeypatch, {same[0]})
+
+    liveness.probe_catalog_heads()
+
+    assert len(no_network) == 1

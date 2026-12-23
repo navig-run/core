@@ -235,7 +235,10 @@ def parse_prompt_text(text: str, rel: Path) -> ParsedPrompt:
             body = _USE_WHEN_RE.sub("", body, count=1).strip()
     body = body.strip()
 
-    pid = slugify(str(rel.with_suffix("")).replace("\\", "/"))
+    rel_key = str(rel.with_suffix("")).replace("\\", "/")
+    # A path of only symbols slugs to "": derive a stable id from the path instead, or every
+    # such file would share one id and each import would replace the previous one.
+    pid = slugify(rel_key) or f"prompt-{hashlib.sha1(rel_key.encode('utf-8')).hexdigest()[:10]}"
     return ParsedPrompt(
         id=pid,
         title=title,
@@ -324,6 +327,7 @@ def import_library(root: Path, *, dry_run: bool = False, store=None) -> ImportRe
                     source_path=parsed.source_path,
                     source_hash=parsed.source_hash,
                     archived=existing.archived if existing else False,
+                    favorite=existing.favorite if existing else False,
                 )
             )
         (report.updated if existing else report.added).append(parsed.id)

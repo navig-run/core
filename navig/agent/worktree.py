@@ -282,6 +282,9 @@ class WorktreeManager:
             # delays the answer.
             if not force and "--force" in last_err:
                 break
+            # An explicit `git worktree lock` is a refusal, not a transient failure.
+            if not force and "locked working tree" in last_err:
+                break
             logger.debug(
                 "worktree remove attempt %d/%d failed: %s", attempt + 1, attempts, last_err
             )
@@ -289,8 +292,17 @@ class WorktreeManager:
                 await asyncio.sleep(WINDOWS_RETRY_DELAY)
 
         if not removed:
-            # The rmtree fallback exists for locks, not for work: without force it runs
-            # only when the tree is VERIFIABLY clean (a status git cannot read is not).
+            # A tree protected with `git worktree lock` is the owner saying "keep this";
+            # only force may override it (git itself needs `remove -f -f`).
+            if not force and (
+                "locked working tree" in last_err or await self._is_git_locked(Path(wt.path))
+            ):
+                raise RuntimeError(
+                    f"Worktree '{name}' was not removed: it is locked "
+                    f"({last_err or 'git worktree lock'}). Unlock it or pass force=true."
+                )
+            # The rmtree fallback exists for file locks, not for work: without force it
+            # runs only when the tree is VERIFIABLY clean (a status git cannot read is not).
             if not force and not await self._is_clean(Path(wt.path)):
                 raise RuntimeError(
                     f"Worktree '{name}' was not removed: {last_err or 'git refused'}. "
@@ -374,6 +386,28 @@ class WorktreeManager:
             return True
         res = await self._run_git(f'git -C "{path}" status --porcelain')
         return res.returncode == 0 and not res.stdout.strip()
+
+    async def _is_git_locked(self, path: Path) -> bool:
+        """True when ``git worktree list --porcelain`` marks *path* as locked."""
+        res = await self._run_git("git worktree list --porcelain")
+        if res.returncode != 0:
+            return False
+        try:
+            target = path.resolve()
+        except OSError:
+            target = path
+        current: Path | None = None
+        for line in res.stdout.splitlines():
+            if line.startswith("worktree "):
+                try:
+                    current = Path(line[len("worktree ") :].strip()).resolve()
+                except OSError:
+                    current = None
+            elif current is not None and current == target and (
+                line == "locked" or line.startswith("locked ")
+            ):
+                return True
+        return False
 
     async def _run_git(self, cmd: str) -> subprocess.CompletedProcess:
         """Run a git command in the repo root and return the result."""

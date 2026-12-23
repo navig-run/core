@@ -361,6 +361,23 @@ class TestCanonicalPricing:
         t.record("gpt-4o", input_tokens=1_000, output_tokens=1_000)
         assert t.total_cost_usd() == pytest.approx(2.0)
 
+    def test_an_openrouter_turn_is_priced_from_openrouter(self, monkeypatch):
+        """Review F2936: a provider-qualified OpenRouter id matches no table key;
+        only the provider routes it to OpenRouter's own price list."""
+        from navig.agent import openrouter_prices
+        from navig.cost_tracker import SessionCostTracker
+
+        monkeypatch.setattr(
+            openrouter_prices,
+            "lookup",
+            lambda model: (3.0, 15.0, 0.0, 0.0) if model == "openai/gpt-4o" else None,
+        )
+        t = SessionCostTracker("or", config={})
+        t.record(
+            "openai/gpt-4o", input_tokens=1_000_000, output_tokens=1_000_000, provider="openrouter"
+        )
+        assert t.total_cost_usd() == pytest.approx(18.0)
+
     def test_an_unknown_model_is_still_free(self):
         from navig.cost_tracker import SessionCostTracker
 

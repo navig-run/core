@@ -529,8 +529,23 @@ class TestCallbackHandlerModelSwitch:
     """Test _handle_model_switch for ms_* quick-switch prefixes."""
 
     async def test_ms_small_dispatches(self, monkeypatch):
-        """ms_small triggers model switch to small tier."""
+        """ms_tier_small switches the user to the small tier.
+
+        It used to send `ms_small`, which is not a key the handler knows — it fell
+        through to "Unknown model action" and still answered the callback, so an
+        assertion on "some answer happened" passed without any tier switch. Assert
+        the EFFECT: the small tier was written for this user.
+        """
         ch = _MinimalChannel()
+        tier_writes: list[tuple] = []
+        ch._set_user_tier_pref = lambda chat_id, user_id, tier: tier_writes.append(
+            (chat_id, user_id, tier)
+        )
+
+        async def _refresh(*a, **kw):
+            return None
+
+        ch._handle_models_command = _refresh
         handler = CallbackHandler(ch)
 
         # Mock dependencies to avoid real AI client
@@ -543,17 +558,17 @@ class TestCallbackHandlerModelSwitch:
             "id": "q1",
             "from": {"id": 100},
             "message": {"message_id": 5, "chat": {"id": 200}},
-            "data": "ms_small",
+            "data": "ms_tier_small",
         }
 
-        # The try/except swallowed everything and nothing was asserted, so this passed
-        # whether ms_small dispatched, did nothing, or raised. Measured: it returns normally
-        # and answers the callback, so assert that -- the same shape as the sibling
-        # test_handle_unknown_cb_data_answers_gracefully.
         await handler.handle(cb_query)
 
+        assert tier_writes == [(200, 100, "small")], (
+            f"ms_tier_small did not switch to the small tier: {tier_writes}"
+        )
         answered = [c for c in ch.api_calls if c[0] == "answerCallbackQuery"]
-        assert answered, f"ms_small did not answer the callback: {ch.api_calls}"
+        assert answered, f"ms_tier_small did not answer the callback: {ch.api_calls}"
+        assert "Unknown model action" not in str(answered), answered
 
     async def test_ms_prov_dispatches(self):
         """ms_prov callback shows provider picker."""
@@ -674,3 +689,44 @@ class TestCallbackHandlerDebug:
         }
 
         await handler.handle(cb_query)
+
+
+async def test_settings_nav_to_providers_keeps_the_tapping_user(monkeypatch):
+    """Regression: `st_goto_providers` passed `message_id`, which the combined view did
+    not accept; the TypeError fallback re-ran it as `method(chat_id)` and provider state
+    was read for user 0 instead of the user who tapped."""
+    import types
+
+    from navig.gateway.channels.telegram_commands import TelegramCommandsMixin
+
+    ch = _MinimalChannel()
+    seen: list[int] = []
+
+    async def _models(chat_id, user_id=0, **_):
+        seen.append(user_id)
+
+    async def _providers(chat_id, user_id=0, **_):
+        seen.append(user_id)
+
+    ch._handle_models_command = _models
+    ch._handle_providers = _providers
+    ch._handle_providers_and_models = types.MethodType(
+        TelegramCommandsMixin._handle_providers_and_models, ch
+    )
+
+    class _SM:
+        def get_or_create_session(self, *args, **kwargs):
+            return object()
+
+        def _save_session(self, session):
+            return None
+
+    monkeypatch.setattr(
+        "navig.gateway.channels.telegram_sessions.get_session_manager", lambda: _SM()
+    )
+
+    await CallbackHandler(ch)._handle_settings_callback(
+        cb_id="q4", cb_data="st_goto_providers", chat_id=200, message_id=5, user_id=42
+    )
+
+    assert seen == [42, 42]

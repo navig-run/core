@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 from typing import Any
 
 logger = logging.getLogger("navig.messaging.notify_operator")
@@ -39,6 +40,10 @@ def resolve_operator_chat_id() -> str | None:
 
         cfg = get_config_manager().global_config or {}
         users = (cfg.get("telegram") or {}).get("allowed_users") or []
+        if isinstance(users, (str, int)) and not isinstance(users, bool):
+            # `navig config set telegram.allowed_users 12345` stores a STRING — its
+            # first character is not the operator.
+            users = [part for part in re.split(r"[,\s]+", str(users).strip()) if part]
         if users:
             return str(users[0]).strip()
     except Exception:  # noqa: BLE001 — config unreadable → fall through to the UID
@@ -52,11 +57,41 @@ def resolve_operator_chat_id() -> str | None:
         return None
 
 
-def truncate_for_telegram(text: str, limit: int = TELEGRAM_TEXT_LIMIT) -> str:
-    if len(text) <= limit:
+def _utf16_len(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _utf16_prefix(text: str, units: int) -> str:
+    """The longest prefix of *text* that fits in *units* UTF-16 code units."""
+    used = 0
+    for i, ch in enumerate(text):
+        used += 2 if ord(ch) > 0xFFFF else 1
+        if used > units:
+            return text[:i]
+    return text
+
+
+def truncate_for_telegram(
+    text: str, limit: int = TELEGRAM_TEXT_LIMIT, *, html: bool = True
+) -> str:
+    """Shorten *text* to Telegram's limit (measured in UTF-16 units, as the API does).
+
+    For HTML (the default parse mode) the cut goes through the tag-balancing splitter:
+    a raw slice that lands inside ``<b>``/``<code>``/``<pre>`` drops the closing tag,
+    and Telegram then rejects the WHOLE message instead of delivering a shortened one.
+    """
+    if _utf16_len(text) <= limit:
         return text
     marker = "\n…"
-    return text[: limit - len(marker)] + marker
+    room = limit - _utf16_len(marker)
+    if html and "<" in text:
+        # Lazy: the splitter's package pulls in the gateway — only pay for it here.
+        from navig.gateway.channels.telegram_html import split_html_for_telegram
+
+        chunks = split_html_for_telegram(text, max_utf16=room)
+        if chunks:
+            return chunks[0] + marker
+    return _utf16_prefix(text, room) + marker
 
 
 def _send_rich(target: str, html_text: str, *, keyboard=None, silent: bool = False) -> bool:
@@ -198,7 +233,7 @@ def _deliver(
             extra["disable_notification"] = True
         telegram_send(
             target=target,
-            message=truncate_for_telegram(text),
+            message=truncate_for_telegram(text, html=(parse_mode or "").upper() == "HTML"),
             parse_mode=parse_mode,
             **extra,
         )

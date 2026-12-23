@@ -18,6 +18,7 @@ to main and pushes tags.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -178,7 +179,53 @@ def test_publish_is_explicit_and_the_workflow_claim_is_honest(src: str) -> None:
     assert "billing-blocked" in src, "say why this script publishes instead of the tag workflow"
 
 
+
+def test_the_steps_the_tag_workflow_also_runs_tolerate_losing_the_race(src: str) -> None:
+    """Pushing the tag starts release.yml, which uploads to PyPI, creates the release and
+    commits latest.json too. Losing to it must not strand the hand release half-done."""
+    cmds = "\n".join(_commands(src))
+    assert "twine upload --skip-existing dist/*" in cmds
+    assert cmds.index('gh release view "$TAG"') < cmds.index("gh release create")
+    assert cmds.index("git pull --rebase -X theirs origin main") > cmds.index("_version_sync.py --version")
+
+
+def test_every_release_commit_names_the_main_branch_guard_exception(src: str) -> None:
+    """The release runs on main, where the installed pre-commit guard refuses any commit
+    without NAVIG_ALLOW_MAIN_COMMIT=1 — a bare `git commit` here strands the release."""
+    commits = [ln.strip() for ln in _commands(src) if "git commit" in ln]
+    assert len(commits) == 2
+    assert all(c.startswith("NAVIG_ALLOW_MAIN_COMMIT=1 git commit") for c in commits), commits
+
+
+def test_the_bump_shortcuts_leave_tagging_to_release_sh() -> None:
+    """release.sh refuses a tag that already exists, so a shortcut that tags and pushes
+    first strands the release after its tag is public and before anything is built."""
+    scripts = json.loads((_CORE / "package.json").read_text(encoding="utf-8"))["scripts"]
+    bumps = {k: v for k, v in scripts.items() if k.startswith("release:") and "--commit" in v}
+    assert bumps, "the release shortcuts this guards still exist"
+    for name, cmd in bumps.items():
+        assert "--tag" not in cmd.split() and "--push" not in cmd.split(), name
+
 @needs_bash
 def test_the_script_parses() -> None:
     res = subprocess.run([BASH, "-n", str(_SCRIPT)], capture_output=True, timeout=30)
     assert res.returncode == 0, res.stderr.decode("utf-8", "replace")
+
+
+def test_the_site_snapshots_are_regenerated_into_the_tagged_commit(src: str) -> None:
+    """latest.json names the new version from step 2 on, and the snapshot guard
+    (test_site_snapshot_matches_release.py) fails until the committed snapshots carry the
+    same navigVersion. Left as a post-release step, the tagged commit was always red."""
+    cmds = "\n".join(_commands(src))
+    cli = cmds.index("node scripts/build-cli-reference.mjs")
+    bay = cmds.index("node scripts/build-bay-catalog.mjs")
+    commit = cmds.index("NAVIG_ALLOW_MAIN_COMMIT=1 git commit")
+    tag = cmds.index('git tag -a "$TAG"')
+    assert cli < commit and bay < commit < tag, "regenerated before the release commit"
+    assert "NAVIG_COMMANDS_LOCAL=1" in cmds[cli - 200 : cli], (
+        "the release tree's own manifest — the tag it would fetch is not pushed yet"
+    )
+    staged = cmds[bay:commit]
+    for snapshot in ("cli-reference.generated.json", "bay-catalog.generated.json",
+                     "navig/data/bay-catalog.json"):
+        assert snapshot in staged, f"{snapshot} is not staged into the release commit"

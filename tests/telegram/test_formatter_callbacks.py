@@ -174,3 +174,28 @@ async def test_the_handler_accepts_every_button_the_pickers_emit(store) -> None:
         assert not toast.startswith("Unknown"), (
             f"the card emits {payload!r} but the handler rejects it as unknown"
         )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        f"fmt:sym:h2:{tf.SYMBOL_POOL[3]}",
+        f"fmt:bul:{tf.BULLET_OPTIONS[0]}",
+        f"fmt:numstyle:{tf.NUMBERED_STYLE_ROMAN}",
+        f"fmt:of:{tf.OUTPUT_FORMAT_HTML}",
+    ],
+)
+async def test_a_failed_save_is_not_reported_as_a_change(store, monkeypatch, payload) -> None:
+    """Regression: `save()` swallowed every error, so a read-only or full database
+    still redrew the card and toasted success while the preference was lost."""
+
+    def _broken():
+        raise OSError("database is read-only")
+
+    monkeypatch.setattr(store, "_connect", _broken)
+    ch = _Channel()
+
+    toast = await tf.handle_fmt_callback(ch, payload, 1, 2, user_id=42)
+
+    assert toast == tf._SAVE_FAILED
+    assert not any(m == "editMessageText" for m, _ in ch.calls), "the card claimed the change"

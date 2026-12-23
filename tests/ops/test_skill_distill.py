@@ -367,6 +367,43 @@ class TestSanitizeCommand:
         cmd = "navig host list"
         assert sanitize_command(cmd) == (cmd, {})
 
+    @pytest.mark.parametrize(
+        "flag", ["--access-token", "--refresh-token", "--client-secret", "--bearer-token"]
+    )
+    def test_any_sensitive_flag_name_swallows_its_value(self, flag):
+        """Review F0288: the exact-match flag list missed common secret flags."""
+        from navig.skill_distill import sanitize_command
+
+        text, _ = sanitize_command(f"navig x {flag} abc123 --name prod")
+        assert "abc123" not in text
+        assert f"{flag} <secret>" in text
+        assert "--name prod" in text  # an ordinary flag keeps its value
+
+
+class TestSanitizeText:
+    """Review F0287: pitfall errors get the same secret heuristics as commands."""
+
+    def test_opaque_token_in_an_error_is_swallowed(self):
+        from navig.skill_distill import _sanitize_text
+
+        token = "aB3dE5fG7hJ9kL1mN3pQ5rS7tU9vW1xY3zA5"
+        out = _sanitize_text(f"failed: session {token} rejected")
+        assert token not in out
+        assert out == "failed: session <secret> rejected"
+
+    def test_secret_flag_value_in_an_error_is_swallowed(self):
+        from navig.skill_distill import _sanitize_text
+
+        out = _sanitize_text("bad arguments: --token hunter2, --access-token 'xyz9'")
+        assert "hunter2" not in out and "xyz9" not in out
+        assert "--token <secret>" in out and "--access-token '<secret>'" in out
+
+    def test_plain_error_text_is_untouched(self):
+        from navig.skill_distill import _sanitize_text
+
+        msg = "connection refused (exit 1)\n  host unreachable"
+        assert _sanitize_text(msg) == msg
+
 
 # ---------------------------------------------------------------------------
 # render_skill_md — structural validity per the authoring standard
@@ -584,6 +621,29 @@ class TestDistillCli:
         md = (out / "one-op" / "SKILL.md").read_text(encoding="utf-8")
         assert "1. `navig host list`" in md
         assert "docker restart" not in md
+
+    def test_ops_naming_an_undone_op_excludes_it_without_its_undo_entry(self, tmp_path):
+        # Review F0289: `--ops` names an op that was later undone but NOT the undo
+        # entry — the slice alone cannot see the undo, so the wider ledger must.
+        rec = _make_recorder(tmp_path / "hist")
+        undone = _record(rec, "navig config set ui.theme dark", minutes_ago=10, op_type="config_change")
+        kept = _record(rec, "navig host list", minutes_ago=8, op_type="read_query")
+        _record(
+            rec, "navig undo", minutes_ago=5, op_type="config_change",
+            tags=["undo"], args={"undo_of": undone.id},
+        )
+        out = tmp_path / "skills"
+        result = self._invoke(
+            ["distill", "--ops", f"{undone.id},{kept.id}", "--name", "two-op",
+             "--out", str(out), "--json"],
+            rec,
+        )
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.output)
+        assert payload["counts"]["steps"] == 1
+        assert payload["counts"]["undone_excluded"] == 1
+        md = (out / "two-op" / "SKILL.md").read_text(encoding="utf-8")
+        assert "ui.theme" not in md
 
     def test_emitted_skill_passes_navig_skill_lint(self, tmp_path):
         from typer.testing import CliRunner

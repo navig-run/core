@@ -286,6 +286,39 @@ def test_interactive_children_are_not_silenced() -> None:
     assert creation_flags(interactive=True) == 0
 
 
+def test_an_interactive_child_of_a_windowless_process_keeps_its_console() -> None:
+    """In the daemon/tray the windowless default is installed. `spawn_kwargs(interactive=True)`
+    used to return `{}` there, the wrapper then saw no window choice and added
+    CREATE_NO_WINDOW — so the `ssh` password prompt it exists for was hidden and hung."""
+    import subprocess
+
+    from navig.platform import process as _p
+
+    if not _p.IS_WINDOWS:  # pragma: no cover
+        return
+
+    seen: list[int] = []
+
+    def _recorder(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+        seen.append(kwargs.get("creationflags", 0) or 0)
+
+    original_init = subprocess.Popen.__init__
+    original_probe = _p.process_has_console
+    original_flag = _p._default_installed
+    try:
+        subprocess.Popen.__init__ = _recorder  # type: ignore[method-assign]
+        _p.process_has_console = lambda: False
+        assert _p.install_windowless_spawn_default(force=True) is True
+
+        subprocess.Popen.__init__(object(), ["ssh", "host"], **_p.spawn_kwargs(interactive=True))
+        assert not (seen[-1] & _p.CREATE_NO_WINDOW), "the interactive prompt was hidden"
+        assert seen[-1] & _p.CREATE_NEW_CONSOLE
+    finally:
+        subprocess.Popen.__init__ = original_init  # type: ignore[method-assign]
+        _p.process_has_console = original_probe
+        _p._default_installed = original_flag
+
+
 def test_installing_the_default_twice_does_not_chain_wrappers() -> None:
     """Idempotence has teeth: a second install must not wrap the wrapper.
 

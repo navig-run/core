@@ -193,6 +193,19 @@ def _cap_jsonl(log_file: Path) -> None:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+def file_stamp(path: Path | str) -> tuple[int, int] | None:
+    """What identifies one version of a file; None when it cannot be read.
+
+    Size as well as mtime: two writes inside one clock tick (about 15 ms on
+    Windows) share an mtime, and the second would never be read.
+    """
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
 def read_text_retrying(path: Path | str, *, encoding: str = "utf-8") -> str:
     """Read *path* as text, retrying transient OS-level failures.
 

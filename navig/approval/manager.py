@@ -199,6 +199,7 @@ class ApprovalManager:
         description: str | None = None,
         on_created: Callable[[str], None] | None = None,
         resumable: bool = False,
+        parameters: dict[str, Any] | None = None,
     ) -> bool:
         """
         Request approval for a command.
@@ -215,6 +216,9 @@ class ApprovalManager:
         re-enter a turn (`approval.resume`). Missions, gateway policy checks and the generic
         approval API hold their own continuation, which is gone once they stop waiting — a
         resume record for them would start an unrelated agent turn, not the approved work.
+
+        *parameters* are the gated tool call's arguments; they are kept with the
+        resume record so a late approval re-authorises exactly that call.
         """
         if not self.policy.enabled:
             return True
@@ -284,6 +288,7 @@ class ApprovalManager:
                 channel=channel,
                 user_id=user_id,
                 tool_name=command,
+                parameters=parameters,
             )
 
         # Operator-side narrator: approval requests are high-signal moments

@@ -196,3 +196,73 @@ async def test_pressing_the_button_repairs_and_removes_it(monkeypatch):
     channel.edit_message_reply_markup.assert_awaited_once_with(5, 9, None)
     reply = channel.send_message.await_args.args[1]
     assert "openrouter:y" in reply
+
+
+def _repair_handler():
+    from navig.gateway.channels import telegram_keyboards as kb
+    from navig.gateway.channels.telegram import TelegramChannel
+
+    channel = TelegramChannel(bot_token="1:FAKE")
+    channel._api_call = AsyncMock(return_value={"ok": True})
+    channel.send_message = AsyncMock(return_value={"message_id": 2})
+    channel.edit_message_reply_markup = AsyncMock(return_value={})
+    return kb.CallbackHandler(channel), channel
+
+
+def _repair_press(cb_id: str, data: str = "hbfix:coding") -> dict:
+    return {
+        "id": cb_id,
+        "data": data,
+        "from": {"id": 5},
+        "message": {"message_id": 9, "chat": {"id": 5, "type": "private"}},
+    }
+
+
+async def test_a_double_tap_repairs_only_once(monkeypatch):
+    """Two presses of the same button must not probe and re-point the mode twice."""
+    import asyncio
+    import time
+
+    handler, _channel = _repair_handler()
+    calls: list = []
+
+    def _slow_repair(modes):
+        calls.append(modes)
+        time.sleep(0.2)  # the probes are still running when the second tap lands
+        return [mode_repair.RepairOutcome("coding", True, "anthropic:x", "openrouter:y")]
+
+    monkeypatch.setattr(mode_repair, "repair_modes", _slow_repair)
+
+    await asyncio.gather(
+        handler.handle(_repair_press("cb1")), handler.handle(_repair_press("cb2"))
+    )
+    # Polling mode handles the second press only after the first finished.
+    await handler.handle(_repair_press("cb3"))
+
+    assert calls == [["coding"]]
+
+
+async def test_a_partial_repair_keeps_a_retry_for_what_failed(monkeypatch):
+    """One mode healed + one unchanged must not delete the button for the one that didn't.
+
+    ``any_ok`` used to remove the whole reply markup, so the reply said the second
+    mode was "unchanged" while offering no way to retry it from that alert.
+    """
+    handler, channel = _repair_handler()
+
+    def _partial(_modes):
+        return [
+            mode_repair.RepairOutcome("coding", True, "anthropic:x", "openrouter:y"),
+            mode_repair.RepairOutcome("chat", False, "", "", "never_from"),
+        ]
+
+    monkeypatch.setattr(mode_repair, "repair_modes", _partial)
+
+    await handler.handle(_repair_press("cb1", "hbfix:coding,chat"))
+
+    channel.edit_message_reply_markup.assert_awaited_once()
+    _chat, _mid, markup = channel.edit_message_reply_markup.await_args.args
+    assert markup is not None, "the failed mode lost its retry button"
+    assert markup[0][0]["callback_data"] == "hbfix:chat"
+    reply = channel.send_message.await_args.args[1]
+    assert "chat" in reply  # the reply still reports the unchanged mode

@@ -34,7 +34,7 @@ import re
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
@@ -112,6 +112,30 @@ def _git_rc(args: list[str], cwd: Path | str) -> tuple[int, str]:
 def _git(args: list[str], cwd: Path) -> str | None:
     rc, out = _git_rc(args, cwd)
     return out if rc == 0 else None
+
+
+#: Minutes git's "initializing" worktree lock must have stood before the briefing calls
+#: the add dead. `worktree add` holds that lock for its whole checkout, so a fresh one is
+#: an add still running - same threshold as ``navig repo stale``.
+DEAD_ADD_GRACE_MINUTES = 10
+
+
+def _add_lock_age_minutes(wt: str) -> float | None:
+    """Minutes since git wrote worktree *wt*'s lock file (via its ``.git`` gitdir pointer),
+    or None when unreadable - unknown is never treated as old."""
+    try:
+        text = (Path(wt) / ".git").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    gitdir = Path(text[len("gitdir:"):].strip())
+    if not gitdir.is_absolute():
+        gitdir = Path(wt) / gitdir
+    try:
+        return (time.time() - (gitdir / "locked").stat().st_mtime) / 60
+    except OSError:
+        return None
 
 
 def _is_within(child: str, parent: Path) -> bool:
@@ -246,7 +270,29 @@ def _row_superseded(
         # unrelated comment fix hid a lost function (review F2952). Its hunks must be.
         return hunks_on_ref
     mine = in_commit.get(path)
-    return any(twin_blobs.get(t) == mine or t in touched_twins for t in twin_of.get(path, []))
+    # A failed ls-tree leaves both maps empty: None == None is no proof of a verbatim move.
+    return any(
+        (mine is not None and twin_blobs.get(t) == mine) or t in touched_twins
+        for t in twin_of.get(path, [])
+    )
+
+
+def _strictly_after(when: str) -> str | None:
+    """``when`` advanced by one whole second — a ``--since`` cutoff that excludes its own.
+
+    Git stamps commits in WHOLE seconds and ``--since`` is inclusive of its cutoff, so
+    ``--since={when}`` also collects every commit made in the SAME second as the lost one.
+    Two scripted commits share a second as the normal case (measured: base and its first
+    file change landed on one second), so a twin created BEFORE the lost commit in its own
+    second was read as "created after" it and the loss went unreported. Nothing can order
+    two commits inside one second: a tie is not provenance, so only a creation a full
+    second later counts. None when ``when`` is not an ISO date — every query then selects
+    nothing and the loss stays reported rather than guessed away.
+    """
+    try:
+        return (datetime.fromisoformat(when).replace(microsecond=0) + timedelta(seconds=1)).isoformat()
+    except ValueError:
+        return None
 
 
 def _superseded(root: Path, refs: list[str], sha: str, when: str) -> bool:
@@ -262,9 +308,10 @@ def _superseded(root: Path, refs: list[str], sha: str, when: str) -> bool:
     reader must judge stays reported on purpose: a test whose RULE a renamed module
     re-asserted is provable by neither path, name nor blob, and guessing there would
     hide a real loss the next time. An absent added file counts as
-    superseded when a same-named file exists on ref AND that path was created or
-    changed there after this commit (a rename arriving later) or carries our exact
-    blob (a verbatim move). A generically-named file never counts: an unrelated
+    superseded when a same-named file exists on ref AND that path was CREATED there
+    after this commit (a rename arriving later) or carries our exact blob (a verbatim
+    move) -- a later edit of a same-named file that already existed proves nothing.
+    A generically-named file never counts: an unrelated
     ``index.ts`` must not mask a real loss.
 
     The commit's file list is read once; each ref costs a handful of batched calls
@@ -293,6 +340,7 @@ def _superseded(root: Path, refs: list[str], sha: str, when: str) -> bool:
 
     in_commit = blob_map(sha, paths)
     added = [p for s, p in rows if s != "D"]
+    cutoff = _strictly_after(when)  # one whole second past `when`, for the creations below
     for ref in refs:
         on_ref = blob_map(ref, paths)
         since = set(
@@ -310,12 +358,15 @@ def _superseded(root: Path, refs: list[str], sha: str, when: str) -> bool:
                 twin_of[p] = by_name.get(name, [])
         all_twins = [t for twins in twin_of.values() for t in twins]
         twin_blobs = blob_map(ref, all_twins)
+        # Twins CREATED after the commit (`--no-renames`: a move reads as an add at its new
+        # path). An edit of a twin that predates the commit is no provenance — and neither
+        # is a creation in the commit's own second: see `_strictly_after`.
         touched_twins = (
             set(
-                (_git(["log", f"--since={when}", "--format=", "--name-only", ref, "--", *all_twins], root) or "")
+                (_git(["log", f"--since={cutoff}", "--format=", "--name-only", "--diff-filter=A", "--no-renames", ref, "--", *all_twins], root) or "")
                 .split("\n")
             )
-            if all_twins
+            if all_twins and cutoff
             else set()
         )
 
@@ -482,7 +533,7 @@ def lost_work_lines(root: Path, base: str) -> list[str]:
     return lines
 
 
-def _lock_line(lock: dict, sid: str, now: datetime | None = None) -> str:
+def _lock_line(lock: dict, sid: str, now: datetime | None = None, *, own: bool = False) -> str:
     """One line that says what to DO about a present lock, not just that it exists.
 
     "another session may be active" was the whole message before, for a lock touched
@@ -490,8 +541,16 @@ def _lock_line(lock: dict, sid: str, now: datetime | None = None) -> str:
     `navig repo lock status` to learn which. The age and the TTL verdict are what an
     agent needs before its first edit: LIVE means work in a worktree; EXPIRED means the
     holder is gone and the next edit takes over. Same rule agent_lock.py enforces.
+
+    ``own``: the lock is THIS session's (a SessionStart after compaction or a resume) -
+    agent_lock.py refreshes it on the next edit, so it is no reason to stop.
     """
     branch = lock.get("branch", "?")
+    if own:
+        return (
+            f"[ok] agent lock held by THIS session ({sid}..., branch {branch}) - you may "
+            f"keep editing the main checkout; each edit refreshes it."
+        )
     try:
         updated = datetime.fromisoformat(str(lock.get("updated_at", "")))
         if updated.tzinfo is None:
@@ -539,7 +598,11 @@ def _set_aside_line(root: Path, base: str, name: str) -> str:
     )
 
 
-def briefing(root: Path) -> str:
+def _is_own_lock(lock: dict, session_id: str) -> bool:
+    return bool(session_id) and str(lock.get("session_id", "")) == session_id
+
+
+def briefing(root: Path, session_id: str = "") -> str:
     lines: list[str] = []
 
     branch = (_git(["branch", "--show-current"], root) or "").strip()
@@ -573,7 +636,7 @@ def briefing(root: Path) -> str:
         try:
             lock = json.loads(lock_file.read_text(encoding="utf-8"))
             sid = str(lock.get("session_id", "?"))[:8]
-            lines.append(_lock_line(lock, sid))
+            lines.append(_lock_line(lock, sid, own=_is_own_lock(lock, session_id)))
         except (OSError, ValueError):
             lines.append("[!] agent lock file present but unreadable - check: navig repo lock")
 
@@ -582,9 +645,10 @@ def briefing(root: Path) -> str:
     if out:
         paths: list[str] = []
         # git locks a worktree "initializing" for the length of `worktree add` and clears
-        # it on the way out, so one still wearing that lock belongs to an add that DIED -
-        # a partial checkout `git worktree list` shows as a normal worktree. An agent
-        # handed that path would edit inside a tree missing half its files.
+        # it on the way out, so one still wearing that lock long after belongs to an add
+        # that DIED - a partial checkout `git worktree list` shows as a normal worktree. An
+        # agent handed that path would edit inside a tree missing half its files. A FRESH
+        # lock may be an add still checking out: it is not called dead.
         dead_adds: set[str] = set()
         heads: dict[str, str] = {}
         branches: dict[str, str] = {}
@@ -596,7 +660,9 @@ def briefing(root: Path) -> str:
             elif line.startswith("branch refs/heads/") and paths:
                 branches[paths[-1]] = line[len("branch refs/heads/"):].strip()
             elif line == "locked initializing" and paths:
-                dead_adds.add(paths[-1])
+                age = _add_lock_age_minutes(paths[-1])
+                if age is not None and age >= DEAD_ADD_GRACE_MINUTES:
+                    dead_adds.add(paths[-1])
         # How far behind origin/<default> each worktree's base is. "Last commit 5 days
         # ago" says when it was touched; this says how much of main it has never seen —
         # every safety fix merged since included. Measured 2026-09-19: two worktrees sat
@@ -648,9 +714,18 @@ def briefing(root: Path) -> str:
                     f" - if finished: navig repo sweep --yes"
                 )
             if p in dead_adds:
+                # `navig repo remove <slug>` resolves under .dev/worktrees; a worktree
+                # anywhere else needs the path-based git commands instead.
+                managed = os.path.normcase(os.path.dirname(os.path.normpath(p))) == (
+                    os.path.normcase(os.path.normpath(str(root / ".dev" / "worktrees")))
+                )
+                clear = (
+                    f"navig repo remove {os.path.basename(p)} --force" if managed
+                    else f'git worktree unlock "{p}" then git worktree remove --force "{p}"'
+                )
                 marker += (
                     " - [!] a `worktree add` DIED here (locked: initializing; partial checkout)"
-                    f" - clear: navig repo remove {os.path.basename(p)} --force"
+                    f" - clear: {clear}"
                 )
             lines.append(f"* extra worktree: {p}{marker}{behind_note}")
 
@@ -715,7 +790,12 @@ def briefing(root: Path) -> str:
     sweepable: list[str] = []
     out = _git(["branch", "--merged", base, "--format=%(refname:short)"], root)
     if out:
-        sweepable = [n.strip() for n in out.splitlines() if n.strip() and n.strip() not in held]
+        # A detached HEAD lists as "(HEAD detached at <sha>)": not a branch, never sweepable.
+        sweepable = [
+            n.strip()
+            for n in out.splitlines()
+            if n.strip() and n.strip() not in held and not n.strip().startswith("(")
+        ]
 
     base_tree = (_git(["rev-parse", f"{base}^{{tree}}"], root) or "").strip()
     out = _git(
@@ -921,6 +1001,37 @@ def bounded_briefing(root: Path, budget_s: float = FOREGROUND_BUDGET_S) -> str:
     )
 
 
+def _session_id_from_stdin() -> str:
+    """The SessionStart payload's ``session_id``; "" when there is none (fail-soft)."""
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return ""
+        payload = json.loads(sys.stdin.read() or "{}")
+    except (OSError, ValueError):
+        return ""
+    return str(payload.get("session_id", "")) if isinstance(payload, dict) else ""
+
+
+def mark_own_lock(text: str, root: Path, session_id: str) -> str:
+    """Rewrite the lock line of a SHARED briefing for the session reading it.
+
+    The cached briefing is computed once for every session, so it cannot know who is
+    asking; a lock that belongs to the reader would read as "another session".
+    """
+    if not session_id:
+        return text
+    try:
+        lock = json.loads((root / ".dev" / "agent.lock").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return text
+    if not isinstance(lock, dict) or not _is_own_lock(lock, session_id):
+        return text
+    own = _lock_line(lock, str(lock.get("session_id", "?"))[:8], own=True)
+    return "\n".join(
+        own if line.startswith("[!] agent lock ") else line for line in text.split("\n")
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     try:
@@ -929,9 +1040,9 @@ def main(argv: list[str] | None = None) -> int:
             rest = args[args.index("--refresh") + 1:]
             refresh(root, rest[0] if rest and not rest[0].startswith("-") else None)
         elif "--sync" in args:
-            print(briefing(root))  # the old unbounded behaviour, for debugging
+            print(briefing(root, _session_id_from_stdin()))  # unbounded, for debugging
         else:
-            print(bounded_briefing(root))
+            print(mark_own_lock(bounded_briefing(root), root, _session_id_from_stdin()))
     except Exception:  # noqa: BLE001 — a broken hook must never break session start
         pass
     return 0

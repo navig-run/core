@@ -189,3 +189,26 @@ async def test_parked_flag_is_raised_during_the_park_and_cleared_after(monkeypat
 
     assert seen_during_park[0] is True, "flag not raised while parked"
     assert ch._parked_on_webhook is False, "flag left raised after the park ended"
+
+
+async def test_the_parked_log_line_carries_no_webhook_secret(monkeypatch, navig_log_capture):
+    """Another integration's webhook can carry its token in the path or query; the INFO
+    line used to log the full URL, persisting that credential in the gateway log."""
+    url = "https://bot:pw@edge.example:8443/hook/SECRETPATH?token=abc123"
+    ch = _FakeChannel(results=[None, [], None], webhook_url=url)
+    sleeps: list[float] = []
+
+    async def fake_sleep(secs):
+        sleeps.append(secs)
+        ch.webhook_url = None
+        if len(sleeps) >= 2:
+            ch._running = False
+
+    monkeypatch.setattr("asyncio.sleep", fake_sleep)
+    await asyncio.wait_for(tg.TelegramChannel._poll_updates(ch), timeout=5.0)
+
+    parked = [m for m in navig_log_capture if "webhook is registered" in m]
+    assert parked, "the park was never logged"
+    for secret in ("SECRETPATH", "abc123", "pw", "bot:"):
+        assert secret not in parked[0], f"{secret!r} leaked into the log: {parked[0]}"
+    assert "https://edge.example:8443" in parked[0]

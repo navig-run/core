@@ -468,3 +468,32 @@ def test_automation_browsers_are_spared_by_default(monkeypatch):
     assert sorted(p["pid"] for p in P.find_chrome_renderers(include_extensions=True)) == [1, 2]
     assert sorted(p["pid"] for p in P.find_chrome_renderers(True, include_automation=True)) == [1, 2, 3, 4]
     assert [p["pid"] for p in P.find_chrome_extensions()] == [2]
+
+
+@pytest.mark.parametrize("hours", [-1, 0, float("nan"), float("-inf")])
+def test_an_unusable_idle_threshold_is_refused_not_classified(hours):
+    # A negative threshold used to make a transcript written a second ago read as idle,
+    # so `navig kill claude-idle --idle-hours -1` reaped sessions in use.
+    with pytest.raises(ValueError, match="idle-hours"):
+        _classify([_session(1, sid=SID_FRESH)], by_sid={SID_FRESH: NOW - 1}, hours=hours)
+
+
+@pytest.mark.parametrize("argv", [["kill", "claude-idle", "--idle-hours", "-1", "-n"],
+                                  ["procs", "--idle", "--idle-hours", "-1"]])
+def test_the_cli_rejects_a_negative_idle_threshold_before_scanning(monkeypatch, argv):
+    import typer
+    from typer.testing import CliRunner
+
+    from navig.cli import kill_command, procs_command
+
+    def _no_scan(*_a, **_k):
+        raise AssertionError("scanned sessions with an unusable threshold")
+
+    monkeypatch.setattr(P, "find_idle_claude_sessions", _no_scan)
+    monkeypatch.setattr(P, "find_processes_by_name", _no_scan)
+    app = typer.Typer()
+    app.command("kill")(kill_command)
+    app.command("procs")(procs_command)
+    result = CliRunner().invoke(app, argv)
+    assert result.exit_code == 2, result.output
+    assert "idle-hours" in result.output

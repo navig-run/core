@@ -206,6 +206,40 @@ def test_prune_skips_live_worktree_without_force(repo: Path) -> None:
     assert live.is_dir()  # its uncommitted work is untouched
 
 
+def test_prune_dry_run_leaves_git_worktree_metadata_alone(repo: Path) -> None:
+    """The dry run prints "nothing deleted"; it must not run the mutating
+    `git worktree prune` that unregisters stale worktrees."""
+    import shutil
+
+    gone = _registered_worktree(repo, "gone", "feat/gone")
+    shutil.rmtree(gone)  # its admin record is now prunable
+    admin = repo / ".git" / "worktrees" / "gone"
+    assert admin.is_dir()
+
+    result = runner.invoke(repo_app, ["prune", "--repo", str(repo), "--json"])
+    assert result.exit_code == 0, result.output
+    assert admin.is_dir(), "a dry run pruned git's worktree metadata"
+
+    result = runner.invoke(repo_app, ["prune", "--repo", str(repo), "--yes", "--json"])
+    assert result.exit_code == 0, result.output
+    assert not admin.exists()
+
+
+def test_prune_skips_a_bare_repo_without_force(repo: Path) -> None:
+    """`rev-parse --show-toplevel` fails in a bare repo (no work tree), which used to read
+    as a plain leftover — and a bare repo's refs and objects can be the only copy of
+    committed work. It must be kept unless --force."""
+    bare = repo / ".dev" / "worktrees" / "archive"
+    bare.parent.mkdir(parents=True, exist_ok=True)
+    _git("init", "--bare", "-b", "main", str(bare), cwd=repo)
+    result = runner.invoke(repo_app, ["prune", "--repo", str(repo), "--yes", "--json"])
+    assert result.exit_code == 0, result.output
+    data = json.loads(result.stdout)
+    assert data["removed"] == []
+    assert any(s["name"] == "archive" and "bare repo" in s["reason"] for s in data["skipped"])
+    assert (bare / "HEAD").is_file()
+
+
 def test_prune_force_deletes_live_worktree(repo: Path) -> None:
     live = _live_worktree_orphan(repo, "live-wt")
     result = runner.invoke(repo_app, ["prune", "--repo", str(repo), "--yes", "--force", "--json"])
@@ -420,6 +454,30 @@ def test_collect_stale_flags_a_worktree_whose_branch_was_never_committed_to(repo
     (w,) = [x for x in collect_stale(repo)["worktrees"] if Path(x["path"]).name == "idle"]
     assert w["never_committed"] is True
     assert w["age_days"] is not None and w["age_days"] >= 0
+
+
+def test_never_committed_age_is_the_branch_creation_not_the_base_commit_date(
+    repo: Path,
+) -> None:
+    """A branch cut TODAY from a months-old commit has been idle for ~0 days. The age must
+    come from the reflog entry, not the referenced commit's committer date."""
+    import os
+
+    from navig.commands.repo import collect_stale
+
+    old = "1600000000 +0000"  # 2020-09-13
+    env = {**os.environ, "GIT_COMMITTER_DATE": old, "GIT_AUTHOR_DATE": old}
+    (repo / "old.txt").write_text("old\n", encoding="utf-8")
+    subprocess.run(["git", "add", "old.txt"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "old base"], cwd=str(repo), env=env,
+        check=True, capture_output=True,
+    )
+    _registered_worktree(repo, "fresh-from-old", "feat/fresh-from-old")
+    (w,) = [x for x in collect_stale(repo)["worktrees"]
+            if Path(x["path"]).name == "fresh-from-old"]
+    assert w["never_committed"] is True
+    assert w["age_days"] is not None and w["age_days"] < 1, w["age_days"]
 
 
 def test_a_worked_worktree_is_not_flagged_never_committed(repo: Path) -> None:

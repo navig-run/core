@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import threading
 from typing import Any
 
 try:
@@ -40,6 +41,12 @@ _RESERVED_KEYS = {"enabled"}  # enable/disable belongs to POST /modules/toggle
 _MAX_KEYS = 32
 _MAX_STR = 4096
 _MAX_LIST = 64
+
+#: Serializes the read → merge → save sequence across the worker threads two
+#: concurrent POSTs run on. Without it both could read the same old dict and the
+#: later cfg.save() would drop the other request's merged key — breaking the
+#: shallow-merge contract and losing a user's setting.
+_PERSIST_LOCK = threading.Lock()
 
 
 def _err(msg: str, status: int = 500) -> "web.Response":
@@ -124,18 +131,22 @@ async def handle_deck_app_settings_post(request: "web.Request") -> "web.Response
         def _persist() -> dict[str, Any]:
             from navig.core import Config
 
-            merged = _read_settings(app_id)
-            for key, value in updates.items():
-                if value is None:
-                    merged.pop(key, None)
-                else:
-                    merged[key] = value
-            if len(merged) > _MAX_KEYS:
-                raise ValueError(f"too many settings keys for '{app_id}' (max {_MAX_KEYS})")
-            cfg = Config()
-            cfg.set(f"apps.{app_id}.settings", merged, scope="global")
-            cfg.save(scope="global")
-            return merged
+            # One read/merge/save at a time: two overlapping POSTs for this app
+            # would otherwise both read the old dict and the last save would
+            # silently drop the other's key.
+            with _PERSIST_LOCK:
+                merged = _read_settings(app_id)
+                for key, value in updates.items():
+                    if value is None:
+                        merged.pop(key, None)
+                    else:
+                        merged[key] = value
+                if len(merged) > _MAX_KEYS:
+                    raise ValueError(f"too many settings keys for '{app_id}' (max {_MAX_KEYS})")
+                cfg = Config()
+                cfg.set(f"apps.{app_id}.settings", merged, scope="global")
+                cfg.save(scope="global")
+                return merged
 
         merged = await asyncio.to_thread(_persist)
     except ValueError as exc:

@@ -158,7 +158,7 @@ The `navig` command runs `main()` in `navig/main.py`.
 - `loguru>=0.7.0` — Logging
 - `pydantic>=2.0.0` — Data validation
 - `Jinja2>=3.1.0` — Templates
-- `cryptography>=42.0.0` — Vault encryption
+- `cryptography>=50.0.0` — Vault encryption
 - `platformdirs>=4.0.0` — OS-standard paths
 - `psutil>=5.9.0`, `colorama>=0.4.6`, `pyperclip>=1.8.2` — System utilities
 

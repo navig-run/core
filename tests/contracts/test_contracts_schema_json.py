@@ -6,7 +6,7 @@ the dataclasses in ``navig.contracts`` — a field added on either side would
 drift silently. These tests pin:
 
   - schema ``properties`` == dataclass fields (both directions),
-  - schema ``required`` ⊆ dataclass fields,
+  - schema ``required`` ⊆ dataclass fields, and every field with no default is required,
   - schema enum values == the Python enums,
   - ``from_dict``/``from_json`` behaviour on malformed input,
   - serialize→parse→serialize string stability (idempotent round-trip).
@@ -61,6 +61,38 @@ def test_schema_required_fields_exist_on_dataclass(schema_name, cls):
     dataclass_fields = {f.name for f in dataclasses.fields(cls)}
     missing = set(schema["required"]) - dataclass_fields
     assert not missing, f"{schema_name} requires fields {cls.__name__} lacks: {sorted(missing)}"
+
+
+@pytest.mark.parametrize(("schema_name", "cls"), CASES)
+def test_dataclass_required_fields_are_schema_required(schema_name, cls):
+    """The other direction: a field `from_dict` cannot do without must be schema-required,
+    or a schema-valid payload fails to parse while the guard stays green."""
+    schema = _schema(schema_name)
+    no_default = {
+        f.name
+        for f in dataclasses.fields(cls)
+        if f.default is dataclasses.MISSING and f.default_factory is dataclasses.MISSING
+    }
+    missing = no_default - set(schema["required"])
+    assert not missing, (
+        f"{cls.__name__} cannot be built without {sorted(missing)}, "
+        f"but {schema_name} does not require them"
+    )
+
+
+def test_a_schema_minimal_receipt_parses():
+    schema = _schema("execution_receipt.schema.json")
+    sample = {
+        "receipt_id": "00000000-0000-4000-8000-000000000000",
+        "mission_id": "m",
+        "node_id": "n",
+        "title": "t",
+        "capability": "c",
+        "outcome": "succeeded",
+        "completed_at": "2026-01-01T00:00:00+00:00",
+    }
+    minimal = {k: v for k, v in sample.items() if k in schema["required"]}
+    assert ExecutionReceipt.from_dict(minimal).mission_id == "m"
 
 
 @pytest.mark.parametrize(("schema_name", "cls"), CASES)

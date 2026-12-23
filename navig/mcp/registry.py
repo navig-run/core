@@ -62,10 +62,17 @@ class MCPClientManager:
         self.config: dict[str, Any] = config or {}
         self._clients: dict[str, MCPClient] = {}
         self._reconnect_tasks: dict[str, asyncio.Task[None]] = {}
+        #: client id -> its initial background connect (with retries). Tracked so
+        #: remove_client() can cancel a retry sleeping between attempts — otherwise it
+        #: wakes up and connects (possibly launching) a server that was just removed.
+        self._connect_tasks: dict[str, asyncio.Task[None]] = {}
         #: client id -> consecutive failed reconnect rounds (cleared on success).
         self._reconnect_failures: dict[str, int] = {}
         #: client id -> monotonic time before which the sweep must not retry.
         self._reconnect_not_before: dict[str, float] = {}
+        #: ids the operator explicitly disconnected — the health sweep must not
+        #: undo that by reconnecting them. Cleared by connect/reconnect/remove.
+        self._manually_disconnected: set[str] = set()
         # Strong references to fire-and-forget background tasks.
         self._bg_tasks: set[asyncio.Task[None]] = set()
         self._started = False
@@ -75,11 +82,23 @@ class MCPClientManager:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _fire_and_forget(self, coro: Any) -> None:
+    def _fire_and_forget(self, coro: Any) -> asyncio.Task[None]:
         """Schedule *coro* as a background task, keeping a strong reference."""
         task: asyncio.Task[None] = asyncio.create_task(coro)
         self._bg_tasks.add(task)
         task.add_done_callback(self._bg_tasks.discard)
+        return task
+
+    def _start_initial_connect(self, client: MCPClient) -> None:
+        """Start *client*'s initial connect-with-retry, tracked for cancellation."""
+        task = self._fire_and_forget(self._connect_with_retry(client))
+        self._connect_tasks[client.id] = task
+
+        def _release(done: asyncio.Task[None], client_id: str = client.id) -> None:
+            if self._connect_tasks.get(client_id) is done:
+                self._connect_tasks.pop(client_id, None)
+
+        task.add_done_callback(_release)
 
     def _installed_plugin_mcp_servers(self) -> dict[str, dict[str, Any]]:
         """MCP servers declared by installed plugins (`.mcp.json`), keyed by name.
@@ -339,7 +358,7 @@ class MCPClientManager:
         self._clients[config.id] = client
 
         if config.auto_connect:
-            self._fire_and_forget(self._connect_with_retry(client))
+            self._start_initial_connect(client)
             # Keep it connected: without this a drop (or a failed initial connect)
             # is never retried. Every production call site enters here, not start().
             self._ensure_health_loop()
@@ -349,6 +368,9 @@ class MCPClientManager:
     async def remove_client(self, client_id: str) -> None:
         """Disconnect and deregister a client."""
         client = self._clients.pop(client_id, None)
+        connect_task = self._connect_tasks.pop(client_id, None)
+        if connect_task is not None:
+            connect_task.cancel()
         if client is not None:
             await client.disconnect()
 
@@ -357,6 +379,7 @@ class MCPClientManager:
             task.cancel()
 
         self._forget_backoff(client_id)
+        self._manually_disconnected.discard(client_id)
 
     async def start(self) -> None:
         """Start the manager and auto-connect all configured clients.
@@ -388,7 +411,7 @@ class MCPClientManager:
             self._clients[client_id] = client
 
             if cfg.auto_connect:
-                self._fire_and_forget(self._connect_with_retry(client))
+                self._start_initial_connect(client)
                 self._ensure_health_loop()
 
         logger.info(
@@ -406,6 +429,9 @@ class MCPClientManager:
         for task in self._reconnect_tasks.values():
             task.cancel()
         self._reconnect_tasks.clear()
+        for task in self._connect_tasks.values():
+            task.cancel()
+        self._connect_tasks.clear()
 
         if self._clients:
             await asyncio.gather(
@@ -415,6 +441,7 @@ class MCPClientManager:
         self._clients.clear()
         self._reconnect_failures.clear()
         self._reconnect_not_before.clear()
+        self._manually_disconnected.clear()
 
         logger.info("MCP Client Manager stopped")
 
@@ -423,6 +450,7 @@ class MCPClientManager:
         client = self._clients.get(client_id)
         if client is None:
             raise ValueError(f"Client not found: {client_id!r}")
+        self._manually_disconnected.discard(client_id)
         self._forget_backoff(client_id)
         await self._connect_with_retry(client, max_attempts=1)
         self._note_reconnect_result(client)
@@ -434,6 +462,9 @@ class MCPClientManager:
         if client is None:
             return False
 
+        # An explicit disconnect is the desired state: without this the health
+        # sweep treats it as a drop and reconnects an auto_connect client.
+        self._manually_disconnected.add(client_id)
         task = self._reconnect_tasks.pop(client_id, None)
         if task is not None:
             task.cancel()
@@ -447,6 +478,7 @@ class MCPClientManager:
         if client is None:
             raise ValueError(f"Client not found: {client_id!r}")
         await client.disconnect()
+        self._manually_disconnected.discard(client_id)
         self._forget_backoff(client_id)
         await self._connect_with_retry(client, max_attempts=1)
         self._note_reconnect_result(client)
@@ -529,7 +561,8 @@ class MCPClientManager:
         failures = self._reconnect_failures.get(client.id, 0) + 1
         self._reconnect_failures[client.id] = failures
         # 1m, 2m, 4m, 8m, 16m, then 30m forever.
-        wait = min(_BACKOFF_BASE_S * (2 ** (failures - 1)), _BACKOFF_MAX_S)
+        # Clamp the exponent first: 2 ** 1024 overflows the float multiplication.
+        wait = min(_BACKOFF_BASE_S * (2 ** min(failures - 1, 10)), _BACKOFF_MAX_S)
         self._reconnect_not_before[client.id] = time.monotonic() + wait
 
     def _forget_backoff(self, client_id: str) -> None:
@@ -594,7 +627,11 @@ class MCPClientManager:
                     # Per-client guard: one client whose config/state raises must not
                     # kill the sweep for every other client.
                     try:
-                        if client.config.auto_connect and not client.is_connected:
+                        if (
+                            client.config.auto_connect
+                            and not client.is_connected
+                            and client.id not in self._manually_disconnected
+                        ):
                             if time.monotonic() < self._reconnect_not_before.get(
                                 client.id, 0.0
                             ):

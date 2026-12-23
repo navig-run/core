@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
 import subprocess
 import tempfile
@@ -216,8 +217,18 @@ async def _analyze_image(data: bytes) -> tuple[str | None, str | None]:
 
 
 async def _transcribe_path(
-    path: Path, language: str | None = None, *, auto_detect: bool = False
+    path: Path,
+    language: str | None = None,
+    *,
+    auto_detect: bool = False,
+    status: dict | None = None,
 ) -> str | None:
+    """The speech in *path*, or None.
+
+    None is also what a failed transcription returns, so a caller that must tell
+    "nothing was said" from "nothing listened" passes *status*: a failure records
+    why under ``speech_error``.
+    """
     try:
         from navig.core.language import resolve_language
         from navig.voice.stt import transcribe as stt_transcribe
@@ -236,6 +247,12 @@ async def _transcribe_path(
         return await stt_transcribe(str(path), language=resolve_language(language))
     except Exception as exc:  # noqa: BLE001
         logger.debug("transcription failed: %s", exc)
+        if status is not None:
+            status["speech_error"] = (
+                "speech-to-text is not installed (the navig-audio plugin)"
+                if isinstance(exc, ImportError)
+                else f"transcription failed ({type(exc).__name__})"
+            )
         return None
 
 
@@ -246,7 +263,9 @@ def _covered_by(fragment: str, fuller: str) -> bool:
     the first already failed on, so nothing that used to collapse stops doing so.
 
     **Substring** catches a caption growing at its edges, which is the ordinary
-    build-up ("Hello world" → "Hello world!").
+    build-up ("Hello world" → "Hello world!"). The match must sit on word
+    boundaries, so a short caption is not swallowed by a word that merely contains
+    it (`OK` is not covered by `Book`).
 
     **Token subsequence** catches the case substring cannot see: a word appearing
     in the MIDDLE. That is what OCR noise looks like across frames — one frame of
@@ -262,14 +281,38 @@ def _covered_by(fragment: str, fuller: str) -> bool:
     Ordered-subsequence needs no threshold and cannot merge two lines that differ
     in any token: `Step 1` and `Step 2` both survive, where digit-normalisation
     would silently drop one.
+
+    ⚠ The inserted tokens must look like NOISE — no letters at all (`414`, `|`,
+    `—`). A word inserted mid-caption is content, not a misread: `we are open
+    today` and `we are not open today` are opposite captions, and treating the
+    first as a fragment of the second printed only the negative one.
     """
     frag, full = fragment.casefold(), fuller.casefold()
     if frag in full:
+        lead = r"(?<!\w)" if re.match(r"\w", frag) else ""
+        trail = r"(?!\w)" if re.match(r"\w", frag[-1:]) else ""
+        if re.search(lead + re.escape(frag) + trail, full):
+            return True
+    frag_toks, full_toks = frag.split(), full.split()
+    if not frag_toks:
         return True
-    # `tok in it` consumes the iterator up to the match, so this is the standard
-    # ordered-subsequence test: every token of the fragment, in the same order.
-    it = iter(full.split())
-    return all(tok in it for tok in frag.split())
+    # Greedy ordered-subsequence match, recording which fuller tokens were skipped
+    # INSIDE the matched span. Tokens before the first / after the last match are
+    # ordinary edge build-up, which the substring rule already treats as covered.
+    matched = 0
+    inserted: list[str] = []
+    pending: list[str] = []
+    for tok in full_toks:
+        if matched < len(frag_toks) and tok == frag_toks[matched]:
+            if matched:
+                inserted.extend(pending)
+            pending = []
+            matched += 1
+        elif matched:
+            pending.append(tok)
+    if matched < len(frag_toks):
+        return False
+    return not any(any(ch.isalpha() for ch in tok) for tok in inserted)
 
 
 def _merge_ocr_frames(texts: list[str | None]) -> str | None:
@@ -305,8 +348,12 @@ async def _ocr_frames(paths: list[Path]) -> str | None:
     out: list[str | None] = []
     for frame in paths:
         try:
+            # Read the frame in the worker thread too: an argument is evaluated
+            # on the event loop before to_thread starts.
             out.append(
-                await asyncio.to_thread(extract_ocr_text_from_image_bytes, frame.read_bytes())
+                await asyncio.to_thread(
+                    lambda f=frame: extract_ocr_text_from_image_bytes(f.read_bytes())
+                )
             )
         except Exception as exc:  # noqa: BLE001 — one bad frame must not lose the rest
             logger.debug("frame OCR failed for %s: %s", frame.name, exc)
@@ -319,8 +366,12 @@ async def analyze_video_file(
     *,
     max_ocr_frames: int = 1,
     auto_detect: bool = False,
+    status: dict | None = None,
 ) -> tuple[str | None, str | None, str | None]:
     """Return (transcript, ocr_text, note) for a video already on disk.
+
+    *status*, when given, receives ``speech_error`` if transcription itself failed
+    (see :func:`_transcribe_path`) — an empty transcript is otherwise silence.
 
     Public because the TikTok card's 📝 Transcript action needs exactly this and
     must not grow a second copy of it. (The former private name took a `data`
@@ -345,24 +396,31 @@ async def analyze_video_file(
         audio = tmpd / "audio.wav"
         if await _run_ffmpeg([ffmpeg, "-y", "-i", str(path), "-vn", "-ac", "1", "-ar", "16000", str(audio)]):
             if audio.exists() and audio.stat().st_size > 0:
-                transcript = await _transcribe_path(audio, language, auto_detect=auto_detect)
+                transcript = await _transcribe_path(
+                    audio, language, auto_detect=auto_detect, status=status
+                )
         # 2) Frames → OCR. One thumbnail catches at most one caption, and TikTok
         #    captions change throughout the clip, so anything asking for depth
-        #    samples scene changes instead.
+        #    samples EVENLY across it. Not scene changes: a caption swap rarely
+        #    clears the 0.4 scene threshold, and scene mode falls back to interval
+        #    only when it finds NO cut — one hard cut and the OCR read that frame
+        #    alone, missing every caption that changed between cuts.
         if max_ocr_frames > 1:
             frames_dir = tmpd / "frames"
             try:
-                from navig.media.frames import extract_frames
+                from navig.media.frames import extract_frames, probe
 
+                duration = float((await asyncio.to_thread(probe, path)).get("duration") or 0)
+                step = max(0.5, duration / max_ocr_frames) if duration else 2.0
                 sampled = await asyncio.to_thread(
                     extract_frames,
                     path,
                     frames_dir,
-                    mode="scene",          # falls back to interval on a static clip
+                    mode="interval",
+                    interval=step,
                     max_frames=max_ocr_frames,
                     # The library default is 600s, sized for long-form video. This
-                    # runs behind a button tap, and the scene pass can retry once
-                    # as an interval pass, so the real ceiling is twice this.
+                    # runs behind a button tap.
                     timeout=60,
                 )
             except Exception as exc:  # noqa: BLE001 — degrade to the single thumbnail
@@ -462,6 +520,34 @@ _MESSAGE_MEDIA: tuple[tuple[str, str], ...] = (
 
 _SUFFIX = {"voice": ".ogg", "audio": ".mp3", "video_note": ".mp4", "video": ".mp4", "animation": ".mp4"}
 
+# Speech-to-text derives the upload's filename and content type from the temp
+# file's suffix, so an M4A saved as `.mp3` reached the provider labelled MP3.
+_AUDIO_MIME_SUFFIX = {
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/mp4": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/m4a": ".m4a",
+    "audio/aac": ".m4a",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/wave": ".wav",
+    "audio/vnd.wave": ".wav",
+    "audio/flac": ".flac",
+    "audio/x-flac": ".flac",
+    "audio/ogg": ".ogg",
+    "audio/opus": ".ogg",
+    "audio/webm": ".webm",
+}
+
+
+def _media_suffix(kind: str, mime: str) -> str:
+    """The temp-file suffix for a clip: its real format when the MIME type names one."""
+    by_mime = _AUDIO_MIME_SUFFIX.get(mime.split(";", 1)[0].strip().lower())
+    if by_mime and kind in ("audio", "document"):
+        return by_mime
+    return _SUFFIX.get(kind) or (".mp4" if mime.startswith("video/") else ".ogg")
+
 
 def message_media(msg: dict) -> dict | None:
     """The one readable file in a Telegram message, as ``{kind, file_id, size, mime}``.
@@ -505,8 +591,24 @@ async def _describe_frame(path: Path) -> str | None:
     cmd = [ffmpeg, "-y", "-i", str(path), "-vf", "thumbnail", "-frames:v", "1", str(frame)]
     if not await _run_ffmpeg(cmd) or not frame.exists():
         return None
-    _ocr, desc = await _analyze_image(frame.read_bytes())
+    desc = await _describe_image(await asyncio.to_thread(frame.read_bytes))
     return desc.strip() if desc and desc.strip() else None
+
+
+async def _describe_image(data: bytes) -> str | None:
+    """Vision description only — no reverse-image search, no landmark lookup.
+
+    A frame is read for what it shows; the full ImageEngine pipeline also paid
+    for SerpAPI and Google Vision calls on every clip, whose results were discarded.
+    """
+    try:
+        from navig.gateway.channels.media_engine.budget import BudgetGuard
+        from navig.gateway.channels.media_engine.image import _TIMEOUT, _stage_vision
+
+        return await asyncio.wait_for(_stage_vision(data, BudgetGuard()), timeout=_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001 — a missing description is not an error
+        logger.debug("frame vision failed: %s", exc)
+        return None
 
 
 def _sticker_emoji(msg: dict) -> str | None:
@@ -557,7 +659,7 @@ async def understand_message_media(channel: Any, msg: dict) -> str | None:
                 parts.append(f"text in it: {ocr.strip()}")
             return "; ".join(parts) or (_sticker_emoji(msg) if kind == "sticker" else None)
 
-        suffix = _SUFFIX.get(kind) or (".mp4" if mime.startswith("video/") else ".ogg")
+        suffix = _media_suffix(kind, mime)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / f"media{suffix}"
             path.write_bytes(data)

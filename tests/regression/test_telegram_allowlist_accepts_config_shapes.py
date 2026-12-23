@@ -104,7 +104,12 @@ def test_an_unparseable_entry_is_reported(caplog: pytest.LogCaptureFixture) -> N
         ("-1001234567", {-1001234567}, True),
         ({12345}, {12345}, True),
         ("nobody", set(), True),  # present but unusable — NOT the same as unset
-        (True, set(), False),  # bool is an int subclass; a bool here is a mistake
+        # bool is an int subclass; a bool here is a mistake — but a PRESENT one, so the
+        # deck fails closed on it instead of reading it as "no allowlist" (fail open).
+        (True, set(), True),
+        (False, set(), True),
+        ({"owner": 12345}, set(), True),  # unsupported shape: configured, unusable
+        (12345.0, set(), True),
     ],
 )
 def test_coerce_id_set(raw: object, ids: set[int], present: bool) -> None:
@@ -113,17 +118,41 @@ def test_coerce_id_set(raw: object, ids: set[int], present: bool) -> None:
 
 @pytest.mark.parametrize(
     "raw,rejects",
-    [(None, []), ([12345], []), ("12345", []), (["12345", "bad"], ["bad"]), ("nobody", ["nobody"])],
+    [(None, []), ([12345], []), ("12345", []), (["12345", "bad"], ["bad"]), ("nobody", ["nobody"]),
+     (True, ["True"]), ({"owner": 12345}, ["{'owner': 12345}"])],
 )
 def test_coerce_id_rejects(raw: object, rejects: list[str]) -> None:
     assert coerce_id_rejects(raw) == rejects
 
 
-def test_the_deck_and_the_channel_share_one_parser() -> None:
+def test_the_deck_and_the_channel_share_one_parser(monkeypatch: pytest.MonkeyPatch) -> None:
     """Anti-vacuity, and the point of the change: two surfaces deciding who may in
-    must not each carry their own idea of what the operator wrote."""
-    import inspect
+    must not each carry their own idea of what the operator wrote.
 
+    Behavioural, not textual: the docstring of `_coerce_user_ids` names
+    `coerce_id_set`, so a source search would stay green after the call was removed.
+    """
     from navig.gateway.deck import auth
 
-    assert "coerce_id_set" in inspect.getsource(auth._coerce_user_ids)
+    sentinel = ({424242}, True)
+    monkeypatch.setattr(auth, "coerce_id_set", lambda raw: sentinel)
+
+    assert auth._coerce_user_ids("1") == sentinel, (
+        "the deck parsed allowed_users itself instead of through coerce_id_set"
+    )
+
+
+@pytest.mark.parametrize("raw", [True, {"owner": 12345}])
+def test_an_unusable_deck_allowlist_fails_closed(raw: object) -> None:
+    """`allowed_users: true` / a dict used to read as "unset" — and the deck then let
+    ANY valid Telegram user in. Configured-but-unusable must deny everyone."""
+    from navig.gateway.deck import auth
+
+    saved = dict(auth._deck_config)
+    try:
+        auth.configure_deck_auth(bot_token="t", allowed_users=raw)
+        assert auth._deck_config["allowed_users_configured"] is True
+        assert auth._deck_config["allowed_users"] == set()
+    finally:
+        auth._deck_config.clear()
+        auth._deck_config.update(saved)

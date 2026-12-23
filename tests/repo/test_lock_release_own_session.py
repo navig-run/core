@@ -95,6 +95,17 @@ def test_lock_is_ours_matches_the_env_session(monkeypatch: pytest.MonkeyPatch) -
     assert lock_is_ours({"session_id": OURS}) is True
 
 
+def test_lock_is_ours_accepts_the_alternate_claude_variable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Some Claude Code versions export only ``CLAUDE_SESSION_ID``."""
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.setenv("CLAUDE_SESSION_ID", OURS)
+    assert current_session_id() == OURS
+    assert lock_is_ours({"session_id": OURS}) is True
+    assert lock_is_ours({"session_id": THEIRS}) is False
+
+
 def test_lock_is_ours_rejects_a_different_session(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", OURS)
     assert lock_is_ours({"session_id": THEIRS}) is False
@@ -108,6 +119,7 @@ def test_no_session_id_is_never_ours(monkeypatch: pytest.MonkeyPatch) -> None:
     silently reap a live agent's claim.
     """
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("CLAUDE_SESSION_ID", raising=False)
     assert lock_is_ours({"session_id": THEIRS}) is False
     assert lock_is_ours({"session_id": ""}) is False
     assert current_session_id() is None
@@ -118,6 +130,7 @@ def test_empty_env_session_does_not_match_an_empty_lock_field(
 ) -> None:
     """Two absent ids must not compare equal — "" == "" would be a free pass."""
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "")
+    monkeypatch.delenv("CLAUDE_SESSION_ID", raising=False)
     assert lock_is_ours({"session_id": ""}) is False
     assert lock_is_ours({}) is False
     assert lock_is_ours(None) is False
@@ -182,6 +195,7 @@ def test_release_without_a_session_id_is_unchanged(
 ) -> None:
     """A plain shell sees exactly the old behaviour — nothing was loosened."""
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    monkeypatch.delenv("CLAUDE_SESSION_ID", raising=False)
     path = _claim(repo, OURS, when=_fresh())
 
     result = _release(repo)

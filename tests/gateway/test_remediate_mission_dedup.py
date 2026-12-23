@@ -267,3 +267,38 @@ async def test_backoff_is_capped_so_an_issue_still_resurfaces(tmp_path, monkeypa
     assert gw._remediate_backoff_wait(40, 3600, cap) == float(cap)
     assert gw._remediate_backoff_wait(1, 3600, cap) == 3600.0
     assert gw._remediate_backoff_wait(3, 3600, cap) == 14400.0
+
+
+async def test_suppression_sees_past_200_newer_missions_of_other_kinds(tmp_path, monkeypatch):
+    """The store applied its limit BEFORE the capability filter, so 200 newer board /
+    proactive missions hid the earlier remediation and reset the backoff."""
+    from navig.contracts.mission import Mission
+
+    store = RuntimeStore(tmp_path)
+    ex = _executor(store, monkeypatch)
+    gw = _gateway(ex, remediate_backoff_base_secs=3600)
+    await gw._on_heartbeat_issues(ISSUES)
+
+    prior = _remediate(store)[0]
+    prior.created_at = (datetime.now(timezone.utc) - timedelta(minutes=30)).isoformat()
+    ex.active.discard(prior.mission_id)
+    for i in range(250):
+        store.create_mission(Mission(title=f"board task {i}", capability="board"))
+    store.flush()
+
+    await gw._on_heartbeat_issues(ISSUES)
+    assert len(_remediate(store)) == 1
+
+
+def test_list_missions_filters_by_capability_before_the_limit(tmp_path):
+    from navig.contracts.mission import Mission
+
+    store = RuntimeStore(tmp_path)
+    store.create_mission(
+        Mission(title="old", capability="Remediate", created_at="2020-01-01T00:00:00+00:00")
+    )
+    for i in range(5):
+        store.create_mission(Mission(title=f"new {i}", capability="board"))
+
+    assert [m.title for m in store.list_missions(limit=2, capability="remediate")] == ["old"]
+    assert len(store.list_missions(limit=2)) == 2

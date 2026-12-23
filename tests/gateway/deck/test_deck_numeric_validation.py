@@ -92,3 +92,19 @@ async def test_connector_search_valid_limit_passes_the_guard(monkeypatch):
         _FakeReq({"query": "hello", "limit": 5}, match_info={"connector_id": "x"})
     )
     assert resp.status == 200
+
+
+# --- non-representable numbers: JSON 1e999 parses to inf, int(inf) → OverflowError ---
+
+async def test_connector_search_infinite_limit_is_400():
+    resp = await connectors.handle_deck_connectors_search(
+        _FakeReq({"query": "hello", "limit": float("inf")}, match_info={"connector_id": "x"})
+    )
+    assert resp.status == 400
+
+
+async def test_reminder_create_infinite_user_id_is_400():
+    resp = await schedule.handle_deck_reminders_create(
+        _FakeReq({"message": "hi", "in_minutes": 5, "user_id": float("inf")})
+    )
+    assert resp.status == 400

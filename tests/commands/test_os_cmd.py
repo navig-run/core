@@ -147,6 +147,43 @@ class TestProbe:
         assert result["reachable"] is True
         assert "503" in str(result["status"])
 
+    @staticmethod
+    def _answer(monkeypatch: pytest.MonkeyPatch, code: int, body: object) -> None:
+        import io
+        import urllib.error
+
+        raw = json.dumps(body).encode()
+
+        class _Res(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_a):
+                return False
+
+        def answer(*_args, **_kwargs):
+            if code != 200:
+                raise urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(raw))  # type: ignore[arg-type]
+            return _Res(raw)
+
+        monkeypatch.setattr("urllib.request.urlopen", answer)
+
+    @pytest.mark.parametrize(("code", "body", "is_os"), [
+        (200, {"status": "ok", "checks": []}, True),
+        (503, {"status": "unhealthy", "checks": [{"name": "memory", "status": "fail"}]}, True),
+        (404, {"error": "not found"}, False),
+        (200, {"hello": "world"}, False),
+        (200, ["ok"], False),
+        (503, {"oops": True}, False),
+    ])
+    def test_only_the_os_health_shape_counts_as_navig_os(
+        self, monkeypatch: pytest.MonkeyPatch, code: int, body: object, is_os: bool,
+    ) -> None:
+        self._answer(monkeypatch, code, body)
+        result = os_cmd.probe(9100, timeout=0.01)
+        assert result["reachable"] is True
+        assert result["navig_os"] is is_os
+
 
 class TestServeCommand:
     def test_print_env_starts_nothing_and_prints_no_secret(
@@ -222,9 +259,33 @@ class TestServeCommand:
         monkeypatch.setattr(os_cmd, "load_credentials", lambda: {"token": "t", "password": "p"})
         monkeypatch.setattr(os_cmd, "save_credentials", lambda *_a: False)
 
-        result = runner.invoke(os_cmd.app, ["serve", "--print-env"])
-        assert result.exit_code == 0
+        class Ran:
+            returncode = 0
+
+        monkeypatch.setattr(os_cmd.subprocess, "run", lambda *a, **k: Ran())
+        result = runner.invoke(os_cmd.app, ["serve"])
+        assert result.exit_code == 0, result.output
         assert "vault" in result.output.lower()
+
+    def test_print_env_on_an_empty_vault_stores_nothing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # A dry run that stored a generated password it never shows would leave the next
+        # real start treating it as pre-existing — and the operator unable to log in.
+        os_dir = _make_os_checkout(tmp_path)
+        monkeypatch.setattr(os_cmd, "find_os_dir", lambda *_a, **_k: os_dir)
+        monkeypatch.setattr(os_cmd.shutil, "which", lambda _n: "/usr/bin/bun")
+        vault: dict[str, str] = {}
+        monkeypatch.setattr(os_cmd, "load_credentials", lambda: dict(vault))
+        monkeypatch.setattr(
+            os_cmd, "save_credentials",
+            lambda t, p: vault.update(token=t, password=p) or True,
+        )
+        monkeypatch.setattr(os_cmd.subprocess, "run", lambda *a, **k: None)
+
+        result = runner.invoke(os_cmd.app, ["serve", "--print-env"])
+        assert result.exit_code == 0, result.output
+        assert vault == {}, "--print-env must not persist credentials"
 
 
 class TestStatusCommand:
@@ -305,6 +366,15 @@ class TestHostedLink:
         assert real.exit_code == 0
         assert "os.navig.run/#server=" in real.output
         assert "token=tok-xyz" in real.output
+        # The default bind dials 127.0.0.1: from a phone that is the phone itself.
+        assert "Same network" not in real.output
+        assert "This machine only" in real.output
+
+    def test_a_loopback_or_wildcard_link_is_not_labelled_same_network(self) -> None:
+        for host in ("127.0.0.1", "0.0.0.0", "::", "::1", "localhost", "127.0.1.1"):
+            assert os_cmd.hosted_link_label(host) == "This machine only", host
+        for host in ("192.168.1.20", "fd00::5", "box.lan"):
+            assert os_cmd.hosted_link_label(host) == "Same network only", host
 
 
 class TestRemoteCommands:
@@ -329,6 +399,33 @@ class TestRemoteCommands:
         result = CliRunner().invoke(os_cmd.app, ["pair"])
         assert result.exit_code == 1
         assert "navig start" in result.output
+
+    @pytest.mark.parametrize("argv", [
+        ["pair"], ["link"], ["devices"], ["devices", "revoke", "d1"], ["account"],
+        ["account", "unlink"], ["requests"], ["requests", "allow", "r1"],
+    ])
+    def test_json_stays_json_when_navig_is_not_running(self, daemon, argv) -> None:
+        # The "not running" path used to print Rich prose, so a --json consumer got
+        # something it could not parse.
+        result = CliRunner().invoke(os_cmd.app, [*argv, "--json"])
+        assert result.exit_code == 1
+        doc = json.loads(result.output)
+        assert doc["ok"] is False and doc["error"] == "daemon_unavailable"
+
+    @pytest.mark.parametrize("code", [401, 500])
+    @pytest.mark.parametrize(("argv", "path"), [
+        (["devices"], "/api/deck/os/devices"),
+        (["requests"], "/api/deck/os/requests"),
+    ])
+    def test_a_failed_list_is_not_an_empty_list(self, daemon, argv, path, code) -> None:
+        _, replies = daemon
+        replies[("GET", path)] = (code, {"error": "unauthorized"})
+        human = CliRunner().invoke(os_cmd.app, argv, env={"COLUMNS": "400"})
+        assert human.exit_code == 1
+        assert "No paired devices" not in human.output and "No device is waiting" not in human.output
+        machine = CliRunner().invoke(os_cmd.app, [*argv, "--json"])
+        assert machine.exit_code == 1
+        assert json.loads(machine.output)["ok"] is False
 
     def test_pair_prints_the_link_and_json_carries_it(self, daemon, monkeypatch: pytest.MonkeyPatch) -> None:
         _, replies = daemon
@@ -633,7 +730,9 @@ class TestOpenCommand:
             )
 
         monkeypatch.setattr(launch, "mint_code", no_codes)
-        monkeypatch.setattr(os_cmd, "probe", lambda _port: {"reachable": True, "status": "ok"})
+        monkeypatch.setattr(
+            os_cmd, "probe", lambda _port: {"reachable": True, "navig_os": True, "status": "ok"},
+        )
 
         printed = runner.invoke(os_cmd.app, ["open", "--print-url", "--port", "9100"])
         assert printed.exit_code == 0, printed.output
@@ -663,6 +762,24 @@ class TestOpenCommand:
         assert "navig os serve" in result.output  # what to do, first
         assert "unix socket" in result.output  # and the original reason, still shown
 
+    def test_another_service_on_the_port_is_not_taken_for_navig_os(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Any HTTP answer used to count: a 404 or foreign JSON opened that service's /login."""
+        from navig.os_host import launch
+
+        monkeypatch.setattr(
+            launch, "mint_code",
+            lambda *_a, **_k: (_ for _ in ()).throw(launch.LaunchError("Windows has no unix socket.")),
+        )
+        monkeypatch.setattr(
+            os_cmd, "probe", lambda _port: {"reachable": True, "navig_os": False, "status": "?"},
+        )
+        result = runner.invoke(os_cmd.app, ["open", "--print-url"], env={"COLUMNS": "400"})
+        assert result.exit_code == 1
+        assert "unix socket" in result.output
+        assert "/login" not in result.output
+
     def test_opens_a_detached_kiosk_browser(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from navig.os_host import launch
 
@@ -684,7 +801,7 @@ class TestScopedLink:
     def _daemon(self, monkeypatch: pytest.MonkeyPatch, answer: dict, status: int = 200) -> list:
         calls: list = []
 
-        def fake(path: str, method: str = "GET", body: dict | None = None) -> tuple[int, dict]:
+        def fake(path: str, method: str = "GET", body: dict | None = None, as_json: bool = False) -> tuple[int, dict]:
             calls.append((path, method, body))
             return status, answer
 
@@ -727,3 +844,37 @@ class TestScopedLink:
         result = runner.invoke(os_cmd.app, ["link", "--scope", "x", "--json"])
         assert result.exit_code == 1
         assert json.loads(result.output)["error"] == "unknown_scope"
+
+
+class TestDaemonAuth:
+    """deck.dev_mode skips the daemon's loopback bypass, so the CLI must authenticate."""
+
+    def _capture(self, monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+        import requests
+
+        seen: list[dict] = []
+
+        class _Res:
+            status_code = 200
+
+            def json(self):
+                return {}
+
+        def _request(method, url, **kwargs):
+            seen.append(kwargs)
+            return _Res()
+
+        monkeypatch.setattr(requests, "request", _request)
+        return seen
+
+    def test_the_configured_deck_key_is_presented(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        seen = self._capture(monkeypatch)
+        monkeypatch.setattr(os_cmd, "_configured_deck_key", lambda: "navig_cfg_key")
+        assert os_cmd._http("GET", "http://127.0.0.1:1/api/deck/os/devices", None)[0] == 200
+        assert seen[0]["headers"] == {"Authorization": "Bearer navig_cfg_key"}
+
+    def test_no_key_sends_no_authorization(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        seen = self._capture(monkeypatch)
+        monkeypatch.setattr(os_cmd, "_configured_deck_key", lambda: "")
+        os_cmd._http("GET", "http://127.0.0.1:1/api/deck/os/devices", None)
+        assert not seen[0].get("headers")

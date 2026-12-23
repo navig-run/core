@@ -732,6 +732,7 @@ class TestMiddayAndExpiry:
 # A refused edit and a closed day
 # ===========================================================================
 
+
 class RefusingChannel(FakeChannel):
     """Telegram refused the edit: the real ``_api_call`` returns None, never raises."""
 
@@ -778,3 +779,60 @@ class TestRefusedEditsAndClosedDays:
 
         assert habit_tracker.is_day_closed(-999, DAY) is True
         assert toast == "Day closed"
+
+
+# ===========================================================================
+# navig habit checkin --close — which tracker the verdict reads
+# ===========================================================================
+
+
+class TestCloseUsesTheCardsTracker:
+    def _wire(self, monkeypatch, current):
+        from navig.commands import habit as cli
+
+        seen: dict = {"api": []}
+        monkeypatch.setattr(cli, "_tracker_path", lambda *a, **k: current)
+        monkeypatch.setattr(
+            "navig.gateway.channels.telegram_extensions.is_enabled", lambda *_a: True
+        )
+        monkeypatch.setattr("navig.telegram.chat_tidy.mark_routine", lambda *_a: None)
+
+        def fake_closing(path, day):
+            seen["path"] = path
+            return "closed"
+
+        monkeypatch.setattr(habit_actions, "build_closing_text", fake_closing)
+        monkeypatch.setattr("navig.telegram.api._load_telegram_token", lambda: "t0k")
+        monkeypatch.setattr(
+            "navig.telegram.api._api_call",
+            lambda token, method, payload: seen["api"].append((method, payload)) or {"ok": True},
+        )
+        return cli, seen
+
+    def test_close_without_space_reads_the_remembered_tracker(self, tmp_path, monkeypatch):
+        from typer.testing import CliRunner
+
+        card_tracker, other = tmp_path / "a" / "habits.csv", tmp_path / "b" / "habits.csv"
+        cli, seen = self._wire(monkeypatch, other)
+        habit_tracker.remember_target(-555, card_tracker, message_id=7, day=DAY)
+
+        result = CliRunner().invoke(
+            cli.habit_app, ["checkin", "--close", "--chat-id", "-555", "--date", DAY]
+        )
+        assert result.exit_code == 0, result.output
+        assert seen["path"] == card_tracker
+        assert seen["api"][0][0] == "editMessageText"
+
+    def test_an_explicit_space_still_overrides(self, tmp_path, monkeypatch):
+        from typer.testing import CliRunner
+
+        card_tracker, explicit = tmp_path / "a" / "habits.csv", tmp_path / "b" / "habits.csv"
+        cli, seen = self._wire(monkeypatch, explicit)
+        habit_tracker.remember_target(-556, card_tracker, message_id=7, day=DAY)
+
+        result = CliRunner().invoke(
+            cli.habit_app,
+            ["checkin", "--close", "--chat-id", "-556", "--date", DAY, "--space", str(explicit)],
+        )
+        assert result.exit_code == 0, result.output
+        assert seen["path"] == explicit

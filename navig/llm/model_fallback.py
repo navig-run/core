@@ -339,6 +339,17 @@ def broken_verdict(provider: str, model: str) -> str | None:
     return None
 
 
+def _routable_account_count(provider: str) -> int:
+    """How many accounts the provider can rotate through (0 when unknown)."""
+    try:
+        from navig.providers.inference import list_provider_connections
+
+        return len(list_provider_connections(provider) or [])
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("account count lookup failed: %s", exc)
+        return 0
+
+
 def preemptive_target(mode: str | None, provider: str, model: str) -> str | None:
     """When the primary is known-unavailable (cooling on every account) and the
     policy allows it, the fallback to route to UP FRONT instead of paying for
@@ -346,7 +357,13 @@ def preemptive_target(mode: str | None, provider: str, model: str) -> str | None
     try:
         from navig.llm.fallback_policy import any_cooling, is_cooling
 
-        known_broken = broken_verdict(provider, model) is not None
+        verdict = broken_verdict(provider, model)
+        # A persisted 401 is keyed provider:model, not per account: it was seen
+        # on ONE login. With sibling accounts the in-call rotation may still
+        # reach a healthy one, so only the per-account cooldowns decide then.
+        if verdict == "auth" and _routable_account_count(provider) > 1:
+            verdict = None
+        known_broken = verdict is not None
         if not known_broken and not any_cooling():  # the normal case: nothing failed
             return None
         policy = load_policy()

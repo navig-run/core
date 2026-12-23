@@ -189,6 +189,23 @@ def test_the_cap_is_PER_SPACE(tmp_path: Path) -> None:
     assert [s.title for s in found if s.space == "small"] == ["The only one"]
 
 
+def test_already_listed_boxes_do_not_spend_the_space_budget(tmp_path: Path) -> None:
+    """The cap ran BEFORE the dedup filter, so five boxes already on the list used up
+    the budget and the sixth, fresh one was never proposed."""
+    root = _space(
+        tmp_path,
+        "s",
+        {".navig/plans/CURRENT_PHASE.md": "\n".join(f"- [ ] Task number {i}" for i in range(6))},
+    )
+    store = BoardStore(tmp_path / "board.db")
+    for suggestion in scan_space("s", root, limit=5):
+        store.create_todo(suggestion.title, origin="agent", origin_ref=suggestion.origin_ref)
+
+    assert [s.title for s in scan_spaces({"s": root}, per_space=5, store=store)] == [
+        "Task number 5"
+    ]
+
+
 def test_a_space_with_no_plans_contributes_nothing(tmp_path: Path) -> None:
     root = _space(tmp_path, "s", {"README.md": "no checkboxes here"})
     assert scan_space("s", root) == []

@@ -263,3 +263,13 @@ def test_the_reidentified_incident_renders_in_doctor():
 
     text = incidents.describe({"event": incidents.DECK_KEY_REIDENTIFIED, "ts": 0})
     assert "RE-IDENTIFIED" in text and incidents.DECK_KEY_REIDENTIFIED not in text
+
+
+def test_is_mirrored_with_a_key_requires_that_exact_key(mirror):
+    """A mirror holding a DIFFERENT key is not an armed safety net — a wipe would
+    restore the retired identity."""
+    assert deck_key.is_mirrored(LIVE) is False  # nothing mirrored
+    mirror["key"] = MIRRORED
+    assert deck_key.is_mirrored() is True
+    assert deck_key.is_mirrored(LIVE) is False
+    assert deck_key.is_mirrored(MIRRORED) is True

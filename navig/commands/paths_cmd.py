@@ -28,10 +28,12 @@ def _path_rows() -> list[tuple[str, Path]]:
         reach for, and a docs reference can finally point at `navig paths` to find it.
       * ``logs (config)`` is a SECOND, distinct log directory. The tree is genuinely split:
         ~half the code writes to ``log_dir()`` (daemon.log, debug.log, crash reports) and
-        ~half to ``config_dir()/logs`` (agent.log, tray.log, router traces, remediation).
+        ~half to ``config_dir()/logs`` (tray.log, router traces, remediation).
         ``navig doctor``/``navig debug`` already read both; this row is shown so a log
         the operator is hunting isn't hidden in the one `navig paths` used to omit.
         (The two should eventually be consolidated — a design call, not done here.)
+      * ``agent log`` is a third place: ``navig agent logs`` reads
+        ``config_dir()/agent/logs/agent.log``, in neither log directory above.
     """
     from navig.platform import paths as p
 
@@ -45,6 +47,7 @@ def _path_rows() -> list[tuple[str, Path]]:
     config_logs = cfg / "logs"
     if config_logs != p.log_dir():  # nearly always distinct; skip the redundant row if not
         rows.append(("logs (config)", config_logs))
+    rows.append(("agent log", cfg / "agent" / "logs" / "agent.log"))  # = `navig agent logs`
     rows += [
         ("plugins",    p.plugins_dir()),
         ("store",      p.store_dir()),

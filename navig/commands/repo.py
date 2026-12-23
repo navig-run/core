@@ -607,6 +607,11 @@ def branch_never_committed(root: Path, name: str) -> tuple[bool, float | None]:
     EMPTY reflog (expired, or the branch was made by a path that wrote none) is unknown,
     and unknown must not read as "never committed" — measured: an eight-week-old finished
     worktree had zero reflog entries.
+
+    ``created_at`` is the reflog ENTRY's time, read from the ``%gd`` selector
+    (``refs/heads/x@{<unix>}`` under ``--date=unix``) — not ``%cd``, which is the
+    referenced commit's date: a branch cut today from a six-month-old base would read as
+    "never worked (180d)".
     """
     res = _git(
         ["reflog", "show", "--date=unix", "--format=%gd|%gs", f"refs/heads/{name}"], root
@@ -647,6 +652,46 @@ def worktree_last_moved(path: Path) -> float | None:
         return float(sel[sel.rindex("@{") + 2 : -1])
     except ValueError:
         return None
+
+
+#: How long git's "initializing" worktree lock must have stood before ``stale`` reads it
+#: as an add that DIED. A `worktree add` holds that very lock for its whole checkout
+#: (budgeted at ``_GIT_CHECKOUT_TIMEOUT``), so a fresh one is an add still running —
+#: calling it dead hands another session a ``--force`` remove of a live checkout.
+DEAD_ADD_GRACE_MINUTES = 10
+
+
+def worktree_lock_age_minutes(path: Path, now: float | None = None) -> float | None:
+    """Minutes since git wrote *path*'s worktree lock file, or ``None`` when unknown.
+
+    The lock lives in the worktree's admin dir, named by the ``gitdir:`` line of its
+    ``.git`` file. Anything unreadable is unknown, never "old".
+    """
+    wt = Path(path)
+    try:
+        text = (wt / ".git").read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return None
+    if not text.startswith("gitdir:"):
+        return None
+    gitdir = Path(text[len("gitdir:") :].strip())
+    if not gitdir.is_absolute():
+        gitdir = wt / gitdir
+    try:
+        mtime = (gitdir / "locked").stat().st_mtime
+    except OSError:
+        return None
+    return ((now if now is not None else time.time()) - mtime) / 60
+
+
+def add_looks_dead(path: Path) -> bool:
+    """True only when an "initializing" lock is PROVABLY not a running ``worktree add``:
+    it has stood for ``DEAD_ADD_GRACE_MINUTES`` and nothing is running from the worktree.
+    Unknown age is not proof — the caller reports the lock, not a death."""
+    age = worktree_lock_age_minutes(path)
+    if age is None or age < DEAD_ADD_GRACE_MINUTES:
+        return False
+    return not live_processes_in(Path(path))
 
 
 def _idle_verdict(path: Path, what: str, not_before: float | None = None) -> str | None:
@@ -738,10 +783,14 @@ def collect_stale(root: Path) -> dict:
                 "sibling": wt["is_sibling"],
                 "locked": wt.get("locked"),
                 # git locks a worktree "initializing" for the length of `worktree add` and
-                # clears it on the way out; one still wearing it belongs to an add that
-                # DIED (killed at a timeout, a crashed session) - a partial checkout that
-                # `git worktree list` shows as a normal worktree. Not a person's lock.
-                "dead_add": wt.get("locked") == "initializing",
+                # clears it on the way out; one still wearing it long after, with nothing
+                # running from it, belongs to an add that DIED (killed at a timeout, a
+                # crashed session) - a partial checkout that `git worktree list` shows as
+                # a normal worktree. A fresh one may be an add still checking out, so it
+                # is reported as a lock and never handed the --force remove.
+                "dead_add": (
+                    wt.get("locked") == "initializing" and add_looks_dead(wt["path"])
+                ),
             }
         )
 
@@ -820,6 +869,10 @@ def branch_fragments(root: Path, base: str, branch: str) -> int:
     Three-dot, added-only, scoped to ``core/changelog.d/``: fragments that main already
     holds (or that the branch deleted by assembling them) are not the branch's work. A
     failed diff (no such ref, no git) counts as none — this is a hint, never a gate.
+
+    A fragment already present in *base*'s CURRENT tree is not waiting either: a squash
+    merge copies it onto main while the local branch stays ``--no-merged``, and the
+    three-dot diff (against the merge base) would still count it as unlanded work.
     """
     res = _git(
         ["diff", "--name-only", "--diff-filter=A", f"{base}...{branch}", "--", "core/changelog.d/"],
@@ -827,8 +880,15 @@ def branch_fragments(root: Path, base: str, branch: str) -> int:
     )
     if res.returncode != 0:
         return 0
+    on_base_res = _git(["ls-tree", "-r", "--name-only", base, "--", "core/changelog.d/"], root)
+    on_base = (
+        {ln.strip() for ln in on_base_res.stdout.splitlines() if ln.strip()}
+        if on_base_res.returncode == 0 else set()
+    )
     return sum(
-        1 for ln in res.stdout.splitlines() if ln.strip() and not ln.strip().endswith("/README.md")
+        1
+        for ln in res.stdout.splitlines()
+        if ln.strip() and not ln.strip().endswith("/README.md") and ln.strip() not in on_base
     )
 
 
@@ -866,8 +926,16 @@ def current_session_id() -> str | None:
     the CLI has no payload, but the same id is exported into the tool
     environment. Any other caller — a human shell, CI, cron — has no session and
     gets None, which keeps them on the strict ``--force`` path.
+
+    Claude Code versions differ in the variable they export
+    (``CLAUDE_CODE_SESSION_ID`` or ``CLAUDE_SESSION_ID``, the same pair
+    ``navig.core.host_lock`` accepts), so both are read.
     """
-    return os.environ.get("CLAUDE_CODE_SESSION_ID") or None
+    for var in ("CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID"):
+        value = os.environ.get(var)
+        if value:
+            return value
+    return None
 
 
 def lock_is_ours(lock: dict | None) -> bool:
@@ -958,14 +1026,18 @@ def conflicts_cmd(
 
     Read-only (in-memory ``git merge-tree``). Exit code 2 when any pair
     conflicts — same convention as clash — so scripts and hooks can gate on it.
+    Exit code 3 when a pair's simulation itself failed (e.g. a git without
+    ``merge-tree --write-tree``): the radar did not run, so it is not "clean".
     """
     root = _require_root(repo)
     data = collect_conflicts(root, include_dirty=include_dirty)
     any_conflict = any(p["status"] == "conflict" for p in data["pairs"])
+    errored = [p for p in data["pairs"] if p["status"] == "error"]
+    exit_code = 2 if any_conflict else 3 if errored else 0
 
     if json_out:
         typer.echo(json.dumps(data, indent=2))
-        raise typer.Exit(2 if any_conflict else 0)
+        raise typer.Exit(exit_code)
 
     from navig import console_helper as ch
 
@@ -1008,24 +1080,36 @@ def conflicts_cmd(
             "Rebase one side early, or split the overlapping files between agents.",
         )
         raise typer.Exit(2)
+    if errored:
+        ch.warning(
+            f"The merge simulation failed for {len(errored)} pair(s) — not checked.",
+            "`git merge-tree --write-tree` needs git 2.38 or newer; see the pairs marked error.",
+        )
+        raise typer.Exit(3)
     ch.dim("All worktree pairs merge cleanly · re-check anytime with: navig repo conflicts")
 
 
 def _dirty_paths(porcelain: str) -> list[str]:
-    """Tracked paths with uncommitted changes, from ``git status --porcelain``.
+    """Tracked paths with uncommitted changes, from ``git status --porcelain -z``.
 
-    A rename prints ``R  old -> new``; both sides matter, because both move on checkout.
+    NUL-delimited, so a name git would quote (non-ASCII, a tab) arrives raw — the same
+    form ``diff --name-only -z`` gives the incoming side, which the collision check
+    intersects with. A rename or copy entry ``R  new`` is followed by its source path as
+    the next field; both sides matter, because both move on checkout.
     """
     out: list[str] = []
-    for line in porcelain.splitlines():
-        if len(line) < 4:
+    fields = porcelain.split("\0")
+    i = 0
+    while i < len(fields):
+        entry = fields[i]
+        i += 1
+        if len(entry) < 4:
             continue
-        path = line[3:].strip()
-        if " -> " in path:
-            before, _, after = path.partition(" -> ")
-            out.extend([before.strip().strip('"'), after.strip().strip('"')])
-        else:
-            out.append(path.strip().strip('"'))
+        out.append(entry[3:])
+        if entry[0] in "RC" or entry[1] in "RC":
+            if i < len(fields):
+                out.append(fields[i])
+            i += 1
     return [p for p in out if p]
 
 
@@ -1048,7 +1132,7 @@ def sync_plan(root: Path) -> dict:
     lock = read_lock(root)
     st = lock_state(lock)
     branch = _git(["rev-parse", "--abbrev-ref", "HEAD"], root).stdout.strip() or "?"
-    dirty_res = _git(["status", "--porcelain", "--untracked-files=no"], root)
+    dirty_res = _git(["status", "--porcelain", "-z", "--untracked-files=no"], root)
     dirty = bool(dirty_res.stdout.strip())
 
     plan: dict = {
@@ -1072,11 +1156,11 @@ def sync_plan(root: Path) -> dict:
         incoming: set[str] = set()
         unknown = False
         for spec in (f"HEAD..{default}", f"{default}..origin/{default}"):
-            res = _git(["diff", "--name-only", spec], root)
+            res = _git(["diff", "--name-only", "-z", spec], root)
             if res.returncode != 0:
                 unknown = True
                 continue
-            incoming.update(x.strip() for x in res.stdout.splitlines() if x.strip())
+            incoming.update(x for x in res.stdout.split("\0") if x)
         collisions = sorted(set(changed) & incoming)
         if collisions:
             shown = ", ".join(collisions[:3])
@@ -1121,7 +1205,24 @@ def sync_cmd(
     from navig import console_helper as ch
 
     root = _require_root(repo)
+    # Refresh origin/<default> BEFORE planning: the collision check diffs against it, and
+    # a stale tracking ref (the normal state this command repairs) hides every commit
+    # pushed since the last fetch — the plan would call a colliding dirty file "carried",
+    # and a live run would switch branches and then have `pull` abort half-way. Updates
+    # remote-tracking refs only; the checkout is untouched, dry run included.
+    fetch = _git(["fetch", "origin", default_branch(root)], root, timeout=60)
+    fetch_error = (
+        None if fetch.returncode == 0
+        else (fetch.stderr or "").strip()[:300] or f"git fetch exited {fetch.returncode}"
+    )
     plan = sync_plan(root)
+    if fetch_error:
+        plan["fetch_error"] = fetch_error
+        if not json_out:
+            ch.warning(
+                "Could not refresh origin — the plan uses the last-fetched remote tip.",
+                fetch_error,
+            )
 
     if plan["blocked"]:
         if json_out:
@@ -1345,12 +1446,24 @@ def stale_cmd(
         ch.dim(nudge)
         # Its own line, not a clause in the nudge: the nudge wraps at the console width
         # and a command split across two lines is a command the operator pastes broken.
+        managed_home = (root / WORKTREES_RELDIR).resolve()
         for wt in data["worktrees"]:
             if wt.get("dead_add"):
-                name = Path(wt["path"]).name
+                wt_path = Path(wt["path"])
+                name = wt_path.name
+                # `repo remove <slug>` resolves the slug under .dev/worktrees, so the
+                # shortcut is only right for a direct child there; anywhere else it is
+                # refused, or hits a managed worktree that happens to share the basename.
+                if wt_path.resolve().parent == managed_home:
+                    fix = f"Clear it: navig repo remove {name} --force"
+                else:
+                    fix = (
+                        f"Clear it: git worktree unlock \"{wt_path}\"  then  "
+                        f"git worktree remove --force \"{wt_path}\""
+                    )
                 ch.warning(
                     f"A worktree add died mid-checkout at {name} (partial tree, git lock left).",
-                    f"Clear it: navig repo remove {name} --force",
+                    fix,
                 )
 
 
@@ -1467,6 +1580,23 @@ def _orphan_live_worktree(orphan: Path) -> dict | None:
     """
     top = _git(["rev-parse", "--show-toplevel"], orphan)
     if top.returncode != 0:
+        # A BARE repository has no work tree, so --show-toplevel fails there too — but
+        # its refs and objects may be the only copy of committed work. Recognise one
+        # whose git dir IS this folder (not a parent repo found by walking up).
+        bare = _git(["rev-parse", "--is-bare-repository", "--absolute-git-dir"], orphan)
+        lines = bare.stdout.splitlines() if bare.returncode == 0 else []
+        if len(lines) >= 2 and lines[0].strip() == "true":
+            try:
+                is_self = Path(lines[1].strip()).resolve() == orphan.resolve()
+            except OSError:
+                is_self = False
+            if is_self:
+                br = _git(["symbolic-ref", "--short", "HEAD"], orphan)
+                return {
+                    "dirty": False,
+                    "branch": br.stdout.strip() if br.returncode == 0 else None,
+                    "bare": True,
+                }
         return _unverifiable_or_plain(orphan)
     try:
         if Path(top.stdout.strip()).resolve() != orphan.resolve():
@@ -1524,7 +1654,10 @@ def prune_cmd(
             "Replace the link with a real directory, or clean its target by hand.",
         )
         raise typer.Exit(1)
-    _git(["worktree", "prune"], root)  # drop dangling metadata first (safe, idempotent)
+    if yes:
+        # Drop dangling metadata first (idempotent) — but only for a real run: it
+        # unregisters worktrees, and the dry run promises nothing is changed.
+        _git(["worktree", "prune"], root)
     orphans = orphan_worktree_dirs(root)
     for od in orphans:
         od["live"] = _orphan_live_worktree(Path(od["path"]))  # dict when live, else None
@@ -1551,6 +1684,8 @@ def prune_cmd(
                     )
                     continue
                 detail = od["live"].get("branch") or "detached"
+                if od["live"].get("bare"):
+                    detail = f"bare repo, {detail}"
                 if od["live"].get("dirty"):
                     detail += ", uncommitted changes"
                 skipped.append(
@@ -1806,7 +1941,10 @@ def delete_proven_branch(
     past makes it refuse a branch it admits is "merged to HEAD" (measured: the first live
     run removed the explore-media worktree and left its branch behind on exactly that
     message). The upstream is debris ``sweep --remote`` clears; the proof is against
-    *base*. So on THAT refusal, re-verify the ancestry ourselves and use ``-D``.
+    *base*. ``-d`` also judges against the checked-out branch (a stale local ``main``) or a
+    LOCAL upstream, and its message is translated on non-English installs. So after ANY
+    ``-d`` refusal, re-verify the ancestry against *base* ourselves — never parse git's
+    diagnostic — and use ``-D`` only when it still holds.
 
     Never the DEFAULT branch, whatever the proof says. Local ``main`` is always "an
     ancestor of origin/main" once it is up to date, so every proof above holds for it —
@@ -1838,7 +1976,7 @@ def delete_proven_branch(
     if res.returncode == 0:
         return True, None
     err = (res.stderr or res.stdout).strip()
-    if flag == "-d" and "not yet merged to" in err and "refs/remotes/" in err:
+    if flag == "-d":
         if _git(["merge-base", "--is-ancestor", name, base], root).returncode == 0:
             res2 = _git(["branch", "-D", name], root)
             if res2.returncode == 0:
@@ -1847,7 +1985,13 @@ def delete_proven_branch(
     return False, err
 
 
-def collect_sweep(root: Path, *, github: bool = True, fetch: bool = True) -> dict:
+#: A prebuilt ``_github_pr_index`` result, so one ``sweep --remote`` reads the index once.
+PrIndex = tuple[dict[str, dict], str | None]
+
+
+def collect_sweep(
+    root: Path, *, github: bool = True, fetch: bool = True, pr_lookup: PrIndex | None = None
+) -> dict:
     """Classify every local branch: redundant (provably on the base) or kept.
 
     Three proofs, each independently sufficient:
@@ -1872,6 +2016,8 @@ def collect_sweep(root: Path, *, github: bool = True, fetch: bool = True) -> dic
     best-effort fetch first. A fetch that fails leaves the cached ref in
     place, which can only UNDER-classify — a branch merged since the last
     fetch reads as unmerged and is kept. Never the other way round.
+
+    *pr_lookup* is an index the caller already built; it replaces the GitHub fetch.
     """
     default = default_branch(root)
     fetched = False
@@ -1888,7 +2034,7 @@ def collect_sweep(root: Path, *, github: bool = True, fetch: bool = True) -> dic
     pr_index: dict[str, dict] = {}
     github_note: str | None = None
     if github:
-        pr_index, github_note = _github_pr_index(root)
+        pr_index, github_note = pr_lookup if pr_lookup is not None else _github_pr_index(root)
 
     res = _git(["branch", "--format=%(refname:short)"], root)
     names = (
@@ -2090,7 +2236,9 @@ def _lease_delete_args(refs: list[dict], *, atomic: bool = False) -> list[str]:
     ]
 
 
-def collect_remote_sweep(root: Path, *, github: bool = True, fetch: bool = True) -> dict:
+def collect_remote_sweep(
+    root: Path, *, github: bool = True, fetch: bool = True, pr_lookup: PrIndex | None = None
+) -> dict:
     """Classify every ``origin/*`` ref the same way :func:`collect_sweep` classifies locals.
 
     Why remote refs need their own sweep: ``gh pr merge --delete-branch`` run
@@ -2106,6 +2254,9 @@ def collect_remote_sweep(root: Path, *, github: bool = True, fetch: bool = True)
     ref with no local branch at all is exactly the leaked case.
 
     The fetch prunes, so a ref already deleted on GitHub is not reported.
+
+    The PR index (up to ``_PR_INDEX_LIMIT`` rows) is read ONCE and shared with the nested
+    local sweep; a caller that already holds one passes it as *pr_lookup*.
     """
     default = default_branch(root)
     fetched = False
@@ -2114,7 +2265,9 @@ def collect_remote_sweep(root: Path, *, github: bool = True, fetch: bool = True)
     base = merge_base_ref(root, default)
     base_tree = _git(["rev-parse", f"{base}^{{tree}}"], root).stdout.strip()
 
-    local_sweep = collect_sweep(root, github=github, fetch=False)
+    if github and pr_lookup is None:
+        pr_lookup = _github_pr_index(root)
+    local_sweep = collect_sweep(root, github=github, fetch=False, pr_lookup=pr_lookup)
     local_redundant = {br["name"] for br in local_sweep["redundant"]}
     res = _git(["branch", "--format=%(refname:short)"], root)
     local_names = (
@@ -2126,7 +2279,7 @@ def collect_remote_sweep(root: Path, *, github: bool = True, fetch: bool = True)
     pr_index: dict[str, dict] = {}
     github_note: str | None = None
     if github:
-        pr_index, github_note = _github_pr_index(root)
+        pr_index, github_note = pr_lookup if pr_lookup is not None else _github_pr_index(root)
 
     res = _git(
         ["for-each-ref", "refs/remotes/origin", "--format=%(refname:short) %(objectname)"], root
@@ -2225,9 +2378,16 @@ def sweep_cmd(
     so a deleted merged ref stays recoverable.
     """
     root = _require_root(repo)
-    data = collect_sweep(root, github=not no_github, fetch=not no_fetch)
+    # One GitHub PR index for the whole run: it is up to _PR_INDEX_LIMIT rows plus the
+    # open PRs, and a --remote sweep would otherwise fetch it three times.
+    pr_lookup = _github_pr_index(root) if not no_github else None
+    data = collect_sweep(root, github=not no_github, fetch=not no_fetch, pr_lookup=pr_lookup)
     remote_data = (
-        collect_remote_sweep(root, github=not no_github, fetch=not no_fetch) if remote else None
+        collect_remote_sweep(
+            root, github=not no_github, fetch=not no_fetch, pr_lookup=pr_lookup
+        )
+        if remote
+        else None
     )
 
     deleted: list[dict] = []
@@ -2249,7 +2409,12 @@ def sweep_cmd(
             # each still starts a process). `git push --delete a b c …` takes them all in a
             # single ref-update; a batch that fails is retried one by one so a single bad
             # ref (raced away by another session's merge) cannot hide the rest.
-            # Each delete is LEASED to the sha the proof covered (see _lease_delete_args).
+            # Each delete is LEASED to the sha the proof covered (see _lease_delete_args),
+            # and the batch is ATOMIC: a non-atomic push that the remote half-applies (a
+            # hook rejecting one ref) returns non-zero with the rest already gone, and
+            # their retries would then read as failures. A retry that fails is reconciled
+            # against the remote: a ref that is no longer there is deleted, whoever
+            # deleted it.
             for chunk in _chunks(remote_data["redundant"], _REMOTE_DELETE_BATCH):
                 res = _git(_lease_delete_args(chunk, atomic=True), root, timeout=180)
                 if res.returncode == 0:
@@ -2257,8 +2422,16 @@ def sweep_cmd(
                     continue
                 for br in chunk:  # fall back to one at a time to attribute the failure
                     one = _git(_lease_delete_args([br]), root, timeout=60)
-                    (remote_deleted if one.returncode == 0 else remote_failed).append(
-                        {**br, "error": None if one.returncode == 0 else one.stderr.strip()}
+                    gone = one.returncode == 0
+                    if not gone:
+                        probe = _git(
+                            ["ls-remote", "--heads", "origin", f"refs/heads/{br['name']}"],
+                            root,
+                            timeout=60,
+                        )
+                        gone = probe.returncode == 0 and not probe.stdout.strip()
+                    (remote_deleted if gone else remote_failed).append(
+                        {**br, "error": None if gone else one.stderr.strip()}
                     )
         # Finished worktrees: only the ones the collector marked removable (proven merged,
         # clean, ≥ WORKTREE_BEHIND_WARN behind). Removal goes through the SAME remover as
@@ -2441,10 +2614,13 @@ def sweep_cmd(
     unjudged = ""
     if not remote:
         refs = _git(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/"], root)
+        # EXACT names: a suffix test also dropped `origin/release/main`. `origin/HEAD`
+        # shortens to plain `origin` on current git.
+        not_branches = {"origin", "origin/HEAD", f"origin/{data['default_branch']}"}
         n_remote = sum(
             1
             for ln in (refs.stdout or "").splitlines()
-            if ln.strip() and not ln.strip().endswith(("/HEAD", f"/{data['default_branch']}"))
+            if ln.strip() and ln.strip() not in not_branches
         )
         if n_remote:
             unjudged = f" ({n_remote} origin/* ref(s) not judged — add --remote)"
@@ -2644,8 +2820,11 @@ def remove_worktree(root: Path, wt_dir: Path, *, force: bool = False) -> dict:
     A lock git left behind is not a lock anyone holds. ``git worktree add`` locks the
     worktree with the reason "initializing" for the length of the checkout and clears it
     on the way out — so one that is still there belongs to an add that DIED (killed at a
-    timeout, a crashed session). Nothing is protected by it: uncommitted work is still
-    guarded by the dirty check. Any OTHER reason is a person's deliberate
+    timeout, a crashed session) — but only once it is PROVABLY dead (:func:`add_looks_dead`:
+    old enough, nothing running from it). A fresh one may be a ``worktree add`` still
+    checking out, whose directory a remove would pull out from under it, so it is refused
+    unless *force* says the caller knows the add is gone (``repo add`` says so on its own
+    timeout). Uncommitted work is still guarded by the dirty check. Any OTHER reason is a person's deliberate
     ``git worktree lock``, and the honest answer is to name it, not to blame "uncommitted
     changes" for a refusal that has nothing to do with them.
     """
@@ -2661,6 +2840,17 @@ def remove_worktree(root: Path, wt_dir: Path, *, force: bool = False) -> dict:
 
     lock = by_key[key].get("locked")
     if lock == "initializing":
+        if not force and not add_looks_dead(wt_dir):
+            return {
+                "removed": False,
+                "refused": "still initializing — a `git worktree add` may be checking it out",
+                "leftover_error": None,
+                "hint": (
+                    f"Re-run once the add finishes (a lock older than {DEAD_ADD_GRACE_MINUTES} "
+                    "min with nothing running from it is cleared automatically), or add "
+                    "--force if you know the add died."
+                ),
+            }
         _git(["worktree", "unlock", str(wt_dir)], root)
     elif lock is not None:
         return {
@@ -3017,6 +3207,9 @@ def land_cmd(
         typer.echo(
             json.dumps({**plan, "done": done, "failed": failed, "dry_run": not yes}, indent=2)
         )
+        # The payload is the detail; the exit status stays the human mode's contract.
+        if not plan["exists"] or not plan["proof"] or failed:
+            raise typer.Exit(1)
         return
 
     if not plan["exists"]:
@@ -3228,10 +3421,25 @@ def collect_gates(
             continue
         try:
             h = json.loads(f.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            continue  # released between the glob and the read: the lib's readHolder → null
+        except (OSError, ValueError):
+            # heavy-slot-lib's readHolder reads a file it cannot parse (mid-write, or left
+            # malformed by a crash) as TAKEN, and tryAcquire will not reuse the lane — so it
+            # counts busy here too, or the summary says "0/N lanes busy" over a blocked queue.
+            rows.append(
+                {"lane": f"{m[1]} {m[2]}", "kind": m[1], "state": "unreadable",
+                 "holds_lane": True, "file": f.name}
+            )
+            continue
+        try:
             pid = int(h["pid"])
             started = datetime.fromisoformat(str(h["started"]).replace("Z", "+00:00")).timestamp()
-        except (OSError, ValueError, KeyError, TypeError):
-            rows.append({"lane": f"{m[1]} {m[2]}", "state": "unreadable", "file": f.name})
+        except (ValueError, KeyError, TypeError):
+            # Parsed but incomplete: the lib's isFree() frees it, so it is not busy.
+            rows.append(
+                {"lane": f"{m[1]} {m[2]}", "kind": m[1], "state": "unreadable", "file": f.name}
+            )
             continue
         project, _, worktree = str(h.get("repo") or "?").partition("/")
         row = {
@@ -3339,7 +3547,11 @@ def collect_gates(
     overflow = _gate_capacity("NAVIG_HEAVY_OVERFLOW", 1, 0, 8)
     express = _gate_capacity("NAVIG_HEAVY_EXPRESS", 1, 0, 4)
     push = _gate_capacity("NAVIG_HEAVY_PUSH", 1, 0, 4)
-    busy = {"running", "slow", "reused"}
+    busy_states = {"running", "slow", "reused"}
+
+    def _busy(r: dict, kind: str) -> bool:
+        return r.get("kind") == kind and (r["state"] in busy_states or bool(r.get("holds_lane")))
+
     return {
         "gates": rows,
         "slot_dir": state,
@@ -3347,10 +3559,10 @@ def collect_gates(
         "overflow": overflow,
         "express": express,
         "push": push,
-        "push_busy": sum(1 for r in rows if r.get("kind") == "push" and r["state"] in busy),
-        "lanes_busy": sum(1 for r in rows if r.get("kind") == "slot" and r["state"] in busy),
-        "overflow_busy": sum(1 for r in rows if r.get("kind") == "overflow" and r["state"] in busy),
-        "express_busy": sum(1 for r in rows if r.get("kind") == "express" and r["state"] in busy),
+        "push_busy": sum(1 for r in rows if _busy(r, "push")),
+        "lanes_busy": sum(1 for r in rows if _busy(r, "slot")),
+        "overflow_busy": sum(1 for r in rows if _busy(r, "overflow")),
+        "express_busy": sum(1 for r in rows if _busy(r, "express")),
         "queued": sum(1 for r in rows if r["state"] == "queued"),
     }
 
@@ -4091,6 +4303,20 @@ def guard_install_cmd(
             "The wiring is portable (${CLAUDE_PROJECT_DIR}); commit it (and "
             ".claude/hooks/) so the guard travels with the repo.",
         )
+    else:
+        # A repo that ignores `.claude/*` but re-includes only settings.json commits the
+        # wiring WITHOUT the scripts it points at: a fresh clone's PreToolUse hook then
+        # exits 2 (file not found), which Claude Code treats as BLOCK on every edit.
+        ignored_hooks = [
+            name for name in HOOK_FILES
+            if _git(["check-ignore", "-q", str(hooks_dir / name)], root).returncode == 0
+        ]
+        if ignored_hooks:
+            ch.warning(
+                f".claude/hooks/ script(s) are gitignored: {', '.join(ignored_hooks)} - a "
+                "fresh clone gets wiring to MISSING scripts and every edit is blocked.",
+                "Un-ignore and commit .claude/hooks/ together with .claude/settings.json.",
+            )
 
     ch.success(
         "Repo guard installed.",

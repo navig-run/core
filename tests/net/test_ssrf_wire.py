@@ -10,6 +10,8 @@ No network I/O: literal IPs (169.254.x, 127.0.0.1) resolve without DNS, and
 """
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 
 from navig.net.ssrf import SsrfBlockedError, check_url, policy_from_config
@@ -43,6 +45,15 @@ def test_policy_string_false_stays_secure(monkeypatch):
     # otherwise being explicit about staying secure would *loosen* the guard.
     _patch_config(monkeypatch, {"net": {"ssrf": {"allow_private_network": "false"}}})
     assert policy_from_config().allow_private_network is False
+
+
+def test_policy_reads_nat64_prefixes(monkeypatch):
+    _patch_config(monkeypatch, {"net": {"ssrf": {"nat64_prefixes": ["2001:db8:64::/96", " "]}}})
+    policy = policy_from_config()
+    assert policy.nat64_prefixes == ("2001:db8:64::/96",)
+    with patch("navig.net.ssrf.resolve_host", return_value=["2001:db8:64::a9fe:a9fe"]):
+        with pytest.raises(SsrfBlockedError):
+            check_url("http://rebind.example/", policy)
 
 
 def test_policy_enable_private_and_allowlist(monkeypatch):
@@ -239,10 +250,11 @@ async def test_browser_fetch_installs_guard_before_navigating(monkeypatch):
 
     calls: list[str] = []
 
-    class _Page:
+    class _Context:
         async def route(self, pattern, handler):
             calls.append("route")
 
+    class _Page:
         async def goto(self, url, **kw):
             calls.append("goto")
 
@@ -254,6 +266,8 @@ async def test_browser_fetch_installs_guard_before_navigating(monkeypatch):
 
     class _Controller:
         def __init__(self, config=None):
+            # The guards go on the context, so popups and new tabs are covered too.
+            self._context = _Context()
             self._page = _Page()
 
         async def start(self):
@@ -338,5 +352,67 @@ def test_api_post_json_blocks_ssrf(monkeypatch):
     from navig.tools.domains.api_pack import _api_post_json
 
     result = _api_post_json("http://127.0.0.1:8765/api/deck/exec", body={"x": 1})
+    assert result["status"] == "error"
+    assert "SSRF" in result.get("error", "")
+
+
+@pytest.fixture
+def redirect_to_metadata(monkeypatch):
+    """A loopback server that answers every GET/POST with a 302 to cloud metadata.
+
+    The entry check is relaxed to admit the loopback server (it stands in for a
+    public endpoint) while every 169.254.169.254 url stays blocked, so the test
+    proves the REDIRECT hop is what gets checked. Nothing leaves the machine:
+    the blocked hop is refused before it is requested.
+    """
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    class _Redirect(BaseHTTPRequestHandler):
+        def _bounce(self):
+            self.send_response(302)
+            self.send_header("Location", "http://169.254.169.254/latest/meta-data/")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = _bounce
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self._bounce()
+
+        def log_message(self, *args):
+            pass
+
+    real_check = check_url
+
+    def _check(url, policy=None):
+        if "169.254.169.254" in url:
+            real_check(url, policy)  # the real guard blocks it
+        # the loopback stand-in for a public endpoint is admitted
+
+    monkeypatch.setattr("navig.net.ssrf.check_url", _check)
+    _patch_config(monkeypatch, {})
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), _Redirect)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{srv.server_address[1]}/api"
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_api_get_json_rechecks_a_redirect_to_metadata(redirect_to_metadata):
+    from navig.tools.domains.api_pack import _api_get_json
+
+    result = _api_get_json(redirect_to_metadata, timeout=2)
+    assert result["status"] == "error"
+    assert "SSRF" in result.get("error", "")
+
+
+def test_api_post_json_rechecks_a_redirect_to_metadata(redirect_to_metadata):
+    from navig.tools.domains.api_pack import _api_post_json
+
+    result = _api_post_json(redirect_to_metadata, body={"x": 1}, timeout=2)
     assert result["status"] == "error"
     assert "SSRF" in result.get("error", "")

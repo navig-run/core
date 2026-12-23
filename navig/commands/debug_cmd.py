@@ -10,12 +10,27 @@ debug_app = typer.Typer(help="Debug mode and observability tools", no_args_is_he
 console = get_console()
 
 
+def _configured_override():
+    """The config's ``debug_log_path`` override — the same resolver the writer uses."""
+    try:
+        from navig.cli.middleware import configured_debug_log_path
+
+        return configured_debug_log_path()
+    except Exception:  # noqa: BLE001 — an unreadable config falls back to the default
+        return None
+
+
+def _debug_log():
+    """The file the debug logger actually writes: the config override, else the default."""
+    return _configured_override() or debug_log_path()
+
+
 @debug_app.callback(invoke_without_command=True)
 def debug_default(ctx: typer.Context):
     """Show debug log info."""
     if ctx.invoked_subcommand:
         return
-    debug_log = debug_log_path()
+    debug_log = _debug_log()
     if debug_log.exists():
         size = debug_log.stat().st_size
         console.print(f"[cyan]debug.log[/cyan]  {size:,} bytes  [dim]{debug_log}[/dim]")
@@ -41,7 +56,7 @@ def debug_default(ctx: typer.Context):
 @debug_app.command("tail")
 def debug_tail(lines: int = typer.Option(50, "--lines", "-n", help="Lines to tail")):
     """Tail the NAVIG debug log."""
-    debug_log = debug_log_path()
+    debug_log = _debug_log()
     if not debug_log.exists():
         console.print("[yellow]No debug.log found.[/yellow]")
         return
@@ -55,7 +70,7 @@ def debug_clear(
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation"),
 ):
     """Clear the NAVIG debug log."""
-    debug_log = debug_log_path()
+    debug_log = _debug_log()
     if not debug_log.exists():
         console.print("[dim]Nothing to clear.[/dim]")
         return

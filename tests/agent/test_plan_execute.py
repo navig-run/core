@@ -238,6 +238,32 @@ class TestExecution:
         assert plan.steps[1].status == "success"
         assert mock_reg.dispatch.call_count == 2
 
+    def test_max_steps_caps_a_revised_plan(self):
+        """`--max-steps` bounds the steps EXECUTED, revisions included: a failure in
+        step 1 that is revised into ten steps must not run eleven."""
+        payload = """{
+            "steps": [
+                {"tool": "navig_run", "reason": "step1", "args": {"cmd": "a"}},
+                {"tool": "navig_run", "reason": "step2", "args": {"cmd": "b"}},
+                {"tool": "navig_run", "reason": "step3", "args": {"cmd": "c"}}
+            ]
+        }"""
+        agent = _make_agent(llm_response=payload)
+
+        async def _revise(failed_step_num, failed_step, remaining_steps, toolset):  # noqa: ARG001
+            return [PlanStep(tool="navig_run", args={"cmd": f"r{i}"}) for i in range(10)]
+
+        agent._revise_plan = _revise
+
+        with patch("navig.agent.agent_tool_registry._AGENT_REGISTRY") as mock_reg:
+            mock_reg.dispatch.side_effect = ["[ERROR] exit 1"] + ["ok"] * 20
+            plan = asyncio.run(
+                agent.run("capped", dry_run=False, auto_approve=True, max_steps=2)
+            )
+
+        assert mock_reg.dispatch.call_count == 2
+        assert len(plan.steps) == 2
+
 
 # ---------------------------------------------------------------------------
 # format_plan_report
@@ -266,6 +292,19 @@ class TestFormatPlanReport:
         plan.steps = [step]
         report = format_plan_report(plan)
         assert "fail" in report.lower() or "✗" in report or "tool not found" in report
+
+    def test_denied_step_is_counted_so_totals_reconcile(self):
+        plan = ExecutionPlan(task="do a gated thing")
+        step = PlanStep(tool="bash_exec", reason="gated", args={})
+        step.status = "denied"
+        plan.steps = [step]
+        summary = plan.to_dict()["summary"]
+        assert summary["denied"] == 1
+        assert (
+            summary["succeeded"] + summary["failed"] + summary["skipped"] + summary["denied"]
+            == summary["total"]
+        )
+        assert "1 denied" in format_plan_report(plan)
 
     def test_report_returns_string(self):
         plan = ExecutionPlan(task="any task")

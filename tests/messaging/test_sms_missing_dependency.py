@@ -177,3 +177,5 @@ def test_build_refuses_an_sms_adapter_whose_sdk_is_missing(monkeypatch) -> None:
     monkeypatch.setattr(sms.SmsAdapter, "missing_dependency", lambda self: "twilio")
     adapter, why = adapter_setup.build("sms", {"sms": {"enabled": True, "provider": "twilio"}})
     assert adapter is None and "pip install twilio" in why
+    # Adapters are built once at boot, so the remedy must say a restart is needed.
+    assert "navig service restart" in why

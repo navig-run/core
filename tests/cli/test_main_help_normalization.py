@@ -60,3 +60,23 @@ def test_normalize_trailing_help_with_global_flags_suffix():
     argv = ["navig", "db", "help", "--host", "prod"]
     normalized = main_mod._normalize_help_compat_args(argv)
     assert normalized == ["navig", "db", "--help", "--host", "prod"]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["navig", "help", "db", "--host", "prod"],
+        ["navig", "help", "--host", "prod", "db"],
+    ],
+)
+def test_normalize_md_topic_moves_suffix_globals_before_help(argv):
+    # `help_command` defines only --plain/--json/--raw/--schema; a root global left
+    # after `help` was rejected as "No such option" instead of rendering the guide.
+    assert main_mod._normalize_help_compat_args(argv) == ["navig", "--host", "prod", "help", "db"]
+
+
+def test_normalize_md_topic_keeps_help_own_flags_on_help():
+    argv = ["navig", "help", "db", "--json", "--host", "prod"]
+    assert main_mod._normalize_help_compat_args(argv) == [
+        "navig", "--host", "prod", "help", "db", "--json",
+    ]

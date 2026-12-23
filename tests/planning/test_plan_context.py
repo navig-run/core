@@ -503,3 +503,44 @@ def test_a_wiki_hit_clears_the_empty_marker(monkeypatch):
     assert "default" not in ctx_mod._wiki_empty_until, "a hit must clear the marker"
     assert len(ctx._search_wiki("phase", "default")) == 1  # searches again (n=3)
     assert calls["n"] == 3, "a hit did not clear the empty-marker"
+
+
+# ── the shared gather cache follows the files it read ─────────────────────
+
+
+def test_a_plan_edit_is_seen_through_the_shared_gather_cache(tmp_path, monkeypatch):
+    """The process-level snapshot cache served a plan for five minutes after the deck
+    saved a new one; a fresh PlanContext must see the edit, while an unchanged tree
+    is still a cache hit."""
+    import os
+
+    from navig.plans import context as ctx_mod
+    from navig.plans.context import PlanContext
+
+    ctx_mod.clear_gather_cache()
+    home = tmp_path / "home"
+    _set_test_home(monkeypatch, home)
+    space = _make_space(tmp_path)
+    phase = _make_phase(space, title="Before", phase="1", status="active")
+
+    reads = {"n": 0}
+    real_read = PlanContext._read_current_phase
+
+    def counting(self, space_path):
+        reads["n"] += 1
+        return real_read(self, space_path)
+
+    monkeypatch.setattr(PlanContext, "_read_current_phase", counting)
+    space_root = str(home / ".navig" / "spaces")
+    cwd = tmp_path / "repo"
+
+    assert "title: Before" in PlanContext(space_root=space_root, cwd=cwd).gather("default")["current_phase"]
+    PlanContext(space_root=space_root, cwd=cwd).gather("default")
+    assert reads["n"] == 1, "an unchanged tree must be served from the cache"
+
+    _make_phase(space, title="After", phase="1", status="active")
+    st = phase.stat()
+    os.utime(phase, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+    snapshot = PlanContext(space_root=space_root, cwd=cwd).gather("default")
+    assert "title: After" in snapshot["current_phase"]
+    ctx_mod.clear_gather_cache()

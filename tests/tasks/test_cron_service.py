@@ -312,6 +312,17 @@ def test_cron_weekdays_range_is_mon_to_fri():
     assert not CronParser._matches_weekday(datetime(2024, 1, 7).weekday(), "1-5")  # Sun
 
 
+def test_cron_range_ending_at_seven_keeps_sunday_at_the_end():
+    # 7 is Sunday too: "0-7" is every day, "5-7" is Fri-Sun. Folding the upper
+    # bound to 0 collapsed "0-7" to Sundays only.
+    days = [datetime(2024, 1, d).weekday() for d in range(1, 8)]  # Mon..Sun
+    assert all(CronParser._matches_weekday(wd, "0-7") for wd in days)
+    matched = [d for d, wd in zip(range(1, 8), days) if CronParser._matches_weekday(wd, "5-7")]
+    assert matched == [5, 6, 7]  # Fri, Sat, Sun
+    base = datetime(2024, 1, 1, 10, 0)  # Monday after 09:00
+    assert CronParser.calculate_next("0 9 * * 0-7", from_time=base) == datetime(2024, 1, 2, 9, 0)
+
+
 def test_cron_weekends_list_is_sat_and_sun():
     assert CronParser._matches_weekday(datetime(2024, 1, 6).weekday(), "0,6")   # Sat
     assert CronParser._matches_weekday(datetime(2024, 1, 7).weekday(), "0,6")   # Sun
@@ -328,6 +339,17 @@ def test_dom_and_dow_both_restricted_is_or():
     assert CronParser._matches_cron(monday_not_1st, "0", "0", "1", "*", "1")
     assert CronParser._matches_cron(first_not_monday, "0", "0", "1", "*", "1")
     assert not CronParser._matches_cron(datetime(2024, 1, 10, 0, 0), "0", "0", "1", "*", "1")
+
+
+def test_a_starred_step_dom_is_unrestricted_for_the_or_rule():
+    # Vixie cron: '*/1' starts with '*', so '0 9 */1 * 1' is Mondays only — not
+    # "every day OR Monday".
+    monday, tuesday = datetime(2026, 10, 26, 9, 0), datetime(2026, 10, 27, 9, 0)
+    assert CronParser._matches_cron(monday, "0", "9", "*/1", "*", "1")
+    assert not CronParser._matches_cron(tuesday, "0", "9", "*/1", "*", "1")
+    assert not CronParser._matches_cron(tuesday, "0", "9", "1", "*", "*/2")
+    # both literal → the OR rule still holds
+    assert CronParser._matches_cron(tuesday, "0", "9", "27", "*", "1")
 
 
 def test_dom_only_restricted_matches_that_day():
@@ -557,6 +579,22 @@ def test_corrupt_store_is_quarantined_and_starts_empty(tmp_path):
     assert (tmp_path / "cron_jobs.json.corrupt").exists()  # original bytes preserved
 
 
+@pytest.mark.parametrize("jobs", [None, {"a": 1}, "oops", 3])
+def test_a_wrong_jobs_container_is_quarantined_not_a_crash(tmp_path, jobs):
+    """Valid JSON, wrong schema: `"jobs": null` crashed the constructor, and an object was
+    iterated as keys — zero jobs, then the boot save wrote [] over the store."""
+    path = tmp_path / "cron_jobs.json"
+    original = {"counter": 4, "jobs": jobs}
+    path.write_text(json.dumps(original), encoding="utf-8")
+
+    svc = _svc(tmp_path)  # must not raise
+
+    assert svc.jobs == {}
+    quarantined = tmp_path / "cron_jobs.json.corrupt"
+    assert quarantined.exists(), "the mis-shaped store was overwritten with no copy kept"
+    assert json.loads(quarantined.read_text(encoding="utf-8")) == original
+
+
 def test_one_malformed_job_entry_does_not_drop_the_rest(tmp_path):
     svc = _svc(tmp_path)
     svc.add_job(name="good", schedule="daily", command="navig good")
@@ -598,8 +636,11 @@ async def test_run_job_guarded_against_concurrent_double_execution(tmp_path, mon
     assert job.id in svc._running_jobs
 
     # A concurrent manual "run now" must be SKIPPED, not a second execution.
-    await svc.run_job_now(job.id)
+    result = await svc.run_job_now(job.id)
     assert calls["n"] == 1
+    # ...and it reports the in-flight run, not a synthesized "job failed".
+    assert result["already_running"] is True
+    assert result["error"] == "job is already running"
 
     # Release the first run; the guard clears so a LATER run can proceed normally.
     release.set()
@@ -883,6 +924,17 @@ def test_validate_accepts_time_pinned_schedules():
         ok, reason = CronParser.validate(good)
         assert ok, (good, reason)
         assert reason is None
+
+
+def test_validate_rejects_am_pm_hours_outside_1_to_12():
+    # '13pm' became 25:00 and fell back to the loose 'daily' interval; '0pm' became noon.
+    for bad in ("daily at 13pm", "daily at 0pm", "monday at 0am", "daily at 25:00"):
+        ok, reason = CronParser.validate(bad)
+        assert not ok, bad
+        assert reason
+    assert CronParser._to_cron("daily at 12pm") == "0 12 * * *"
+    assert CronParser._to_cron("daily at 12am") == "0 0 * * *"
+    assert CronParser.validate("daily at 12pm") == (True, None)
 
 
 # ─── Sparse & unsatisfiable cron next-run resolution ──────────────────────────
@@ -1483,3 +1535,103 @@ def test_failed_run_history_keeps_a_long_traceback(tmp_path):
     output = runs[-1]["output"]
     assert "failed with exit code 1" in output
     assert payload in output
+
+async def test_an_external_edit_to_a_running_job_survives_its_completion(tmp_path, monkeypatch):
+    """An external disable/reschedule that lands while the job runs used to be discarded:
+    the live object was kept, the reload recorded the new mtime, and the completion save
+    wrote the OLD configuration back over the edit."""
+    svc = _svc(tmp_path)
+    job = _due(_make_job(id="A", schedule="daily", command="x"))
+    svc.jobs = {job.id: job}
+    svc._save_jobs()
+
+    release = asyncio.Event()
+
+    async def _exec(_j):
+        await release.wait()
+        return "ok"
+
+    monkeypatch.setattr(svc, "_execute_job_command", _exec)
+    task = asyncio.create_task(svc._run_job(job))
+    for _ in range(6):
+        await asyncio.sleep(0)
+    assert "A" in svc._running_jobs
+
+    # The external writer (the `navig schedule` CLI) disables + reschedules it mid-run.
+    path = svc._get_jobs_path()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["jobs"][0].update(enabled=False, schedule="hourly", command="y")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    svc._jobs_file_mtime = 0.0
+    svc._reload_if_changed()
+    assert svc.jobs["A"] is job  # the in-flight run stays attached
+
+    release.set()
+    await asyncio.wait_for(task, timeout=2.0)
+
+    saved = json.loads(path.read_text(encoding="utf-8"))["jobs"][0]
+    assert saved["enabled"] is False, "the completion save undid an external disable"
+    assert saved["schedule"] == "hourly" and saved["command"] == "y"
+    assert saved["last_status"] == JobStatus.SUCCESS.value  # run state still recorded
+
+
+async def test_a_job_does_not_run_when_its_claim_cannot_be_saved(tmp_path, monkeypatch):
+    """The at-most-once claim exists for storage failures: when it is not durably written,
+    executing anyway means a restart re-runs a non-idempotent command."""
+    svc = _svc(tmp_path)
+    job = _due(_make_job(id="A", schedule="daily", command="x"))
+    svc.jobs = {job.id: job}
+    svc._save_jobs()
+    due_at = job.next_run
+
+    ran = {"n": 0}
+
+    async def _exec(_j):
+        ran["n"] += 1
+        return "ok"
+
+    def _disk_full(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(svc, "_execute_job_command", _exec)
+    monkeypatch.setattr("navig.scheduler.cron_service.atomic_write_json", _disk_full)
+
+    await svc._run_job_locked(job)
+
+    assert ran["n"] == 0, "the command ran without a persisted claim"
+    assert job.next_run == due_at, "the occurrence must stay due for the next tick"
+    assert job.last_status == JobStatus.PENDING
+
+
+def test_save_jobs_reports_whether_it_wrote(tmp_path, monkeypatch):
+    svc = _svc(tmp_path)
+    assert svc._save_jobs() is True
+    svc._jobs_readable = False
+    assert svc._save_jobs() is False
+
+
+def test_a_stale_pending_edit_is_dropped_by_the_next_load(tmp_path):
+    """A run cancelled before it merged leaves a pending edit; a later fresh load of a job
+    that is no longer running supersedes it, so it never overwrites newer configuration."""
+    svc = _svc(tmp_path)
+    svc.add_job(name="a", schedule="daily", command="navig a")
+    job_id = next(iter(svc.jobs))
+    svc._pending_reload[job_id] = _make_job(id=job_id, command="old")
+
+    svc._load_jobs()
+
+    assert job_id not in svc._pending_reload
+
+
+def test_non_utf8_output_from_a_successful_program_is_not_a_failure(tmp_path):
+    """A native Windows program writes its console code page; a strict UTF-8 decode raised
+    after a clean exit, recording the run FAILED and retrying its side effects."""
+    import sys
+
+    from navig.scheduler.cron_service import EXEC_PREFIX
+
+    svc = CronService(gateway=_NoAI(), storage_path=tmp_path)
+    code = "import sys; sys.stdout.buffer.write(bytes([0xff, 0xfe]) + b' ok'); sys.stderr.buffer.write(bytes([0x82]))"
+    line = f'"{sys.executable}" -c "{code}"'
+    out = asyncio.run(svc._execute_job_command(_exec_job(EXEC_PREFIX + line)))
+    assert "ok" in out

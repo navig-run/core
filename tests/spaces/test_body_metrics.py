@@ -302,3 +302,42 @@ def test_duplicate_legacy_dates_count_once_in_the_averages(tmp_path):
 
     bm.upsert(path, "2026-09-05", {"weight_kg": "87"})
     assert bm.latest(path) == (date(2026, 9, 5), 87.0)
+
+# ── the human-space log-mood skill writes through upsert ──────────────────────
+
+_LOG_MOOD = (
+    __import__("pathlib").Path(__file__).resolve().parents[3]
+    / "registry" / "spaces" / "human-space" / ".navig" / "skills" / "log-mood.yaml"
+)
+
+
+@pytest.mark.skipif(not _LOG_MOOD.is_file(), reason="registry/ is not present")
+def test_log_mood_skill_merges_into_todays_row(tmp_path):
+    """log-mood appended a mostly-empty row per run, so a mood logged after the morning
+    weigh-in (or twice) gave the date two rows. It must merge into today's one row and
+    leave the weight alone."""
+    import os
+    import subprocess
+    import sys
+
+    import yaml
+
+    script = yaml.safe_load(_LOG_MOOD.read_text(encoding="utf-8"))["steps"][0]["script"]
+    today = date.today().isoformat()
+    csv_path = tmp_path / "spaces" / "health" / "metrics.csv"
+    csv_path.parent.mkdir(parents=True)
+    csv_path.write_text(HEADER + f'{today},81.2,,,,,,,"weigh-in"\n', encoding="utf-8")
+
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path), "PYTHONIOENCODING": "utf-8"}
+    for mood, energy in (("6", "5"), ("8", "")):
+        run_env = {**env, "NAVIG_PARAM_MOOD": mood, "NAVIG_PARAM_ENERGY": energy,
+                   "NAVIG_PARAM_NOTES": ""}
+        proc = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, env=run_env,
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+
+    _, rows = bm.read_metrics(csv_path)
+    assert [r["date"] for r in rows] == [today]
+    assert rows[0]["weight_kg"] == "81.2"
+    assert rows[0]["mood_1_10"] == "8"
+    assert rows[0]["notes"] == "weigh-in; energy:5"

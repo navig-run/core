@@ -58,6 +58,19 @@ class _Channel:
         return {"message_id": 999}
 
 
+def _answered_once(prompt):
+    """``pending_prompt`` as the real store behaves when the answer is ACCEPTED:
+    the prompt is outstanding when the reply arrives, and cleared once
+    ``consume_reply`` records it."""
+    state = {"prompt": prompt}
+
+    def _pending(_chat):
+        current, state["prompt"] = state["prompt"], None
+        return current
+
+    return _pending
+
+
 @pytest.mark.asyncio
 async def test_a_rejected_edit_is_not_reported_as_settled() -> None:
     """The bug, at the layer it lives in.
@@ -121,9 +134,9 @@ async def test_the_operator_is_told_when_the_prompt_cannot_be_rewritten(
 
     channel = _Channel(result=None)  # every edit refused
 
-    monkeypatch.setattr(bm, "pending_prompt", lambda _chat: ("weigh", "2026-09-08", 7))
+    monkeypatch.setattr(bm, "pending_prompt", _answered_once(("weigh", "2026-09-08", 7)))
     monkeypatch.setattr(bm, "resolve_target", lambda _chat: tmp_path / "metrics.csv")
-    monkeypatch.setattr(bm, "latest", lambda _path: ("2026-09-08", 125.0))
+    monkeypatch.setattr(bm, "value_on", lambda _path, _day: 125.0)
     monkeypatch.setattr(ba, "consume_reply", lambda _chat, _text: "125 kg recorded")
 
     handled = await TelegramChannel._handle_pending_body_input(
@@ -156,9 +169,9 @@ async def test_a_successful_edit_still_sends_a_receipt(monkeypatch, tmp_path) ->
 
     channel = _Channel(result={"message_id": 7})  # every edit ACCEPTED
 
-    monkeypatch.setattr(bm, "pending_prompt", lambda _chat: ("weigh", "2026-09-08", 7))
+    monkeypatch.setattr(bm, "pending_prompt", _answered_once(("weigh", "2026-09-08", 7)))
     monkeypatch.setattr(bm, "resolve_target", lambda _chat: tmp_path / "metrics.csv")
-    monkeypatch.setattr(bm, "latest", lambda _path: ("2026-09-08", 125.0))
+    monkeypatch.setattr(bm, "value_on", lambda _path, _day: 125.0)
     monkeypatch.setattr(ba, "consume_reply", lambda _chat, _text: "125 kg recorded")
 
     handled = await TelegramChannel._handle_pending_body_input(
@@ -188,9 +201,9 @@ async def test_the_stale_question_is_still_retired(monkeypatch, tmp_path) -> Non
 
     channel = _Channel(result={"message_id": 7})
 
-    monkeypatch.setattr(bm, "pending_prompt", lambda _chat: ("weigh", "2026-09-08", 7))
+    monkeypatch.setattr(bm, "pending_prompt", _answered_once(("weigh", "2026-09-08", 7)))
     monkeypatch.setattr(bm, "resolve_target", lambda _chat: tmp_path / "metrics.csv")
-    monkeypatch.setattr(bm, "latest", lambda _path: ("2026-09-08", 125.0))
+    monkeypatch.setattr(bm, "value_on", lambda _path, _day: 125.0)
     monkeypatch.setattr(ba, "consume_reply", lambda _chat, _text: "125 kg recorded")
 
     await TelegramChannel._handle_pending_body_input(
@@ -210,9 +223,9 @@ async def test_exactly_one_acknowledgement_per_answer(monkeypatch, tmp_path) -> 
 
     channel = _Channel(result={"message_id": 7})
 
-    monkeypatch.setattr(bm, "pending_prompt", lambda _chat: ("weigh", "2026-09-08", 7))
+    monkeypatch.setattr(bm, "pending_prompt", _answered_once(("weigh", "2026-09-08", 7)))
     monkeypatch.setattr(bm, "resolve_target", lambda _chat: tmp_path / "metrics.csv")
-    monkeypatch.setattr(bm, "latest", lambda _path: ("2026-09-08", 125.0))
+    monkeypatch.setattr(bm, "value_on", lambda _path, _day: 125.0)
     monkeypatch.setattr(ba, "consume_reply", lambda _chat, _text: "125 kg recorded")
 
     await TelegramChannel._handle_pending_body_input(
@@ -247,9 +260,9 @@ async def test_an_answered_prompt_is_deleted_not_merely_rewritten(monkeypatch, t
 
     channel = _Channel(result={"message_id": 7})
 
-    monkeypatch.setattr(bm, "pending_prompt", lambda _chat: ("weigh", "2026-09-08", 7))
+    monkeypatch.setattr(bm, "pending_prompt", _answered_once(("weigh", "2026-09-08", 7)))
     monkeypatch.setattr(bm, "resolve_target", lambda _chat: tmp_path / "metrics.csv")
-    monkeypatch.setattr(bm, "latest", lambda _path: ("2026-09-08", 125.0))
+    monkeypatch.setattr(bm, "value_on", lambda _path, _day: 125.0)
     monkeypatch.setattr(ba, "consume_reply", lambda _chat, _text: "125 kg recorded")
 
     await TelegramChannel._handle_pending_body_input(
@@ -284,9 +297,9 @@ async def test_a_prompt_too_old_to_delete_falls_back_to_the_rewrite(monkeypatch,
 
     channel = _DeleteRefused(result=None)
 
-    monkeypatch.setattr(bm, "pending_prompt", lambda _chat: ("weigh", "2026-09-08", 7))
+    monkeypatch.setattr(bm, "pending_prompt", _answered_once(("weigh", "2026-09-08", 7)))
     monkeypatch.setattr(bm, "resolve_target", lambda _chat: tmp_path / "metrics.csv")
-    monkeypatch.setattr(bm, "latest", lambda _path: ("2026-09-08", 125.0))
+    monkeypatch.setattr(bm, "value_on", lambda _path, _day: 125.0)
     monkeypatch.setattr(ba, "consume_reply", lambda _chat, _text: "125 kg recorded")
 
     await TelegramChannel._handle_pending_body_input(
@@ -312,9 +325,9 @@ async def test_deleting_the_prompt_does_not_lose_the_seven_day_average(
 
     channel = _Channel(result={"message_id": 7})
 
-    monkeypatch.setattr(bm, "pending_prompt", lambda _chat: ("weigh", "2026-09-08", 7))
+    monkeypatch.setattr(bm, "pending_prompt", _answered_once(("weigh", "2026-09-08", 7)))
     monkeypatch.setattr(bm, "resolve_target", lambda _chat: tmp_path / "metrics.csv")
-    monkeypatch.setattr(bm, "latest", lambda _path: ("2026-09-08", 125.0))
+    monkeypatch.setattr(bm, "value_on", lambda _path, _day: 125.0)
     monkeypatch.setattr(bm, "moving_average", lambda _p, days=7, ending=None: 124.2)
     monkeypatch.setattr(ba, "consume_reply", lambda _chat, _text: "125 kg recorded")
 
@@ -354,3 +367,108 @@ async def test_a_successful_delete_is_reported_as_dismissed() -> None:
     channel = _Channel(result=True)
 
     assert await ba.dismiss_prompt(channel, 42, 7) is True
+
+
+# ── Settling reflects THIS prompt's answer ───────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_an_older_prompt_settles_with_its_own_day_value(monkeypatch, tmp_path) -> None:
+    """Answering yesterday's prompt after today's reading exists must not report
+    today's value as the one just recorded."""
+    from navig.gateway.channels.telegram import TelegramChannel
+    from navig.spaces import body_metrics as bm
+
+    metrics = tmp_path / "metrics.csv"
+    metrics.write_text("date,weight_kg\n2026-09-07,125\n2026-09-08,123\n", encoding="utf-8")
+    channel = _Channel(result={"message_id": 7})
+
+    monkeypatch.setattr(bm, "pending_prompt", _answered_once(("weigh", "2026-09-07", 7)))
+    monkeypatch.setattr(bm, "resolve_target", lambda _chat: metrics)
+    monkeypatch.setattr(ba, "consume_reply", lambda _chat, _text: "125 kg recorded")
+
+    await TelegramChannel._handle_pending_body_input(
+        channel, chat_id=42, text="125", reply_to_message_id=7
+    )
+
+    assert len(channel.sent) == 1
+    assert "125" in channel.sent[0]
+    assert "123" not in channel.sent[0], (
+        f"the receipt quoted a later day's reading: {channel.sent[0]!r}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_prompt_kept_open_is_not_settled(monkeypatch, tmp_path) -> None:
+    """An unreadable answer keeps the question open; rewriting or deleting the
+    prompt then would make the retry it needs look unnecessary."""
+    from navig.gateway.channels.telegram import TelegramChannel
+    from navig.spaces import body_metrics as bm
+
+    metrics = tmp_path / "metrics.csv"
+    metrics.write_text("date,weight_kg\n2026-09-08,123\n", encoding="utf-8")
+    channel = _Channel(result={"message_id": 7})
+
+    monkeypatch.setattr(bm, "pending_prompt", lambda _chat: ("weigh", "2026-09-08", 7))
+    monkeypatch.setattr(bm, "resolve_target", lambda _chat: metrics)
+    monkeypatch.setattr(ba, "consume_reply", lambda _chat, _text: "could not read that")
+
+    handled = await TelegramChannel._handle_pending_body_input(
+        channel, chat_id=42, text="abc", reply_to_message_id=7
+    )
+
+    assert handled is True
+    methods = [m for m, _ in channel.calls]
+    assert "deleteMessage" not in methods and "editMessageText" not in methods, methods
+    assert channel.sent == ["✅ could not read that"]
+
+
+@pytest.mark.asyncio
+async def test_a_skip_retires_the_prompt_but_reports_the_skip(monkeypatch, tmp_path) -> None:
+    from navig.gateway.channels.telegram import TelegramChannel
+    from navig.spaces import body_metrics as bm
+
+    skipped = ba.t("weigh.skipped")
+    channel = _Channel(result={"message_id": 7})
+    monkeypatch.setattr(bm, "pending_prompt", _answered_once(("weigh", "2026-09-08", 7)))
+    monkeypatch.setattr(bm, "resolve_target", lambda _chat: tmp_path / "metrics.csv")
+    monkeypatch.setattr(bm, "value_on", lambda _path, _day: None)
+    monkeypatch.setattr(ba, "consume_reply", lambda _chat, _text: skipped)
+
+    await TelegramChannel._handle_pending_body_input(
+        channel, chat_id=42, text="skip", reply_to_message_id=7
+    )
+
+    assert "deleteMessage" in [m for m, _ in channel.calls], "a skip still retires the question"
+    assert channel.sent == [f"\u2705 {skipped}"], (
+        f"a skip was reported as a recorded old weight: {channel.sent}"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_rejected_receipt_does_not_delete_the_prompt(monkeypatch, tmp_path) -> None:
+    """send_message reports a rejection by returning None. Deleting the prompt FIRST
+    left the operator with neither a receipt nor the prompt, though the weight was
+    recorded. The prompt goes only after the receipt landed; otherwise it is
+    rewritten in place, so something visible says the answer was taken."""
+    from navig.gateway.channels.telegram import TelegramChannel
+    from navig.spaces import body_metrics as bm
+
+    class _ReceiptRefused(_Channel):
+        async def send_message(self, chat_id: int, text: str, **_: Any) -> None:
+            self.sent.append(text)
+            return None
+
+    channel = _ReceiptRefused(result={"message_id": 7})
+    monkeypatch.setattr(bm, "pending_prompt", _answered_once(("weigh", "2026-09-08", 7)))
+    monkeypatch.setattr(bm, "resolve_target", lambda _chat: tmp_path / "metrics.csv")
+    monkeypatch.setattr(bm, "value_on", lambda _path, _day: 125.0)
+    monkeypatch.setattr(ba, "consume_reply", lambda _chat, _text: "125 kg recorded")
+
+    await TelegramChannel._handle_pending_body_input(
+        channel, chat_id=42, text="125", reply_to_message_id=7
+    )
+
+    methods = [m for m, _ in channel.calls]
+    assert "deleteMessage" not in methods, "the prompt was deleted under a failed receipt"
+    assert "editMessageText" in methods, "and nothing visible was left in its place"

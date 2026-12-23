@@ -28,6 +28,12 @@ FORUM_CHAT = -1001234
 TOPIC_ID = 777
 
 
+@pytest.fixture(autouse=True)
+def _own_data_dir(monkeypatch, tmp_path):
+    """Each test gets its own persisted forum-topic store."""
+    monkeypatch.setenv("NAVIG_DATA_DIR", str(tmp_path))
+
+
 class _Resp:
     """The two things _api_call reads off an aiohttp response."""
 
@@ -62,8 +68,8 @@ class _Session:
         self.ch.api.append((method, dict(json or {})))
         if method == "getChat":
             body = {"id": FORUM_CHAT, "type": "supergroup", "is_forum": self.is_forum}
-        elif method == "getForumTopics":
-            body = {"topics": [{"name": "Status & Briefing", "message_thread_id": TOPIC_ID}]}
+        elif method == "createForumTopic":
+            body = {"name": (json or {}).get("name"), "message_thread_id": TOPIC_ID}
         else:
             body = {"message_id": 1}
         return _Resp({"ok": True, "result": body})
@@ -133,7 +139,10 @@ def test_a_plain_group_is_left_alone():
 
 
 def test_an_existing_topic_is_reused_never_recreated():
-    """getForumTopics already lists the topic -> createForumTopic must not be called."""
+    """A topic recorded by an earlier process -> createForumTopic must not be called."""
+    from navig.gateway.channels.telegram_forum import _persist_topic
+
+    _persist_topic(FORUM_CHAT, "Status & Briefing", TOPIC_ID)
     ch = _channel()
     api = _run(ch, "/status", enabled=True)
     assert "createForumTopic" not in [m for m, _ in api], "would have created a duplicate topic"
@@ -194,3 +203,48 @@ def test_non_send_methods_are_never_touched():
     finally:
         T._FORUM_THREAD.reset(token)
     assert "message_thread_id" not in ch.api[-1][1]
+
+
+class _MultipartSession:
+    """Records the fields of the direct multipart / JSON posts that bypass `_api_call`."""
+
+    def __init__(self):
+        self.posts: list[tuple[str, dict]] = []
+
+    def post(self, url, data=None, json=None):
+        method = url.rsplit("/", 1)[-1]
+        if data is not None:
+            fields = {opts.get("name"): value for opts, _hdrs, value in data._fields}
+        else:
+            fields = dict(json or {})
+        self.posts.append((method, fields))
+        result = [{"message_id": 1}] if method == "sendMediaGroup" else {"message_id": 1}
+        return _Resp({"ok": True, "result": result})
+
+
+def test_direct_media_sends_carry_the_forum_thread():
+    """send_photo / send_media_group / send_voice post multipart directly, never via
+    `_api_call` -- the thread must be applied on those forms too, or a routed command's
+    text lands in its topic and its screenshot in General."""
+    from navig.gateway.channels import telegram as T
+
+    ch = _channel()
+    ch._session = _MultipartSession()
+    token = T._FORUM_THREAD.set(TOPIC_ID)
+    try:
+        asyncio.run(ch.send_photo(FORUM_CHAT, b"img", caption="shot"))
+        asyncio.run(ch.send_media_group(FORUM_CHAT, [b"a", b"b"], caption="album"))
+        asyncio.run(ch.send_voice(FORUM_CHAT, b"ogg"))
+    finally:
+        T._FORUM_THREAD.reset(token)
+    methods = [m for m, _ in ch._session.posts]
+    assert methods == ["sendPhoto", "sendMediaGroup", "sendVoice"], methods
+    missing = [m for m, f in ch._session.posts if f.get("message_thread_id") != str(TOPIC_ID)]
+    assert not missing, f"direct sends without the topic thread: {missing}"
+
+
+def test_direct_media_sends_add_no_thread_outside_a_routed_command():
+    ch = _channel()
+    ch._session = _MultipartSession()
+    asyncio.run(ch.send_photo(FORUM_CHAT, b"img"))
+    assert "message_thread_id" not in ch._session.posts[-1][1]

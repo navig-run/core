@@ -155,3 +155,48 @@ async def test_adapter_borrows_only_a_RUNNING_singleton(monkeypatch, _clean_sing
     assert adapter._bot is made
     assert adapter._owns_bot is True
     stale.start.assert_not_awaited()
+
+
+async def test_adapter_cleans_up_a_bot_whose_start_failed(monkeypatch, _clean_singleton):
+    """Login raising after the client exists leaves is_running False; the owned bot must
+    still be stopped so its client and store are closed."""
+    import navig.comms.matrix as matrix_mod
+    from navig.gateway.channels.matrix import MatrixChannelAdapter
+
+    made = _running_mock_bot()
+    made.is_running = False
+    made.start = AsyncMock(side_effect=RuntimeError("login failed"))
+    monkeypatch.setattr(matrix_mod, "get_matrix_bot", lambda: None)
+    monkeypatch.setattr(matrix_mod, "NavigMatrixBot", lambda _cfg: made)
+
+    adapter = MatrixChannelAdapter({"homeserver_url": "http://localhost:6167"})
+    with pytest.raises(RuntimeError):
+        await adapter.start()
+    await adapter.stop()
+
+    made.stop.assert_awaited_once()
+
+
+async def test_adapter_drops_a_borrowed_bot_its_owner_stopped(monkeypatch, _clean_singleton):
+    """A borrowed singleton that its owner later stops (or replaces) must not stay
+    attached forever: start() won't restart a bot we don't own, so every send would go
+    to a closed client. The adapter re-resolves and uses the replacement."""
+    import navig.comms.matrix as matrix_mod
+    from navig.gateway.channels.matrix import MatrixChannelAdapter
+
+    first = _running_mock_bot()
+    current = {"bot": first}
+    monkeypatch.setattr(matrix_mod, "get_matrix_bot", lambda: current["bot"])
+    adapter = MatrixChannelAdapter({"homeserver_url": "http://localhost:6167"})
+    await adapter.start()
+    assert adapter._bot is first
+
+    first.is_running = False  # the owner stopped it...
+    replacement = _running_mock_bot()
+    replacement.send_message = AsyncMock(return_value="$evt")
+    current["bot"] = replacement  # ...and registered a new one
+
+    assert await adapter.send("!room:navig.local", "hi") == "$evt"
+    assert adapter._bot is replacement
+    assert adapter._owns_bot is False
+    first.send_message.assert_not_called()

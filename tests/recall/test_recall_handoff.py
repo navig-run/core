@@ -117,3 +117,29 @@ def test_helpers_follow_the_safe_directions() -> None:
     assert handoff.snapshot([p]) == {}  # unreadable file drops out…
     assert handoff.changed_paths([p], {}) == []  # …and an empty snapshot extracts nothing
     assert handoff.source_ids_for([Path("abc-1234.jsonl")]) == ["cc:abc-1234"]
+
+
+def test_the_handoff_honors_the_configured_model_and_zero_caps(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVIG_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(handoff, "_TEST_HOOK_ALLOW", True)
+    gates = {"recall.read_local": True, "recall.extract.remote": True}
+    monkeypatch.setattr(handoff, "_gate", lambda key, default=False: gates.get(key, False))
+    settings = {"recall.extract.provider": "zai", "recall.extract.model": "glm-x",
+                "recall.extract.budget_usd_day": 0}
+    monkeypatch.setattr("navig.config.get_config_manager", lambda: SimpleNamespace(get=settings.get))
+    session = CC().user("an idea").say("yes").write(tmp_path / "claude")
+    monkeypatch.setattr(handoff, "transcript_files", lambda: [session])
+    before = handoff.snapshot([session])
+    _rewrite(session, '{"more": 1}', before[str(session)])
+    seen: dict = {}
+
+    def _fake_run(ingestor, opts, **kwargs):
+        seen.update(provider=opts.provider, model=opts.model, budget=opts.budget_usd,
+                    day_cap=opts.day_cap_usd)
+        return SimpleNamespace(calls=0, items=0, records_created=0, records_updated=0,
+                               cost_usd=0.0, cached=0, parse_errors=0, stopped="")
+
+    monkeypatch.setattr("navig.recall.extract.run_extraction", _fake_run)
+    handoff.extract_changed(before, settle=0.0, budget=0.0)
+
+    assert seen == {"provider": "zai", "model": "glm-x", "budget": 0.0, "day_cap": 0.0}

@@ -616,10 +616,19 @@ async def handle_business_connection(channel, conn: dict) -> None:
 
 
 #: chat_id → the business connection id seen on its most recent message.
-#: Populated live by :func:`handle_business_message`; an in-memory map is enough
-#: because a room that has never spoken since this process started has no fresh
-#: send to make either — callers treat a miss as "ordinary room" (None).
+#: Populated live by :func:`handle_business_message`; after a restart the id is
+#: recovered from the catalog (:func:`_stored_bcid`).
 _CHAT_BCID: dict[int, str] = {}
+
+
+def _stored_bcid(chat_id: int) -> str | None:
+    """The cataloged connection id of *chat_id*, if that connection is still active."""
+    try:
+        bcid = _store().business_connection_for(chat_id)
+        return bcid if bcid and connection_owner(bcid) is not None else None
+    except Exception:  # noqa: BLE001 — a catalog that cannot be read maps nothing
+        logger.warning("business connection lookup failed", exc_info=True)
+        return None
 
 
 def bcid_for_chat(chat_id: int | None) -> str | None:
@@ -630,12 +639,14 @@ def bcid_for_chat(chat_id: int | None) -> str | None:
     or diverts it to the bot's own dialog with the same user id. Deck sends
     (room post) resolve it here instead of silently sending bare.
     """
-    if chat_id is None:
+    # The master switch covers the outbound path too: off means send as the bot.
+    if chat_id is None or not permissions.business_enabled():
         return None
     try:
-        return _CHAT_BCID.get(int(chat_id))
+        cid = int(chat_id)
     except (TypeError, ValueError):  # noqa: BLE001 — a bad id means "no mapping"
         return None
+    return _CHAT_BCID.get(cid) or _stored_bcid(cid)
 
 
 async def handle_business_message(channel, msg: dict, *, edited: bool = False) -> None:
@@ -867,6 +878,8 @@ async def render_deletion_detail(
             cached = store.get_message_by_ref(chat_id, mid)
         except Exception:  # noqa: BLE001
             cached = None
+        if cached and cached.get("tombstone"):
+            cached = None   # only the deletion was recorded: "not seen"
         media = None
         if cached and cached.get("media_ref"):
             try:
@@ -1001,7 +1014,8 @@ async def handle_deleted_business_messages(channel, payload: dict) -> None:
     reasons = deletions.classify(store, chat_id, ids)
     for mid in ids:
         try:
-            store.mark_message_deleted(chat_id, mid, reason=reasons.get(mid))
+            store.mark_message_deleted(chat_id, mid, reason=reasons.get(mid),
+                                       tombstone_kind="business")
         except Exception:  # noqa: BLE001
             logger.debug("mark_message_deleted failed for %s/%s", chat_id, mid, exc_info=True)
     # An open deleted-messages view reloads only on this event; without it the

@@ -234,6 +234,20 @@ async def test_model_tier_persists_through_the_bots_own_writer(isolated):
     assert got["user_tier_override"] == "big"
 
 
+async def test_model_tier_refuses_when_the_owner_is_ambiguous(isolated):
+    tg = _FakeTelegram()
+    for allowed in (None, [11, 22]):
+        if allowed is not None:
+            _set("telegram.allowed_users", allowed)
+        async with TestClient(TestServer(_app(gateway=_FakeGateway(tg)))) as client:
+            status, body = await _post(client, "/api/deck/models", {"tier": "big"})
+        assert status == 409, body
+        assert body["ok"] is False
+    # Nothing was written under the Bearer sentinel or anyone else.
+    assert tg.calls == []
+    assert tg._user_model_prefs == {}
+
+
 # ── agent mode ───────────────────────────────────────────────────────────────
 
 

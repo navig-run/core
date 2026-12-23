@@ -40,7 +40,9 @@ from navig.store.base import BaseStore, _utcnow
 
 logger = logging.getLogger(__name__)
 
-_SLUG_RE = re.compile(r"[^a-z0-9/_-]+")
+# \w is Unicode-aware on str: Cyrillic/CJK titles keep their letters instead of slugging to ""
+# (two such paths used to collide on the empty id and the second import replaced the first).
+_SLUG_RE = re.compile(r"[^\w/-]+")
 SORTS = ("recent", "used", "title", "updated")
 
 
@@ -400,12 +402,19 @@ class PromptLibraryStore(BaseStore):
             d["count"] += r["n"]
             if r["category"]:
                 d["categories"][r["category"]] = r["n"]
+        # A workflow folder name repeats across domains/categories, so one collection
+        # is (domain, category, name) — grouping by name alone merged unrelated ones.
         collections = [
-            {"name": r["collection"], "domain": r["domain"], "count": r["n"]}
+            {
+                "name": r["collection"],
+                "domain": r["domain"],
+                "category": r["category"],
+                "count": r["n"],
+            }
             for r in self._read_all(
-                f"SELECT collection, MIN(domain) AS domain, COUNT(*) AS n FROM prompts "
+                f"SELECT collection, domain, category, COUNT(*) AS n FROM prompts "
                 f"{arch + (' AND' if arch else 'WHERE')} collection != '' "
-                "GROUP BY collection ORDER BY collection"
+                "GROUP BY domain, category, collection ORDER BY collection, domain, category"
             )
         ]
         tags: dict[str, int] = {}
@@ -425,8 +434,18 @@ class PromptLibraryStore(BaseStore):
             "tags": dict(sorted(tags.items(), key=lambda kv: (-kv[1], kv[0]))),
         }
 
-    def collection_steps(self, collection: str) -> list[PromptRecord]:
-        return self.list(collection=collection, sort="title", limit=200)
+    def collection_steps(
+        self, collection: str, *, domain: str | None = None, category: str | None = None
+    ) -> list[PromptRecord]:
+        """Prompts of one collection. ``domain``/``category`` pick which one when
+        the same folder name exists in several places (``None`` = any)."""
+        steps = self.list(
+            collection=collection, domain=domain or "", category=category or "",
+            sort="title", limit=200,
+        )
+        if category == "":  # list() reads "" as "no filter"
+            steps = [s for s in steps if not s.category]
+        return steps
 
     def resolve(self, query: str, *, limit: int = 8) -> list[PromptRecord]:
         """Best matches for a free-form name: exact id → slug tail → title → search."""
@@ -458,7 +477,9 @@ class PromptLibraryStore(BaseStore):
         if existing:
             rec.use_count = existing.use_count
             rec.last_used_at = existing.last_used_at
-            rec.favorite = rec.favorite or existing.favorite
+            # `favorite` is NOT merged here: update() passes the caller's value, and an
+            # OR restored a favorite the operator had just cleared. The importer carries
+            # the existing flag across a re-import itself.
         self._write(
             f"INSERT OR REPLACE INTO prompts ({self._COLS}) VALUES "
             "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",

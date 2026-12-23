@@ -321,6 +321,19 @@ class TestManagerGetOutput:
         result = manager.get_output(999)
         assert "No task with id" in result
 
+    def test_output_is_byte_and_char_bounded(self, manager, tmp_output_dir):
+        """A huge single-line log must not be returned (or read) in full."""
+        from navig.agent import background_task as bt
+
+        out = tmp_output_dir / "huge.log"
+        out.write_bytes(b"x" * (10 * 1024 * 1024) + b"\nlast line\n")
+        manager._tasks[7] = BackgroundTask(
+            task_id=7, label="huge", command="x", exit_code=1, output_file=str(out)
+        )
+        result = manager.get_output(7, tail=20)
+        assert len(result) <= bt._OUTPUT_MAX_CHARS + len("[…truncated]\n")
+        assert result.endswith("last line")
+
     async def test_output_default_tail_50(self, manager):
         # The default tail parameter should work
         task = await manager.start("echo test")

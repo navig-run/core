@@ -91,6 +91,40 @@ def test_no_fast_key_means_the_configured_mode_wins_as_before(monkeypatch):
     assert cfg.provider == "nvidia"
 
 
+class _PinnedRouter(_Router):
+    """A router whose effective route differs from the raw mode (a pin / uncensored hop)."""
+
+    def __init__(self, mode: _Mode, *, provider: str, uncensored: bool = False):
+        super().__init__(mode)
+        self._provider = provider
+        self._uncensored = uncensored
+
+    def get_config(self, canonical: str, prefer_uncensored=None):
+        cfg = super().get_config(canonical, prefer_uncensored)
+        cfg.provider = self._provider
+        cfg.is_uncensored = self._uncensored
+        return cfg
+
+
+def test_a_default_provider_pin_to_local_beats_the_fast_override(monkeypatch):
+    # small_talk's raw mode is remote, but ai.default_provider pins ollama: stay local.
+    router = _PinnedRouter(_Mode("nvidia"), provider="ollama")
+    monkeypatch.setattr(R, "get_llm_router", lambda: router)
+    monkeypatch.setattr(R, "_has_api_key", lambda p: True)
+    monkeypatch.setattr(R, "_get_env_var_name", lambda p: "FAKE_KEY")
+    assert R.resolve_llm(mode="small_talk").provider == "ollama"
+
+
+def test_uncensored_routing_is_not_replaced_by_the_fast_override(monkeypatch):
+    router = _PinnedRouter(_Mode("nvidia"), provider="xai", uncensored=True)
+    monkeypatch.setattr(R, "get_llm_router", lambda: router)
+    monkeypatch.setattr(R, "_has_api_key", lambda p: True)
+    monkeypatch.setattr(R, "_get_env_var_name", lambda p: "FAKE_KEY")
+    cfg = R.resolve_llm(mode="small_talk")
+    assert cfg.is_uncensored is True
+    assert "fast-chat override" not in cfg.resolution_reason
+
+
 def test_local_is_defined_in_exactly_one_place():
     # A second copy of the local-provider set is how "local" drifts from what is enforced.
     from navig.llm.guard import LOCAL_PROVIDERS

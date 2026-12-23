@@ -79,7 +79,7 @@ def _body_default(ctx: typer.Context) -> None:
 
 @body_app.command("log")
 def body_log(
-    weight: float | None = typer.Option(None, "--weight", "-w", help="Weight in kg"),
+    weight: str | None = typer.Option(None, "--weight", "-w", help="Weight in kg"),
     sleep: float | None = typer.Option(None, "--sleep", help="Hours slept"),
     mood: int | None = typer.Option(None, "--mood", help="Mood, 1-10"),
     steps: int | None = typer.Option(None, "--steps", help="Steps for the day"),
@@ -98,7 +98,7 @@ def body_log(
     values: dict[str, str] = {}
     if weight is not None:
         try:
-            parsed = bm.parse_weight(str(weight))
+            parsed = bm.parse_weight(weight)
         except bm.WeightParseError as exc:
             if as_json:
                 ch.emit_json({"ok": False, "error": str(exc)})

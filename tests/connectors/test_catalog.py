@@ -296,6 +296,23 @@ def test_importer_is_append_only(importer, monkeypatch):
     assert added[0].rank == max(e.rank for e in reviewed) + 1
 
 
+def test_importer_skips_a_row_whose_name_a_reviewer_corrected(importer, monkeypatch):
+    monkeypatch.setattr(importer, "PRIORITY", ["Acme"])
+    monkeypatch.setattr(importer, "NAVIG_ONLY", [])
+    records = importer.parse_directory(RAW)
+    first = importer.build(records, [])
+    # A reviewer renamed id "acme" to its real product name; the directory still says "Acme".
+    reviewed = [
+        CatalogEntry(**{**e.__dict__, "name": "Acme Cloud"}) if e.id == "acme" else e
+        for e in first
+    ]
+    assert importer.build(records, reviewed) == []
+    # A different vendor with the same name slug is a distinct service and is still added.
+    other = importer.parse_directory("Acme\nDeploy elsewhere\n\nby Other Corp\n")
+    added = importer.build(other, reviewed)
+    assert [(e.id, e.vendor) for e in added] == [("acme-other-corp", "Other Corp")]
+
+
 def test_importer_priority_typo_fails_loudly(importer, monkeypatch):
     monkeypatch.setattr(importer, "PRIORITY", ["Acmee"])
     monkeypatch.setattr(importer, "NAVIG_ONLY", [])

@@ -130,16 +130,18 @@ class LinearConnector(BaseConnector):
         return ActionResult(success=False, error=f"Unsupported action: {action.action_type}")
 
     async def health_check(self) -> HealthStatus:
+        import time
+
+        t0 = time.monotonic()
         try:
-            import time
-            t0 = time.monotonic()
             data = await self._gql("query { viewer { id name email } }")
             latency = int((time.monotonic() - t0) * 1000)
             viewer = data.get("data", {}).get("viewer", {})
             ok = bool(viewer.get("id"))
             return HealthStatus(ok=ok, latency_ms=latency, message=viewer.get("email", "OK") if ok else "Auth failed")
         except Exception as exc:
-            return HealthStatus(ok=False, message=str(exc))
+            latency = int((time.monotonic() - t0) * 1000)
+            return HealthStatus(ok=False, latency_ms=latency, message=str(exc))
 
     async def disconnect(self) -> None:
         self._access_token = None

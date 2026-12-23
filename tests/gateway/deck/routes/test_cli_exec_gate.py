@@ -320,3 +320,37 @@ async def test_hostile_x_actor_header_never_reaches_the_audit(tmp_path, monkeypa
     assert records[0]["actor"] == "deck:7"  # middleware-stamped deck identity
     assert records[0]["actor"] != "mallory"
     assert "mallory" not in json.dumps(records)
+
+
+# ── 8. byte cap holds for ONE long line, not only across many ─────────────────
+
+
+async def test_single_long_line_is_capped_before_it_is_sent(tmp_path, monkeypatch):
+    from navig.gateway.deck.routes import cli as cli_mod
+
+    big = b"x" * (3 * 1024 * 1024) + b"\n"  # 3 MiB: under STREAM_LIMIT, over _MAX_BYTES
+
+    class _BigProc(_FakeProc):
+        def __init__(self):
+            super().__init__()
+            self.stdout = _FakeStream([big, b"after the cap\n"])
+
+    async def _fake_exec(*args, **kwargs):
+        return _BigProc()
+
+    async def _no_kill(proc):
+        return None
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec)
+    monkeypatch.setattr(cli_mod, "kill_process_tree", _no_kill)
+    gw = _build_gateway(tmp_path, rules=[], approval_manager=None)
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    async with TestClient(TestServer(_app(gw))) as client:
+        frames = await _exec(client, "navig host list")
+
+    out = [f["line"] for f in frames if f.get("type") == "out"]
+    assert sum(len(line) for line in out) <= cli_mod._MAX_BYTES
+    assert "after the cap" not in out
+    assert {"type": "status", "stage": "truncated"} in frames

@@ -300,7 +300,7 @@ def connector_status(
 # ── connect ──────────────────────────────────────────────────────────────
 
 
-def _prompt_api_key_fields(connector, *, force: bool = False) -> None:
+def _prompt_api_key_fields(connector, *, force: bool = False) -> list[tuple]:
     """The CLI half of an ``api_key`` Connect: prompt for key fields → vault.
 
     The deck's Connect form renders the same ``key_fields``; without this the CLI
@@ -310,13 +310,30 @@ def _prompt_api_key_fields(connector, *, force: bool = False) -> None:
     are left alone — unless *force* (``--reconfigure``), which re-prompts every
     field so a stored key can be ROTATED: a secret's prompt accepts Enter to keep
     the current value, an empty answer never deletes what works.
+
+    Returns ``(field, previous_value)`` for every stored value that REPLACED a working
+    one, so the caller can restore it when the connect that validates it fails.
     """
+    import os
+
     from navig.connectors.secrets import resolve
     from navig.connectors.secrets import store as store_key
 
+    replaced: list[tuple] = []
     for field in connector.manifest.key_fields:
         current = resolve(field)
         if current and not force:
+            continue
+        # `resolve` reads the environment BEFORE the vault, so a rotation stored in the
+        # vault would never be used: the connect below would pick the old env value up
+        # again and report success. Say so instead of pretending to rotate.
+        env_name = next((n for n in field.env if os.environ.get(n, "").strip()), None)
+        if force and env_name:
+            ch.warning(
+                f"{field.label} comes from the environment variable {env_name}, which "
+                "overrides the vault — not rotated.",
+                f"Change or unset {env_name} to replace this key.",
+            )
             continue
         if field.secret:
             # hide_input only on a real TTY: on Windows a hidden prompt reads via
@@ -352,9 +369,32 @@ def _prompt_api_key_fields(connector, *, force: bool = False) -> None:
             raise typer.Exit(1)
         if value:
             store_key(field, value)
+            if current and value != current:
+                replaced.append((field, current))
             ch.info(f"Stored in the vault under '{field.vault_label}'.")
         elif force and current:
             ch.info(f"Kept the existing {field.label}.")
+    return replaced
+
+
+def _restore_replaced_keys(replaced: list[tuple]) -> list[tuple]:
+    """Put back the working values a failed ``--reconfigure`` connect overwrote.
+
+    Returns ``(field, exception)`` for every value that could NOT be restored instead
+    of printing them: a ``ch.error`` here would end this helper on a failure glyph, and
+    a function ending there falls off the end at exit 0. The caller announces the
+    returned failures right before it re-raises the original error.
+    """
+    from navig.connectors.secrets import store as store_key
+
+    failures: list[tuple] = []
+    for field, previous in replaced:
+        try:
+            store_key(field, previous)
+            ch.warning(f"Connect failed — restored the previous {field.label}.")
+        except Exception as exc:  # noqa: BLE001 — reported by the caller, then the original error surfaces
+            failures.append((field, exc))
+    return failures
 
 
 @connector_app.command("connect")
@@ -389,24 +429,46 @@ def connector_connect(
 
     auth = ConnectorAuthManager()
 
+    replaced: list[tuple] = []
     if connector.manifest.auth_mode == "api_key" and connector.manifest.key_fields:
-        _prompt_api_key_fields(connector, force=reconfigure)
+        replaced = _prompt_api_key_fields(connector, force=reconfigure)
 
-    if connector.manifest.requires_oauth:
-        # Register OAuth provider config
-        _register_oauth_config(connector_id, auth)
+    try:
+        if connector.manifest.requires_oauth:
+            # Register OAuth provider config
+            _register_oauth_config(connector_id, auth)
 
-        # Run OAuth flow
-        token = _run(auth.authenticate(connector_id, interactive=True, account=account))
-        if not token:
-            ch.error("Authentication failed. No access token received.")
-            raise typer.Exit(1)
-        connector.set_access_token(token)
+            # Run OAuth flow
+            token = _run(auth.authenticate(connector_id, interactive=True, account=account))
+            if not token:
+                ch.error("Authentication failed. No access token received.")
+                raise typer.Exit(1)
+            connector.set_access_token(token)
 
-    async def _connect():
-        await connector.connect()
+        async def _connect():
+            await connector.connect()
 
-    _run(_connect())
+        _run(_connect())
+    except typer.Exit:
+        # Shield the deliberate Exit (the auth failure above): it keeps ITS exit code
+        # instead of falling through the broad handler. It is still a failed connect,
+        # so the replaced key must go back here too — an auth failure after a
+        # --reconfigure must not leave the rejected replacement stored.
+        for field, exc in _restore_replaced_keys(replaced):
+            ch.error(
+                f"Connect failed and the previous {field.label} could not be restored ({exc}).",
+                f"Re-run with --reconfigure to store a working value under '{field.vault_label}'.",
+            )
+        raise
+    except BaseException:
+        # A rotated key is only committed once connect() has validated it — otherwise a
+        # bad replacement would leave a connector that worked a minute ago broken.
+        for field, exc in _restore_replaced_keys(replaced):
+            ch.error(
+                f"Connect failed and the previous {field.label} could not be restored ({exc}).",
+                f"Re-run with --reconfigure to store a working value under '{field.vault_label}'.",
+            )
+        raise
     ch.success(f"{connector.manifest.display_name} connected.")
 
 
@@ -418,6 +480,8 @@ def connector_disconnect(
     connector_id: str = typer.Argument(help="Connector ID"),
 ) -> None:
     """Disconnect a service connector."""
+    from navig.connectors.auth_manager import ConnectorAuthManager
+    from navig.connectors.errors import ConnectorAuthError
     from navig.connectors.registry import get_connector_registry
 
     _ensure_connectors_loaded()
@@ -429,10 +493,25 @@ def connector_disconnect(
 
     connector = registry.get(connector_id)
 
+    # Every CLI process rebuilds "connected" from the vault, so clearing only this
+    # process's instance would reconnect on the next `list`/`status`/`search`. Remove
+    # the stored credential too — the default account, exactly as the deck route does.
+    auth = ConnectorAuthManager()
+    try:
+        _run(auth.revoke(connector_id))
+    except ConnectorAuthError as exc:
+        ch.error(f"Could not remove the stored credentials: {exc}")
+        raise typer.Exit(1) from exc
+
     async def _disconnect():
         await connector.disconnect()
 
     _run(_disconnect())
+    remaining = auth.list_accounts(connector_id)
+    if remaining:
+        ch.success(f"{connector.manifest.display_name}: removed the default account.")
+        ch.info(f"Still linked: {', '.join(remaining)} — run disconnect again to remove it.")
+        return
     ch.success(f"{connector.manifest.display_name} disconnected.")
 
 

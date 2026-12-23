@@ -152,6 +152,50 @@ class TestLedger:
         lines = [l for l in ledger.read_text(encoding="utf-8").splitlines() if l.strip()]
         assert len(lines) <= tl.KEEP, f"ledger grew past KEEP: {len(lines)}"
 
+    def test_a_trim_does_not_erase_another_process_append(self, ledger, monkeypatch):
+        """Several processes write this ledger. A second process appending between a
+        trim's read and its rewrite must wait for the trim, not be erased by it."""
+        import os
+        import subprocess
+        import sys
+
+        ledger.parent.mkdir(parents=True, exist_ok=True)
+        ledger.write_text(
+            "".join(json.dumps({"turn": i}) + "\n" for i in range(tl.KEEP + 10)),
+            encoding="utf-8",
+        )
+        writer = (
+            "import sys, pathlib\n"
+            "import navig.agent.turn_latency as tl\n"
+            "p = pathlib.Path(sys.argv[1])\n"
+            "with tl._locked(p):\n"
+            "    with open(p, 'a', encoding='utf-8') as fh:\n"
+            "        fh.write('{\"turn\": \"other-process\"}\\n')\n"
+        )
+        real_read_text = Path.read_text
+        procs: list[subprocess.Popen] = []
+
+        def read_then_race(self, *args, **kwargs):
+            text = real_read_text(self, *args, **kwargs)
+            if self == ledger and not procs:
+                proc = subprocess.Popen(
+                    [sys.executable, "-c", writer, str(ledger)], env=dict(os.environ)
+                )
+                procs.append(proc)
+                try:
+                    proc.wait(timeout=3)  # unlocked: it appends right now
+                except subprocess.TimeoutExpired:
+                    pass  # locked: it waits for the trim to finish
+            return text
+
+        monkeypatch.setattr(Path, "read_text", read_then_race)
+        monkeypatch.setattr(tl, "_appends_since_trim", tl._TRIM_EVERY - 1)
+        tl.record({"turn": "trigger"})
+        assert procs, "the trim never read the ledger"
+        assert procs[0].wait(timeout=20) == 0
+        monkeypatch.setattr(Path, "read_text", real_read_text)
+        assert '"other-process"' in ledger.read_text(encoding="utf-8")
+
     def test_record_never_raises(self, ledger, monkeypatch, caplog):
         def boom(*a, **k):
             raise OSError("disk gone")
@@ -268,6 +312,29 @@ async def test_a_run_writes_one_entry_per_turn(monkeypatch, ledger):
 
 
 @pytest.mark.asyncio
+async def test_an_incognito_run_writes_no_ledger_rows(monkeypatch, ledger):
+    """/incognito promises nothing saved; a ledger row holds the session key, model,
+    prompt size and tool names, so an incognito turn must not write one."""
+    from navig.agent.conv import ConversationalAgent as ConvAgent
+
+    _patch_agent_env(monkeypatch)
+
+    class _FakeClient:
+        async def complete(self, request):
+            return SimpleNamespace(content="done", tool_calls=None, usage=_usage())
+
+    monkeypatch.setattr(
+        "navig.providers.create_client",
+        lambda provider_cfg, api_key=None, timeout=120.0, **kwargs: _FakeClient(),
+    )
+
+    agent = ConvAgent()
+    agent.set_incognito(True)
+    assert await agent.run_agentic(message="a private question", max_iterations=3) == "done"
+    assert not ledger.exists(), ledger.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
 async def test_telemetry_failure_never_breaks_a_turn(monkeypatch, tmp_path):
     """A ledger that cannot write must not fail the conversation."""
     from navig.agent.conv import ConversationalAgent as ConvAgent
@@ -335,6 +402,61 @@ async def test_approval_wait_is_carved_out_of_the_tool_stage(monkeypatch, ledger
     assert turn_with_tool["approval_ms"] >= 100, (
         f"approval wait not captured (expected >=100ms): {turn_with_tool}"
     )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_approval_waits_count_as_wall_clock(monkeypatch, ledger):
+    """Two parallel-safe calls waiting on approval at the same time are ONE wait of
+    wall-clock time, not the sum — a sum reports more approval than the tool stage."""
+    from navig.agent.conv import ConversationalAgent as ConvAgent
+
+    _patch_agent_env(monkeypatch)
+
+    async def slow_gate(name, parameters=None, session_key=""):
+        await asyncio.sleep(0.2)
+        return None  # approved
+
+    monkeypatch.setattr("navig.tools.approval.gate_agent_tool_call", slow_gate, raising=False)
+
+    responses = iter(
+        [
+            SimpleNamespace(
+                content=None,
+                tool_calls=[
+                    _tool_call("search", {"query": "a"}, "id-1"),
+                    _tool_call("search", {"query": "b"}, "id-2"),
+                ],
+                usage=_usage(),
+            ),
+            SimpleNamespace(content="done", tool_calls=None, usage=_usage()),
+        ]
+    )
+
+    class _FakeClient:
+        async def complete(self, request):
+            return next(responses)
+
+    monkeypatch.setattr(
+        "navig.providers.create_client",
+        lambda provider_cfg, api_key=None, timeout=120.0, **kwargs: _FakeClient(),
+    )
+
+    agent = ConvAgent()
+    await agent.run_agentic(message="search two things", max_iterations=5)
+
+    rows = tl.read_last(20)
+    turn_with_tool = next(r for r in rows if r.get("tools"))
+    assert 150 <= turn_with_tool["approval_ms"] < 350, turn_with_tool
+
+
+def test_wall_clock_ms_merges_overlapping_spans():
+    from navig.agent.conv.agent import _wall_clock_ms
+
+    assert _wall_clock_ms([]) == 0
+    # binary-exact spans so float rounding cannot shift a millisecond
+    assert _wall_clock_ms([(0.0, 0.25), (0.0, 0.25)]) == 250
+    assert _wall_clock_ms([(0.0, 0.25), (0.125, 0.5)]) == 500
+    assert _wall_clock_ms([(0.5, 0.625), (0.0, 0.125)]) == 250
 
 
 class TestTraceBlock:
@@ -414,7 +536,7 @@ async def test_trace_renders_with_the_latency_block_and_fits(
     for i in (1, 2):
         tl.record_turn(
             turn=i,
-            session_key="s",
+            session_key="agent:default:telegram:default:dm:123",
             mode="small_talk",
             provider="openrouter",
             model="m",
@@ -437,6 +559,64 @@ async def test_trace_renders_with_the_latency_block_and_fits(
     assert "<b>Recent trace</b>" in msg, msg[:400]
     assert "│" in msg, "stage bars missing from /trace"
     assert len(msg) <= 4096, f"/trace exceeds the Telegram cap: {len(msg)}"
+
+
+def test_read_last_filter_reaches_past_other_sessions(ledger):
+    tl.record({"turn": 1, "session": "mine"})
+    for i in range(30):
+        tl.record({"turn": 100 + i, "session": "other"})
+
+    rows = tl.read_last(20, session_filter=lambda key: key == "mine")
+
+    assert [r["turn"] for r in rows] == [1]
+
+
+@pytest.mark.asyncio
+async def test_trace_shows_only_the_callers_conversation(monkeypatch, ledger):
+    """The ledger is process-wide: other chats, CLI and mission runs write it too."""
+    from navig.gateway.channels.telegram_commands import TelegramCommandsMixin
+
+    class _FakeChannel(TelegramCommandsMixin):
+        def __init__(self):
+            self.sent: list[str] = []
+            self._user_model_prefs: dict = {}
+
+        async def send_message(self, chat_id, text, keyboard=None, **kwargs):
+            self.sent.append(text)
+
+        def _is_debug_mode(self, user_id):
+            return False
+
+        async def _probe_bridge_grid(self):
+            return (False, "ws://127.0.0.1:42070")
+
+        def _load_recent_messages(self, user_id, chat_id=0):
+            return []
+
+    seen: list[list[dict]] = []
+    real_render = tl.render_trace_block
+
+    def _spy(used, turns, **kwargs):
+        seen.append(turns)
+        return real_render(used, turns, **kwargs)
+
+    monkeypatch.setattr(tl, "render_trace_block", _spy)
+    for turn, session in enumerate(
+        (
+            "agent:default:telegram:default:dm:123",
+            "agent:default:telegram:default:dm:999",
+            "agent:default:telegram:default:group:-5",
+            "agent:default:discord:default:dm:123",
+            "cron:nightly",
+            "",
+        ),
+        start=1,
+    ):
+        tl.record({"turn": turn, "session": session})
+
+    await _FakeChannel()._handle_trace(chat_id=123, user_id=123)
+
+    assert [r["turn"] for r in seen[0]] == [1]
 
 
 @pytest.mark.asyncio
@@ -603,7 +783,7 @@ async def test_trace_renders_when_the_ledger_reader_breaks(monkeypatch):
         def _load_recent_messages(self, user_id, chat_id=0):
             return []
 
-    def boom(n=20):
+    def boom(n=20, **kwargs):
         raise RuntimeError("ledger unreadable")
 
     monkeypatch.setattr("navig.agent.turn_latency.read_last", boom)

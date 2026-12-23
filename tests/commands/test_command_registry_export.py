@@ -181,6 +181,27 @@ def test_check_is_blind_to_the_timestamp_alone(tmp_path: Path, capsys):
     assert module.main(["--check", *flags]) == 0, capsys.readouterr().err
 
 
+def test_check_accepts_artifacts_whose_stamps_drifted_apart(tmp_path: Path, capsys):
+    """The regen hook restores timestamp churn per FILE, so the committed artifacts can
+    carry different stamps with identical content. --check read only commands.json's
+    stamp and reported commands.md and deprecations.json stale on the clock alone."""
+    module = _load_export_module()
+    out = tmp_path / "generated"
+    flags = ["--format", "both", "--deprecations-report", "--output-dir", str(out)]
+    assert module.main(flags) == 0
+    payload = json.loads((out / "commands.json").read_text(encoding="utf-8"))
+    for stamp, rels in (
+        ("2001-01-01T00:00:00+00:00", {"commands.json"}),
+        ("2002-02-02T00:00:00+00:00", {"commands.md", "deprecations.json"}),
+    ):
+        stamped = dict(payload, generated_at=stamp)
+        for rel, text in module._render_artifacts(stamped, "both", True).items():
+            if rel in rels:
+                (out / rel).write_text(text, encoding="utf-8")
+    capsys.readouterr()
+    assert module.main(["--check", *flags]) == 0, capsys.readouterr().err
+
+
 # ---------------------------------------------------------------------------
 # Anti-rot: the checked-in manifest must cover every registered command.
 # ---------------------------------------------------------------------------
@@ -307,6 +328,32 @@ def test_shipped_artifacts_are_mutually_consistent():
         f"only in commands.md: {sorted(markdown_paths - json_paths)}; "
         f"missing from commands.md: {sorted(json_paths - markdown_paths)}. " + regen_hint
     )
+
+
+def test_shipped_derived_docs_render_from_the_shipped_manifest():
+    """``commands.md`` and ``deprecations.json`` must be what the committed
+    ``commands.json`` renders to -- CONTENT, not only the set of command paths.
+
+    The gate's freshness step compares just ``commands.json``, so refreshing that file
+    alone after a summary or deprecation change left the shipped docs stale with every
+    check green. Each artifact keeps its own timestamp.
+    """
+    from navig.registry.manifest import deprecations_report, render_markdown
+
+    manifest = _shipped_manifest()
+    hint = (
+        "Regenerate & commit all four artifacts: "
+        "python tools/export_registry.py --validate --format both --deprecations-report"
+    )
+
+    markdown = _shipped_text("commands.md")
+    stamp = re.search(r"^_Generated (.*)_$", markdown, re.MULTILINE).group(1)
+    expected_md = render_markdown(dict(manifest, generated_at=stamp))
+    assert markdown.rstrip() == expected_md.rstrip(), "generated/commands.md is stale. " + hint
+
+    shipped = json.loads(_shipped_text("deprecations.json"))
+    expected = deprecations_report(dict(manifest, generated_at=shipped["generated_at"]))
+    assert shipped == json.loads(json.dumps(expected)), "generated/deprecations.json is stale. " + hint
 
 
 def test_markdown_renderer_covers_every_manifest_command():
@@ -490,3 +537,14 @@ def test_git_queries_ignore_an_inherited_git_dir(monkeypatch, tmp_path):
 
 
 
+
+
+def test_a_plugin_that_fails_to_import_does_not_abort_source_resolution(monkeypatch):
+    module = _load_export_module()
+
+    def explode(name, *args, **kwargs):
+        raise RuntimeError("broken package __init__")
+
+    monkeypatch.setattr(importlib.util, "find_spec", explode)
+    ep = importlib.metadata.EntryPoint("x", "broken.commands:app", "navig.commands")
+    assert module._entry_point_source(ep) is None

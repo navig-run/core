@@ -107,6 +107,35 @@ def mark_previous_died(pid: int, reason: str) -> None:
         pass
 
 
+def discard(source: str) -> None:
+    """Withdraw this process's *source* hop: the restart it announced was refused.
+
+    Left in place, a refused request would be blamed for any boot in the next
+    :data:`INTENT_MAX_AGE_S` — a crash, or a start by another mechanism. Only the
+    newest matching hop from THIS process is removed, so an unrelated request
+    chained into the same file still names its own boot. Never raises.
+    """
+    try:
+        path = _dir() / _INTENT
+        data = _read(path)
+        if not data:
+            return
+        chain = list(data.get("chain") or [])
+        for i in range(len(chain) - 1, -1, -1):
+            hop = chain[i]
+            if hop.get("source") == source and hop.get("pid") == os.getpid():
+                del chain[i]
+                break
+        else:
+            return
+        if not chain:
+            path.unlink(missing_ok=True)
+            return
+        path.write_text(json.dumps({"at": chain[-1].get("at", data.get("at")), "chain": chain}), encoding="utf-8")
+    except Exception:  # noqa: BLE001 — a diagnostic must never break the caller
+        pass
+
+
 def mark_clean_exit() -> None:
     """Called by the supervisor's orderly shutdown. Never raises."""
     try:

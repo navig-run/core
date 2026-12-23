@@ -20,12 +20,20 @@ import pytest
 
 TRAY_SRC = Path(__file__).resolve().parents[2] / "navig" / "commands" / "tray.py"
 
+#: Real `winreg` names, written out so the check runs on hosts without `winreg`.
+#: Cross-checked against the module itself wherever it imports (Windows).
+WINREG_NAMES = frozenset({
+    "CloseKey", "CreateKey", "CreateKeyEx", "DeleteKey", "DeleteValue", "EnumKey",
+    "EnumValue", "OpenKey", "OpenKeyEx", "QueryValue", "QueryValueEx", "SetValue",
+    "SetValueEx", "HKEY_CLASSES_ROOT", "HKEY_CURRENT_USER", "HKEY_LOCAL_MACHINE",
+    "HKEY_USERS", "KEY_ALL_ACCESS", "KEY_READ", "KEY_SET_VALUE", "KEY_WRITE",
+    "KEY_QUERY_VALUE", "REG_SZ", "REG_EXPAND_SZ", "REG_DWORD",
+})
+
 
 def test_every_winreg_call_names_a_real_function() -> None:
     """The defect in its exact shape. Source-level so it holds on any platform —
     the bug was a name that exists on none."""
-    winreg = pytest.importorskip("winreg")
-
     tree = ast.parse(TRAY_SRC.read_text(encoding="utf-8-sig"))
     used = {
         node.attr
@@ -36,19 +44,34 @@ def test_every_winreg_call_names_a_real_function() -> None:
     }
     assert used, "no winreg usage found — this test is guarding nothing"
 
-    missing = sorted(a for a in used if not hasattr(winreg, a))
-    assert not missing, f"tray.py calls winreg attributes that do not exist: {missing}"
+    missing = sorted(used - WINREG_NAMES)
+    assert not missing, (
+        f"tray.py calls winreg attributes that are not real winreg names: {missing} "
+        "(if one is real, add it to WINREG_NAMES)"
+    )
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="winreg exists only on Windows")
+def test_the_winreg_allowlist_names_only_real_attributes() -> None:
+    """The allowlist above is itself a claim; check it against the real module."""
+    import winreg
+
+    fake = sorted(n for n in WINREG_NAMES if not hasattr(winreg, n))
+    assert not fake, f"WINREG_NAMES lists names winreg does not have: {fake}"
 
 
 def test_the_registry_key_is_not_re_typed_as_a_literal() -> None:
-    """`desktop/tray_app.py` owns the key path and value name, and the installer writes
-    that same pair. They were duplicated as literals here, so renaming either would
+    """`navig.desktop.tray_constants` owns the key path and value name, and the
+    installer writes that same pair. They were duplicated as literals here, so renaming either would
     have orphaned the removal a second time — silently, exactly like the first."""
     src = TRAY_SRC.read_text(encoding="utf-8-sig")
     assert "REGISTRY_KEY" in src and "REGISTRY_VALUE" in src
     assert "CurrentVersion\\Run" not in src.replace(
         'f\'"HKCU\\\\{REGISTRY_KEY}"', ""
-    ), "the Run key path is hardcoded again instead of imported from tray_app"
+    ), (
+        "the Run key path is hardcoded again instead of imported from "
+        "navig.desktop.tray_constants"
+    )
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="tray uninstall is Windows-only")
@@ -110,6 +133,36 @@ def test_a_clean_uninstall_still_reports_success(
 
     monkeypatch.setattr(winreg, "OpenKey", lambda *a, **k: _Key())
     monkeypatch.setattr(winreg, "DeleteValue", lambda *a, **k: None)
+
+    messages: list[str] = []
+    monkeypatch.setattr(tray.ch, "success", lambda m, *a, **k: messages.append(m))
+    monkeypatch.setattr(tray.ch, "info", lambda m, *a, **k: None)
+    monkeypatch.setattr(tray.ch, "error", lambda m, *a, **k: messages.append(f"ERR:{m}"))
+    monkeypatch.setattr(tray.ch, "warning", lambda m, *a, **k: None)
+
+    tray.tray_uninstall()  # must NOT raise
+
+    assert "NAVIG Tray uninstalled" in messages
+    assert not [m for m in messages if m.startswith("ERR:")]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="tray uninstall is Windows-only")
+def test_a_missing_run_key_counts_as_already_uninstalled(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """No Run key under CurrentVersion means no auto-start entry — not a failed removal."""
+    import navig.commands.tray as tray
+
+    monkeypatch.setattr(tray, "_is_tray_running", lambda: (False, None))
+    monkeypatch.setattr(tray, "config_dir", lambda: tmp_path)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+    import winreg
+
+    def _no_key(*a: object, **k: object) -> None:
+        raise FileNotFoundError("the system cannot find the file specified")
+
+    monkeypatch.setattr(winreg, "OpenKey", _no_key)
 
     messages: list[str] = []
     monkeypatch.setattr(tray.ch, "success", lambda m, *a, **k: messages.append(m))

@@ -199,3 +199,23 @@ def test_execute_tool_never_gates_safe_tool():
     # no _tool_safety entry → "safe" → gate skipped
 
     assert h._execute_tool("cdp_snapshot", {}) == {"ok": True}
+
+
+def test_desktop_snapshot_with_vision_is_gated_like_a_screenshot():
+    # use_vision makes desktop_snapshot capture the whole screen, the same bytes as
+    # desktop_screenshot (dangerous). It must not skip the gate as a "safe" tool.
+    async def deny(_req):
+        return ApprovalDecision.DENIED
+
+    get_approval_gate().backend = deny
+
+    h = _bare_handler()
+    h._tool_handlers["desktop_snapshot"] = lambda _self, _args: {"ran": True}
+    h._tool_safety["desktop_snapshot"] = "safe"
+    h._tool_safety["desktop_screenshot"] = "dangerous"
+
+    with pytest.raises(PermissionError):
+        h._execute_tool("desktop_snapshot", {"use_vision": True})
+    # Without a screenshot the snapshot stays a read-only, ungated tool.
+    assert h._execute_tool("desktop_snapshot", {}) == {"ran": True}
+    assert h._execute_tool("desktop_snapshot", {"use_vision": False}) == {"ran": True}

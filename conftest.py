@@ -40,7 +40,8 @@ _BUILD_LIB = (_PROJECT_ROOT / "build" / "lib").resolve()
 # (the `temp_dir` fixture is the escape hatch for "must be outside a repo"). `.dev/` is also
 # where the artifact policy requires generated files to live.
 #
-# `setdefault`: an explicit `PYTEST_DEBUG_TEMPROOT` from the environment still wins.
+# `setdefault`: an explicit `PYTEST_DEBUG_TEMPROOT` from the environment still wins, but it must
+# stay inside this checkout — `test_tmp_dir_concurrency.py` refuses one that leaves it.
 _TMP_ROOT = _PROJECT_ROOT / ".dev" / "tmp"
 _TMP_ROOT.mkdir(parents=True, exist_ok=True)
 os.environ.setdefault("PYTEST_DEBUG_TEMPROOT", str(_TMP_ROOT))

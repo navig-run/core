@@ -190,3 +190,78 @@ def test_an_unidentifiable_daemon_port_listener_is_not_green():
     ok, text = _daemon_row_with_listener(None)
 
     assert ok is False, text
+
+
+
+@pytest.mark.parametrize("os_name, expect_reuse", [("nt", False), ("posix", True)])
+def test_so_reuseaddr_is_set_on_posix_only(monkeypatch, os_name, expect_reuse):
+    """On Windows SO_REUSEADDR lets a bind succeed over another process's bound (not
+    listening) socket — and the daemon's own binder does not set it there — so the probe
+    must not either, or it reports "bindable" where the real start fails."""
+    import socket as _socket
+
+    monkeypatch.setattr(doctor.capabilities, "is_windows", lambda: os_name == "nt")
+    sock = _sock(listening=False)
+    with patch.object(doctor.socket, "socket", return_value=sock):
+        doctor._bindability_row("Probe", 8789)
+
+    reuse_calls = [
+        c for c in sock.setsockopt.call_args_list
+        if c.args[:2] == (_socket.SOL_SOCKET, _socket.SO_REUSEADDR)
+    ]
+    assert bool(reuse_calls) is expect_reuse, sock.setsockopt.call_args_list
+
+
+def test_a_port_bound_but_not_listening_elsewhere_is_not_bindable():
+    """Real sockets: another socket holds the port without listening. `connect_ex` sees
+    nothing; the daemon's bind would fail; the probe must say so."""
+    import socket as _socket
+
+    holder = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM)
+    try:
+        holder.bind(("127.0.0.1", 0))
+        port = holder.getsockname()[1]
+        row = doctor._bindability_row("Probe", port)
+    finally:
+        holder.close()
+
+    assert row[1] is False, row[2]
+    assert "NOT bindable" in row[2], row[2]
+
+
+def test_the_probe_binds_the_CONFIGURED_gateway_host():
+    """The server binds `gateway.host`; probing 127.0.0.1 regardless answered for an
+    address the daemon never uses (an IPv6 or LAN host conflicts and fails differently)."""
+    import socket as _socket
+
+    sock = _sock(listening=False)
+    with (
+        patch("navig.gateway_client.gateway_cli_defaults", return_value=(8789, "::1")),
+        patch.object(doctor.socket, "socket", return_value=sock) as ctor,
+    ):
+        results = doctor.check_sockets(target_port=8789)
+
+    ok, text = _row(results, "Port Occupation")
+    assert ok is True, text
+    assert "::1" in text, text
+    bound = [c.args[0] for c in sock.bind.call_args_list]
+    assert any(addr[0] == "::1" for addr in bound), bound
+    assert any(c.args and c.args[0] == _socket.AF_INET6 for c in ctor.call_args_list)
+
+
+def test_an_unresolvable_gateway_host_is_not_bindable():
+    import socket as _socket
+
+    # No DNS in a unit test: the resolver failure is what the real bind would hit.
+    gai = _socket.gaierror(11001, "getaddrinfo failed")
+    with (
+        patch("navig.gateway_client.gateway_cli_defaults",
+              return_value=(8789, "no-such-host.invalid")),
+        patch.object(doctor.socket, "getaddrinfo", side_effect=gai),
+        patch.object(doctor.socket, "socket", return_value=_sock(listening=False)),
+    ):
+        results = doctor.check_sockets(target_port=8789)
+
+    ok, text = _row(results, "Port Occupation")
+    assert ok is False, text
+    assert "NOT bindable" in text and "no-such-host.invalid" in text, text

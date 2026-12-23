@@ -1064,13 +1064,14 @@ def procs_command(
     if orphans:
         rows = processes.find_orphan_processes()
         if not rows:
-            typer.echo("No parentless processes found.")
+            typer.echo("[]" if json_output else "No parentless processes found.")
             raise typer.Exit(0)
         # Enrich BEFORE sampling: describe_processes can drop a pid that exited
         # between list and read, so sampling it later would burn time on nothing.
         rows = processes.describe_processes(rows)
         if sample > 0:
-            typer.echo(f"Sampling CPU for {sample:g}s across {len(rows)} leftover(s)…")
+            # stderr: stdout is the JSON array a script parses.
+            typer.echo(f"Sampling CPU for {sample:g}s across {len(rows)} leftover(s)…", err=True)
             processes.sample_cpu_delta(rows, seconds=sample)
         rows = processes.classify_phantoms(rows)
         # leftover first (the kill candidates), unknown next (never assume safe),
@@ -1132,6 +1133,10 @@ def procs_command(
         raise typer.Exit(0)
 
     if idle:
+        try:
+            processes.check_idle_hours(idle_hours)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--idle-hours") from exc
         sessions = processes.describe_processes(processes.find_processes_by_name(["claude"]))
         sessions = [r for r in sessions if (r.get("name") or "").lower().removesuffix(".exe") == "claude"]
         if not sessions:
@@ -1383,6 +1388,10 @@ def kill_command(
         raise typer.Exit(1 if fcount else 0)
 
     if target.strip().lower() == "claude-idle":
+        try:
+            processes.check_idle_hours(idle_hours)
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc), param_hint="--idle-hours") from exc
         cands = processes.find_idle_claude_sessions(idle_hours)
         if not cands:
             typer.echo(f"No Claude Code session has been idle for {idle_hours:g}h.")

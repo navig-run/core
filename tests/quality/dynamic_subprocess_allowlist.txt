@@ -14,26 +14,29 @@
 # [mixed] The child may be either. Named separately because it is the one case where no
 #   answer is right for both, and picking one silently breaks the other half.
 #
-# Entry format: `path::qualname`, plus ` xN` when that function holds N allowlisted calls.
+# Entry format: `path::qualname | fingerprint`, plus ` xN` when that function holds N
+# allowlisted calls with that fingerprint. The fingerprint is the callee, its unparsed
+# command argument and the sorted keyword names: swapping a listed call for a different
+# one in the same function must not inherit the exemption just because the count matches.
 # Keyed by enclosing FUNCTION, never by line: a line key moved with every unrelated edit
 # above it (504 -> 501 in commands/skills.py from a shortened docstring near line 79), and
 # exempted whatever later drifted into that line. The count keeps the key honest -- a second
 # offending call in a listed function is a NEW offence, not covered by the existing entry.
 
 # --- python-child: correct as-is (14) ------------------
-core/navig/cli/providers.py::pip_install
-core/navig/commands/history.py::replay_operation
-core/navig/commands/host.py::test_host
-core/navig/commands/update.py::_step_git
-core/navig/commands/update.py::_step_pypi
-core/navig/commands/update.py::_step_reload_daemon
-core/navig/commands/upgrade.py::run_upgrade x2
-core/navig/mcp_manager.py::MCPManager.install_server
-core/navig/update/lifecycle.py::UpdateEngine._rollback_node
-plugins/navig-mini/install.py::find_python
-plugins/navig-mobile/navig_mobile/engine/ios/device.py::_run
-plugins/navig-msstore/navig_msstore/__init__.py::_vault_get
-plugins/navig-pipeline/navig_pipeline/telegram_import.py::_run_pipeline
+core/navig/cli/providers.py::pip_install | subprocess.run(cmd; capture_output,text)
+core/navig/commands/history.py::replay_operation | subprocess.run(full_cmd; capture_output,cwd,text)
+core/navig/commands/host.py::test_host | subprocess.run(probe_cmd; capture_output,text,timeout)
+core/navig/commands/update.py::_step_git | subprocess.run(cmd; capture_output,text,timeout)
+core/navig/commands/update.py::_step_pypi | subprocess.run(cmd; capture_output,text,timeout)
+core/navig/commands/update.py::_step_reload_daemon | subprocess.run(cmd; capture_output,text,timeout)
+core/navig/commands/upgrade.py::run_upgrade | subprocess.run(cmd; capture_output,text,timeout) x2
+core/navig/mcp_manager.py::MCPManager.install_server | subprocess.run([sys.executable, '-m', 'pip', 'install', package]; capture_output,text,timeout)
+core/navig/update/lifecycle.py::UpdateEngine._rollback_node | subprocess.run(cmd; capture_output,text,timeout)
+plugins/navig-mini/install.py::find_python | subprocess.run([c, '--version']; capture_output,text,timeout)
+plugins/navig-mobile/navig_mobile/engine/ios/device.py::_run | subprocess.run(argv; capture_output,text,timeout)
+plugins/navig-msstore/navig_msstore/__init__.py::_vault_get | subprocess.run(argv; capture_output,text,timeout)
+plugins/navig-pipeline/navig_pipeline/telegram_import.py::_run_pipeline | subprocess.run(argv; capture_output,env,text,timeout)
 
 # --- mixed: python OR node, no single correct codec (1) ------
-core/navig/commands/skills.py::run_skill_cmd
+core/navig/commands/skills.py::run_skill_cmd | subprocess.run(cmd; capture_output,cwd,text)

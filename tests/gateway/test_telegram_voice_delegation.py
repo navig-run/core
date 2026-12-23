@@ -103,3 +103,44 @@ def test_delegation_no_longer_dies_on_a_missing_attribute():
 
     err = asyncio.run(run())
     assert err is None, f"still unresolvable: {err}"
+
+
+def test_a_failed_download_does_not_log_the_bot_token(monkeypatch, navig_log_capture):
+    """The download URL embeds the bot token; a non-200 must log the file path, not the URL."""
+    import aiohttp
+
+    ch = _bare_channel("SECRETTOKEN42")
+
+    async def fake_api_call(method, params=None):
+        return {"file_path": "voice/x.oga"} if method == "getFile" else None
+
+    ch._api_call = fake_api_call
+
+    class _Resp:
+        status = 404
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class _Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        def get(self, url):
+            assert "SECRETTOKEN42" in url  # the URL really does carry the token
+            return _Resp()
+
+    monkeypatch.setattr(aiohttp, "ClientSession", _Session)
+
+    result = asyncio.run(TelegramVoiceMixin._transcribe_audio_file(ch, 1, "FILEID"))
+    assert result is None
+    download_logs = [m for m in navig_log_capture if "download" in m]
+    assert download_logs, "the non-200 download was not logged at all"
+    assert all("SECRETTOKEN42" not in m for m in navig_log_capture)
+    assert any("voice/x.oga" in m for m in download_logs)

@@ -111,6 +111,26 @@ async def handle_deck_cloud_status(request: "web.Request") -> "web.Response":
     return web.json_response(payload)
 
 
+def _relay_gate_exempt(cfg: Any) -> bool:
+    """True when the hosted-relay gate does not apply: direct or Lighthouse mode.
+
+    Mirrors ``NavigGateway._start_cloud_manager``: ``cloud.public_url`` (or
+    ``$NAVIG_PUBLIC_URL``) is direct mode; ``cloud.lighthouse_url`` (or
+    ``$NAVIG_LIGHTHOUSE_URL``) with ``cloud.mode`` empty or ``lighthouse`` is the
+    self-hosted edge. Neither carries traffic through the hosted relay.
+    """
+    import os  # noqa: PLC0415
+
+    public_url = (cfg.get("cloud.public_url") or os.environ.get("NAVIG_PUBLIC_URL", "") or "").strip()
+    if public_url:
+        return True
+    lighthouse_url = (
+        cfg.get("cloud.lighthouse_url") or os.environ.get("NAVIG_LIGHTHOUSE_URL", "") or ""
+    ).strip()
+    mode = (cfg.get("cloud.mode") or "").strip().lower()
+    return bool(lighthouse_url) and mode in ("", "lighthouse")
+
+
 async def handle_deck_cloud_enabled(request: "web.Request") -> "web.Response":
     """Flip cloud.enabled and start/stop the manager in-place.
 
@@ -138,22 +158,12 @@ async def handle_deck_cloud_enabled(request: "web.Request") -> "web.Response":
     if desired:
         if cm is not None and cm.status in ("online", "starting"):
             return web.json_response({"ok": True, "enabled": True, "manager": "already_running"})
-        # An existing manager in any OTHER state (error/off/stopping) still owns a
-        # live uplink task + aiohttp session in lighthouse mode. _start_cloud_manager
-        # REPLACES gw.cloud_manager with a fresh instance WITHOUT stopping the old one
-        # (server.py:_start_cloud_manager), orphaning that task — it keeps reconnecting
-        # forever. Stop it first, exactly like the restart handler does. Best-effort: a
-        # stop failure must not block re-enabling.
-        if cm is not None:
-            try:
-                await cm.stop()
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("cloud_manager.stop before restart failed: %r", exc)
         # Pre-check the relay gate so we return a clear 402 instead of
         # silently starting + then having _start_cloud_manager swallow it.
-        # Direct mode (public_url set) bypasses the gate.
-        public_url = (cfg.get("cloud.public_url") or "").strip()
-        if not public_url:
+        # Direct mode (public_url) and Lighthouse bypass the gate — the same
+        # exemption _start_cloud_manager applies. Runs BEFORE the stop below, so a
+        # 402 never leaves an existing uplink stopped and not restarted.
+        if not _relay_gate_exempt(cfg):
             try:
                 from navig.license import current_status
                 from navig.license.relay_gate import evaluate_relay_access
@@ -170,6 +180,17 @@ async def handle_deck_cloud_enabled(request: "web.Request") -> "web.Response":
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("relay gate pre-check failed: %r; allowing", exc)
+        # An existing manager in any OTHER state (error/off/stopping) still owns a
+        # live uplink task + aiohttp session in lighthouse mode. _start_cloud_manager
+        # REPLACES gw.cloud_manager with a fresh instance WITHOUT stopping the old one
+        # (server.py:_start_cloud_manager), orphaning that task — it keeps reconnecting
+        # forever. Stop it first, exactly like the restart handler does. Best-effort: a
+        # stop failure must not block re-enabling.
+        if cm is not None:
+            try:
+                await cm.stop()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("cloud_manager.stop before restart failed: %r", exc)
         # Spawn one in-place. _start_cloud_manager re-reads config + handles errors.
         try:
             await gw._start_cloud_manager()

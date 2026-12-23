@@ -126,7 +126,7 @@ def _run_query(monkeypatch, has_pg: bool, db_type=None):
     monkeypatch.setattr(db_mod, "_resolve_host_discovery", lambda opts: ("h", _config(MARIADB_HOST), disco))
     monkeypatch.setattr(db_mod.ch, "format_db_output_plain", lambda out: None)
     db_mod.db_query_cmd(
-        query="SELECT 1", container=None, user="root", password=None,
+        query="SELECT 1", container=None, user=None, password=None,
         database="schema_core", db_type=db_type, options={"plain": True},
     )
     return sent[-1]
@@ -145,3 +145,71 @@ def test_a_mariadb_database_stays_on_mariadb(monkeypatch):
 def test_an_explicit_type_skips_the_probe(monkeypatch):
     final = _run_query(monkeypatch, has_pg=True, db_type="mariadb")
     assert "mariadb -uroot" in final
+
+
+# ── an explicit --user is never rewritten (review F2462) ─────────────────────
+
+PG_HOST = {"type": "postgresql", "root_user": "postgres", "root_password": None}
+
+
+def test_an_explicit_root_role_is_kept_for_postgres():
+    user, password, _ = db_mod._get_db_credentials_from_config(
+        _config({}), "h", "root", None, "postgresql"
+    )
+    assert (user, password) == ("root", None)
+
+
+def test_an_explicit_root_role_is_not_swapped_for_the_hosts_postgres_login():
+    user, _, _ = db_mod._get_db_credentials_from_config(
+        _config(PG_HOST), "h", "root", None, "postgresql"
+    )
+    assert user == "root"
+
+
+def test_an_explicit_root_still_gets_the_hosts_root_password_when_it_is_that_login():
+    user, password, _ = db_mod._get_db_credentials_from_config(
+        _config(MARIADB_HOST), "h", "root", None, "mariadb"
+    )
+    assert (user, password) == ("root", "maria-pw")
+
+
+def test_query_with_explicit_root_runs_psql_as_root(monkeypatch):
+    disco = MagicMock()
+    sent: list[str] = []
+    disco._execute_ssh.side_effect = lambda cmd, stdin=None: (sent.append(cmd), (True, "1\n", ""))[1]
+    monkeypatch.setattr(db_mod, "_resolve_host_discovery", lambda opts: ("h", _config({}), disco))
+    monkeypatch.setattr(db_mod.ch, "format_db_output_plain", lambda out: None)
+    db_mod.db_query_cmd(
+        query="SELECT 1", container=None, user="root", password=None,
+        database="d", db_type="postgresql", options={"plain": True},
+    )
+    assert sent[-1] == "psql -U root -d d -c 'SELECT 1'"
+
+
+def test_the_cli_leaves_user_unset_when_omitted(monkeypatch):
+    from typer.testing import CliRunner
+
+    seen: list = []
+    monkeypatch.setattr(db_mod, "db_list_cmd", lambda container, user, *a: seen.append(user))
+    runner = CliRunner()
+    runner.invoke(db_mod.db_app, ["list"], obj={})
+    runner.invoke(db_mod.db_app, ["list", "--user", "root"], obj={})
+    assert seen == [None, "root"]
+
+
+# ── SSH already landing as postgres needs no sudo (review F2461) ─────────────
+
+
+def test_ssh_as_postgres_runs_psql_without_sudo():
+    cmd, _ = db_mod._build_db_command(
+        "postgresql", "SELECT 1", "postgres", None, "db1", ssh_user="postgres"
+    )
+    assert cmd == "psql -U postgres -d db1 -c 'SELECT 1'"
+
+
+def test_the_query_path_passes_the_ssh_identity(monkeypatch):
+    disco = MagicMock()
+    disco.user = "postgres"
+    disco._execute_ssh.return_value = (True, "", "")
+    db_mod._execute_db_query(disco, "SELECT 1", "postgresql", "postgres", None, "db1")
+    assert disco._execute_ssh.call_args[0][0] == "psql -U postgres -d db1 -c 'SELECT 1'"

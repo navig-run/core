@@ -94,6 +94,14 @@ def send(
         import json  # noqa: PLC0415
 
         ch.console.print_json(json.dumps(outcome or {}))
+        # Same contract as the human path: no channel → give the claim back; every
+        # attempted channel failed → give it back AND exit 1, or a scheduled caller
+        # reading --json treats an undelivered send as success and cannot retry.
+        if not channels:
+            dedupe.release(dedupe_key)
+        elif not any(c.get("ok") for c in channels):
+            dedupe.release(dedupe_key)
+            raise typer.Exit(1)
         return
 
     if not channels:

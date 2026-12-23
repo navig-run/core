@@ -18,6 +18,8 @@ through the code that decides what it means.
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 from navig.file_history import get_file_history_store
@@ -93,11 +95,47 @@ def test_a_toggle_is_picked_up_without_restarting_the_process(config_value) -> N
     # the whole point.
     from navig.platform.paths import config_dir
 
-    (config_dir() / "config.yaml").write_text(
-        "file_history:\n  enabled: 'true'\n", encoding="utf-8"
-    )
+    path = config_dir() / "config.yaml"
+    before = path.stat()
+    path.write_text("file_history:\n  enabled: 'true'\n", encoding="utf-8")
+    # The hardest case: both writes inside one clock tick, so the mtime did not move.
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
 
     assert store._is_enabled() is True, (
         "a config change made while the process runs was not picked up — the read is "
         "serving a boot-time snapshot"
     )
+
+
+def test_the_check_does_not_force_a_config_reload(config_value, monkeypatch) -> None:
+    """A forced refresh per file operation spawned a shadow-verify thread + YAML parse."""
+    from navig.config import ConfigManager
+
+    config_value("true")
+    calls = {"n": 0}
+    real = ConfigManager.refresh_global_config
+
+    def _counting(self):
+        calls["n"] += 1
+        return real(self)
+
+    monkeypatch.setattr(ConfigManager, "refresh_global_config", _counting)
+    store = get_file_history_store()
+    for _ in range(5):
+        assert store._is_enabled() is True
+    assert calls["n"] == 0
+
+
+@pytest.mark.parametrize(("global_literal", "project_literal", "expected"),
+                         [("true", "false", False), ("false", "true", True)])
+def test_a_project_local_override_wins(config_value, tmp_path, monkeypatch,
+                                       global_literal, project_literal, expected) -> None:
+    """`.navig/config.yaml` in the project overrides the global toggle (merged scope)."""
+    config_value(global_literal)
+    project = tmp_path / "project"
+    (project / ".navig").mkdir(parents=True)
+    (project / ".navig" / "config.yaml").write_text(
+        f"file_history:\n  enabled: {project_literal}\n", encoding="utf-8"
+    )
+    monkeypatch.chdir(project)
+    assert get_file_history_store()._is_enabled() is expected

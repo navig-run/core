@@ -52,7 +52,7 @@ def _is_root_rm(cmd: str) -> bool:
     """True for a recursive+force ``rm`` that targets the root filesystem (``/`` or ``/*``)."""
     if not re.search(r"\brm\b", cmd):
         return False
-    has_recursive = re.search(r"(?:^|\s)-[a-zA-Z]*r|--recursive|--no-preserve-root", cmd) is not None
+    has_recursive = re.search(r"(?:^|\s)-[a-zA-Z]*[rR]|--recursive|--no-preserve-root", cmd) is not None
     has_force = re.search(r"(?:^|\s)-[a-zA-Z]*f|--force", cmd) is not None
     # a bare "/" or "/*" argument (optionally quoted) — NOT "/home", "/tmp/x", etc. The
     # terminator allows a comment / next-token / redirect so `rm -rf / #x` can't sneak past.
@@ -65,10 +65,14 @@ def _shell_enabled() -> bool:
     try:
         from navig.config import get_config_manager
 
-        executor = get_config_manager().global_config.get("executor", {}) or {}
+        # `get_live`, not the `global_config` snapshot: the daemon caches that for its whole
+        # life, so `navig config set executor.command_enabled false` would otherwise not
+        # take effect until a restart — a kill switch that does not switch.
+        value = get_config_manager().get_live("executor.command_enabled", True)
     except Exception:  # noqa: BLE001 — never let a config hiccup crash the guard open OR closed
         return True
-    value = executor.get("command_enabled", True)
+    if value is None:
+        return True
     if isinstance(value, str):
         # `navig config set` stores raw strings; treat the usual falsey words as off.
         return value.strip().lower() not in {"false", "0", "no", "off", "disabled", ""}

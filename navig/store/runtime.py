@@ -646,7 +646,26 @@ class RuntimeStore(BaseStore):
     def complete_reminder(self, reminder_id: int) -> None:
         self._write("UPDATE reminders SET completed = 1 WHERE id = ?", (reminder_id,))
 
-    def snooze_reminder(self, reminder_id: int, *, seconds: int = 3600) -> str | None:
+    def acknowledge_reminder(self, reminder_id: int) -> None:
+        """The operator pressed Done: close the row for good (see ``is_delivered``)."""
+        self._write(
+            "UPDATE reminders SET completed = 1, claimed_at = NULL WHERE id = ?", (reminder_id,)
+        )
+
+    @staticmethod
+    def is_delivered(row: dict[str, Any]) -> bool:
+        """Closed by its delivery, not yet answered by the operator.
+
+        A delivered row keeps the poller's claim; Done clears it, and a failed or
+        never-sent row has ``failed_at`` or no claim at all.
+        """
+        return bool(
+            int(row.get("completed") or 0) and row.get("claimed_at") and not row.get("failed_at")
+        )
+
+    def snooze_reminder(
+        self, reminder_id: int, *, seconds: int = 3600, reopen_delivered: bool = False
+    ) -> str | None:
         """Push one pending reminder *seconds* into the future; returns its new ISO time.
 
         The "+1 h" button on a ping had no counterpart in the store: the only way to
@@ -656,7 +675,9 @@ class RuntimeStore(BaseStore):
         over, or the retry bound would eat the snooze.
         """
         row = self.get_reminder(reminder_id)
-        if not row or int(row.get("completed") or 0):
+        if not row:
+            return None
+        if int(row.get("completed") or 0) and not (reopen_delivered and self.is_delivered(row)):
             return None
         when = datetime.now(timezone.utc) + timedelta(seconds=max(60, int(seconds)))
         stamp = _to_utc_iso(when)

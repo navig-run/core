@@ -292,6 +292,9 @@ def tray_uninstall():
                 ch.success("Auto-start removed from registry")
             except FileNotFoundError:
                 ch.info("Auto-start was not configured")
+    except FileNotFoundError:
+        # No Run key at all (a fresh profile): no auto-start entry can exist either.
+        ch.info("Auto-start was not configured")
     except Exception as e:
         autostart_removed = False
         ch.error(f"Could not remove auto-start from the registry: {e}")

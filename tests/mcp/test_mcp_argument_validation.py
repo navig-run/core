@@ -81,6 +81,42 @@ def test_null_is_treated_as_absent() -> None:
     assert validate_arguments(SCHEMA, {"name": "h", "count": None}) == []
 
 
+def test_null_for_a_required_argument_is_rejected() -> None:
+    problems = validate_arguments(SCHEMA, {"name": None})
+    assert [p["field"] for p in problems] == ["name"]
+    assert "must not be null" in problems[0]["detail"]
+
+
+def test_null_for_a_required_nullable_argument_is_accepted() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"name": {"type": ["string", "null"]}},
+        "required": ["name"],
+    }
+    assert validate_arguments(schema, {"name": None}) == []
+
+
+UNION_SCHEMA = {
+    "type": "object",
+    "properties": {"force": {"type": ["boolean", "string"]}},
+}
+
+
+def test_union_type_rejects_a_value_matching_no_alternative() -> None:
+    """`["boolean", "string"]` used to skip validation, so `force: 1` reached the
+    handler and coerce_bool read it as a force-kill request."""
+    problems = validate_arguments(UNION_SCHEMA, {"force": 1})
+    assert [p["field"] for p in problems] == ["force"]
+    assert "must be one of boolean|string" in problems[0]["detail"]
+    assert "integer" in problems[0]["detail"]
+
+
+def test_union_type_accepts_every_declared_alternative() -> None:
+    assert validate_arguments(UNION_SCHEMA, {"force": True}) == []
+    assert validate_arguments(UNION_SCHEMA, {"force": "true"}) == []
+    assert validate_arguments(UNION_SCHEMA, {"force": None}) == []
+
+
 def test_schemaless_tool_is_not_validated() -> None:
     assert validate_arguments({}, {"anything": 1}) == []
     assert validate_arguments(None, {"anything": 1}) == []

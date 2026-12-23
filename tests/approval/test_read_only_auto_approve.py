@@ -127,3 +127,14 @@ def test_the_config_reader_survives_a_string_false(monkeypatch):
 
     monkeypatch.setattr(cfg, "get", lambda k, d=None: "true" if "auto_approve" in k else d)
     assert ap._auto_approve_read_only() is True
+
+
+@pytest.mark.parametrize(
+    "cmd", ["awk 'BEGIN{system(\"rm x\")}'", "env rm -rf x"]
+)
+async def test_an_executable_form_of_a_read_verb_still_pages(_prompting_backend, cmd):
+    # awk's system() and `env CMD` run arbitrary commands; the read-only bypass
+    # must not let them skip the approval backend.
+    paged, _ = _prompting_backend
+    await ap.gate_agent_tool_call("bash_exec", parameters={"command": cmd})
+    assert paged == ["bash_exec"]

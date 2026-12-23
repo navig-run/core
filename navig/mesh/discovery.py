@@ -44,6 +44,10 @@ HEARTBEAT_LOG_INTERVAL = 10  # log a summary every N beats instead of per-beat s
 PROBE_INTERVAL = 20  # seconds between active HTTP /health pings per peer
 PROBE_TIMEOUT_S = 3.0  # seconds before a probe is counted as failed
 MAX_PACKET_SIZE = 512  # bytes — single datagram fits all fields
+# A hello from an already-cached peer is acknowledged with ONE heartbeat at most this
+# often per peer. Heartbeats never trigger a reply, so this cannot loop; the bound only
+# keeps a peer that re-announces in a tight loop from making us multicast in step.
+HELLO_ACK_INTERVAL_S = 5.0
 
 # Election message type constants — imported by navig.mesh.election
 ELECT_PROPOSE = "elect_propose"  # candidate announces itself
@@ -227,6 +231,9 @@ class MeshDiscovery:
         self._seq: int = 0  # monotonic per-node packet sequence counter
         self._heartbeat_count: int = 0  # total heartbeats sent; used for log throttling
         self._peer_seqs: dict = {}  # node_id -> last seen seq (loss detection)
+        # Injectable so the hello-ack window is testable without real time passing.
+        self._clock = time.monotonic
+        self._hello_acked_at: dict = {}  # node_id -> monotonic time we last answered its hello
         self._election_callback = None
         if self._secret:
             logger.info("[mesh.discovery] BLAKE2b HMAC authentication enabled")
@@ -402,6 +409,10 @@ class MeshDiscovery:
                 session.get(
                     url,
                     timeout=aiohttp.ClientTimeout(total=PROBE_TIMEOUT_S),
+                    # The URL was LAN-validated at registration; a redirect target was
+                    # not. A health endpoint has no reason to 30x, so it counts as a
+                    # failed probe rather than an unvalidated off-LAN request.
+                    allow_redirects=False,
                 ) as resp,
             ):
                 rtt_ms = (time.monotonic() - t0) * 1000
@@ -475,6 +486,7 @@ class MeshDiscovery:
         if ptype == "goodbye":
             self._registry.remove_peer(record.node_id)
             self._peer_seqs.pop(record.node_id, None)
+            self._hello_acked_at.pop(record.node_id, None)
             logger.info("[mesh.discovery] Peer left: %s", record.node_id)
             try:
                 from navig.core import narrator
@@ -512,10 +524,19 @@ class MeshDiscovery:
         # Reply with our own HELLO so a NEW peer knows about us immediately.
         # Only for previously-unknown peers: an unconditional reply makes two
         # live nodes ping-pong hellos at socket speed (observed ~166 pkt/s in a
-        # loopback two-node test — a LAN multicast storm). Known peers already
-        # learn about us through the heartbeat loop.
-        if ptype == "hello" and not existing:
-            await self._send("hello")
+        # loopback two-node test — a LAN multicast storm).
+        #
+        # A KNOWN peer still gets an answer — a heartbeat, which never triggers a reply,
+        # so it cannot loop. Silence there left a peer that restarted ungracefully (or
+        # reset its cache) without us until our next beat, longer than `flux scan` waits.
+        if ptype == "hello":
+            now = self._clock()
+            if not existing:
+                self._hello_acked_at[record.node_id] = now
+                await self._send("hello")
+            elif now - self._hello_acked_at.get(record.node_id, float("-inf")) >= HELLO_ACK_INTERVAL_S:
+                self._hello_acked_at[record.node_id] = now
+                await self._send("heartbeat")
 
         # Route election packets to the election manager
         if ptype in (ELECT_PROPOSE, ELECT_PROMOTE, ELECT_YIELD, ELECT_ACK):

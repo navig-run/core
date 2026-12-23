@@ -257,6 +257,22 @@ def test_fold_is_idempotent(temp_dir, isolated_registry):
     space_fold(space)  # must not raise
 
 
+def test_fold_on_an_already_folded_space_still_releases_the_id(temp_dir, isolated_registry):
+    """A crash between the marker write and forget() must be repaired by a re-run."""
+    from navig.commands.space import space_fold
+    from navig.spaces import registry as space_registry
+    from navig.spaces.resolver import FOLD_MARKER
+
+    space = _make_space(Path(temp_dir), "persona")
+    (space / ".navig" / FOLD_MARKER).write_text("{}", encoding="utf-8")
+    space_registry.register(space, id="persona", name="persona", source="external", enabled=True)
+    assert "persona" in _registered_ids(isolated_registry)
+
+    space_fold(space)
+
+    assert "persona" not in _registered_ids(isolated_registry)
+
+
 def test_unfold_restores_discovery(temp_dir, isolated_registry):
     from navig.commands.space import space_fold, space_unfold
     from navig.spaces.resolver import discover_space_paths
@@ -343,6 +359,29 @@ def test_audit_ignores_a_bare_subspace_that_would_not_surface(temp_dir, isolated
     findings = space_cmd._audit_spaces()
 
     assert findings["unfolded_subspaces"] == []
+
+
+def test_audit_compares_workspace_ids_of_registered_external_spaces(
+    temp_dir, isolated_registry, monkeypatch
+):
+    """Spaces registered outside every root still take part in the workspaceId check."""
+    from navig.commands import space as space_cmd
+    from navig.spaces import registry as space_registry
+
+    root = Path(temp_dir) / "spaces"
+    root.mkdir(parents=True, exist_ok=True)
+    ext_a = _make_space(Path(temp_dir) / "elsewhere", "alpha")
+    ext_b = _make_space(Path(temp_dir) / "other", "beta")
+    space_registry.register(ext_a, id="alpha", name="alpha", source="external", enabled=True)
+    space_registry.register(ext_b, id="beta", name="beta", source="external", enabled=True)
+    monkeypatch.setattr(space_cmd, "_read_workspace_id", lambda _p: "ws-shared")
+    monkeypatch.setattr("navig.spaces.resolver.spaces_roots", lambda: [root])
+
+    findings = space_cmd._audit_spaces()
+
+    dups = findings["duplicate_workspace_ids"]
+    assert len(dups) == 1
+    assert sorted(Path(p).name for p in dups[0]["paths"]) == ["alpha", "beta"]
 
 
 # ── the hand-rolled `.navig.folded/` convention (predates the verb) ──────────

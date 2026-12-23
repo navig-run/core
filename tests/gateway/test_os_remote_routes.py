@@ -193,6 +193,21 @@ class TestRedeem:
         finally:
             await client.close()
 
+    async def test_one_caller_cannot_spend_another_callers_budget(self, store, edge_version) -> None:
+        client, _ = await client_for(FakeUplink())
+        flooder = {**REMOTE, "CF-Connecting-IP": "203.0.113.7"}
+        owner = {**REMOTE, "CF-Connecting-IP": "198.51.100.2"}
+        try:
+            for _ in range(11):
+                await client.post("/api/os/pair/redeem", json={"code": "guess"}, headers=flooder)
+            blocked = await client.post("/api/os/pair/redeem", json={"code": "guess"}, headers=flooder)
+            assert blocked.status == 429
+            code, _ = store.mint_pair_code()
+            res = await client.post("/api/os/pair/redeem", json={"code": code}, headers=owner)
+            assert res.status == 200, "a flood from one address must not lock the owner out"
+        finally:
+            await client.close()
+
     async def test_a_disabled_computer_pairs_nothing(self, store, edge_version) -> None:
         uplink = FakeUplink()
         uplink.os_relay.enabled = False

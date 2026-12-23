@@ -771,3 +771,31 @@ def test_a_non_lock_error_is_not_retried(tmp_path: Path) -> None:
         store._retry_locked(_boom)
     assert calls["n"] == 1, "a real SQL error must not be retried as if it were contention"
     store.close()
+
+
+def test_a_derived_removal_is_not_an_operator_tombstone(bank) -> None:
+    """Automatic reconciliation retires a link that is no longer derived — it must not record
+    the operator's unlink, or a later derivation of the same link stays missing for good."""
+    from navig.recall.ingest import DERIVED_RELS
+
+    ing, home = bank
+    sid = "cc:11111111-2222-3333-4444-555555555555"
+    key = ("file:alpha/core/store.py", "touched")
+    _linked_session().write(home)
+    _run(ing, home)
+    assert key in {(lk["b"], lk["rel"]) for lk in ing.store.links_of(sid)}
+
+    # A re-read that no longer derives the link (an extractor change, a rewritten transcript).
+    ing.vault.append_links(ing.store.replace_derived_links(sid, [], DERIVED_RELS))
+    assert key not in {(lk["b"], lk["rel"]) for lk in ing.store.links_of(sid)}
+    assert ing.store.link_tombstoned(sid, *key) is False, "a derivation recorded an unlink"
+    ing.reindex()
+    assert ing.store.link_tombstoned(sid, *key) is False, "the vault replayed it as an unlink"
+
+    # …and the next full re-read derives it again: it comes back, live and after reindex.
+    src = ing.store.get_source(sid)
+    ing.store.upsert_source({**src, "meta": {**src["meta"], "links_v": 1}})
+    assert _run(ing, home).sources_read == 1
+    for _ in range(2):
+        assert key in {(lk["b"], lk["rel"]) for lk in ing.store.links_of(sid)}
+        ing.reindex()

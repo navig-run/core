@@ -173,12 +173,17 @@ def _unwrap_fenced_frontmatter(text: str) -> tuple[str, bool]:
     fallback. So a user who makes the same mistake in their own skill gets one that lists
     as present and has no description, with nothing to tell them why.
 
-    Only fires when the line after the fence opens a frontmatter block, so a file that
-    merely begins with a code sample is untouched. Returns ``(text, unwrapped)``; the
+    Only fires for a wrapper-style fence (no info, ``skill``, ``markdown`` or ``md``) whose
+    next line opens a frontmatter block and which does not close before the end, so a file
+    that merely begins with a code sample -- even one showing frontmatter -- is untouched. Returns ``(text, unwrapped)``; the
     caller owns the warning, because it has the path.
     """
     m = _FENCE_OPEN.match(text)
     if not m:
+        return text, False
+    # A ```yaml (or any other language) block is a code sample, not a wrapper -- a skill
+    # that documents frontmatter by opening with an example must keep it as Markdown.
+    if m.group(0)[3:].strip().lower() not in _WRAPPER_FENCE_INFO:
         return text, False
     inner = text[m.end() :]
     if not inner.lstrip().startswith("---"):
@@ -186,7 +191,31 @@ def _unwrap_fenced_frontmatter(text: str) -> tuple[str, bool]:
     lines = inner.rstrip().splitlines()
     if lines and lines[-1].strip() == "```":
         inner = "\n".join(lines[:-1]) + "\n"
+    elif _closes_at_top_level(lines):
+        # No closing fence at the end, yet the opening fence closes somewhere earlier:
+        # it wraps a leading sample, not the file.
+        return text, False
     return inner.lstrip(), True
+
+
+# Fence info strings a whole-file wrapper uses; anything else is a language-tagged sample.
+_WRAPPER_FENCE_INFO = frozenset({"", "skill", "markdown", "md"})
+
+
+def _closes_at_top_level(lines: list[str]) -> bool:
+    """True when a bare ``` closes the opening fence (inner tagged blocks balanced out)."""
+    depth = 0
+    for line in lines:
+        stripped = line.strip()
+        if not stripped.startswith("```"):
+            continue
+        if stripped == "```":
+            if depth == 0:
+                return True
+            depth -= 1
+        else:
+            depth += 1
+    return False
 
 
 def _load_frontmatter(text: str) -> tuple[dict[str, Any], str]:
@@ -234,7 +263,7 @@ def read_frontmatter(path: Path) -> dict[str, Any]:
     """
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):  # malformed UTF-8 is unreadable too -- never abort a listing
         return {}
     text, _ = _unwrap_fenced_frontmatter(text)
     fm, _body = _load_frontmatter(text)
@@ -515,9 +544,9 @@ def get_skill_dirs() -> list[Path]:
 
     # Project/space-local skills — walk up to the nearest .navig/ (active workshop)
     try:
-        from navig.platform.paths import find_app_root
+        from navig.platform.paths import project_root
 
-        root = find_app_root()
+        root = project_root()
         if root is not None:
             local_skills = root / ".navig" / "skills"
             if local_skills.exists():

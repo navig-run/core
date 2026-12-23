@@ -17,6 +17,7 @@ derivative                       stored where                on rotation
 ``/ingest/<hash>/<src>``         **on the user's website**   events silently dropped
 ``/sms/<hash>``                  **in the Twilio console**   inbound SMS dead
 ``/os/<hash>/connect``           **on each paired phone**    remote NAVIG OS dead
+``ALLOWED_TENANTS``              the edge Worker             edge refuses the key
 broker registration              api.navig.run               re-sent on gateway start
 ===============================  ==========================  ====================
 
@@ -80,6 +81,10 @@ def repoint_owned(cfg=None) -> tuple[list[str], list[str]]:
     # 1. The Telegram webhook — without this the bot receives NOTHING. Only the
     #    lighthouse webhook is tenant-bound; outside lighthouse there is none to move.
     edge, _key = _lighthouse(cfg)
+    # An edge restricted to listed tenants refuses the new key until it is told
+    # about it, and only a redeploy (which needs the Cloudflare credential) can.
+    if edge and _truthy(cfg.get("cloud.lighthouse_tenant_gate")):
+        failed.append("Lighthouse edge tenant list (run `navig lighthouse redeploy`)")
     if edge:
         try:
             from navig.commands.lighthouse import configure_telegram_webhook

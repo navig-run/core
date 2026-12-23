@@ -77,3 +77,31 @@ def test_unreadable_ram_is_unknown_not_zero(crash):
 )
 def test_format_bytes_short(n, text):
     assert desktop.format_bytes_short(n) == text
+
+
+# ── extensions_restarted counts only real restarts (review F2737) ────────────
+
+
+def _extensions_after_kill(monkeypatch, hosts):
+    monkeypatch.setattr(
+        processes,
+        "find_chrome_extensions",
+        lambda channels=None, include_automation=False: list(hosts),
+    )
+
+
+def test_no_extensions_mode_reports_no_restarts(crash, monkeypatch):
+    # Extension hosts are running but were never touched in --no-extensions mode.
+    _extensions_after_kill(monkeypatch, [{"pid": 50}, {"pid": 51}])
+    res = crash([10 * GB, 11 * GB], "--no-extensions", "--json")
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output)["extensions_restarted"] == 0
+    human = crash([10 * GB, 11 * GB], "--no-extensions")
+    assert "restarted on their own" not in human.output
+
+
+def test_only_new_extension_pids_count_as_restarted(crash, monkeypatch):
+    # pid 2 was targeted and survived (same pid); pid 90 is a fresh host.
+    _extensions_after_kill(monkeypatch, [{"pid": 2}, {"pid": 90}])
+    res = crash([10 * GB, 11 * GB], "--json")
+    assert json.loads(res.output)["extensions_restarted"] == 1

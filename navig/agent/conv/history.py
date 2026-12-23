@@ -77,9 +77,13 @@ class ConversationHistory:
         if role == "assistant":
             # A rendering instruction, not conversation: kept, it teaches the model
             # to write "EXPLORE_Q: …" on turns that never asked for suggestions.
-            from navig.agent.explore_marker import strip_explore_marker  # noqa: PLC0415
+            # Only the generated trailing marker: a reply that merely MENTIONS the
+            # token (explaining it, quoting it in code) is stored whole.
+            from navig.agent.explore_marker import (  # noqa: PLC0415
+                strip_trailing_explore_marker,
+            )
 
-            content = strip_explore_marker(content)
+            content = strip_trailing_explore_marker(content)
         now = time.time()
         self._messages.append({"role": role, "content": content, "ts": now})
         if self.persist:

@@ -30,11 +30,13 @@ import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC, date, datetime, timedelta, tzinfo
+from datetime import date, datetime, timedelta, timezone, tzinfo
 from typing import Any
 
 from navig.checkins import cadence, cards, records, state
 from navig.checkins import defs as d
+
+UTC = timezone.utc  # the stdlib UTC alias is 3.11+; core supports Python 3.10
 
 logger = logging.getLogger(__name__)
 
@@ -368,10 +370,10 @@ def _rows(chat: int) -> list[dict[str, Any]]:
 _HEALTH_LINK = [{"label": "Open Health", "app": "life"}]
 
 
-def _dose_actions(item: d.CheckinItem, day: str, slot: str | None) -> list[dict[str, Any]]:
+def _dose_actions(item: d.CheckinItem, chat: int, day: str, slot: str | None) -> list[dict[str, Any]]:
     """Taken / Skipped from NAVIG OS — the card's two answers, through the same
     record and double-dose guard as the Telegram tap (POST /api/deck/health/dose)."""
-    base = {"item": item.id, "day": day, "slot": slot}
+    base = {"item": item.id, "day": day, "slot": slot, "chat": chat}
     return [
         {"id": "taken", "label": "Taken", "route": "/health/dose", "body": {**base, "status": "taken"}},
         {"id": "skipped", "label": "Skipped", "route": "/health/dose", "body": {**base, "status": "skipped"}},
@@ -397,7 +399,7 @@ async def _run_pill_ask(
     try:
         mid = await _send_message(
             send, chat, text, markup, kind="medication",
-            actions=_dose_actions(item, day, slot), links=_HEALTH_LINK,
+            actions=_dose_actions(item, chat, day, slot), links=_HEALTH_LINK,
         )
     except Exception:
         state.unmark_asked(chat, item.id, slot, day)
@@ -423,7 +425,7 @@ async def _run_pill_nudge(
     try:
         mid = await _send_message(
             send, chat, text, markup, kind="medication",
-            actions=_dose_actions(item, day, slot), links=_HEALTH_LINK,
+            actions=_dose_actions(item, chat, day, slot), links=_HEALTH_LINK,
         )
     except Exception:
         state.release_nudge(chat, item.id, slot, day)
@@ -741,7 +743,7 @@ async def tick(
         try:
             mid = await _send_message(
                 send, chat, text, markup, kind="medication",
-                actions=_dose_actions(item, day, slot), links=_HEALTH_LINK,
+                actions=_dose_actions(item, chat, day, slot), links=_HEALTH_LINK,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning("snoozed check-in %s could not be re-sent: %s", item.id, exc)

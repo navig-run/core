@@ -32,11 +32,13 @@ import logging
 import sqlite3
 import uuid
 from collections.abc import Sequence
-from datetime import UTC
+from datetime import timezone
 from pathlib import Path
 from typing import Any
 
 from navig.store.base import BaseStore, _utcnow
+
+UTC = timezone.utc  # the stdlib UTC alias is 3.11+; core supports Python 3.10
 
 logger = logging.getLogger(__name__)
 
@@ -383,36 +385,31 @@ class BoardStore(BaseStore):
         Called twice on purpose -- from ``_create_schema`` (where a FRESH database
         already has the columns) and from ``_migrate_v2_to_v3`` (right after the ALTERs
         put them there). Both are guarded, both are idempotent.
+
+        Each index is guarded on EVERY column it names: the ALTERs autocommit one at a
+        time, so an interrupted migration can leave ``kind`` without ``category`` or
+        ``origin_ref`` -- and an index on a missing column would then fail every later
+        open, before the resumable migration ever gets to finish.
         """
-        columns = BoardStore._column_names(conn, "board_card")
-        if "kind" not in columns:
-            return
-        conn.executescript(
-            """
-            CREATE INDEX IF NOT EXISTS idx_card_kind ON board_card(kind);
-            -- Every PIM read is "todos in this category" or "todos in this space".
-            CREATE INDEX IF NOT EXISTS idx_card_kind_category ON board_card(kind, category);
-            -- An AI suggestion must never be proposed twice; this is the dedup key.
-            CREATE INDEX IF NOT EXISTS idx_card_origin_ref ON board_card(origin_ref);
-            """
+        columns = set(BoardStore._column_names(conn, "board_card"))
+        indexes = (
+            ("idx_card_kind", ("kind",)),
+            # Every PIM read is "todos in this category" or "todos in this space".
+            ("idx_card_kind_category", ("kind", "category")),
+            # An AI suggestion must never be proposed twice; this is the dedup key.
+            ("idx_card_origin_ref", ("origin_ref",)),
+            # One version later: a v5 database being opened has no list_id yet.
+            ("idx_card_list", ("list_id", "kind")),
+            ("idx_card_kind_due", ("kind", "due_at")),
         )
-        # Same guard, one version later: a v5 database being opened has no list_id yet.
-        if "list_id" in columns:
-            conn.executescript(
-                """
-                CREATE INDEX IF NOT EXISTS idx_card_list ON board_card(list_id, kind);
-                CREATE INDEX IF NOT EXISTS idx_card_kind_due ON board_card(kind, due_at);
-                """
-            )
+        for name, cols in indexes:
+            if set(cols) <= columns:
+                conn.execute(
+                    f"CREATE INDEX IF NOT EXISTS {name} ON board_card({', '.join(cols)})"  # noqa: S608 — literals
+                )
 
     # ── Migrations ───────────────────────────────────────────────────────────
 
-    #: Legacy table name -> canonical name. An earlier board implementation wrote
-    #: these unprefixed tables; the current store was REWRITTEN with prefixed names
-    #: (cc6a4da03 "write the missing BoardStore") and no migration was ever added,
-    #: so that data became unreachable in place. Column sets are IDENTICAL between
-    #: each pair -- verified against a real 2026-06 database -- which is what makes
-    #: adoption a plain copy rather than a mapping.
     #: (legacy table, canonical table, {canonical_column: legacy_column}).
     #: An earlier board implementation wrote these unprefixed tables; the current
     #: store was REWRITTEN with prefixed names (cc6a4da03 "write the missing
@@ -512,8 +509,21 @@ class BoardStore(BaseStore):
         true and would make this a silent no-op on exactly the databases it exists
         to rescue.
 
-        Copies only into an empty table, and RENAMES rather than drops the legacy
-        one: this is the only copy of that data. Re-running is a no-op.
+        A canonical table that already holds rows (the rewritten store opened this
+        v1 database and the operator created a card) is NOT proof the legacy table
+        was migrated: rows are merged with ``INSERT OR IGNORE``, so a canonical row
+        wins its primary key and every non-conflicting legacy row still arrives. An
+        integer surrogate key (``board_history.id``) is left for SQLite to assign in
+        that case, since a collision there is two different rows, not one.
+
+        Rows are copied ONE AT A TIME. The legacy schema accepted references the
+        canonical foreign keys reject (a card whose goal was deleted), and
+        ``OR IGNORE`` does not cover foreign keys: a bulk copy lost every valid row
+        to one dangling reference. A rejected row is counted and logged, and its
+        legacy table keeps its name so the leftovers stay findable by hand.
+
+        RENAMES rather than drops the legacy table: this is the only copy of that
+        data. Re-running is a no-op.
 
         Each table is attempted independently. One awkward table must never abort
         the others, and must never prevent the version bump -- otherwise a single
@@ -524,8 +534,7 @@ class BoardStore(BaseStore):
             try:
                 if not self._table_exists(conn, legacy):
                     continue
-                if self._row_count(conn, canonical) > 0:
-                    continue  # never overwrite live data with an older snapshot
+                canonical_has_rows = self._row_count(conn, canonical) > 0
 
                 legacy_cols = set(self._column_names(conn, legacy))
                 pairs: list[tuple[str, str]] = []
@@ -533,6 +542,9 @@ class BoardStore(BaseStore):
                     source = renames.get(canon_col, canon_col)
                     if source in legacy_cols:
                         pairs.append((canon_col, source))
+                if canonical_has_rows:
+                    surrogate = self._integer_pk(conn, canonical)
+                    pairs = [p for p in pairs if p[0] != surrogate]
                 if not pairs:
                     continue
 
@@ -552,9 +564,26 @@ class BoardStore(BaseStore):
 
                 cols = ", ".join(f'"{c}"' for c, _ in pairs)
                 srcs = ", ".join(f'"{sql}"' for _, sql in pairs)
-                conn.execute(
-                    f"INSERT INTO {canonical} ({cols}) SELECT {srcs} FROM {legacy}"  # noqa: S608
+                insert = (
+                    f"INSERT OR IGNORE INTO {canonical} ({cols}) "  # noqa: S608
+                    f"SELECT {srcs} FROM {legacy} WHERE rowid = ?"
                 )
+                rowids = [r[0] for r in conn.execute(f"SELECT rowid FROM {legacy}")]  # noqa: S608
+                adopted = rejected = 0
+                for rowid in rowids:
+                    try:
+                        adopted += conn.execute(insert, (rowid,)).rowcount
+                    except sqlite3.IntegrityError:
+                        rejected += 1  # e.g. a dangling foreign key
+                if adopted < len(rowids):
+                    logger.warning(
+                        "board: adopted %d of %d %s row(s) into %s (%d rejected, "
+                        "%d already present)",
+                        adopted, len(rowids), legacy, canonical, rejected,
+                        len(rowids) - adopted - rejected,
+                    )
+                if rejected:
+                    continue  # keep the legacy name: its leftovers need a human
                 conn.execute(f"ALTER TABLE {legacy} RENAME TO {legacy}_migrated_v1")
             except sqlite3.Error as exc:
                 # sqlite3.Error, not OperationalError: the first real run raised
@@ -574,6 +603,14 @@ class BoardStore(BaseStore):
             if notnull and default is None and not pk and name not in provided:
                 missing.add(name)
         return missing
+
+    @staticmethod
+    def _integer_pk(conn: sqlite3.Connection, table: str) -> str | None:
+        """The column of a single ``INTEGER PRIMARY KEY`` (a rowid alias), if any."""
+        pks = [r for r in conn.execute(f"PRAGMA table_info({table})") if r[5]]
+        if len(pks) == 1 and str(pks[0][2]).upper() == "INTEGER":
+            return str(pks[0][1])
+        return None
 
     @staticmethod
     def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
@@ -1136,13 +1173,31 @@ class BoardStore(BaseStore):
     def delete_card(self, card_id: str) -> None:
         self._write("DELETE FROM board_card WHERE id = ? AND kind = ?", (card_id, KIND_CARD))
 
-    def move_card(self, card_id: str, stage: str, *, sort_order: int | None = None, actor: str = "user") -> dict[str, Any] | None:
+    def move_card(
+        self,
+        card_id: str,
+        stage: str,
+        *,
+        sort_order: int | None = None,
+        actor: str = "user",
+        expected_stage: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Move a card; ``None`` when it is gone.
+
+        ``expected_stage`` makes the move a compare-and-swap: it applies only while
+        the card is still in that stage, else ``None`` and nothing changes. A caller
+        that authorised the move against a snapshot passes it, so a concurrent move
+        (e.g. review→done) can never be overwritten by a move that was only allowed
+        from the old stage.
+        """
         row = self._read_one(
             "SELECT stage FROM board_card WHERE id = ? AND kind = ?", (card_id, KIND_CARD)
         )
         if not row:
             return None
         from_stage = row["stage"]
+        if expected_stage is not None and from_stage != expected_stage:
+            return None
         terminal = self._terminal_stages()
         now = _utcnow()
         # completed_at is set on entering a terminal stage, cleared on leaving one.
@@ -1157,10 +1212,16 @@ class BoardStore(BaseStore):
         if completed_val is not None:
             params.append(completed_val)
         params += [now, card_id]
-        self._write(
-            f"UPDATE board_card SET stage = ?, sort_order = ?, {completed_sql}, updated_at = ? WHERE id = ?",
+        guard = ""
+        if expected_stage is not None:
+            guard = " AND stage = ?"
+            params.append(expected_stage)
+        cur = self._write(
+            f"UPDATE board_card SET stage = ?, sort_order = ?, {completed_sql}, updated_at = ? WHERE id = ?{guard}",
             tuple(params),
         )
+        if expected_stage is not None and cur.rowcount != 1:
+            return None  # moved (or deleted) between the read and the write
         if from_stage != stage:
             self._write(
                 "INSERT INTO board_history(card_id, from_stage, to_stage, actor, created_at) VALUES(?, ?, ?, ?, ?)",
@@ -1726,6 +1787,21 @@ class BoardStore(BaseStore):
         ids = self.todo_reminder_ids(card_id)
         self._write("DELETE FROM board_todo_reminder WHERE card_id = ?", (card_id,))
         return ids
+
+    def unlink_reminder_ids(self, card_id: str, reminder_ids: Sequence[int]) -> None:
+        """Forget only these links of this todo.
+
+        For the caller that cancelled some rows and not others: a link is the only
+        record that a still-live reminder belongs to a todo, so the survivors keep theirs.
+        """
+        ids = [int(i) for i in reminder_ids]
+        if not ids:
+            return
+        marks = ",".join("?" for _ in ids)
+        self._write(
+            f"DELETE FROM board_todo_reminder WHERE card_id = ? AND reminder_id IN ({marks})",
+            (card_id, *ids),
+        )
 
     @staticmethod
     def _next_occurrence(due_at: str, recur: str) -> str | None:

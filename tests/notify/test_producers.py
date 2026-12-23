@@ -248,7 +248,7 @@ async def test_failed_delivery_lets_the_same_error_fire_again():
     h = NotifyErrorHandler(loop)
     h.emit(_record("navig.gateway", "kaboom"))
     assert len(loop.scheduled) == 1
-    _, (key, title, body) = loop.scheduled[0]
+    _, (key, title, body, *_) = loop.scheduled[0]
 
     with patch("navig.notify.dispatch", new=AsyncMock(return_value=_failed_fanout())):
         await h._send(key, title, body)
@@ -265,7 +265,7 @@ async def test_delivered_error_stays_deduped():
     loop = _DummyLoop()
     h = NotifyErrorHandler(loop)
     h.emit(_record("navig.gateway", "kaboom"))
-    _, (key, title, body) = loop.scheduled[0]
+    _, (key, title, body, *_) = loop.scheduled[0]
 
     with patch("navig.notify.dispatch", new=AsyncMock(return_value=_delivered_fanout())):
         await h._send(key, title, body)
@@ -286,7 +286,7 @@ async def test_a_raising_dispatch_keeps_the_rate_limit():
     loop = _DummyLoop()
     h = NotifyErrorHandler(loop)
     h.emit(_record("navig.gateway", "kaboom"))
-    _, (key, title, body) = loop.scheduled[0]
+    _, (key, title, body, *_) = loop.scheduled[0]
 
     with patch("navig.notify.dispatch", new=AsyncMock(side_effect=RuntimeError("dispatch bug"))):
         await h._send(key, title, body)
@@ -309,10 +309,33 @@ def test_the_body_reports_what_the_rate_limit_ate():
     h.emit(_record("navig.gateway", "fourth"))
     assert len(loop.scheduled) == 2
 
-    _, (_, _, body) = loop.scheduled[1]
+    _, (_, _, body, *_) = loop.scheduled[1]
     assert "+2 further error(s) suppressed" in body, (
         f"the drop count must be surfaced, not discarded; body was {body!r}"
     )
+
+
+
+async def test_a_failed_delivery_keeps_the_suppressed_count_for_the_retry():
+    """The drained storm count went out with a notification that reached nobody — and
+    was gone, so the retry under-reported the storm again."""
+    from unittest.mock import AsyncMock, patch
+
+    loop = _DummyLoop()
+    h = NotifyErrorHandler(loop)
+    h._throttle = _Throttle(window_s=1000.0, max_per_window=1, cooldown_s=0.0)
+    h.emit(_record("navig.gateway", "first"))
+    for _ in range(3):
+        h.emit(_record("navig.gateway", "storm"))  # suppressed — window full
+    h._throttle.max_per_window = 5
+    h.emit(_record("navig.gateway", "carrier"))    # carries the +3
+    fn, args = loop.scheduled[1]
+    assert "+3 further error(s) suppressed" in args[2]
+
+    with patch("navig.notify.dispatch", new=AsyncMock(return_value=_failed_fanout())):
+        await h._send(args[0], args[1], args[2], suppressed=args[3])
+
+    assert h._throttle.drain_suppressed() == 3, "the undelivered count must be restored"
 
 
 # ── deploy reporter robustness ────────────────────────────────────────────────

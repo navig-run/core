@@ -4768,6 +4768,170 @@
     },
     {
       "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig android current"
+      ],
+      "handler": "cmd_android_current",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig android current",
+      "since": "",
+      "status": "stable",
+      "summary": "Show the foreground window \u2014 `package/activity` of what is on screen.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "packages",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig android disable"
+      ],
+      "handler": "cmd_android_disable",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig android disable",
+      "since": "",
+      "status": "stable",
+      "summary": "Disable package(s) for the current user (pm disable-user --user 0).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig android disabled"
+      ],
+      "handler": "cmd_android_disabled",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig android disabled",
+      "since": "",
+      "status": "stable",
+      "summary": "List disabled packages (`pm list packages -d`).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig android dump"
+      ],
+      "handler": "cmd_android_dump",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--interactive/--all",
+            "-i"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig android dump",
+      "since": "",
+      "status": "stable",
+      "summary": "Dump the accessibility tree (uiautomator) with @eN refs and the focused node.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "packages",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig android enable"
+      ],
+      "handler": "cmd_android_enable",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig android enable",
+      "since": "",
+      "status": "stable",
+      "summary": "Re-enable package(s) disabled with `disable` (pm enable).",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [
         {
           "name": "args",
@@ -4785,6 +4949,282 @@
       "since": "",
       "status": "stable",
       "summary": "Pass arguments straight through to the fastboot binary (device in bootloader).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "state",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig android ime"
+      ],
+      "handler": "cmd_android_ime",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig android ime",
+      "since": "",
+      "status": "stable",
+      "summary": "Show or hide the on-screen keyboard for hardware keys (show_ime_with_hard_keyboard).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig android input erase"
+      ],
+      "handler": "input_erase",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--count"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig android input erase",
+      "since": "",
+      "status": "stable",
+      "summary": "Clear a text field with backspaces (adb has no \"clear text\" verb).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "key",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig android input key"
+      ],
+      "handler": "input_key",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig android input key",
+      "since": "",
+      "status": "stable",
+      "summary": "Send a key event (names or raw keycodes).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "direction",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig android input scroll"
+      ],
+      "handler": "input_scroll",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--percent"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig android input scroll",
+      "since": "",
+      "status": "stable",
+      "summary": "Scroll the focused scrollable by a fraction of the screen.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "x1",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "y1",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "x2",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "y2",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig android input swipe"
+      ],
+      "handler": "input_swipe",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--duration"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig android input swipe",
+      "since": "",
+      "status": "stable",
+      "summary": "Swipe/drag between two pixel coordinates (same point + long duration = long-press).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "x",
+          "required": false,
+          "variadic": false
+        },
+        {
+          "name": "y",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig android input tap"
+      ],
+      "handler": "input_tap",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--ref"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig android input tap",
+      "since": "",
+      "status": "stable",
+      "summary": "Tap a pixel coordinate, or an element by its @eN ref from `dump`.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "text",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig android input text"
+      ],
+      "handler": "input_text",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig android input text",
+      "since": "",
+      "status": "stable",
+      "summary": "Type ASCII text into the focused field (spaces handled; non-ASCII is refused).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "package",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig android launch"
+      ],
+      "handler": "cmd_android_launch",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig android launch",
+      "since": "",
+      "status": "stable",
+      "summary": "Launch an app by package name (its launcher activity).",
       "tags": []
     },
     {
@@ -4850,6 +5290,41 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "command",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig android shell"
+      ],
+      "handler": "cmd_android_shell",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--timeout"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig android shell",
+      "since": "",
+      "status": "stable",
+      "summary": "Run one on-device shell command and print its output (exit code = adb's).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "zip-path",
           "required": true,
           "variadic": false
@@ -4880,6 +5355,64 @@
       "since": "",
       "status": "stable",
       "summary": "adb sideload a zip (device must be in recovery). Consent + --yes required.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "package",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig android stop"
+      ],
+      "handler": "cmd_android_stop",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig android stop",
+      "since": "",
+      "status": "stable",
+      "summary": "Force-stop an app.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig android wake"
+      ],
+      "handler": "cmd_android_wake",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig android wake",
+      "since": "",
+      "status": "stable",
+      "summary": "Wake the screen (KEYCODE_WAKEUP) \u2014 a sleeping TV/phone screenshots black.",
       "tags": []
     },
     {
@@ -17717,7 +18250,14 @@
       ],
       "handler": "config_show_cmd",
       "module": "navig.commands.config",
-      "options": [],
+      "options": [
+        {
+          "flags": [
+            "--include-secrets"
+          ],
+          "takes_value": false
+        }
+      ],
       "path": "navig config show",
       "since": "",
       "status": "stable",
@@ -31307,7 +31847,7 @@
       "path": "navig email edge deploy",
       "since": "",
       "status": "stable",
-      "summary": "Deploy the Worker from the plugin's edge/ folder (uses wrangler's own login).",
+      "summary": "Deploy the Worker from the plugin's edge_worker/ folder (uses wrangler's own login).",
       "tags": []
     },
     {
@@ -51253,7 +51793,7 @@
       "arguments": [
         {
           "name": "spec",
-          "required": true,
+          "required": false,
           "variadic": false
         }
       ],
@@ -51282,6 +51822,12 @@
             "--dry-run"
           ],
           "takes_value": false
+        },
+        {
+          "flags": [
+            "--from"
+          ],
+          "takes_value": true
         }
       ],
       "path": "navig install add",
@@ -51335,6 +51881,28 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig install freeze"
+      ],
+      "handler": "install_freeze",
+      "module": "navig.commands.install",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig install freeze",
+      "since": "",
+      "status": "stable",
+      "summary": "Print installed assets as specs pinned to their commit \u2014 a lock file.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig install list"
       ],
       "handler": "install_list",
@@ -51379,7 +51947,7 @@
       "path": "navig install remove",
       "since": "",
       "status": "stable",
-      "summary": "Remove an installed skill or space. Asks first; the folder is deleted.",
+      "summary": "Remove an installed asset of any kind. Asks first; the folder is deleted.",
       "tags": []
     },
     {
@@ -51492,12 +52060,18 @@
             "--dry-run"
           ],
           "takes_value": false
+        },
+        {
+          "flags": [
+            "--all"
+          ],
+          "takes_value": false
         }
       ],
       "path": "navig install update",
       "since": "",
       "status": "stable",
-      "summary": "Update an installed asset by reinstalling it from its source.",
+      "summary": "Update an installed asset by reinstalling it from the source it was installed from.",
       "tags": []
     },
     {
@@ -57033,6 +57607,170 @@
     },
     {
       "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig mobile android current"
+      ],
+      "handler": "cmd_android_current",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile android current",
+      "since": "",
+      "status": "stable",
+      "summary": "Show the foreground window \u2014 `package/activity` of what is on screen.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "packages",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig mobile android disable"
+      ],
+      "handler": "cmd_android_disable",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile android disable",
+      "since": "",
+      "status": "stable",
+      "summary": "Disable package(s) for the current user (pm disable-user --user 0).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig mobile android disabled"
+      ],
+      "handler": "cmd_android_disabled",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile android disabled",
+      "since": "",
+      "status": "stable",
+      "summary": "List disabled packages (`pm list packages -d`).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig mobile android dump"
+      ],
+      "handler": "cmd_android_dump",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--interactive/--all",
+            "-i"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile android dump",
+      "since": "",
+      "status": "stable",
+      "summary": "Dump the accessibility tree (uiautomator) with @eN refs and the focused node.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "packages",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig mobile android enable"
+      ],
+      "handler": "cmd_android_enable",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile android enable",
+      "since": "",
+      "status": "stable",
+      "summary": "Re-enable package(s) disabled with `disable` (pm enable).",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [
         {
           "name": "args",
@@ -57050,6 +57788,282 @@
       "since": "",
       "status": "stable",
       "summary": "Pass arguments straight through to the fastboot binary (device in bootloader).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "state",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile android ime"
+      ],
+      "handler": "cmd_android_ime",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile android ime",
+      "since": "",
+      "status": "stable",
+      "summary": "Show or hide the on-screen keyboard for hardware keys (show_ime_with_hard_keyboard).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig mobile android input erase"
+      ],
+      "handler": "input_erase",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--count"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig mobile android input erase",
+      "since": "",
+      "status": "stable",
+      "summary": "Clear a text field with backspaces (adb has no \"clear text\" verb).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "key",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile android input key"
+      ],
+      "handler": "input_key",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig mobile android input key",
+      "since": "",
+      "status": "stable",
+      "summary": "Send a key event (names or raw keycodes).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "direction",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile android input scroll"
+      ],
+      "handler": "input_scroll",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--percent"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig mobile android input scroll",
+      "since": "",
+      "status": "stable",
+      "summary": "Scroll the focused scrollable by a fraction of the screen.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "x1",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "y1",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "x2",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "y2",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile android input swipe"
+      ],
+      "handler": "input_swipe",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--duration"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig mobile android input swipe",
+      "since": "",
+      "status": "stable",
+      "summary": "Swipe/drag between two pixel coordinates (same point + long duration = long-press).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "x",
+          "required": false,
+          "variadic": false
+        },
+        {
+          "name": "y",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile android input tap"
+      ],
+      "handler": "input_tap",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--ref"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig mobile android input tap",
+      "since": "",
+      "status": "stable",
+      "summary": "Tap a pixel coordinate, or an element by its @eN ref from `dump`.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "text",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile android input text"
+      ],
+      "handler": "input_text",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig mobile android input text",
+      "since": "",
+      "status": "stable",
+      "summary": "Type ASCII text into the focused field (spaces handled; non-ASCII is refused).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "package",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile android launch"
+      ],
+      "handler": "cmd_android_launch",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig mobile android launch",
+      "since": "",
+      "status": "stable",
+      "summary": "Launch an app by package name (its launcher activity).",
       "tags": []
     },
     {
@@ -57115,6 +58129,41 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "command",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile android shell"
+      ],
+      "handler": "cmd_android_shell",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--timeout"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig mobile android shell",
+      "since": "",
+      "status": "stable",
+      "summary": "Run one on-device shell command and print its output (exit code = adb's).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "zip-path",
           "required": true,
           "variadic": false
@@ -57145,6 +58194,64 @@
       "since": "",
       "status": "stable",
       "summary": "adb sideload a zip (device must be in recovery). Consent + --yes required.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "package",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile android stop"
+      ],
+      "handler": "cmd_android_stop",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig mobile android stop",
+      "since": "",
+      "status": "stable",
+      "summary": "Force-stop an app.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig mobile android wake"
+      ],
+      "handler": "cmd_android_wake",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile android wake",
+      "since": "",
+      "status": "stable",
+      "summary": "Wake the screen (KEYCODE_WAKEUP) \u2014 a sleeping TV/phone screenshots black.",
       "tags": []
     },
     {
@@ -82569,6 +83676,12 @@
             "-y"
           ],
           "takes_value": false
+        },
+        {
+          "flags": [
+            "--published"
+          ],
+          "takes_value": false
         }
       ],
       "path": "navig space check",
@@ -82773,6 +83886,12 @@
             "--no-interactive",
             "--yes",
             "-y"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--published"
           ],
           "takes_value": false
         }
@@ -98611,7 +99730,7 @@
       "tags": []
     }
   ],
-  "generated_at": "2026-12-19T23:10:35.385104+00:00",
+  "generated_at": "2026-12-23T09:05:57.759795+00:00",
   "groups": {
     "action": "Manage quick actions (stored shortcuts)",
     "agent": "Manage autonomous agent mode",
@@ -98620,7 +99739,7 @@
     "ai": "AI-powered assistance for diagnostics, optimization, and knowledge",
     "alexa": "Run the official Alexa Custom Skill for NAVIG, and \u2014 optionally \u2014 the unofficial Alexa Media Player integration (device list, announcements, routines).",
     "alice": "Run a Yandex Dialog (\u043d\u0430\u0432\u044b\u043a \u0410\u043b\u0438\u0441\u044b) webhook for NAVIG, generate the console settings, and control Yandex Station / smart-home devices via api.iot.yandex.net.",
-    "android": "\ud83e\udd16 Android-only ops (logcat, connect, fastboot, sideload\u2026).",
+    "android": "\ud83e\udd16 Android-only ops (logcat, connect, dump/input, app control, fastboot, sideload\u2026).",
     "antivirus": "\ud83d\udee1  Antivirus: extension malware/PUP scan \u00b7 registry audit \u00b7 profile recovery \u00b7 system scan",
     "app": "Manage apps on hosts",
     "approve": "Human approval system for agent actions",
@@ -98826,5 +99945,5 @@
     "wut": "Show what NAVIG thinks is happening (context snapshot)"
   },
   "schema_version": "1.0.0",
-  "total": 2823
+  "total": 2856
 }

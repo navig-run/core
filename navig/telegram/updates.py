@@ -65,9 +65,16 @@ def corrected_webhook_url(webhook_url: str | None, cfg=None) -> str | None:
 
         cfg = Config()
 
-    if str(cfg.get("cloud.mode", "") or "").lower() != "lighthouse":
+    # Mirror GatewayServer._start_cloud_manager: the uplink runs when an edge is
+    # known (config, else NAVIG_LIGHTHOUSE_URL) and the mode is "" or "lighthouse".
+    # Requiring an explicit mode here left those supported installs unrepaired.
+    import os
+
+    if str(cfg.get("cloud.mode", "") or "").strip().lower() not in ("", "lighthouse"):
         return None
-    edge = str(cfg.get("cloud.lighthouse_url", "") or "").strip()
+    edge = str(
+        cfg.get("cloud.lighthouse_url", "") or os.environ.get("NAVIG_LIGHTHOUSE_URL", "") or ""
+    ).strip()
     api_key = str(cfg.get("deck.api_key", "") or "").strip()
     if not edge or not api_key:
         return None

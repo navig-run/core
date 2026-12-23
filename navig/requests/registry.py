@@ -272,14 +272,22 @@ class RequestRegistry:
         so keep blocking producers on a distinct source.
         """
         victims = [rid for rid, r in self._pending.items() if r.source == source]
+        removed: list[UserRequest] = []
         for rid in victims:
-            self._pending.pop(rid, None)
+            req = self._pending.pop(rid, None)
             self._callbacks.pop(rid, None)
             fut = self._futures.pop(rid, None)
             if fut and not fut.done():
                 fut.cancel()
+            if req is not None:
+                req.status = "replaced"
+                removed.append(req)
         if victims:
             logger.info("Replaced %d pending request(s) from source=%s", len(victims), source)
+        # Tell the listeners, so an open Inbox drops the ask instead of keeping a
+        # stale one whose answer would 404.
+        for req in removed:
+            await self._notify(req)
         return len(victims)
 
     # ── internals ────────────────────────────────────────────────

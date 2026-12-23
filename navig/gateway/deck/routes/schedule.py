@@ -174,7 +174,7 @@ async def handle_deck_reminders_create(request: "web.Request") -> "web.Response"
             user_id = int(user_id_raw)
         if chat_id_raw is not None:
             chat_id = int(chat_id_raw)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return _err("user_id and chat_id must be integers", status=400)
     if not user_id or not chat_id:
         return _err("no Telegram allowed_users configured — provide user_id+chat_id", status=400)
@@ -308,7 +308,7 @@ async def handle_deck_crons_create(request: "web.Request") -> "web.Response":
         timeout = int(timeout_raw) if timeout_raw is not None else None
         if timeout is not None and timeout <= 0:
             return _err("'timeout_seconds' must be positive", status=400)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return _err("invalid 'timeout_seconds'", status=400)
     try:
         cs = _cron_service(request)
@@ -326,6 +326,16 @@ async def handle_deck_crons_create(request: "web.Request") -> "web.Response":
         return _err(str(exc))
 
 
+def _stored_cron_schedule(request: "web.Request", job_id: str) -> str | None:
+    """The schedule *job_id* currently has, or ``None`` when it cannot be read."""
+    try:
+        job = _cron_service(request).get_job(job_id)
+    except Exception:  # noqa: BLE001 — absent/unreadable = "not the same schedule"
+        logger.debug("stored cron schedule unavailable for %s", job_id, exc_info=True)
+        return None
+    return job.schedule if job is not None else None
+
+
 async def handle_deck_cron_update(request: "web.Request") -> "web.Response":
     job_id = request.match_info.get("job_id", "")
     body = await _read_body(request)
@@ -338,7 +348,10 @@ async def handle_deck_cron_update(request: "web.Request") -> "web.Response":
         updates["name"] = name
     if "schedule" in body:
         schedule = str(body.get("schedule") or "").strip()
-        sched_err = _schedule_error(schedule, yearly=body.get("yearly"))
+        # An editor resends the stored schedule with every edit: an unchanged one was
+        # already accepted, so it needs no fresh yearly opt-in (no client sends one).
+        unchanged = schedule == _stored_cron_schedule(request, job_id)
+        sched_err = _schedule_error(schedule, yearly=body.get("yearly") or unchanged)
         if sched_err:
             return _err(sched_err, status=400)
         updates["schedule"] = schedule
@@ -350,7 +363,7 @@ async def handle_deck_cron_update(request: "web.Request") -> "web.Response":
     if "timeout_seconds" in body:
         try:
             timeout = int(body["timeout_seconds"])
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             return _err("invalid 'timeout_seconds'", status=400)
         if timeout <= 0:
             return _err("'timeout_seconds' must be positive", status=400)
@@ -468,6 +481,20 @@ def _trigger_manager():
     return TriggerManager(config_manager=SimpleNamespace(global_config_dir=paths.config_dir()))
 
 
+def _triggers_unreadable(mgr) -> "web.Response | None":
+    """An error response when triggers.yaml could not be read, else ``None``.
+
+    A failed load leaves the manager EMPTY: answering from it would report "no
+    triggers" (200) or "trigger not found" (404) for a file that has triggers.
+    """
+    if not mgr.load_failed:
+        return None
+    return _err(
+        "triggers.yaml could not be read — fix or move it, then retry",
+        status=503,
+    )
+
+
 def _build_trigger_action(body: dict[str, Any]):
     from navig.commands.triggers import ActionType, TriggerAction  # noqa: PLC0415
 
@@ -485,6 +512,8 @@ def _build_trigger_action(body: dict[str, Any]):
 async def handle_deck_triggers_list(request: "web.Request") -> "web.Response":
     try:
         mgr = _trigger_manager()
+        if (unreadable := _triggers_unreadable(mgr)) is not None:
+            return unreadable
         triggers = [t.to_dict() for t in mgr.list_triggers()]
         return _ok({"count": len(triggers), "triggers": triggers})
     except Exception as exc:
@@ -504,7 +533,9 @@ async def handle_deck_triggers_create(request: "web.Request") -> "web.Response":
             status=400,
         )
     schedule = str(body.get("schedule") or "").strip()
-    if trigger_type == "schedule" and schedule:
+    if trigger_type == "schedule":
+        if not schedule:
+            return _err("'schedule' is required for schedule triggers", status=400)
         sched_err = _schedule_error(schedule, yearly=body.get("yearly"))
         if sched_err:
             return _err(sched_err, status=400)
@@ -527,6 +558,8 @@ async def handle_deck_triggers_create(request: "web.Request") -> "web.Response":
             max_fires_per_hour=int(body.get("max_fires_per_hour", 10)),
         )
         mgr = _trigger_manager()
+        if (unreadable := _triggers_unreadable(mgr)) is not None:
+            return unreadable
         if not mgr.add_trigger(trigger):
             return _err(f"trigger '{trigger.id}' already exists", status=409)
         return _ok(trigger.to_dict(), status=201)
@@ -545,6 +578,8 @@ async def handle_deck_trigger_update(request: "web.Request") -> "web.Response":
     body = await _read_body(request)
     try:
         mgr = _trigger_manager()
+        if (unreadable := _triggers_unreadable(mgr)) is not None:
+            return unreadable
         trigger = mgr.get_trigger(trigger_id)
         if trigger is None:
             return _err("trigger not found", status=404)
@@ -566,10 +601,18 @@ async def handle_deck_trigger_update(request: "web.Request") -> "web.Response":
         if "schedule" in body:
             schedule = str(body.get("schedule") or "").strip()
             if schedule:
-                sched_err = _schedule_error(schedule, yearly=body.get("yearly"))
+                sched_err = _schedule_error(
+                    schedule, yearly=body.get("yearly") or schedule == trigger.schedule
+                )
                 if sched_err:
                     return _err(sched_err, status=400)
             trigger.schedule = schedule
+        if (
+            ("type" in body or "schedule" in body)
+            and trigger.type.value == "schedule"
+            and not trigger.schedule
+        ):
+            return _err("'schedule' is required for schedule triggers", status=400)
         if "cooldown_seconds" in body:
             trigger.cooldown_seconds = int(body["cooldown_seconds"])
         if "max_fires_per_hour" in body:
@@ -597,6 +640,8 @@ async def handle_deck_trigger_delete(request: "web.Request") -> "web.Response":
     trigger_id = request.match_info.get("trigger_id", "")
     try:
         mgr = _trigger_manager()
+        if (unreadable := _triggers_unreadable(mgr)) is not None:
+            return unreadable
         if not mgr.remove_trigger(trigger_id):
             return _err("trigger not found", status=404)
         return _ok({"deleted": trigger_id})
@@ -610,6 +655,8 @@ def _trigger_toggle_handler(enable: bool):
         trigger_id = request.match_info.get("trigger_id", "")
         try:
             mgr = _trigger_manager()
+            if (unreadable := _triggers_unreadable(mgr)) is not None:
+                return unreadable
             ok = mgr.enable_trigger(trigger_id) if enable else mgr.disable_trigger(trigger_id)
             if not ok:
                 return _err("trigger not found", status=404)
@@ -636,6 +683,8 @@ async def handle_deck_trigger_fire(request: "web.Request") -> "web.Response":
     dry_run = bool(body.get("dry_run", False))
     try:
         mgr = _trigger_manager()
+        if (unreadable := _triggers_unreadable(mgr)) is not None:
+            return unreadable
         loop = asyncio.get_event_loop()
         result = await loop.run_in_executor(
             None, lambda: mgr.fire_trigger(trigger_id, dry_run=dry_run)

@@ -71,6 +71,35 @@ async def test_dev_mode_keeps_its_stricter_rule(telegram_only, monkeypatch):
     assert await _status() == 401
 
 
-async def test_without_the_lockdown_the_stream_is_open(monkeypatch):
+async def test_without_the_lockdown_the_local_app_needs_no_credential(monkeypatch):
+    # "Open" used to mean open to everyone; it now means this machine's own client
+    # (tests/gateway/test_event_stream_needs_a_credential.py covers every other caller).
     monkeypatch.setitem(auth._deck_config, "telegram_only", False)
+    monkeypatch.setitem(auth._deck_config, "dev_mode", False)
     assert await _status() == 200
+    assert await _status({"Origin": "https://evil.example"}) == 401
+    assert await _status({"X-Navig-Via": "lighthouse"}) == 401
+
+
+async def test_a_missing_bot_token_is_the_logged_reason(telegram_only, monkeypatch, navig_log_capture):
+    """With initData presented but no server-side bot token the stream logged "no
+    initData presented" — blaming the client for a server misconfiguration."""
+    monkeypatch.setitem(auth._deck_config, "bot_token", "")
+    app = web.Application()
+    app.router.add_get("/api/events", handle_api_events)
+    server = TestServer(app, host="127.0.0.1")
+    await server.start_server()
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(
+                f"http://127.0.0.1:{server.port}/api/events",
+                params={"init_data": "auth_date=1&hash=00"},
+                headers={"Accept": "text/event-stream", "X-Navig-Via": "lighthouse"},
+                timeout=aiohttp.ClientTimeout(total=5),
+            ) as resp:
+                assert resp.status == 401
+    finally:
+        await server.close()
+
+    lines = [m for m in navig_log_capture if "SSE /api/events unauthorized" in m]
+    assert lines and "bot token" in lines[-1], lines

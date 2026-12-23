@@ -31,9 +31,12 @@ class _CM:
 @pytest.fixture
 def cm(monkeypatch):
     import navig.config
+    import navig.core
 
     fake = _CM()
     monkeypatch.setattr(navig.config, "get_config_manager", lambda *a, **k: fake)
+    # The bot-side switches read the merged ``Config()``.
+    monkeypatch.setattr(navig.core, "Config", lambda: fake)
     return fake
 
 
@@ -134,3 +137,23 @@ def test_get_lists_every_feature(cm):
     assert resp.status == 200 and body["ok"] is True
     assert [r["id"] for r in body["features"]] == [f.id for f in tf.FEATURES]
     assert [g["id"] for g in body["groups"]] == list(tf.GROUP_ORDER)
+
+
+@pytest.mark.parametrize("switch", ["tiktok_cards", "tiktok_cover", "music_links"])
+def test_link_switches_read_off_without_the_download_plugin(cm, monkeypatch, switch):
+    import sys
+
+    for name in ("navig_download", "navig.telegram.tiktok_actions", "navig.telegram.music_actions"):
+        monkeypatch.setitem(sys.modules, name, None)  # any import of it raises
+    feature = tf._BY_ID[switch]
+    status, body = _post({"id": switch, "enabled": False})
+    assert status == 200, body
+    assert cm.data[feature.key] is False and body["feature"]["enabled"] is False
+
+
+def test_rich_messages_follows_the_project_override(cm, monkeypatch):
+    import navig.core
+
+    monkeypatch.setattr(navig.core, "Config", lambda: _CM({"telegram.rich_messages": False}))
+    row = next(r for r in tf.list_features()["features"] if r["id"] == "rich_messages")
+    assert row["enabled"] is False

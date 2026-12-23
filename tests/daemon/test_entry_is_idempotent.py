@@ -17,6 +17,8 @@ only safe once a duplicate launch is a no-op.
 from __future__ import annotations
 
 import os
+import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -49,6 +51,19 @@ def _recorded_pid_is_a_daemon(monkeypatch):
 
     monkeypatch.setattr(
         supervisor.NavigDaemon, "_verify_daemon_pid", staticmethod(lambda pid: True)
+    )
+
+
+def _observe_dotenv(monkeypatch, tmp_path, calls: list[str]) -> None:
+    """Make `.env` loading observable: a candidate file exists and `load_dotenv` records.
+
+    Without this the dotenv branch is invisible -- `python-dotenv` may be absent and no
+    candidate `.env` may exist -- so moving it above the guard would leave tests green.
+    """
+    monkeypatch.setenv("NAVIG_CONFIG_DIR", str(tmp_path))
+    (tmp_path / ".env").write_text("NAVIG_TEST_ONLY=1\n", encoding="utf-8")
+    monkeypatch.setitem(
+        sys.modules, "dotenv", SimpleNamespace(load_dotenv=lambda _p: calls.append("dotenv"))
     )
 
 
@@ -85,7 +100,7 @@ def test_a_duplicate_launch_returns_rather_than_raising(monkeypatch) -> None:
     assert entry.main() is None
 
 
-def test_the_guard_runs_before_any_heavy_work(monkeypatch) -> None:
+def test_the_guard_runs_before_any_heavy_work(monkeypatch, tmp_path) -> None:
     """Cheap check first — a duplicate launch must not load .env or config.
 
     NavigDaemon is stubbed even though the guard should stop us reaching it: if
@@ -96,6 +111,7 @@ def test_the_guard_runs_before_any_heavy_work(monkeypatch) -> None:
     import navig.daemon.supervisor as supervisor
 
     calls: list[str] = []
+    _observe_dotenv(monkeypatch, tmp_path, calls)
     monkeypatch.setattr(supervisor.NavigDaemon, "is_running", staticmethod(lambda: True))
     monkeypatch.setattr(supervisor.NavigDaemon, "read_pid", staticmethod(lambda: 7))
     monkeypatch.setattr(entry, "_load_config", lambda: calls.append("config") or {})
@@ -137,11 +153,16 @@ def test_the_guard_runs_before_any_heavy_work(monkeypatch) -> None:
     assert calls == [], f"a duplicate launch did work it should have skipped: {calls}"
 
 
-def test_a_normal_start_is_NOT_blocked(monkeypatch) -> None:
-    """The guard must not become a reason a real daemon never starts."""
+def test_a_normal_start_is_NOT_blocked(monkeypatch, tmp_path) -> None:
+    """The guard must not become a reason a real daemon never starts.
+
+    Also the positive control for `_observe_dotenv`: a normal start DOES load `.env`, so
+    an empty `calls` in the duplicate-launch test means the guard stopped it.
+    """
     import navig.daemon.supervisor as supervisor
 
     started: list[str] = []
+    _observe_dotenv(monkeypatch, tmp_path, started)
     monkeypatch.setattr(supervisor.NavigDaemon, "is_running", staticmethod(lambda: False))
     monkeypatch.setattr(entry, "_load_config", lambda: {"telegram_bot": False})
 
@@ -154,7 +175,9 @@ def test_a_normal_start_is_NOT_blocked(monkeypatch) -> None:
 
     monkeypatch.setattr(supervisor, "NavigDaemon", _FakeDaemon)
     entry.main()
-    assert started == ["ran"], "no daemon was running, so main() had to start one"
+    assert started == ["dotenv", "ran"], (
+        "no daemon was running, so main() had to load .env and start one"
+    )
 
 
 def test_an_unreadable_pid_file_falls_through_to_starting(monkeypatch) -> None:

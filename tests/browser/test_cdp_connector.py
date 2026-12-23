@@ -279,16 +279,18 @@ def test_an_exhausted_window_falls_back_to_an_os_assigned_port(monkeypatch):
     available" on a host with tens of thousands of free ports.
 
     Simulated here by making every port in the window look occupied, which drives the
-    loop to exhaustion without depending on the host's own reservations.
+    loop to exhaustion without depending on the host's own reservations. The OS fallback is
+    stubbed too, so the result does not depend on the host's ephemeral range; the real bind
+    is proved by the test below.
     """
     monkeypatch.setattr(
         t, "probe_port",
         lambda port, timeout=0.4: t.CDPTarget(port=port, browser="C", endpoint="e"),
     )
+    monkeypatch.setattr(t, "_os_assigned_port", lambda: 50123)
     port = t.find_free_port(start=9222, count=5)
 
-    assert port is not None, "a machine with free ports must never report none available"
-    assert not (9222 <= port < 9227), f"{port} came from the window that was exhausted"
+    assert port == 50123, f"{port} did not come from the OS-assigned fallback"
 
 
 def test_the_port_it_returns_can_actually_be_bound(monkeypatch):
@@ -302,6 +304,7 @@ def test_the_port_it_returns_can_actually_be_bound(monkeypatch):
         lambda port, timeout=0.4: t.CDPTarget(port=port, browser="C", endpoint="e"),
     )
     port = t.find_free_port(start=9222, count=5)
+    assert port is not None, "no port returned"
 
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", port))  # raises if the port is unusable
@@ -535,9 +538,14 @@ class TestDefaultSessionPort:
 
         from navig.browser import cdp_actions
         released = []
-        monkeypatch.setattr(cdp_actions, "_rt", lambda coro: released.append(coro) or None,
-                            raising=False)
+        # detach() imports the runtime's `run` locally, so patch it where it is defined.
+        def _fake_run(coro):
+            released.append(coro)
+            coro.close()
+
+        monkeypatch.setattr(cdp_runtime, "run", _fake_run)
 
         res = cdp_actions.detach()
         assert res["ok"] is True
+        assert released, "the session release never reached the patched runtime"
         assert res["detached"] == 7245, "detach must follow the same resolution as stop"

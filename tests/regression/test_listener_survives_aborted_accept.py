@@ -263,3 +263,54 @@ def test_install_again_after_a_reset_does_not_wrap_its_own_wrapper(monkeypatch):
     assert accept_guard.install() is True
     assert not getattr(accept_guard.stdlib_accept, accept_guard._GUARD_MARK, False)
     assert _run_on_fresh_proactor(True, monkeypatch) == "served"
+
+
+@windows_only
+def test_the_guard_installs_on_the_python_310_signature(monkeypatch):
+    """Python 3.10 (supported by core) has the same listener-closing accept loop, but
+    without ``ssl_shutdown_timeout`` on ``_start_serving`` or ``_make_ssl_transport``."""
+    from asyncio import proactor_events
+    from asyncio.windows_events import IocpProactor
+
+    from navig.platform import accept_guard
+
+    def start_serving_310(
+        self, protocol_factory, sock, sslcontext=None, server=None, backlog=100,
+        ssl_handshake_timeout=None,
+    ):  # pragma: no cover — only its signature is read
+        raise AssertionError("the guard must replace this")
+
+    monkeypatch.setattr(proactor_events.BaseProactorEventLoop, "_start_serving", start_serving_310)
+    monkeypatch.setattr(IocpProactor, "accept", accept_guard.stdlib_accept or IocpProactor.accept)
+    monkeypatch.setattr(accept_guard, "_installed", False)
+    monkeypatch.setattr(accept_guard, "stdlib_start_serving", accept_guard.stdlib_start_serving)
+    monkeypatch.setattr(accept_guard, "stdlib_accept", accept_guard.stdlib_accept)
+    assert accept_guard.install() is True
+    guarded = proactor_events.BaseProactorEventLoop._start_serving
+    assert guarded is not start_serving_310
+
+    ssl_calls: list[dict] = []
+    scheduled: list = []
+
+    class _Done:
+        def result(self):
+            return object(), ("127.0.0.1", 1)
+
+    class _FakeLoop:
+        _debug = False
+
+        def call_soon(self, fn, *args):
+            scheduled.append(fn)
+
+        def _make_ssl_transport(self, *args, **kwargs):
+            ssl_calls.append(kwargs)
+
+        def is_closed(self):
+            return True
+
+    guarded(_FakeLoop(), lambda: object(), object(), sslcontext=object(), ssl_handshake_timeout=5)
+    scheduled[0](_Done())
+    assert ssl_calls == [
+        {"server_side": True, "extra": {"peername": ("127.0.0.1", 1)}, "server": None,
+         "ssl_handshake_timeout": 5}
+    ]

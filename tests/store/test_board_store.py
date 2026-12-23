@@ -246,3 +246,12 @@ def test_chain_carries_the_project_and_promoted_todos_keep_their_origin(store):
     assert todo["origin"] == "project"
     assert [t["id"] for t in store.list_todos(space="gaze")] == [todo["id"]]
 
+
+
+def test_move_with_expected_stage_is_a_compare_and_swap(store):
+    c = store.create_card("x")
+    store.move_card(c["id"], "done", actor="agent")
+    assert store.move_card(c["id"], "agent", expected_stage="in_progress") is None
+    assert store.get_card(c["id"])["stage"] == "done"
+    moved = store.move_card(c["id"], "agent", expected_stage="done")
+    assert moved is not None and moved["stage"] == "agent"

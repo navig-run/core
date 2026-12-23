@@ -94,3 +94,63 @@ async def test_enable_leaves_a_healthy_manager_untouched(monkeypatch):
     # A live manager short-circuits as already_running — never stopped, never replaced.
     assert events == []
     assert resp.status == 200
+
+
+class _LighthouseCfg(_Cfg):
+    """A self-hosted Lighthouse install: no public_url, a lighthouse_url, default mode."""
+
+    def get(self, key, default=None):
+        if key == "cloud.lighthouse_url":
+            return "wss://edge.example.workers.dev"
+        return default
+
+
+def _deny_relay(monkeypatch):
+    from types import SimpleNamespace
+
+    import navig.license as lic
+    import navig.license.relay_gate as gate
+
+    monkeypatch.setattr(lic, "current_status", lambda: None)
+    monkeypatch.setattr(
+        gate,
+        "evaluate_relay_access",
+        lambda _status: SimpleNamespace(allowed=False, reason="no_entitlement", banner="x"),
+    )
+
+
+async def test_lighthouse_retry_bypasses_the_relay_gate(monkeypatch):
+    cloud_mod = _patch_config(monkeypatch)
+    monkeypatch.setattr(cloud_mod, "_config", lambda: _LighthouseCfg())
+    monkeypatch.delenv("NAVIG_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("NAVIG_LIGHTHOUSE_URL", raising=False)
+    _deny_relay(monkeypatch)
+    events: list = []
+    gw = _FakeGateway(_FakeCM("error", events), events)
+
+    resp = await cloud_mod.handle_deck_cloud_enabled(_Req(gw, True))
+
+    # _start_cloud_manager exempts Lighthouse from the hosted-relay gate; the route
+    # must too. Pre-fix: 402 with events == ["stop"] — the uplink stopped for good.
+    assert resp.status == 200
+    assert events == ["stop", "start"]
+
+
+async def test_relay_denial_leaves_the_existing_manager_running(monkeypatch):
+    cloud_mod = _patch_config(monkeypatch)
+
+    class _HostedCfg(_Cfg):
+        def get(self, key, default=None):
+            return default
+
+    monkeypatch.setattr(cloud_mod, "_config", lambda: _HostedCfg())
+    monkeypatch.delenv("NAVIG_PUBLIC_URL", raising=False)
+    monkeypatch.delenv("NAVIG_LIGHTHOUSE_URL", raising=False)
+    _deny_relay(monkeypatch)
+    events: list = []
+    gw = _FakeGateway(_FakeCM("error", events), events)
+
+    resp = await cloud_mod.handle_deck_cloud_enabled(_Req(gw, True))
+
+    assert resp.status == 402
+    assert events == []  # gated BEFORE the stop: nothing torn down that won't restart

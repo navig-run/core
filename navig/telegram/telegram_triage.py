@@ -88,6 +88,12 @@ async def on_media_ready(channel: Any, media_id: int) -> None:
     if not settings.enabled:
         return
     try:
+        from navig.gateway.channels.telegram_extensions import is_enabled  # noqa: PLC0415
+
+        # The extension switch covers the filing, not just its buttons: with it off
+        # the callback gate rejects Undo, so nothing may be filed either.
+        if not is_enabled("inbox"):
+            return
         from navig.store.telegram_catalog import get_telegram_catalog  # noqa: PLC0415
 
         catalog = get_telegram_catalog()
@@ -96,6 +102,16 @@ async def on_media_ready(channel: Any, media_id: int) -> None:
             return
         chat_id = int(media.get("chat_id") or 0)
         if not settings.accepts_chat(chat_id):
+            return
+        # Re-analysis (the deck's refresh) must not file the same media twice, nor
+        # re-file what the operator kept or undid.
+        if media.get("id") is not None and InboxStore().triage_for_media(media["id"]):
+            return
+        # The sender passes the bot's own access gate before anything is classified,
+        # written or posted: the catalog records media from senders the gate
+        # refuses, and ``chat_ids`` only narrows where triage runs.
+        if not _sender_authorized(channel, catalog, media):
+            logger.debug("triage skipped media %s: sender not authorised", media_id)
             return
         payload: dict[str, Any] = {}
         if media.get("message_id"):
@@ -129,6 +145,17 @@ async def on_media_ready(channel: Any, media_id: int) -> None:
         )
     except Exception:  # noqa: BLE001 — a triage bug must never break the catalog
         logger.warning("triage hand-off failed for media %s", media_id, exc_info=True)
+
+
+def _sender_authorized(channel: Any, catalog: Any, media: dict[str, Any]) -> bool:
+    """The channel's access rule, applied to whoever sent this media (fails closed)."""
+    check = getattr(channel, "_is_user_authorized", None)
+    if check is None or not media.get("message_id"):
+        return False
+    chat_id = int(media.get("chat_id") or 0)
+    message = catalog.get_message_by_ref(chat_id, int(media["message_id"])) or {}
+    # Telegram group and channel ids are negative; a DM's chat id is the user's.
+    return bool(check(int(message.get("sender_id") or 0), chat_id, chat_id < 0))
 
 
 def _enrich_document(ctx: core.SourceContext) -> core.SourceContext:
@@ -278,8 +305,11 @@ def card_keyboard(
         dest = get_destination(destinations, kind)
         if dest is not None and dest.kind != (primary.kind if primary else "") and len(alts) < 2:
             alts.append(dest)
-    for index, dest in enumerate(alts):
-        row = [{"text": _button(dest.kind), "callback_data": f"{PREFIX}{item_id}:{index + 1}"}]
+    for dest in alts:
+        # By position among ALL destinations, the code the callback already reads for
+        # the picker: it cannot drift when an alternative is filtered out.
+        code = f"d{destinations.index(dest)}"
+        row = [{"text": _button(dest.kind), "callback_data": f"{PREFIX}{item_id}:{code}"}]
         rows.append(row)
     rows.append(
         [
@@ -574,7 +604,7 @@ def _kind_for_code(code: str, item: TriageItem, destinations: list[Destination])
         return None
     if code.startswith("d") and code[1:].isdigit():
         index = int(code[1:])
-        if 0 <= index < min(len(destinations), _PICKER_LIMIT):
+        if 0 <= index < len(destinations):
             return destinations[index].kind
     return None
 

@@ -94,3 +94,19 @@ async def test_url_network_error_returns_none(monkeypatch):
 
 async def test_empty_descriptor_returns_none():
     assert await attachment_bytes({}) is None
+
+
+async def test_url_fetch_gets_a_media_timeout_not_httpx_default(monkeypatch):
+    """With no timeout, safe_fetch's bare AsyncClient used httpx's 5 s default, so a
+    sizable asset on a slow CDN timed out and failed the whole media delivery."""
+    seen: dict = {}
+
+    async def _fake(url, policy, **kw):
+        seen.update(kw)
+        return _FakeResp(200, b"slowcdn")
+
+    monkeypatch.setattr("navig.net.ssrf.safe_fetch", _fake)
+    assert await attachment_bytes({"url": "https://cdn.example/big.mp4"}) == b"slowcdn"
+    timeout = seen.get("timeout")
+    assert timeout is not None
+    assert timeout.read > 5 and timeout.connect is not None

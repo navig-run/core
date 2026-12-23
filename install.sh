@@ -437,6 +437,21 @@ EOF
 }
 
 # ── PATH management ───────────────────────────────────────────
+# Append the PATH line to one profile file, once.
+_navig_persist_path() {
+    local rc="$1" bin_dir="$2"
+    if grep -qF "$bin_dir" "$rc" 2>/dev/null; then
+        return 0
+    fi
+    mkdir -p "$(dirname "$rc")" 2>/dev/null || true
+    if [ "$(_navig_shell_name)" = "fish" ]; then
+        printf '\nfish_add_path "%s" # navig\n' "$bin_dir" >> "$rc"
+    else
+        printf '\nexport PATH="%s:$PATH" # navig\n' "$bin_dir" >> "$rc"
+    fi
+    log_verbose "Appended to $rc"
+}
+
 fix_path() {
     local bin_dir="${1:-}"
     [ -z "$bin_dir" ] && return
@@ -452,16 +467,16 @@ fix_path() {
         row_warn "PATH" "no shell profile found — add $bin_dir to PATH yourself"
         return 0
     fi
-    if grep -qF "$bin_dir" "$rc" 2>/dev/null; then
-        return 0
+    _navig_persist_path "$rc" "$bin_dir"
+    # A new terminal that is not a login shell reads only the interactive rc.
+    local interactive=""
+    case "$(_navig_shell_name)" in
+        bash) interactive="$HOME/.bashrc" ;;
+        zsh)  interactive="$HOME/.zshrc" ;;
+    esac
+    if [ -n "$interactive" ] && [ "$interactive" != "$rc" ] && [ -f "$interactive" ]; then
+        _navig_persist_path "$interactive" "$bin_dir"
     fi
-    mkdir -p "$(dirname "$rc")" 2>/dev/null || true
-    if [ "$(_navig_shell_name)" = "fish" ]; then
-        printf '\nfish_add_path "%s" # navig\n' "$bin_dir" >> "$rc"
-    else
-        printf '\nexport PATH="%s:$PATH" # navig\n' "$bin_dir" >> "$rc"
-    fi
-    log_verbose "Appended to $rc"
 }
 
 # ── Install navig into the managed runtime ────────────────────
@@ -541,7 +556,9 @@ _navig_self_chain() {
     local pid=$$ guard=0
     while [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null && [ "$guard" -lt 32 ]; do
         printf '%s\n' "$pid"
-        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+        # Best-effort: under inherit_errexit a failing `ps` (BusyBox without -p) would
+        # otherwise abort the whole uninstall; a shorter skip list is the safe outcome.
+        pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ') || pid=""
         guard=$((guard + 1))
     done
 }
@@ -741,6 +758,18 @@ _action_is_reinstall() {
     [ "${1:-}" = "reinstall" ] || [ "${1:-}" = "repair" ]
 }
 
+# The extras the CURRENT runtime carries, so a reinstall/repair (which deletes the runtime)
+# rebuilds the same capabilities. Only `interactive` was ever reinstalled, so an enabled
+# Twilio SMS channel came back without its SDK and refused to register. Probed from the old
+# venv BEFORE teardown; prints a comma list for `navig[...]`.
+_navig_install_extras() {
+    local extras="interactive"
+    if [ -x "$RUNTIME_VENV_PY" ] && "$RUNTIME_VENV_PY" -c "import twilio" >/dev/null 2>&1; then
+        extras="$extras,sms"
+    fi
+    printf '%s' "$extras"
+}
+
 _actions_help() {
     printf '%s' "$_NAVIG_ACTIONS" | sed 's/ / | /g'
 }
@@ -845,6 +874,7 @@ main() {
     # uninstall_navig's whole preserve_data=1 path was written for it and unreachable.
     # User data is preserved; only the managed runtime, shim and PATH lines go, and the
     # install below re-adds the PATH lines idempotently (fix_path).
+    local extras; extras=$(_navig_install_extras)
     if _action_is_reinstall "$_ACTION"; then
         if [ -d "$RUNTIME_DIR" ] || [ -e "$SHIM_PATH" ]; then
             print_section "Reinstall"
@@ -880,8 +910,8 @@ main() {
 
     # ── Install ───────────────────────────────────────────────
     print_section "Install"
-    local spec="navig[interactive]"
-    [ -n "$_VERSION" ] && spec="navig[interactive]==$_VERSION"
+    local spec="navig[$extras]"
+    [ -n "$_VERSION" ] && spec="navig[$extras]==$_VERSION"
     # NAVIG_INSTALL_SPEC: install THIS spec (a local wheel or path) instead of the PyPI
     # release — how the clean-machine CI tier installs the tree under test.
     [ -n "${NAVIG_INSTALL_SPEC:-}" ] && spec="$NAVIG_INSTALL_SPEC"
@@ -892,7 +922,7 @@ main() {
                 "navig install failed" \
                 "uv exited with a non-zero code while installing navig into the runtime." \
                 "Run manually to see the full output." \
-                "$UV_EXE pip install --python \"$RUNTIME_VENV_PY\" --upgrade navig[interactive]"
+                "$UV_EXE pip install --python \"$RUNTIME_VENV_PY\" --upgrade \"$spec\""
             exit 1
         }
     fi

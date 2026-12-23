@@ -63,6 +63,10 @@ def test_the_declared_adapter_takes_no_required_arguments(
     for an uncaught crash in the caller."""
     module = importlib.import_module(module_path)
     adapter_cls = getattr(module, adapter_class)
+    assert inspect.isclass(adapter_cls), (
+        f"channel {channel!r} declares adapter_class={adapter_class!r}, which is a "
+        f"{type(adapter_cls).__name__}, not a class"
+    )
 
     signature = inspect.signature(adapter_cls)
     required = [

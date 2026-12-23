@@ -15,6 +15,6 @@ if TYPE_CHECKING:  # pragma: no cover - static analysis only
 try:
     import navig_calendar.ics as _impl
 except ImportError as exc:
-    raise ImportError("ICS/CalDAV calendars need the navig-calendar plugin: pip install \"navig[calendar]\"") from exc
+    raise ImportError("ICS/CalDAV calendars need the navig-calendar plugin: pip install navig-calendar") from exc
 
 _sys.modules[__name__] = _impl

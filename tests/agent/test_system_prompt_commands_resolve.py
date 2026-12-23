@@ -245,7 +245,7 @@ def _planned_commands() -> list[tuple[str, int, str]]:
                     and isinstance(value.value, str)
                     and value.value.startswith("navig ")
                 ):
-                    found.append((path.name, node.lineno, value.value))
+                    found.append((path.relative_to(agent_root).as_posix(), node.lineno, value.value))
     return found
 
 

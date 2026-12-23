@@ -146,7 +146,15 @@ def blackbox_capture(
     from navig.blackbox.bundle import create_bundle, write_bundle
 
     hours = _parse_hours(last)
-    bundle = create_bundle(since_hours=hours, limit=limit)
+    import inspect
+
+    # `limit` arrived in navig-blackbox 0.1.2 while the extra still accepts 0.1.0, so an
+    # older engine must still capture rather than die on an unexpected keyword.
+    if "limit" in inspect.signature(create_bundle).parameters:
+        bundle = create_bundle(since_hours=hours, limit=limit)
+    else:
+        _ch.warning("--limit needs navig-blackbox 0.1.2 or newer; capturing with its default.")
+        bundle = create_bundle(since_hours=hours)
 
     if bundle.event_count() == 0 and bundle.crash_count() == 0:
         _ch.info("No events in the capture window.")

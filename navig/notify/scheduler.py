@@ -13,13 +13,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 from datetime import time as _time
 
 logger = logging.getLogger("navig.notify")
 
 _task: asyncio.Task | None = None
 _TICK_SECONDS = 45
+# Longest stall whose enclosed calendar dates are still scanned for due briefings.
+_MAX_WINDOW_DAYS = 8
+# Largest backwards wall-clock step the loop holds its anchor through (DST is 1h).
+# A bigger step is a clock correction, not a repeated hour: holding through it would
+# suppress every briefing until wall time caught up, possibly for days.
+_MAX_BACKWARD_HOLD = timedelta(hours=2)
 
 
 def _due_briefings(last_check: datetime, now: datetime, times: list[str]) -> list[str]:
@@ -38,12 +44,15 @@ def _due_briefings(last_check: datetime, now: datetime, times: list[str]) -> lis
     ``now``'s. This used to build it from ``now``'s date alone, which broke the
     guarantee above in exactly the case the design exists for: when a stalled tick
     carried the window across midnight, a 23:55 briefing was looked up on *today's*
-    date, landed in the future, and was dropped for good. (A stall spanning more
-    than two calendar days could still skip a wholly-enclosed date; the loop
+    date, landed in the future, and was dropped for good. (The loop
     dispatches at most one briefing per tick regardless.)
+    Every calendar date from ``last_check``'s through ``now``'s is scanned, so a
+    stall across two midnights cannot skip the enclosed day; the scan is capped at
+    the last ``_MAX_WINDOW_DAYS`` dates.
     """
     due: list[str] = []
-    dates = sorted({last_check.date(), now.date()})
+    first = max(last_check.date(), now.date() - timedelta(days=_MAX_WINDOW_DAYS - 1))
+    dates = [first + timedelta(days=i) for i in range((now.date() - first).days + 1)]
     for t in times:
         try:
             hh, mm = (int(x) for x in str(t).split(":", 1))
@@ -72,7 +81,19 @@ async def _loop(gateway) -> None:
         #    minute (see _due_briefings). One dispatch per tick even if several
         #    times fall in the same window (e.g. after a long stall).
         now = datetime.now()
-        if now < last_check:
+        if now < last_check and last_check - now > _MAX_BACKWARD_HOLD:
+            # A large backwards correction (NTP / manual fix of a wrong clock): holding
+            # the anchor would suppress every briefing until wall time caught up. Re-seed
+            # it instead — like a restart, nothing already past is replayed.
+            logger.info(
+                "notify: wall clock moved backwards by more than %s (%s → %s) — "
+                "re-seeding the briefing window",
+                _MAX_BACKWARD_HOLD,
+                last_check,
+                now,
+            )
+            last_check = now
+        elif now < last_check:
             # The WALL clock moved backwards: DST fall-back, or an NTP correction.
             # `last_check = now` used to run unconditionally, so the anchor regressed
             # and the window re-covered an interval already handled — every briefing

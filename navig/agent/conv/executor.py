@@ -312,6 +312,25 @@ class TaskExecutor:
                                 )
                                 last_rem_err = None
                                 break
+                            except PermissionError as denied:
+                                # Same rule as the primary loop: a refusal is final.
+                                # Retrying re-prompts the operator for the remediation
+                                # step they just declined.
+                                last_rem_err = denied
+                                await self._emit_event(
+                                    StatusEvent(
+                                        type="step_failed",
+                                        task_id=task.id,
+                                        message=rem_step.description,
+                                        timestamp=datetime.now(),
+                                        metadata={
+                                            "error": str(denied),
+                                            "denied": True,
+                                            "is_final": True,
+                                        },
+                                    )
+                                )
+                                break
                             except Exception as exc:
                                 last_rem_err = exc
                                 await self._emit_event(
@@ -407,11 +426,25 @@ class TaskExecutor:
         # Placed here rather than in either branch so it covers ActionRegistry actions
         # (whose `command` handler has the catastrophic-command guard but no approval
         # prompt) and the ToolRouter fallthrough alike.
+        # A tool the operator listed in `tools.require_confirmation` is put to the gate
+        # as such: the router refuses it with NEEDS_CONFIRMATION otherwise, which this
+        # method used to turn into a retried RuntimeError — nobody was ever asked, and
+        # the configured tool simply stopped working.
+        from navig.tools.router import get_tool_router
+
+        try:
+            _requires_confirmation = get_tool_router().requires_confirmation(action)
+        except Exception as exc:  # noqa: BLE001 — unknown → ask, never skip the human
+            logger.debug("TaskExecutor: require_confirmation lookup failed: %s", exc)
+            _requires_confirmation = True
         try:
             from navig.tools.approval import gate_agent_tool_call
 
             denial = await gate_agent_tool_call(
-                action, parameters=params, reason="plan-step"
+                action,
+                parameters=params,
+                reason="plan-step",
+                require_confirmation=_requires_confirmation,
             )
         except Exception as exc:  # noqa: BLE001 — interlock unavailable → deny
             logger.error(
@@ -448,7 +481,12 @@ class TaskExecutor:
         from navig.tools.schemas import ToolCallAction as _ToolCallAction
 
         _router = get_tool_router()
-        _result = await _router.async_execute(_ToolCallAction(tool=action, parameters=params))
+        # The gate above approved this call, with the operator's confirmation when the
+        # tool requires one, so the router must not refuse it for lack of one.
+        _result = await _router.async_execute(
+            _ToolCallAction(tool=action, parameters=params),
+            confirmed=_requires_confirmation,
+        )
         if _result.status == ToolResultStatus.SUCCESS:
             return _result.output
         if _result.status == ToolResultStatus.NOT_FOUND:

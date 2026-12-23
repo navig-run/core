@@ -391,7 +391,17 @@ def desktop_crash_chrome(
     # restart on their own). Tabs never respawn, and in --only-extensions mode
     # they were never touched — counting all renderers reported the open tabs as
     # "came back" (2026-10-09: "160 renderer(s) came back" after a 53-extension crash).
-    respawned = len(find_chrome_extensions(wanted or None, include_automation=include_automation))
+    # With --no-extensions no extension host was targeted, so none can have restarted;
+    # otherwise count only hosts with a NEW pid — one that survived the kill (failed,
+    # skipped) is still the original process, not a restart.
+    respawned = 0
+    if extensions or only_extensions:
+        targeted = {p.get("pid") for p in procs}
+        respawned = sum(
+            1
+            for p in find_chrome_extensions(wanted or None, include_automation=include_automation)
+            if p.get("pid") not in targeted
+        )
     tabs_crashed = not only_extensions
     result = {
         "crashed": len(report.get("killed", [])),

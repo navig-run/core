@@ -101,6 +101,25 @@ async def test_import_creates_the_claude_max_connection(store):
     assert _bundle(store, conn)["refresh_token"] == "r"
 
 
+async def test_a_repeated_hand_off_does_not_overwrite_the_rotated_login(store, monkeypatch):
+    """The OS retries when it lost the response; by then the brain may have refreshed."""
+    async def fake_refresh(rt):
+        return {"access_token": "a2", "refresh_token": "r2", "expires_at": int(time.time()) + 3600}
+
+    monkeypatch.setattr(claude_oauth, "refresh_tokens", fake_refresh)
+    body = {"access_token": "a1", "refresh_token": "r1", "expires_at": time.time() + 10}
+    first = await import_claude_oauth(dict(body), store=store)
+    await lease_claude_access_token(store=store)
+
+    again = await import_claude_oauth(dict(body), store=store)
+
+    assert again.connection_id == first.connection_id
+    assert _bundle(store, again)["refresh_token"] == "r2"
+    # A NEW login for that account still replaces the bundle.
+    await import_claude_oauth({**body, "refresh_token": "r3"}, store=store)
+    assert _bundle(store, again)["refresh_token"] == "r3"
+
+
 async def test_lease_returns_a_fresh_token_without_refreshing(store, monkeypatch):
     async def must_not_refresh(rt):
         raise AssertionError("a fresh token must not be refreshed")
@@ -138,6 +157,31 @@ async def test_lease_refreshes_a_stale_token_once_and_stores_the_rotation(store,
     stored = _bundle(store, conn)
     assert stored["refresh_token"] == "r2"
     assert stored["account_email"] == "me@example.com", "a refresh must not drop identity"
+
+
+async def test_lease_follows_the_handed_off_connection_not_the_default(store):
+    later = time.time() + 3600
+    a = await import_claude_oauth(
+        {"access_token": "tok-a", "refresh_token": "ra", "expires_at": later,
+         "account_uuid": "uuid-a", "account_email": "a@example.com"},
+        store=store,
+    )
+    b = await import_claude_oauth(
+        {"access_token": "tok-b", "refresh_token": "rb", "expires_at": later,
+         "account_uuid": "uuid-b", "account_email": "b@example.com"},
+        store=store,
+    )
+    assert a.connection_id != b.connection_id
+    store.set_default(b.connection_id)
+
+    lease = await lease_claude_access_token(connection_id=a.connection_id, store=store)
+    assert lease["access_token"] == "tok-a"
+    assert lease["connection_id"] == a.connection_id
+    # Unbound callers keep the old behaviour: the default.
+    assert (await lease_claude_access_token(store=store))["access_token"] == "tok-b"
+    # A bound lease for a connection that is gone never falls back to another account.
+    with pytest.raises(ConnectionValidationError):
+        await lease_claude_access_token(connection_id="missing", store=store)
 
 
 async def test_lease_without_a_login_says_so(store):

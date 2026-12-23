@@ -21,7 +21,7 @@ from __future__ import annotations
 import pytest
 
 from navig.tools.router import TOOL_ALIASES, ToolRouter, canonical_tool_key
-from navig.tools.schemas import ToolCallAction, ToolResultStatus
+from navig.tools.schemas import ToolCallAction, ToolResult, ToolResultStatus
 
 # Every spelling of the same tool an operator could plausibly put in config.
 SPELLINGS = ["web_fetch", "web-fetch", "WEB_FETCH", "Web-Fetch", "  web_fetch  ", "fetch"]
@@ -57,9 +57,15 @@ def test_an_unrelated_tool_is_not_swept_up() -> None:
     not name — a fix that blocked everything would satisfy every test above."""
     router = ToolRouter(safety_policy={"blocked_tools": ["web-fetch"]})
 
-    result = router.execute(ToolCallAction(tool="web_search", parameters={"query": "x"}))
+    assert canonical_tool_key("web_search") not in router._blocked
+    # Run the policy steps only (`_prepare`), never the handler: executing the real
+    # web_search makes live network requests from a unit test.
+    prepared = router._prepare(ToolCallAction(tool="web_search", parameters={"query": "x"}))
 
-    assert result.status is not ToolResultStatus.DENIED
+    if isinstance(prepared, ToolResult):
+        assert prepared.status is not ToolResultStatus.DENIED, prepared.error
+    else:
+        assert prepared[0] == "web_search"
 
 
 def test_an_empty_policy_blocks_nothing() -> None:

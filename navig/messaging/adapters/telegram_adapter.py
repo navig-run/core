@@ -144,26 +144,48 @@ class TelegramMessagingAdapter:
         (no aiohttp session is ever wired) fails the whole send *before* anything goes
         out, keeping the common failure retry-safe — and (2) require every item to
         actually send before reporting success.
-        """
-        resolved: list[tuple[dict[str, Any], bytes]] = []
-        for att in attachments:
-            data = await self._attachment_bytes(att)
-            if data is None:
-                return DeliveryReceipt.failure(
-                    f"could not resolve attachment {att.get('filename') or '?'}; "
-                    "refusing to send a partial message"
-                )
-            resolved.append((att, data))
 
-        first_id: str | None = None
-        sent = 0
-        for i, (att, data) in enumerate(resolved):
-            caption = text if i == 0 else (att.get("caption") or "")
-            mid = await self._dispatch_attachment(chat_id, att, data, caption[:1024] or None)
-            if mid is not None:
-                sent += 1
-                if first_id is None:
-                    first_id = mid
+        The preflight must not HOLD every payload at once: a batch of large videos would
+        otherwise keep the sum of their sizes in the gateway's memory until the first
+        Bot API call. A local path is only checked for readability; a URL is fetched
+        once and spooled to a temp file; each item's bytes are then loaded right before
+        its own dispatch and released before the next.
+        """
+        spooled: list[str] = []
+        try:
+            ready: list[dict[str, Any]] = []
+            for att in attachments:
+                item = await self._preflight_attachment(att, spooled)
+                if item is None:
+                    return DeliveryReceipt.failure(
+                        f"could not resolve attachment {att.get('filename') or '?'}; "
+                        "refusing to send a partial message"
+                    )
+                ready.append(item)
+
+            first_id: str | None = None
+            sent = 0
+            for i, att in enumerate(ready):
+                data = await self._attachment_bytes(att)
+                if data is None:
+                    continue  # vanished since preflight — counted as not delivered
+                caption = text if i == 0 else (att.get("caption") or "")
+                mid = await self._dispatch_attachment(
+                    chat_id, att, data, caption[:1024] or None
+                )
+                del data
+                if mid is not None:
+                    sent += 1
+                    if first_id is None:
+                        first_id = mid
+        finally:
+            import os
+
+            for tmp in spooled:
+                try:
+                    os.unlink(tmp)
+                except OSError:
+                    logger.debug("could not remove spooled attachment %s", tmp)
 
         if sent != len(attachments):
             # Bytes resolved but the Bot API rejected some mid-send. We can't unsend what
@@ -173,6 +195,34 @@ class TelegramMessagingAdapter:
                 f"only {sent} of {len(attachments)} attachment(s) delivered"
             )
         return DeliveryReceipt.success(message_id=first_id, status=DeliveryStatus.SENT)
+
+    async def _preflight_attachment(
+        self, att: dict[str, Any], spooled: list[str]
+    ) -> dict[str, Any] | None:
+        """Prove *att* resolvable without keeping its payload; ``None`` if it is not.
+
+        Returns the descriptor to load at dispatch time. Inline ``data`` already lives in
+        the descriptor; a ``path`` is checked, not read; a ``url`` is fetched now (so an
+        unfetchable one still fails the whole send before anything goes out) and spooled
+        to a temp file recorded in *spooled* for the caller to remove.
+        """
+        import os
+
+        path = att.get("path")
+        if att.get("data") is None and path:
+            return att if os.path.isfile(path) and os.access(path, os.R_OK) else None
+        data = await self._attachment_bytes(att)
+        if data is None:
+            return None
+        if att.get("data") is not None:
+            return att
+        import tempfile
+
+        fd, tmp = tempfile.mkstemp(prefix="navig-tg-attachment-")
+        spooled.append(tmp)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+        return {**{k: v for k, v in att.items() if k != "url"}, "path": tmp}
 
     async def _dispatch_attachment(
         self, chat_id: int, att: dict[str, Any], data: bytes, caption: str | None

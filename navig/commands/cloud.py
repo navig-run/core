@@ -496,8 +496,15 @@ def cloud_key(
         # A DELIBERATE rotation must overwrite the recovery mirror — otherwise a later
         # config wipe would "restore" the key we just retired, pointing the install at a
         # tenant whose webhook/Mini App bindings have already moved on.
-        deck_key.backup(key)
+        mirrored = deck_key.backup(key)
         ch.success(f"New api_key: {key}")
+        if not mirrored:
+            ch.warning(
+                "The vault recovery mirror could NOT be updated — it may still hold the "
+                "RETIRED key, so a config wipe would restore the old identity. Once the "
+                "vault is reachable, restart the daemon to re-mirror the new key and "
+                "confirm with: navig doctor (Config Health → Key recovery)."
+            )
         _repoint_telegram_webhook(cfg)
         ch.dim("Restart the gateway so the new key is registered with the broker.")
         return

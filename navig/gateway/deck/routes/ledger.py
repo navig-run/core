@@ -104,7 +104,9 @@ async def handle_deck_ledger_undo(request: "web.Request") -> "web.Response":
     op_id = str(raw_id).strip() if raw_id else ""
     if not op_id:
         return _err("missing 'id' — the operation to undo", 422)
-    confirm = bool(body.get("confirm", False))
+    # Only a JSON ``true`` confirms: this is the destructive gate, and ``bool("false")``
+    # is truthy — a form-serialized "false" must get the dry preview, never the undo.
+    confirm = body.get("confirm") is True
 
     def _resolve():
         """Load the target + the undo-marker map off the loop (file reads)."""
@@ -168,6 +170,8 @@ async def handle_deck_ledger_undo(request: "web.Request") -> "web.Response":
 
     try:
         undo_id = await asyncio.to_thread(_perform)
+    except UndoRefused as exc:  # a concurrent undo of the same target won the claim
+        return _err(str(exc), 409, code=getattr(exc, "code", "refused"))
     except Exception as exc:  # noqa: BLE001 — failure already recorded by execute_undo
         logger.exception("ledger undo perform failed")
         return _err(f"undo failed: {exc}", 500)

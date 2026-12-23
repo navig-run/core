@@ -25,7 +25,9 @@ def _brain():
     b._ai_client = True
     b._soul = None
     b.agent_config = None
-    b.config = types.SimpleNamespace(max_tokens=256, temperature=0.5)
+    b.config = types.SimpleNamespace(
+        max_tokens=256, temperature=0.5, model="openrouter:test/brain-model"
+    )
     return b
 
 
@@ -51,6 +53,8 @@ async def test_query_ai_routes_through_run_llm(monkeypatch):
     # generation params forwarded from BrainConfig
     assert captured["kw"]["max_tokens"] == 256
     assert captured["kw"]["temperature"] == 0.5
+    # the configured Brain model is honoured, not the router default
+    assert captured["kw"]["model_override"] == "openrouter:test/brain-model"
 
 
 async def test_query_ai_none_when_ai_disabled(monkeypatch):

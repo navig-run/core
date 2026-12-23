@@ -159,9 +159,16 @@ def add(
     _print_endpoint(row["name"])
 
 
-def _run_connect_on_host(host: str, env_path: str, var: str, url: str, events: list[str]) -> dict:
-    """Run the connect step ON *host*: the account key is read and used there only."""
-    from navig.commands.remote import _encode_b64_command
+def _run_connect_on_host(
+    host: str, env_path: str, var: str, url: str, events: list[str], *, quiet: bool = False
+) -> dict:
+    """Run the connect step ON *host*: the account key is read and used there only.
+
+    *quiet* (``--json``) prints nothing: stdout must stay one JSON document, so a host
+    lock conflict comes back as an error result instead of a console message.
+    """
+    import base64
+
     from navig.config import get_config_manager
     from navig.core import host_lock
     from navig.notify import stripe_connect
@@ -170,9 +177,17 @@ def _run_connect_on_host(host: str, env_path: str, var: str, url: str, events: l
     cm = get_config_manager()
     if not cm.host_exists(host):
         return {"status": "error", "error": f"no navig host named '{host}' (see `navig host list`)"}
-    host_lock.guard_remote(cm, host, f"navig signals connect: {url.rsplit('/', 1)[-1]}")
+    lock_label = f"navig signals connect: {url.rsplit('/', 1)[-1]}"
+    if quiet:
+        conflict = host_lock.try_guard_remote(cm, host, lock_label)
+        if conflict is not None:
+            return {"status": "error", "error": host_lock.describe(conflict, host)}
+    else:
+        host_lock.guard_remote(cm, host, lock_label)
     script = stripe_connect.remote_script(env_path, var, url, events)
-    command = _encode_b64_command(script) or script
+    # Escape-proof transport, built here: `_encode_b64_command` prints a progress line.
+    encoded = base64.b64encode(script.encode("utf-8")).decode("ascii")
+    command = f"echo '{encoded}' | base64 -d | bash"
     proc = RemoteOperations(cm).execute_command(command, cm.load_host_config(host), capture_output=True)
     result = stripe_connect.parse_output(proc.stdout or "")
     if result.get("status") == "error" and proc.returncode not in (0, None):
@@ -241,7 +256,7 @@ def connect(
         )
 
     if host:
-        result = _run_connect_on_host(host, env_path, var, url, list(profile))
+        result = _run_connect_on_host(host, env_path, var, url, list(profile), quiet=json_out)
     else:
         from navig.platform.paths import resolve_user_path
 

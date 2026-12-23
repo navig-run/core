@@ -634,6 +634,38 @@ def test_auth_failure_on_every_account_hops_provider_in_order(monkeypatch):
     assert calls == ["configured:openai", "configured:groq"]  # a failing hop moves on
 
 
+def test_a_fallback_provider_tries_every_sibling_account(monkeypatch):
+    """Two accounts on the fallback provider: the first is rate-limited, the
+    healthy sibling must still answer — not the request failing for want of it."""
+    from navig.llm import fallback_policy as fp
+    from navig.llm import model_fallback as mf
+
+    _patch_conns(monkeypatch, [
+        {**_conn("A", "Claude A", "claude-max", default=True, routable=False,
+                 model="claude-opus-4-8"), "ui_state": "needs_reauth"},
+        _conn("chatgpt-1", "ChatGPT 1", "openai-api", model="gpt-4o", provider="openai"),
+        _conn("chatgpt-2", "ChatGPT 2", "openai-api", model="gpt-4o", provider="openai"),
+    ])
+    fp.reset_cooldowns()
+    monkeypatch.setattr(mf, "load_policy", lambda: mf.FallbackPolicy(auto=True))
+    monkeypatch.setattr(mf, "policy_chain", lambda *a, **k: [])
+    monkeypatch.setattr(mf, "note_fallback", lambda *a: None)
+    calls: list[str] = []
+
+    def fake_one(conn, provider_id, model, *a, **k):
+        calls.append(conn["connection_id"])
+        if conn["connection_id"] == "chatgpt-1":
+            raise _RateLimited("first account capped")
+        return "ok-sibling"
+
+    monkeypatch.setattr(inf, "_complete_one_account", fake_one)
+    try:
+        assert inf.complete_via_connection(system_prompt="s", user_content="u") == "ok-sibling"
+        assert calls == ["chatgpt-1", "chatgpt-2"]
+    finally:
+        fp.reset_cooldowns()
+
+
 def test_pinned_provider_never_crosses_providers(monkeypatch):
     _broken_claude_plus_keys(monkeypatch)
     monkeypatch.setattr(inf, "_complete_one_account",
@@ -657,3 +689,28 @@ def test_reconnect_hint_names_the_right_verb(monkeypatch):
     assert inf.reconnect_hint("anthropic") == "navig connect login claude-max"
     assert inf.reconnect_hint("groq") == "navig connect add groq"
     assert inf.reconnect_hint("nobody") is None
+
+
+def test_a_persisted_retired_default_is_not_dispatched(monkeypatch):
+    """A connection saved before its default was retired must not keep calling it:
+    `navig ask` passes model_spec=None, so the persisted default decides."""
+    from navig.llm.liveness import is_retired
+
+    dead = "nvidia/nemotron-3-super-120b-a12b"
+    assert is_retired(dead, "nvidia"), "fixture premise: the id is on the retired list"
+    _patch_conns(monkeypatch, [
+        _conn("configured:nvidia", "NVIDIA", "nvidia", default=True, provider="nvidia",
+              model=dead, models=[dead]),
+    ])
+
+    r = inf.resolve_route(None)
+
+    assert r.model and not is_retired(r.model, "nvidia"), r.model
+
+
+def test_an_explicit_model_is_never_remapped(monkeypatch):
+    dead = "nvidia/nemotron-3-super-120b-a12b"
+    _patch_conns(monkeypatch, [
+        _conn("configured:nvidia", "NVIDIA", "nvidia", default=True, provider="nvidia"),
+    ])
+    assert inf.resolve_route(f"nvidia:{dead}").model == dead

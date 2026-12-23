@@ -189,3 +189,33 @@ class TestOneChainNotTwo:
         raw, has_rich, source = convsoul._scan_soul_files()
         assert (has_rich, source) == (False, "context")
         assert convsoul._condense_soul(raw, has_rich, source) == raw[:2000]
+
+
+class TestResolveCacheSeesUnwatchedEdits:
+    """Review PR #900: the resolve LRU was cleared only by the watcher, which
+    watches the workspace SOUL.md alone — an IDENTITY.md or GUARDRAILS.md edit
+    stayed invisible until restart."""
+
+    @pytest.fixture
+    def loader(self, cfg, monkeypatch):
+        monkeypatch.setattr(convsoul, "config_dir", lambda: cfg)
+        monkeypatch.setattr("navig.platform.paths.config_dir", lambda: cfg)
+        convsoul.SoulLoader._instance = None
+        convsoul.SoulLoader._initialized = False
+        yield convsoul.SoulLoader()
+        convsoul.SoulLoader._instance = None
+        convsoul.SoulLoader._initialized = False
+
+    def test_identity_edit_reresolves(self, cfg, loader):
+        _write(cfg / "workspace" / "IDENTITY.md", "I am the first identity.")
+        first = loader.resolve()
+        assert "first identity" in first.condensed
+        assert loader.resolve() is first  # unchanged files stay a cache hit
+        _write(cfg / "workspace" / "IDENTITY.md", "I am the second, longer identity text.")
+        assert "second, longer identity" in loader.resolve().condensed
+
+    def test_guardrails_created_after_first_resolve_appear(self, cfg, loader):
+        _write(cfg / "workspace" / "IDENTITY.md", "I am an identity.")
+        assert "Never deploy on Fridays." not in loader.resolve().guardrails
+        _write(cfg / "workspace" / "GUARDRAILS.md", "Never deploy on Fridays.")
+        assert "Never deploy on Fridays." in loader.resolve().guardrails

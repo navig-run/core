@@ -292,9 +292,15 @@ def _installed_fakes(tree: ast.AST) -> dict[str, str]:
 
 
 def _accepts(method: ast.FunctionDef) -> tuple[int, bool]:
+    """(positional parameters, absorbs any positional count).
+
+    Only ``*args`` absorbs positional arguments. ``**kwargs`` accepts none, so a fake
+    ``def execute_command(self, **kwargs)`` still raises TypeError on the correct
+    positional call ``execute_command(cmd, server_config)`` and must be compared.
+    """
     a = method.args
     positional = [x.arg for x in a.posonlyargs + a.args if x.arg not in ("self", "cls")]
-    return len(positional), (a.vararg is not None or a.kwarg is not None)
+    return len(positional), a.vararg is not None
 
 
 def _requires(func: object) -> int | None:
@@ -439,3 +445,24 @@ def test_fake_guard_detects_the_real_regression() -> None:
     )
     assert _accepts(method) == (1, False)
     assert _requires(RemoteOperations.execute_command) == 2  # command + server_config
+
+
+def test_kwargs_alone_does_not_absorb_positional_arguments() -> None:
+    """Teeth: `**kwargs` takes no positional argument, so the fake is still narrower."""
+    src = (
+        "class _Remote:\n"
+        "    def execute_command(self, **kwargs):\n"
+        "        return None\n"
+        "def wire(monkeypatch):\n"
+        "    monkeypatch.setattr('navig.remote.RemoteOperations', _Remote)\n"
+    )
+    method = next(
+        n for n in ast.walk(ast.parse(src))
+        if isinstance(n, ast.FunctionDef) and n.name == "execute_command"
+    )
+    assert _accepts(method) == (0, False)
+    findings = _fake_findings_in(ast.parse(src), "t.py")
+    assert len(findings) == 1 and "_Remote.execute_command()" in findings[0], findings
+    # `*args` really does absorb them.
+    varargs = src.replace("**kwargs", "*args")
+    assert _fake_findings_in(ast.parse(varargs), "t.py") == []

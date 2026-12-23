@@ -36,9 +36,8 @@ from __future__ import annotations
 import importlib
 import sys
 
+import navig_vault  # noqa: F401 -- a hard dependency of navig: missing must FAIL, not skip
 import pytest
-
-pytest.importorskip("navig_vault", reason="navig-vault engine not installed")
 
 # (core path, engine path) for every module that has been extracted so far.
 EXTRACTED = [

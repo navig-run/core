@@ -70,3 +70,30 @@ def test_moderation_can_be_turned_off(monkeypatch):
     s = settings_mod.DiscordSettings(enabled=True, moderation_enabled=False)
     names = {c.name for c in channel_mod.DiscordChannel("tok", s, None).tree.get_commands()}
     assert names == {"navig", "status", "help"}
+
+
+async def test_a_failed_slash_command_sync_is_retried_on_the_next_ready():
+    """The scope used to be marked synced BEFORE tree.sync() ran, so one transient
+    failure at startup left the bot with no slash commands until a gateway restart."""
+
+    class _Tree:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        async def sync(self, guild=None):
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("discord timed out")
+
+    bot = channel_mod.DiscordChannel.__new__(channel_mod.DiscordChannel)
+    bot.settings = settings_mod.DiscordSettings(enabled=True, sync="global")
+    bot._synced = set()
+    bot.tree = _Tree()
+
+    await bot._sync()
+    assert "global" not in bot._synced, "a failed sync must not be remembered as done"
+    await bot._sync()
+    assert bot.tree.calls == 2
+    assert "global" in bot._synced
+    await bot._sync()  # once it succeeded, reconnects do not re-sync
+    assert bot.tree.calls == 2

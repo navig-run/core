@@ -85,10 +85,14 @@ def test_a_missing_key_refuses_the_start_without_spawning(monkeypatch):
     monkeypatch.setattr("navig.vault.federation_client.resolve", missing)
     spawned = []
     monkeypatch.setattr(mm.subprocess, "Popen", lambda *a, **k: spawned.append(a))
+    hints = []
+    monkeypatch.setattr(mm.ch, "info", hints.append)
     server = mm.MCPServer("brave-search", {"command": "npx", "args": ["x"],
                                            "env": {"BRAVE_API_KEY": "vault://brave/api_key"}})
     assert server.start() is False
     assert spawned == []
+    # The advice must be a command that exists: `vault set <path>`, with no --key.
+    assert "navig vault set vault://brave/api_key " in hints[0] and "--key" not in hints[0]
 
 
 def test_install_refuses_a_name_that_is_not_exact(monkeypatch):

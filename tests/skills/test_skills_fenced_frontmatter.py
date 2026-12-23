@@ -98,3 +98,23 @@ def test_a_fenced_skill_without_a_closing_fence_still_loads(tmp_path: Path) -> N
     skill = parse_skill_file(p)
     assert skill is not None
     assert skill.name == "fenced-demo"
+
+
+@pytest.mark.parametrize("info", ["yaml", "markdown"])
+def test_a_leading_frontmatter_example_stays_markdown(
+    tmp_path: Path, warnings: list[str], info: str
+) -> None:
+    """A skill that documents frontmatter by OPENING with an example keeps the example.
+
+    The fence closes right after the sample, so it does not wrap the file: its name and
+    description are not the skill's metadata and the sample must survive in the body.
+    """
+    example = f"{FENCE}{info}\n---\nname: example-name\ndescription: Not mine.\n---\n{FENCE}\n"
+    p = _write(tmp_path / "doc-skill" / "SKILL.md", f"{example}\n# Authoring\n\nProse.\n")
+    skill = parse_skill_file(p)
+    assert skill is not None
+    assert skill.id == "doc-skill"
+    assert skill.name != "example-name"
+    assert skill.description != "Not mine."
+    assert "name: example-name" in skill.body_markdown
+    assert not any("code fence" in m for m in warnings), warnings

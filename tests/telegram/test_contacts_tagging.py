@@ -289,6 +289,57 @@ def test_the_override_is_still_idempotent():
     assert tgc.apply_tag("Lyon DAVI", "DAVI") == "Lyon DAVI"
 
 
+class User:
+    def __init__(self, uid, first_name="Alexei", last_name="Popov"):
+        self.id = uid
+        self.first_name = first_name
+        self.last_name = last_name
+        self.username = "alexei"
+
+
+class _HandleClient:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def get_entity(self, handle):
+        return User(7)
+
+
+def _tag_handles_plan(monkeypatch, entries, saved, **kw):
+    import asyncio
+
+    async def _fake_contacts(client):
+        return saved
+
+    monkeypatch.setattr(tgc, "UserClient", lambda: _HandleClient())
+    monkeypatch.setattr(tgc, "_contacts", _fake_contacts)
+    res = asyncio.run(tgc.tag_handles(entries, resolve_delay=0, **kw))
+    return res["todo"]
+
+
+def test_note_mode_ignores_the_surname_override(monkeypatch):
+    """mark="note" leaves the real name alone — a file's last_name must not
+    overwrite the saved surname without even adding the marker."""
+    saved = [{"user_id": 7, "first_name": "Alexei", "last_name": "Popov"}]
+    (row,) = _tag_handles_plan(
+        monkeypatch, [{"handle": "@alexei", "last_name": "Lyon"}], saved,
+        mark="note", tag="DAVI",
+    )
+    assert row["new_last"] == "Popov"
+
+
+def test_surname_mode_still_honours_the_override(monkeypatch):
+    saved = [{"user_id": 7, "first_name": "Alexei", "last_name": "Popov"}]
+    (row,) = _tag_handles_plan(
+        monkeypatch, [{"handle": "@alexei", "last_name": "Lyon"}], saved,
+        mark="surname", tag="DAVI",
+    )
+    assert row["new_last"] == "Lyon DAVI"
+
+
 # ── a write that Telegram accepts but does not keep ──────────────────────────
 
 

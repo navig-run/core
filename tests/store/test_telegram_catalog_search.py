@@ -51,3 +51,12 @@ def test_media_hit_is_not_hidden_by_the_deleted_message_filter(store):
     hits = _hit_ids(store.search("mango"))
     assert ("message", mid) not in hits   # deleted message gone
     assert ("media", mid) in hits         # media with the same id survives
+
+
+def test_the_deleted_filter_does_not_scan_every_message(store):
+    """The FTS path excludes deleted messages with a subquery over tg_messages; with
+    no index on `deleted` it was a full table scan on every search."""
+    plan = store._read_all(
+        "EXPLAIN QUERY PLAN SELECT id * 2 FROM tg_messages WHERE deleted = 1")
+    details = " | ".join(str(r["detail"]) for r in plan)
+    assert "idx_tg_msg_deleted" in details, details

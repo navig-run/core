@@ -62,6 +62,15 @@ def test_replay_run_calls_warn():
     mock_warn.assert_called_once()
 
 
+def test_replay_run_never_points_at_a_command_that_re_executes():
+    # `history replay` re-runs the stored command; it is not session playback.
+    with patch(_WARN) as mock_warn:
+        replay_runner.invoke(replay_app, ["run", "sess-1"])
+    advice = str(mock_warn.call_args)
+    assert "history replay" not in advice
+    assert "navig history show" in advice
+
+
 def test_replay_run_missing_session_exits_nonzero():
     result = replay_runner.invoke(replay_app, ["run"])
     assert result.exit_code != 0

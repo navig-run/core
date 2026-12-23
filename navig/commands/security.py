@@ -130,7 +130,8 @@ def firewall_add_rule(port, protocol, allow_from, options):
     # Multi-agent safety: claim the host before mutating it (navig.core.host_lock).
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, server_name, "navig security firewall add-rule")
+    if not options.get("dry_run"):  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, server_name, "navig security firewall add-rule")
 
     server_config = config_manager.load_server_config(server_name)
     remote_ops = RemoteOperations(config_manager)
@@ -194,7 +195,8 @@ def firewall_remove_rule(port, protocol, options):
     # Multi-agent safety: claim the host before mutating it (navig.core.host_lock).
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, server_name, "navig security firewall remove-rule")
+    if not options.get("dry_run"):  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, server_name, "navig security firewall remove-rule")
 
     server_config = config_manager.load_server_config(server_name)
     remote_ops = RemoteOperations(config_manager)
@@ -238,7 +240,8 @@ def firewall_enable(options):
     # Multi-agent safety: claim the host before mutating it (navig.core.host_lock).
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, server_name, "navig security firewall enable")
+    if not options.get("dry_run"):  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, server_name, "navig security firewall enable")
 
     server_config = config_manager.load_server_config(server_name)
     remote_ops = RemoteOperations(config_manager)
@@ -274,7 +277,8 @@ def firewall_disable(options):
     # Multi-agent safety: claim the host before mutating it (navig.core.host_lock).
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, server_name, "navig security firewall disable")
+    if not options.get("dry_run"):  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, server_name, "navig security firewall disable")
 
     server_config = config_manager.load_server_config(server_name)
     remote_ops = RemoteOperations(config_manager)
@@ -416,7 +420,8 @@ def fail2ban_unban(ip_address, jail, options):
     # Multi-agent safety: claim the host before mutating it (navig.core.host_lock).
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, server_name, "navig security fail2ban unban")
+    if not options.get("dry_run"):  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, server_name, "navig security fail2ban unban")
 
     server_config = config_manager.load_server_config(server_name)
     remote_ops = RemoteOperations(config_manager)
@@ -576,7 +581,8 @@ def check_security_updates(options):
     # Multi-agent safety: claim the host before mutating it (navig.core.host_lock).
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, server_name, "navig security updates (apt-get update)")
+    if not options.get("dry_run"):  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, server_name, "navig security updates (apt-get update)")
 
     server_config = config_manager.load_server_config(server_name)
     remote_ops = RemoteOperations(config_manager)

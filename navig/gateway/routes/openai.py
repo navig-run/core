@@ -279,6 +279,8 @@ class ChatRequest:
     max_tokens: int | None = None
     #: The client asked for Server-Sent Events instead of one JSON body.
     stream: bool = False
+    #: ``provider:model-id`` to call, when the client named one; empty lets the router pick.
+    spec: str = ""
 
     def llm_kwargs(self) -> dict[str, Any]:
         """Map to ``llm_generate``: a bare provider name uses its catalog head."""
@@ -287,8 +289,9 @@ class ChatRequest:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
         }
-        if ":" in self.model:
-            kwargs["model_override"] = self.model
+        spec = self.spec or (self.model if ":" in self.model else "")
+        if spec:
+            kwargs["model_override"] = spec
         else:
             kwargs["provider_override"] = self.model
         return kwargs
@@ -327,7 +330,22 @@ def parse_chat_request(body: Any) -> ChatRequest:
         temperature=float(temperature) if isinstance(temperature, (int, float)) else None,
         max_tokens=int(max_tokens) if isinstance(max_tokens, int) else None,
         stream=bool(body.get("stream")),
+        spec=model if ":" in model else _catalog_head(model),
     )
+
+
+def _catalog_head(provider_id: str) -> str:
+    """``provider:first-model`` for a bare provider id, else "".
+
+    ``llm_generate`` reads ``provider_override`` only beside a model, so a bare id
+    sent alone was answered by whatever provider the operator had configured.
+    """
+    from navig.providers.types import BUILTIN_PROVIDERS
+
+    config = BUILTIN_PROVIDERS.get(provider_id)
+    if config is None or not config.models:
+        return ""
+    return f"{provider_id}:{config.models[0].id}"
 
 
 def models_payload() -> dict[str, Any]:
@@ -412,29 +430,43 @@ def sse(payload: dict[str, Any]) -> bytes:
     return f"data: {json.dumps(payload, separators=(',', ':'))}\n\n".encode()
 
 
-def _stream_cost(tracker: Any, before: float, usage: dict[str, int] | None, model: str) -> float:
-    """What a streamed call cost: the meter's delta, else the usage the provider reported.
+def _usage_cost(
+    model: str, provider: str | None, usage: dict[str, int] | None, *, record: bool = True
+) -> float:
+    """Price THIS request from its own token counts, and put them in the ledger.
 
-    The delta comes first because the fallback path (a provider that refused to stream
-    and answered in one piece) already recorded itself. When nothing was recorded but
-    the stream reported tokens, they are priced HERE — a streaming call that reads
-    $0.000000 while tokens flowed is exactly the accounting bug `navig cost` was
-    fixed for.
+    Never the session meter's before/after delta: the meter is process-global, so
+    a request overlapping another was charged the other one's cost.
     """
-    delta = max(0.0, tracker.total_cost_usd() - before)
-    if delta or not usage:
-        return delta
+    if not usage:
+        return 0.0
+    from navig.cost_tracker import SessionCostTracker, _load_tracker_config, get_session_tracker
+
+    tokens = {
+        "input_tokens": int(usage.get("prompt_tokens") or 0),
+        "output_tokens": int(usage.get("completion_tokens") or 0),
+        "cache_read_tokens": int(usage.get("cache_read_tokens") or 0),
+        "provider": provider,
+    }
     try:
-        tracker.record(
-            model,
-            input_tokens=int(usage.get("prompt_tokens") or 0),
-            output_tokens=int(usage.get("completion_tokens") or 0),
-            cache_read_tokens=int(usage.get("cache_read_tokens") or 0),
-        )
+        if record:
+            get_session_tracker().record(model, **tokens)
+        meter = SessionCostTracker(session_id="serve-request", config=_load_tracker_config())
+        meter.record(model, **tokens)
+        return meter.total_cost_usd()
     except Exception as exc:  # noqa: BLE001 — pricing must never fail a response
-        logger.debug("serve: could not record streamed usage: %s", exc)
-        return delta
-    return max(0.0, tracker.total_cost_usd() - before)
+        logger.warning("serve: could not price a request: %s", exc)
+        return 0.0
+
+
+def _estimated_usage(messages: list[dict[str, str]], reply: str) -> dict[str, int] | None:
+    """Token counts from character counts, for a provider that reported none."""
+    if not reply:
+        return None
+    return {
+        "prompt_tokens": int(sum(len(m.get("content") or "") for m in messages) / 3.5) + 1,
+        "completion_tokens": int(len(reply) / 3.5) + 1,
+    }
 
 
 # ── route handlers ─────────────────────────────────────────────────────────
@@ -527,18 +559,37 @@ def register(app, gateway, store: "TokenStore | None" = None) -> None:  # noqa: 
 async def _call(parsed: ChatRequest) -> tuple[str, float]:
     """Run the provider call off the event loop and return ``(text, cost_usd)``.
 
-    The cost is the delta of the session tracker, which is priced from the audited table —
-    the same numbers the monthly ledger uses, so a receipt here and a receipt there agree.
+    ``complete_raw`` is the usage-bearing call: ``llm_generate`` returns text only and
+    records nothing, so every JSON completion read $0 and no budget ever moved. The
+    tokens are priced from the audited table the monthly ledger uses.
     """
-    from navig.cost_tracker import get_session_tracker
-    from navig.llm.generate import llm_generate
+    from navig.llm.generate import _parse_model_spec, complete_raw
 
     def run() -> tuple[str, float]:
-        tracker = get_session_tracker()
-        before = tracker.total_cost_usd()
-        text = llm_generate(**parsed.llm_kwargs())
-        after = tracker.total_cost_usd()
-        return text, max(0.0, after - before)
+        temperature, max_tokens, base_url = parsed.temperature, parsed.max_tokens, None
+        if parsed.spec:
+            provider, model = _parse_model_spec(parsed.spec)
+        else:
+            from navig.llm.router import resolve_llm
+
+            resolved = resolve_llm()
+            provider, model, base_url = resolved.provider, resolved.model, resolved.base_url
+            temperature = resolved.temperature if temperature is None else temperature
+            max_tokens = max_tokens or resolved.max_tokens
+        result = complete_raw(
+            parsed.messages,
+            provider=provider,
+            model=model,
+            temperature=0.7 if temperature is None else temperature,
+            max_tokens=max_tokens or 4096,
+            base_url=base_url,
+        )
+        usage = {
+            "prompt_tokens": result.prompt_tokens,
+            "completion_tokens": result.completion_tokens,
+        }
+        # complete_raw already put the tokens in the ledger.
+        return result.content, _usage_cost(model, provider, usage, record=False)
 
     return await asyncio.to_thread(run)
 
@@ -554,12 +605,11 @@ async def _stream_chat(request, parsed: ChatRequest, token, store, started: floa
       serve becomes incremental with no further change here.
     * **The receipt is written either way** — 200, or 502 with the failure — because a
       stream that dies silently is the one nobody audits.
-    * **The cost is metered, never assumed zero**: the tracker's delta first, the
-      provider's own ``usage`` when the tracker saw nothing.
+    * **The cost is metered, never assumed zero**: this request's own ``usage``, or an
+      estimate from its text when the provider reported none.
     """
     from aiohttp import web
 
-    from navig.cost_tracker import get_session_tracker
     from navig.llm.generate import llm_generate_stream
 
     resp = web.StreamResponse(
@@ -582,13 +632,11 @@ async def _stream_chat(request, parsed: ChatRequest, token, store, started: floa
 
     stream_id = "chatcmpl-" + secrets.token_hex(9)
     created = int(time.time())
-    tracker = get_session_tracker()
-    before = tracker.total_cost_usd()
-
     text: list[str] = []
     finish_reason = "stop"
     usage: dict[str, int] | None = None
-    resolved_model = parsed.model
+    resolved_model = parsed.spec.partition(":")[2] or parsed.model
+    provider: str | None = parsed.spec.partition(":")[0] or None
     failure: str | None = None
 
     try:
@@ -613,6 +661,8 @@ async def _stream_chat(request, parsed: ChatRequest, token, store, started: floa
                 usage = chunk.usage
             if getattr(chunk, "model", None):
                 resolved_model = chunk.model
+            if getattr(chunk, "provider", None):
+                provider = chunk.provider
             if getattr(chunk, "finish_reason", None):
                 finish_reason = chunk.finish_reason
 
@@ -650,7 +700,9 @@ async def _stream_chat(request, parsed: ChatRequest, token, store, started: floa
         except Exception:  # noqa: BLE001 — the client may already be gone
             logger.debug("serve: stream already closed when the error fired", exc_info=True)
     finally:
-        cost = _stream_cost(tracker, before, usage, resolved_model)
+        cost = _usage_cost(
+            resolved_model, provider, usage or _estimated_usage(parsed.messages, "".join(text))
+        )
         updated = store.charge(token.token, cost) if token else None
         log_receipt(
             {

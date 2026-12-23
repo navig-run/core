@@ -202,6 +202,36 @@ def is_admin() -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _register_nssm_restart_task() -> tuple[bool, str]:
+    """Register the on-demand restart task for the NSSM backend.
+
+    The daemon cannot restart itself from inside its own process tree, so the
+    gateway's restart route runs this task. Its action is ``nssm restart``, which
+    needs the elevation the installer already had (``HighestAvailable``).
+    """
+    refusal = _refuse_task_mutation("nssm-restart-task")
+    if refusal is not None:
+        return refusal
+    nssm_exe = shutil.which("nssm") or "nssm"
+    try:
+        restart_xml = daemon_dir() / "navig-restart-task.xml"
+        restart_xml.parent.mkdir(parents=True, exist_ok=True)
+        restart_xml.write_text(
+            _schtasks_restart_xml(nssm_exe, f'restart "{SERVICE_NAME}"', "HighestAvailable"),
+            encoding="utf-16",
+        )
+        r = subprocess.run(
+            ["schtasks", "/create", "/tn", TASK_RESTART_NAME, "/xml", str(restart_xml), "/f"],
+            capture_output=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return False, str(e)
+    if r.returncode != 0:
+        return False, (r.stderr or r.stdout or b"").decode("utf-8", errors="replace").strip()
+    return True, f"Task '{TASK_RESTART_NAME}' registered"
+
+
 def nssm_install(start_now: bool = True) -> tuple[bool, str]:
     """Install the daemon as a Windows service via NSSM."""
     _ensure_dirs()
@@ -277,24 +307,58 @@ def nssm_install(start_now: bool = True) -> tuple[bool, str]:
             capture_output=True,
         )
 
+        ok_task, task_msg = _register_nssm_restart_task()
+        note = "" if ok_task else f" (restart task not registered: {task_msg})"
+
         if start_now:
             subprocess.run(["nssm", "start", SERVICE_NAME], check=True, capture_output=True)
-            return True, f"Service '{SERVICE_NAME}' installed and started via NSSM"
-        return True, f"Service '{SERVICE_NAME}' installed via NSSM (not started)"
+            return True, f"Service '{SERVICE_NAME}' installed and started via NSSM{note}"
+        return True, f"Service '{SERVICE_NAME}' installed via NSSM (not started){note}"
 
     except subprocess.CalledProcessError as e:
         err = e.stderr.decode("utf-8", errors="replace") if e.stderr else str(e)
-        return False, f"NSSM install failed: {err}"
+        # An install that predates the restart task: `nssm install` refuses because
+        # the service exists, but re-running `service install` is the advertised
+        # remedy, so still register the task.
+        note = ""
+        try:
+            exists = subprocess.run(
+                ["nssm", "status", SERVICE_NAME], capture_output=True
+            ).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            exists = False
+        if exists and _register_nssm_restart_task()[0]:
+            note = f" (the service already exists; task '{TASK_RESTART_NAME}' registered)"
+        return False, f"NSSM install failed: {err}{note}"
 
 
 def nssm_uninstall() -> tuple[bool, str]:
     try:
         subprocess.run(["nssm", "stop", SERVICE_NAME], capture_output=True)
         subprocess.run(["nssm", "remove", SERVICE_NAME, "confirm"], check=True, capture_output=True)
+        _remove_orphaned_restart_task()
         return True, "Service removed via NSSM"
     except subprocess.CalledProcessError as e:
         err = e.stderr.decode("utf-8", errors="replace") if e.stderr else str(e)
         return False, f"NSSM uninstall failed: {err}"
+
+
+def _remove_orphaned_restart_task() -> None:
+    """Delete the restart task unless the Task Scheduler daemon task still needs it."""
+    if _refuse_task_mutation("remove-restart-task") is not None:
+        return
+    try:
+        daemon_task = subprocess.run(
+            ["schtasks", "/query", "/tn", TASK_NAME], capture_output=True, timeout=15
+        )
+        if daemon_task.returncode != 0:
+            subprocess.run(
+                ["schtasks", "/delete", "/tn", TASK_RESTART_NAME, "/f"],
+                capture_output=True,
+                timeout=15,
+            )
+    except (OSError, subprocess.TimeoutExpired):
+        pass  # best-effort: a leftover on-demand task has no trigger
 
 
 def nssm_status() -> tuple[bool, str]:
@@ -418,7 +482,9 @@ def _task_user_id() -> str:
     return _xml_escape(f"{domain}\\{user}" if domain else user)
 
 
-def _schtasks_restart_xml() -> str:
+def _schtasks_restart_xml(
+    command: str | None = None, arguments: str | None = None, run_level: str = "LeastPrivilege"
+) -> str:
     """The on-demand restart task: NO triggers — it runs only when asked (see
     ``task_scheduler_run_restart``), by the gateway's restart route or anything
     else living inside the daemon's tree. Its parent is the Task Scheduler
@@ -427,9 +493,9 @@ def _schtasks_restart_xml() -> str:
     from xml.sax.saxutils import escape as _xml_escape
 
     home = _navig_home()
-    python = _xml_escape(_pythonw_exe())
+    python = _xml_escape(command or _pythonw_exe())
     workdir = _xml_escape(str(home))
-    args = _xml_escape(_task_restart_args(home))
+    args = _xml_escape(arguments if arguments is not None else _task_restart_args(home))
     user_id = _task_user_id()
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
@@ -441,7 +507,7 @@ def _schtasks_restart_xml() -> str:
     <Principal>
       <UserId>{user_id}</UserId>
       <LogonType>InteractiveToken</LogonType>
-      <RunLevel>LeastPrivilege</RunLevel>
+      <RunLevel>{run_level}</RunLevel>
     </Principal>
   </Principals>
   <Settings>

@@ -41,16 +41,22 @@ def bind_http_server(
     """
     server_cls = server_cls or ThreadingHTTPServer
     candidates = [port] if port is not None else [preferred, 0]
-    last: OSError | None = None
+    last: OSError | OverflowError | None = None
     for candidate in candidates:
         try:
             srv = server_cls((host, candidate), handler)
-        except OSError as exc:  # busy, or inside a reserved range (Windows 10013)
+        # OSError: busy, or inside a reserved range (Windows 10013). OverflowError: an
+        # out-of-range explicit port (-1, 65536) — socket.bind raises it, not OSError.
+        except (OSError, OverflowError) as exc:
             last = exc
             continue
         return srv, srv.server_address[1]
 
     reason = getattr(last, "strerror", None) or last
+    if isinstance(last, OverflowError):
+        raise PortBindError(
+            f"cannot bind {host}:{port} — a port must be 0-65535; omit --port to auto-pick."
+        ) from last
     raise PortBindError(
         f"cannot bind {host}:{port} ({reason}). The port is in use or reserved by the "
         f"OS — try another, e.g. --port {(port or 0) + 1}, or omit --port to auto-pick."

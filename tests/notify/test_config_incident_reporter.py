@@ -369,3 +369,26 @@ async def test_history_older_than_the_replay_window_is_not_pushed(monkeypatch, t
 
     ci.install_config_incident_reporter()
     assert pushed == []
+
+async def test_a_failed_push_keeps_the_suppressed_count_for_the_retry():
+    from navig.notify.producers.self_errors import _Throttle
+
+    loop = _DummyLoop()
+    sent: list[str] = []
+
+    async def failing_sink(title, body):
+        sent.append(body)
+        return _failed_fanout()
+
+    r = ci.ConfigIncidentReporter(loop, sink=failing_sink)
+    r._throttle = _Throttle(window_s=1000.0, max_per_window=1, cooldown_s=0.0)
+    r.on_incident(incidents.DECK_KEY_REIDENTIFIED, {})  # allowed
+    for _ in range(3):
+        r.on_incident(incidents.WIPE_REFUSED, {})  # suppressed — window full
+    loop.scheduled.clear()
+    r._throttle.max_per_window = 5
+    r.on_incident(incidents.WIPE_REFUSED, {})  # carries the +3, reaches nobody
+    await _run_scheduled(loop)
+
+    assert "+3 further incident(s) suppressed" in sent[-1]
+    assert r._throttle.drain_suppressed() == 3, "the undelivered count must be restored"

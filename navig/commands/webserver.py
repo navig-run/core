@@ -318,9 +318,24 @@ def web_hestia_remove(
 ):
     """Remove HestiaCP user or domain."""
     ctx.obj["force"] = force
+
+    def _confirmed(prompt: str) -> bool:
+        """Ask here, not in delete_*_cmd: those return False for a declined prompt AND
+        for a real failure, and a decline is exit 0, a failure exit 1. Once the operator
+        has said yes, `force` is set so a False from the command can only be a failure."""
+        if force or ctx.obj.get("json") or ctx.obj.get("dry_run"):
+            return True
+        if not ch.confirm_action(prompt):
+            ch.warning("Cancelled.")
+            return False
+        ctx.obj["force"] = True
+        return True
+
     if resource == "user":
         from navig.commands.hestia import delete_user_cmd
 
+        if not _confirmed(f"Delete user {name} and ALL their data?"):
+            return
         # delete_user_cmd prints its own failure and returns False. Discarding it exited 0,
         # so `navig web remove user X && <next>` continued against a user still on the box.
         if not delete_user_cmd(name, ctx.obj):
@@ -331,6 +346,8 @@ def web_hestia_remove(
             raise typer.Exit(1)
         from navig.commands.hestia import delete_domain_cmd
 
+        if not _confirmed(f"Delete domain {name}?"):
+            return
         if not delete_domain_cmd(user, name, ctx.obj):   # same shape as the user branch
             raise typer.Exit(1)
     else:
@@ -474,7 +491,8 @@ def enable_site(options: dict[str, Any]) -> None:
     # outside the branch above, so an explicit --host is guarded too.
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, host_name, "navig web enable-site")
+    if not dry_run:  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, host_name, "navig web enable-site")
 
     if not app_name:
         from navig.cli.recovery import require_active_app  # noqa: PLC0415
@@ -568,7 +586,8 @@ def disable_site(options: dict[str, Any]) -> None:
     # outside the branch above, so an explicit --host is guarded too.
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, host_name, "navig web disable-site")
+    if not dry_run:  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, host_name, "navig web disable-site")
 
     if not app_name:
         from navig.cli.recovery import require_active_app  # noqa: PLC0415
@@ -662,7 +681,8 @@ def enable_module(options: dict[str, Any]) -> None:
     # outside the branch above, so an explicit --host is guarded too.
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, host_name, "navig web enable-module")
+    if not dry_run:  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, host_name, "navig web enable-module")
 
     if not app_name:
         from navig.cli.recovery import require_active_app  # noqa: PLC0415
@@ -757,7 +777,8 @@ def disable_module(options: dict[str, Any]) -> None:
     # outside the branch above, so an explicit --host is guarded too.
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, host_name, "navig web disable-module")
+    if not dry_run:  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, host_name, "navig web disable-module")
 
     if not app_name:
         from navig.cli.recovery import require_active_app  # noqa: PLC0415
@@ -848,7 +869,8 @@ def reload_server(options: dict[str, Any]) -> None:
     # outside the branch above, so an explicit --host is guarded too.
     from navig.core import host_lock  # noqa: PLC0415
 
-    host_lock.guard_remote(config_manager, host_name, "navig web reload")
+    if not dry_run:  # a dry run mutates nothing, so it claims no host
+        host_lock.guard_remote(config_manager, host_name, "navig web reload")
 
     if not app_name:
         from navig.cli.recovery import require_active_app  # noqa: PLC0415

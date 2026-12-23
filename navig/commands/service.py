@@ -372,7 +372,9 @@ def service_install(
     # from the flag defaults, silently turning OFF whatever they had enabled.
     # See _resolved_daemon_components().
     bot: bool | None = typer.Option(
-        None, "--bot/--no-bot", help="Include Telegram bot [default: on]"
+        None,
+        "--bot/--no-bot",
+        help="Include Telegram bot [default: keep current; on for a fresh install]",
     ),
     gateway: bool | None = typer.Option(
         None, "--gateway/--no-gateway", help="Include gateway server [default: keep current]"
@@ -436,8 +438,12 @@ def service_install(
     cfg = _resolved_daemon_components(
         cfg, bot=bot, gateway=gateway, scheduler=scheduler, health_port=health_port
     )
-    bot = bool(cfg["telegram_bot"])
-    gateway = bool(cfg["gateway"])
+    # Report what the daemon will actually start: it reads these keys with
+    # `_as_bool`, so a preserved string "false" is OFF, not truthy.
+    from navig.daemon.entry import _as_bool
+
+    bot = _as_bool(cfg["telegram_bot"], True)
+    gateway = _as_bool(cfg["gateway"], False)
     tmp_path = config_path.with_suffix(config_path.suffix + ".tmp")
     atomic_write_text(tmp_path, json.dumps(cfg, indent=2))
     os.replace(tmp_path, config_path)
@@ -1197,9 +1203,15 @@ def service_restart(
             # If elevation is the blocker, offer a one-step elevated retry.
             if not _is_elevated() and ("elevated" in reason.lower() or "denied" in reason.lower()):
                 if _stdin_is_tty() and typer.confirm("Retry as Administrator?", default=True):
-                    _report_elevated_and_exit(
-                        _relaunch_elevated(["service", "restart"]), "restarted"
-                    )
+                    code = _relaunch_elevated(["service", "restart"])
+                    # _report_elevated_and_exit always raises, and a cancelled UAC
+                    # (code None) never reached the elevated child's own re-arm —
+                    # so re-arm the task we disabled above before handing off.
+                    from navig.platform import capabilities
+
+                    if capabilities.is_windows():
+                        _autostart_enable_guarded()
+                    _report_elevated_and_exit(code, "restarted")
                 ch.info("Retry elevated:  navig service restart --admin")
             # Re-arm before bailing out: we disabled the task above, and a restart
             # that could not stop the daemon must not ALSO leave autostart off.
@@ -1402,10 +1414,22 @@ def service_status(
         running, detail = sm.status()
         state = NavigDaemon.read_state()
         pid = NavigDaemon.read_pid()
+        # state.json's `alive` is a boot/restart snapshot: a child in its restart
+        # back-off still carries `alive: true` with a dead pid. Report the pid
+        # verified NOW (null when it cannot be checked), keep the snapshot beside it.
+        children = []
+        for child in (state.get("children", []) if state else []):
+            if isinstance(child, dict):
+                child = {
+                    **child,
+                    "alive_snapshot": child.get("alive"),
+                    "alive": sm._child_is_live(child.get("pid")),
+                }
+            children.append(child)
         out = {
             "running": running,
             "pid": pid,
-            "children": state.get("children", []) if state else [],
+            "children": children,
             "detail": detail,
             "elevated": _process_is_elevated(pid),  # True/False/None (undeterminable)
         }

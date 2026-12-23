@@ -270,7 +270,7 @@ def _patch_video_fetch(monkeypatch, path):
 def _patch_analyzer(monkeypatch, result, *, seen: dict | None = None):
     # Mirror the real signature: a fake that accepts **kwargs would keep passing
     # while the caller sent something the analyzer never reads.
-    async def _analyze(path, language=None, *, max_ocr_frames=1, auto_detect=False):
+    async def _analyze(path, language=None, *, max_ocr_frames=1, auto_detect=False, status=None):
         if seen is not None:
             seen["language"] = language
             seen["max_ocr_frames"] = max_ocr_frames
@@ -566,3 +566,21 @@ class TestTranscriptOcrUnavailable:
         body = "\n".join(ch.messages)
         assert "Nothing to read" not in body, "that would claim a check nobody ran"
         assert "pytesseract" in body
+
+
+@pytest.mark.parametrize("locale", ["en", "fr", "ru"])
+def test_login_hint_does_not_blame_every_repeat_on_session_expiry(locale):
+    """`looks_login_required` also matches "this post is private": a signed-in
+    account that simply may not see the post must not be sent to re-login forever."""
+    import json
+    from pathlib import Path
+
+    import navig
+
+    strings = json.loads(
+        (Path(navig.__file__).parent / "locales" / f"{locale}.json").read_text(encoding="utf-8")
+    )
+    hint = strings["tiktok.hint.login"]
+    assert "navig download login" in hint
+    access = {"en": "not allowed to view", "fr": "n'a pas accès", "ru": "нет доступа"}[locale]
+    assert access in hint, f"{locale}: the hint must name the no-permission cause"

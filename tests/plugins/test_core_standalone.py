@@ -555,3 +555,26 @@ def test_every_expected_shim_maps_to_a_real_file() -> None:
         if not path.exists()
     ]
     assert not missing, f"EXPECTED_SHIMS names with no file on disk (stale?): {missing}"
+
+
+def test_requires_plugin_keeps_an_installed_plugins_own_import_error(monkeypatch) -> None:
+    """An installed plugin whose import-time code fails must surface that failure, not an
+    'install navig-audio' hint for a plugin that is already present."""
+    import importlib.machinery
+    import importlib.util
+
+    from navig.plugins.require import PluginRequired, requires_plugin
+
+    real_find_spec = importlib.util.find_spec
+
+    def fake_find_spec(name, *args, **kwargs):  # noqa: ANN001, ANN202
+        if name == "navig_audio":
+            return importlib.machinery.ModuleSpec("navig_audio", None)
+        return real_find_spec(name, *args, **kwargs)
+
+    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
+    with pytest.raises(ModuleNotFoundError) as exc:
+        with requires_plugin("navig-audio", "Speech-to-text"):
+            raise ModuleNotFoundError("No module named 'somedep'", name="somedep")
+    assert not isinstance(exc.value, PluginRequired)
+    assert exc.value.name == "somedep"

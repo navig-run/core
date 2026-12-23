@@ -75,3 +75,35 @@ def test_manager_self_heals_once_the_lock_lifts(monkeypatch, tmp_path):
     monkeypatch.setattr(jio, "read_text_retrying", real)
     fresh = AIContextManager(config_dir=tmp_path)
     assert [e.error for e in fresh.error_logs] == ["boom-1", "boom-2", "boom-3"]
+
+
+def test_errors_logged_during_a_persistent_lock_survive_it(monkeypatch, tmp_path):
+    """Every error logged while the lock persists must reach the file once it lifts.
+
+    Each log_error re-ran the load; a second failure reset error_logs to [] and dropped
+    the previous event, and the first successful reload replaced the in-memory list with
+    the on-disk history — losing everything logged during the lock.
+    """
+    _seed_two(tmp_path)
+
+    calls = {"n": 0}
+    real = jio.read_text_retrying
+
+    def _locked_for_three(path, **kw):
+        calls["n"] += 1
+        if calls["n"] <= 3:  # construction + two log_error reloads fail
+            raise OSError("locked")
+        return real(path, **kw)
+
+    monkeypatch.setattr(jio, "read_text_retrying", _locked_for_three)
+
+    mgr = AIContextManager(config_dir=tmp_path)
+    mgr.log_error("net", "navig net ping", "boom-3")
+    mgr.log_error("net", "navig net ping", "boom-4")
+    assert mgr._load_failed is True
+    mgr.log_error("net", "navig net ping", "boom-5")  # reload succeeds, merge, save
+    assert mgr._load_failed is False
+
+    monkeypatch.setattr(jio, "read_text_retrying", real)
+    fresh = AIContextManager(config_dir=tmp_path)
+    assert [e.error for e in fresh.error_logs] == ["boom-1", "boom-2", "boom-3", "boom-4", "boom-5"]

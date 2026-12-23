@@ -52,6 +52,7 @@ in which case it is a no-op: ``release(release(x)) == release(x)``.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 from dataclasses import dataclass
@@ -90,7 +91,13 @@ def load_fragments(core_dir: Path) -> tuple[list[Fragment], list[Problem]]:
     frags: list[Fragment] = []
     problems: list[Problem] = []
     for p in sorted(d.iterdir()):
-        if not p.is_file() or p.name == README or p.name.startswith("."):
+        if not p.is_file() or p.name == README:
+            continue
+        if p.name.startswith("."):
+            # `.gitkeep` and friends are not fragments; a hidden `.md` is a misnamed one,
+            # and skipping it would leave a note that --check calls valid and never folds.
+            if p.name.endswith(".md"):
+                problems.append(Problem(p, "hidden fragment: the name must not start with '.'"))
             continue
         m = _NAME.match(p.name)
         if not m:
@@ -252,29 +259,47 @@ _ENTRY_HEADLINE = re.compile(r"^- \*\*(?P<head>.+?)\*\*", re.M)
 _CHANGELOG_URL = "https://github.com/navig-run/core/blob/v{version}/CHANGELOG.md"
 
 
-def _digest(section: str, version: str) -> str:
+def _digest(section: str, version: str, budget: int | None = None) -> str:
     """Every entry's bold headline under its ``### Kind``, with a link to the full block.
 
     The house entry shape is ``- **One sentence that says what changed.** detail…`` — the
-    headline alone is the release note; the detail is the changelog's job.
+    headline alone is the release note; the detail is the changelog's job. With *budget*
+    (bytes), headlines are cut from the end until the digest fits and the footer says how
+    many were left out: fragments bound neither headline length nor entry count.
     """
-    out: list[str] = []
-    entries = 0
+    lines: list[tuple[bool, str]] = []  # (is_entry, text)
     for line in section.splitlines():
         if line.startswith("### "):
-            if out:
-                out.append("")
-            out.append(line)
+            if lines:
+                lines.append((False, ""))
+            lines.append((False, line))
             continue
         m = _ENTRY_HEADLINE.match(line)
         if m:
-            entries += 1
-            out.append(f"- {m.group('head')}")
-    body = "\n".join(out).strip("\n") + "\n"
-    return (
-        f"{body}\n_{entries} entries — headlines only; the full notes are in "
-        f"[CHANGELOG.md]({_CHANGELOG_URL.format(version=version)})._\n"
-    )
+            lines.append((True, f"- {m.group('head')}"))
+    entries = sum(1 for is_entry, _ in lines if is_entry)
+    url = _CHANGELOG_URL.format(version=version)
+
+    def render(kept: list[tuple[bool, str]]) -> str:
+        shown = sum(1 for is_entry, _ in kept if is_entry)
+        body = "\n".join(text for _, text in kept).strip("\n") + "\n"
+        if shown == entries:
+            footer = f"_{entries} entries — headlines only; the full notes are in "
+        else:
+            footer = (
+                f"_{shown} of {entries} entries shown — headlines only; the other "
+                f"{entries - shown} and the full notes are in "
+            )
+        return f"{body}\n{footer}[CHANGELOG.md]({url})._\n"
+
+    kept = list(lines)
+    out = render(kept)
+    while budget is not None and len(out.encode("utf-8")) > budget and kept:
+        kept.pop()
+        while kept and not kept[-1][0]:  # never end on a heading or blank with no entries
+            kept.pop()
+        out = render(kept)
+    return out
 
 
 def release_notes(changelog: str, version: str, limit: int = RELEASE_BODY_LIMIT) -> str:
@@ -294,7 +319,10 @@ def release_notes(changelog: str, version: str, limit: int = RELEASE_BODY_LIMIT)
     full = head + section
     if len(full.encode("utf-8")) <= limit:
         return full
-    return head + _digest(section, version)
+    body = head + _digest(section, version, budget=limit - len(head.encode("utf-8")))
+    if len(body.encode("utf-8")) > limit:
+        raise ValueError(f"release notes for {version} cannot fit in {limit} bytes")
+    return body
 
 
 def release_text(changelog: str, version: str, date: str) -> tuple[str, bool]:
@@ -347,10 +375,8 @@ def release_changelog(core_dir: Path, version: str, date: str, *, dry_run: bool 
     assembled = assemble_text(original, frags)
     rotated_text, rotated = release_text(assembled, version, date)
     if not dry_run:
-        if rotated_text != original.replace("\r\n", "\n"):
-            changelog.write_text(rotated_text, encoding="utf-8", newline="\n")
-        for f in frags:
-            f.path.unlink()
+        unchanged = rotated_text == original.replace("\r\n", "\n")
+        commit_assembly(changelog, None if unchanged else rotated_text, frags)
     return {
         "fragments": [f.path.name for f in frags],
         "rotated": rotated,
@@ -360,6 +386,57 @@ def release_changelog(core_dir: Path, version: str, date: str, *, dry_run: bool 
         "version": version,
         "date": date,
     }
+
+
+def commit_assembly(changelog: Path, text: str | None, frags: list[Fragment]) -> None:
+    """Write *text* to *changelog* and consume *frags* — all of it or none of it.
+
+    Fragments move into a hidden staging dir first (``load_fragments`` skips directories),
+    then the changelog is replaced atomically through a temp file. Any failure puts every
+    fragment back and leaves the original changelog untouched, so a retry cannot fold an
+    entry twice and an interrupted write cannot leave a truncated changelog. ``text=None``
+    means the changelog is unchanged and only the fragments are consumed.
+    """
+    stage = fragments_dir(changelog.parent) / f".assembling-{os.getpid()}"
+    tmp = changelog.with_name(f".{changelog.name}.{os.getpid()}.tmp")
+    moved: list[tuple[Path, Path]] = []
+    try:
+        if frags:
+            stage.mkdir(exist_ok=True)
+        for f in frags:
+            dest = stage / f.path.name
+            os.replace(f.path, dest)
+            moved.append((f.path, dest))
+        if text is not None:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(text)
+            os.replace(tmp, changelog)
+    except BaseException:
+        for src, dest in reversed(moved):
+            try:
+                os.replace(dest, src)
+            except OSError:
+                pass
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        try:
+            stage.rmdir()
+        except OSError:
+            pass
+        raise
+    # Committed: the staged copies are consumed. A failed cleanup is harmless, because
+    # load_fragments never reads inside a directory.
+    for _, dest in moved:
+        try:
+            dest.unlink()
+        except OSError:
+            pass
+    try:
+        stage.rmdir()
+    except OSError:
+        pass
 
 
 def _print_problems(problems: list[Problem], core_dir: Path) -> None:
@@ -412,14 +489,16 @@ def main(argv: list[str] | None = None) -> int:
         import datetime as _dt
 
         date = args.date or _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%d")
+        # --check promises "write nothing" in every mode, so it is a dry run here too.
+        dry_run = args.dry_run or args.check
         try:
-            result = release_changelog(core_dir, args.release, date, dry_run=args.dry_run)
-        except ValueError as exc:
+            result = release_changelog(core_dir, args.release, date, dry_run=dry_run)
+        except (ValueError, OSError) as exc:
             print(f"ERROR: {exc}")
             return 1
         for name in result["fragments"]:
             print(f"  folded     {name}")
-        verb = "would rotate" if args.dry_run else "rotated"
+        verb = "would rotate" if dry_run else "rotated"
         if result["rotated"]:
             print(f"OK: {verb} [Unreleased] under ## [{result['version']}] ({result['date']})")
         else:
@@ -451,9 +530,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"dry run: {len(frags)} fragment(s) would be folded into CHANGELOG.md [Unreleased]")
         return 0
 
-    changelog.write_text(assembled, encoding="utf-8", newline="\n")
-    for f in frags:
-        f.path.unlink()
+    try:
+        commit_assembly(changelog, assembled, frags)
+    except OSError as exc:
+        print(f"ERROR: {exc} - CHANGELOG.md and every fragment are unchanged")
+        return 1
     print(f"OK: folded {len(frags)} fragment(s) into CHANGELOG.md [Unreleased]; fragments removed")
     return 0
 

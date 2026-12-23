@@ -106,7 +106,8 @@ RENDERING_ONLY: dict[str, frozenset[str]] = {
         # A nested check() that prints and sets `nonlocal ok`; cmd_doctor reads that flag
         # and raises typer.Exit(1). Forcing the raise into check() would abort the doctor
         # on its FIRST failure and hide every later one — the opposite of what it is for.
-        "check",
+        # QUALIFIED (`outer.inner`): a bare `check` would exempt every def of that name.
+        "cmd_doctor.check",
     }),
     # `navig_mobile/commands/mobile.py::_report_scan` WAS exempt, deferring "should a
     # spyware scan exit non-zero on IOC detections?" as a product decision. It has been
@@ -480,11 +481,37 @@ def _tail_errors(body: list[ast.stmt], hits: list[tuple[int, str]]) -> None:
             _tail_errors(handler.body, hits)
 
 
+def _qualnames(tree: ast.AST) -> dict[ast.AST, str]:
+    """Every def's dotted enclosing chain — `cmd_doctor.check`, not bare `check`.
+
+    Findings render the QUALIFIED name, so an exemption names one definition. A bare
+    name would exempt every `check` in the file, nested or top-level, including one
+    written after the exemption was reviewed.
+    """
+    names: dict[ast.AST, str] = {}
+
+    def visit(node: ast.AST, prefix: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                qual = f"{prefix}{child.name}"
+                names[child] = qual
+                visit(child, f"{qual}.")
+            else:
+                visit(child, prefix)
+
+    visit(tree, "")
+    return names
+
+
 def _offenders(path: Path) -> list[str]:
     # utf-8-sig, not utf-8: a BOM is a SyntaxError to ast.parse, and a file carrying
     # one runs fine while going invisible to every AST guard.
-    tree = ast.parse(path.read_text(encoding="utf-8-sig"))
+    return _offenders_of(ast.parse(path.read_text(encoding="utf-8-sig")), path.name)
+
+
+def _offenders_of(tree: ast.AST, label: str) -> list[str]:
     helpers = _failure_helpers(tree)
+    qualnames = _qualnames(tree)
     out: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -496,29 +523,30 @@ def _offenders(path: Path) -> list[str]:
                 flagged: list[tuple[int, str]] = []
                 _walk_bodies(node.body, flagged)
                 out += [
-                    f"{path.name}:{lineno}  in {node.name}()  {sink}(...) then bare "
+                    f"{label}:{lineno}  in {node.name}()  {sink}(...) then bare "
                     "return in a True/False handler"
                     for lineno, sink in flagged
                 ]
             continue  # a helper that signals failure to its caller — see above
+        qual = qualnames.get(node, node.name)
         hits: list[tuple[int, str]] = []
         _walk_bodies(node.body, hits)
         out += [
-            f"{path.name}:{lineno}  in {node.name}()  {sink}(...) then bare return"
+            f"{label}:{lineno}  in {qual}()  {sink}(...) then bare return"
             for lineno, sink in hits
         ]
         if not _raises_anywhere(node):
             tails: list[tuple[int, str]] = []
             _tail_errors(node.body, tails)
             out += [
-                f"{path.name}:{lineno}  in {node.name}()  {sink}(...) ends the "
+                f"{label}:{lineno}  in {qual}()  {sink}(...) ends the "
                 "function — falling off the end exits 0"
                 for lineno, sink in tails
             ]
         swallowed: list[tuple[int, str]] = []
         _swallows(node, helpers, swallowed)
         out += [
-            f"{path.name}:{lineno}  in {node.name}()  {call} already printed the "
+            f"{label}:{lineno}  in {qual}()  {call} already printed the "
             "error — returning here exits 0"
             for lineno, call in swallowed
         ]
@@ -605,6 +633,30 @@ def test_the_guard_actually_detects_the_shape() -> None:
     assert [s for _, s in hits] == ["ch.error", "ch.failure"], (
         f"detector missed a known-bad shape (or invented one): {hits}"
     )
+
+
+def test_an_exemption_names_one_definition_not_every_same_named_def() -> None:
+    """The `cmd_doctor.check` exemption must not cover a second `check` in the file.
+
+    Findings carry the qualified name, so a top-level `check` that prints and returns
+    renders as `in check()` and stays reported while the nested one is suppressed.
+    """
+    src = (
+        "def cmd_doctor():\n"
+        "    def check(label):\n"
+        "        ch.error('nested')\n"
+        "        return\n"
+        "    check('x')\n"
+        "def check():\n"
+        "    ch.error('top-level')\n"
+        "    return\n"
+    )
+    exempt = RENDERING_ONLY["navig_games/commands/games.py"]
+    kept = [
+        f for f in _offenders_of(ast.parse(src), "games.py")
+        if not any(f" in {fn}()" in f for fn in exempt)
+    ]
+    assert len(kept) == 1 and " in check()" in kept[0], kept
 
 
 def _fn(src: str) -> ast.FunctionDef:

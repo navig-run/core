@@ -9,6 +9,8 @@ import os
 import tempfile
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -452,6 +454,21 @@ class TestEvePendingReply(_IsolatedConfigDir):
         inst.send_message.assert_called_once()
         assert "Auth refactor done" in inst.send_message.call_args.args[1]
 
+    def test_failed_save_keeps_the_prompt_armed_for_the_retry(self):
+        """The failure reply says to send it again; a cleared prompt would route the
+        resent text as an ordinary message and never log it."""
+        from navig.agent.proactive.eve_log import get_today
+
+        with patch("navig.agent.proactive.eve_log.save_shipped", side_effect=OSError("disk")):
+            result, inst, store = self._call("Auth refactor done", "shipped")
+        assert result is True
+        assert "Couldn't save" in inst.send_message.call_args.args[1]
+        store.set_ai_state.assert_not_called()  # eve_pending stays active
+
+        result, _, _ = self._call("Auth refactor done", "shipped")
+        assert result is True
+        assert get_today().get("shipped") == "Auth refactor done"
+
 
 # ---------------------------------------------------------------------------
 # Backup check
@@ -616,3 +633,37 @@ class TestNotificationBriefings(_IsolatedConfigDir):
         n = _run(self._mgr()._evening_summary())
         flat = [b for row in (n.keyboard or []) for b in row]
         assert not any(b["callback_data"] == "eve:plan_tomorrow" for b in flat)
+
+
+# ---------------------------------------------------------------------------
+# Regression: an evening button must not switch auto-reply mode on
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("action", ["log_shipped", "plan_tomorrow"])
+def test_evening_button_without_ai_state_keeps_mode_inactive(action):
+    """With no stored ai_state the eve callbacks wrote `mode="active"`, so tapping
+    "Log what shipped" or "Set tomorrow" turned auto mode on for later messages."""
+    handler = _make_handler()
+    store = MagicMock()
+    store.get_ai_state.return_value = None
+    with patch("navig.store.runtime.get_runtime_store", return_value=store):
+        _eve_cb(handler, action)
+    store.set_ai_state.assert_called_once()
+    assert store.set_ai_state.call_args.kwargs["mode"] == "inactive"
+
+
+@pytest.mark.parametrize("text", ["cancel", "Shipped the parser"])
+def test_evening_reply_without_a_mode_keeps_mode_inactive(text):
+    """The reply capture (and its cancel) repeated the same `or "active"` default."""
+    from navig.gateway.channels.telegram_commands import TelegramCommandsMixin
+
+    inst = MagicMock(spec=TelegramCommandsMixin)
+    inst.send_message = AsyncMock()
+    store = MagicMock()
+    store.get_ai_state.return_value = {"context": {"eve_pending": {"active": True, "type": "shipped"}}}
+    with (
+        patch("navig.store.runtime.get_runtime_store", return_value=store),
+        patch("navig.agent.proactive.eve_log.save_shipped"),
+    ):
+        assert _run(TelegramCommandsMixin._handle_eve_pending_reply(inst, 1, 42, text)) is True
+    assert store.set_ai_state.call_args.kwargs["mode"] == "inactive"

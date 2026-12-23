@@ -313,6 +313,18 @@ async def test_info_write_refuses_yaml_and_nested_manifests(tmp_path, monkeypatc
     assert resp.status == 409
 
 
+async def test_info_write_refused_nested_manifest_is_left_byte_identical(tmp_path, monkeypatch):
+    # A 409 must not have written first: a shadowed top-level copy would become the
+    # effective value after a later schema edit.
+    nested = _mk_space(tmp_path, {"space": {"id": "demo-space", "display_name": "Inner"}})
+    _patch_discovery(monkeypatch, nested)
+    manifest = nested / ".navig" / "space.json"
+    before = manifest.read_bytes()
+    resp = await cat.handle_deck_space_info(_Req("demo-space", {"display_name": "Outer"}))
+    assert resp.status == 409
+    assert manifest.read_bytes() == before
+
+
 async def test_info_write_sets_and_clears_category(tmp_path, monkeypatch):
     space = _mk_space(tmp_path, {"id": "demo-space"})
     _patch_discovery(monkeypatch, space)
@@ -389,3 +401,27 @@ async def test_forget_drops_the_row_and_leaves_the_folder(tmp_path, registry_fil
     assert reg.load_registry()["spaces"] == [] and space.is_dir()
     resp = await cat.handle_deck_space_forget(_BodyReq({"path": str(space)}))
     assert resp.status == 200 and json.loads(resp.body)["data"]["forgotten"] is False
+
+
+# ── a malformed body is the client's error (400), not a logged 500 ─────────────
+
+
+class _BadJsonReq(_Req):
+    async def json(self):
+        raise json.JSONDecodeError("Expecting value", "", 0)
+
+
+@pytest.mark.parametrize(
+    "handler",
+    [
+        cat.handle_deck_space_apps,
+        cat.handle_deck_space_app_sections,
+        cat.handle_deck_space_books,
+        cat.handle_deck_space_info,
+    ],
+)
+async def test_space_writes_reject_malformed_json_with_400(tmp_path, monkeypatch, handler):
+    _patch_discovery(monkeypatch, _mk_space(tmp_path, {"id": "demo-space"}))
+    resp = await handler(_BadJsonReq("demo-space"))
+    assert resp.status == 400
+    assert "invalid JSON" in json.loads(resp.body)["error"]

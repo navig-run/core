@@ -463,8 +463,11 @@ class EditFileTool(BaseTool):
         for cand in (old_string, _to_crlf(old_string)):
             if cand not in candidates:
                 candidates.append(cand)
-        counts = [text.count(c) for c in candidates]
-        occurrences = sum(counts)
+        # One scan for both variants, longest first, so each occurrence is found once.
+        found = re.compile(
+            "|".join(re.escape(c) for c in sorted(candidates, key=len, reverse=True))
+        )
+        occurrences = len(found.findall(text))
         if occurrences == 0:
             preview = old_string if len(old_string) <= 120 else old_string[:120] + "…"
             return _fail(
@@ -476,16 +479,12 @@ class EditFileTool(BaseTool):
                 "context to make it unique, or set replace_all=true"
             )
 
-        idx = next(i for i, c in enumerate(counts) if c)
-        match_old = candidates[idx]
-        repl = _to_crlf(new_string) if "\r\n" in match_old else new_string
+        def _replacement(match: re.Match[str]) -> str:
+            # Each occurrence keeps the line endings it was written with.
+            return _to_crlf(new_string) if "\r\n" in match.group(0) else new_string
 
-        if replace_all:
-            updated = text.replace(match_old, repl)
-            replaced = occurrences
-        else:
-            updated = text.replace(match_old, repl, 1)
-            replaced = 1
+        replaced = occurrences if replace_all else 1
+        updated = found.sub(_replacement, text, count=0 if replace_all else 1)
 
         if len(updated) > _MAX_WRITE_CHARS:
             return _fail(

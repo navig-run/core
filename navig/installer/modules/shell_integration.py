@@ -123,8 +123,11 @@ def _shell_rc_candidates() -> list[Path]:
     shell = _login_shell_name()
     if shell == "zsh":
         candidates = [home / ".zprofile", home / ".zshrc"]
-    elif shell in ("bash", "sh", "dash", "ksh", "ash"):
+    elif shell == "bash":
         candidates = [home / ".bash_profile", home / ".bashrc"]
+    elif shell in ("sh", "dash", "ksh", "ash"):
+        # POSIX login shells never read the bash files.
+        candidates = [home / ".profile"]
     elif shell == "fish":
         candidates = [home / ".config" / "fish" / "config.fish"]
     else:

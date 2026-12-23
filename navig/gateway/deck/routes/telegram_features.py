@@ -64,28 +64,26 @@ def _cfg_bool(key: str, default: bool) -> Callable[[], bool]:
     return _read
 
 
+def _merged_bool(key: str, default: bool) -> Callable[[], bool]:
+    """The bot's own read: merged config, so a project override wins here too.
+
+    Read here rather than through the feature's module: the TikTok and music modules
+    import the optional download plugin, and without it every switch read as on.
+    """
+
+    def _read() -> bool:
+        from navig.core import Config  # noqa: PLC0415
+        from navig.core.coerce import coerce_bool  # noqa: PLC0415
+
+        return coerce_bool(Config().get(key, default), default=default)
+
+    return _read
+
+
 def _read_catalog() -> bool:
     from navig.gateway.channels.telegram_catalog_ingest import catalog_enabled  # noqa: PLC0415
 
     return catalog_enabled()
-
-
-def _read_tiktok() -> bool:
-    from navig.telegram.tiktok_actions import enabled  # noqa: PLC0415
-
-    return enabled()
-
-
-def _read_tiktok_cover() -> bool:
-    from navig.telegram.tiktok_actions import _cover_enabled  # noqa: PLC0415
-
-    return _cover_enabled()
-
-
-def _read_music() -> bool:
-    from navig.telegram.music_actions import enabled  # noqa: PLC0415
-
-    return enabled()
 
 
 def _read_boot_greeting() -> bool:
@@ -110,7 +108,7 @@ FEATURES: tuple[FeatureSwitch, ...] = (
         group="chat",
         key="telegram.rich_messages",
         default=True,
-        read=_cfg_bool("telegram.rich_messages", True),
+        read=_merged_bool("telegram.rich_messages", True),
         about=("replies arrive as plain formatted text instead of rich blocks",),
     ),
     FeatureSwitch(
@@ -158,7 +156,7 @@ FEATURES: tuple[FeatureSwitch, ...] = (
         group="media",
         key="telegram.tiktok_cards.enabled",
         default=True,
-        read=_read_tiktok,
+        read=_merged_bool("telegram.tiktok_cards.enabled", True),
         about=("TikTok links are treated like any other message",),
         extension="media",
     ),
@@ -169,7 +167,7 @@ FEATURES: tuple[FeatureSwitch, ...] = (
         group="media",
         key="telegram.tiktok_cards.photo",
         default=True,
-        read=_read_tiktok_cover,
+        read=_merged_bool("telegram.tiktok_cards.photo", True),
         about=("cards arrive without the picture",),
         extension="media",
         depends_on="tiktok_cards",
@@ -181,7 +179,7 @@ FEATURES: tuple[FeatureSwitch, ...] = (
         group="media",
         key="telegram.music_links.enabled",
         default=True,
-        read=_read_music,
+        read=_merged_bool("telegram.music_links.enabled", True),
         about=("music links are treated like any other message",),
         extension="media",
     ),

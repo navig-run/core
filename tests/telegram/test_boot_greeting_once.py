@@ -54,6 +54,35 @@ def test_it_fails_open_when_the_marker_cannot_be_written(claim_dir, monkeypatch)
     assert bm.claim_boot_greeting(now=1000.0) is True
 
 
+def test_siblings_racing_on_a_stale_marker_greet_once(claim_dir, monkeypatch):
+    """Both siblings read the same stale marker on a later boot: only one may greet."""
+    import os
+    import threading
+    import time
+
+    bm.claim_boot_greeting(now=1000.0)  # the previous boot's claim, now stale
+    real_replace = os.replace
+
+    def slow_replace(*a, **k):
+        time.sleep(0.3)  # the window between reading the stale age and replacing it
+        return real_replace(*a, **k)
+
+    monkeypatch.setattr(os, "replace", slow_replace)
+    barrier = threading.Barrier(2)
+    results: list[bool] = []
+
+    def sibling():
+        barrier.wait()
+        results.append(bm.claim_boot_greeting(now=2000.0))
+
+    threads = [threading.Thread(target=sibling) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert sorted(results) == [False, True]
+
+
 def test_no_leftover_temp_file_after_a_stale_replacement(claim_dir):
     bm.claim_boot_greeting(now=1000.0)
     bm.claim_boot_greeting(now=2000.0)          # replaces the stale marker

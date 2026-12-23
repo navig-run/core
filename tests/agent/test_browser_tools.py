@@ -225,3 +225,57 @@ def test_desktop_endpoint_makes_session_attach(_fake_browser):
 def test_headless_when_no_desktop_endpoint(_fake_browser):
     _run(BrowserTool(), "navigate example.com", key="plainkey")
     assert _fake_browser[-1].cdp_url is None  # headless (no pane registered)
+
+
+# ── Safe mode (`navig do` without --yes) ─────────────────────────────────────
+
+
+@pytest.fixture
+def _safe_mode():
+    from navig.browser import safe_mode
+
+    safe_mode.set_level("safe")
+    yield
+    safe_mode.set_level("off")
+
+
+def _page_recorder(ctrl) -> list:
+    """Give the fake a `_page.mouse` and a recording `evaluate`; return the call log."""
+    from types import SimpleNamespace
+
+    calls: list = []
+
+    async def _click(x, y):
+        calls.append(("click-at", x, y))
+
+    async def _evaluate(script):
+        calls.append(("evaluate", script))
+        return 42
+
+    ctrl._page = SimpleNamespace(mouse=SimpleNamespace(click=_click))
+    ctrl.evaluate = _evaluate
+    return calls
+
+
+def test_safe_mode_refuses_click_at_and_evaluate(_fake_browser, _safe_mode):
+    """Only `click @eN` consulted the gate: raw coordinates and arbitrary JS (which can
+    `form.submit()`) reached a Send/Pay with no label to vet."""
+    tool = BrowserTool()
+    _run(tool, "navigate example.com", key="safe")
+    calls = _page_recorder(_fake_browser[0])
+
+    out = _run(tool, "click-at 10 20", key="safe")
+    assert "BLOCKED" in out["result"]
+    out = _run(tool, "evaluate document.forms[0].submit()", key="safe")
+    assert "BLOCKED" in out["result"]
+    assert calls == [], "a gated verb reached the page"
+
+
+def test_click_at_and_evaluate_run_when_the_gate_is_off(_fake_browser):
+    tool = BrowserTool()
+    _run(tool, "navigate example.com", key="open")
+    calls = _page_recorder(_fake_browser[0])
+
+    _run(tool, "click-at 10 20", key="open")
+    _run(tool, "evaluate 1 + 1", key="open")
+    assert calls == [("click-at", 10, 20), ("evaluate", "1 + 1")]

@@ -147,6 +147,56 @@ async def test_route_needs_a_chat_to_schedule(ci_env):
     assert status == 400 and "chat" in body["error"]
 
 
+def _fail_first_sync(monkeypatch):
+    """sync_jobs raises once (the scheduler is down), then records like the conftest stub."""
+    from navig.checkins import jobs
+
+    calls: list[tuple[str, list[str]]] = []
+
+    def _sync(item, chat):
+        calls.append((item.id, list(item.slots())))
+        if len(calls) == 1:
+            raise RuntimeError("scheduler unavailable")
+        return jobs.job_specs(item, chat)
+
+    monkeypatch.setattr(jobs, "sync_jobs", _sync)
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_route_add_rolls_back_when_the_job_sync_fails(owner, monkeypatch):
+    from navig.checkins import defs as d
+    from navig.gateway.deck.routes import checkins as r
+
+    _fail_first_sync(monkeypatch)
+    payload = {"template": "pills", "name": "Metformin", "times": ["08:00"]}
+    status, _ = _body(await r.handle_checkins_save(_Req(payload)))
+    assert status == 500
+    assert d.get_item("metformin") is None, "a check-in with no reminders must not persist"
+    assert "metformin" in owner["jobs"]["removed"]
+    # The retry is a clean add, not a `metformin-2` next to a job-less original.
+    from navig.checkins import jobs
+
+    monkeypatch.setattr(jobs, "sync_jobs", lambda item, chat: jobs.job_specs(item, chat))
+    status, body = _body(await r.handle_checkins_save(_Req(payload)))
+    assert status == 201 and body["data"]["id"] == "metformin"
+
+
+@pytest.mark.asyncio
+async def test_route_update_restores_the_item_and_jobs_when_the_sync_fails(
+    owner, add_pills, monkeypatch
+):
+    from navig.checkins import defs as d
+    from navig.gateway.deck.routes import checkins as r
+
+    add_pills()
+    calls = _fail_first_sync(monkeypatch)
+    status, _ = _body(await r.handle_checkins_save(_Req({"id": "metformin", "times": ["09:00"]})))
+    assert status == 500
+    assert d.get_item("metformin").slots() == ["0800", "2000"]  # the previous schedule
+    assert calls[-1] == ("metformin", ["0800", "2000"])  # and its jobs re-synced
+
+
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
 

@@ -110,7 +110,7 @@ async def test_a_taken_port_does_not_kill_the_worker(
     gw = _Gateway()
     made = _patch(monkeypatch, OSError(errno.EADDRINUSE, "address in use"))
 
-    await tw._start_gateway_http(gw, {"enabled": False}, {})
+    await tw._start_gateway_http(gw, {}, {"enabled": False})
 
     assert made["runner"].cleaned, "the AppRunner was leaked after a failed bind"
     assert gw._runner is None, (
@@ -126,7 +126,7 @@ async def test_a_free_port_still_starts_the_server(
     gw = _Gateway()
     made = _patch(monkeypatch, None)
 
-    await tw._start_gateway_http(gw, {"enabled": False}, {})
+    await tw._start_gateway_http(gw, {}, {"enabled": False})
 
     assert made["site"].started is True
     assert gw._runner is made["runner"], "the runner must be kept for shutdown"
@@ -141,4 +141,4 @@ async def test_an_unrelated_oserror_still_propagates(
     _patch(monkeypatch, OSError(errno.EACCES, "permission denied"))
 
     with pytest.raises(OSError):
-        await tw._start_gateway_http(gw, {"enabled": False}, {})
+        await tw._start_gateway_http(gw, {}, {"enabled": False})

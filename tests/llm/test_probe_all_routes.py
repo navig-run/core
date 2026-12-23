@@ -212,3 +212,41 @@ def test_a_genuinely_unreachable_endpoint_is_still_reported(monkeypatch, no_slee
 
     assert status == "unreachable"
     assert calls["n"] == liveness._TRANSIENT_RETRIES + 1
+
+
+# ── an INACTIVE router's tiers are not live routing paths ────────────────
+
+
+def _routing_cfg(monkeypatch, routing: dict) -> None:
+    import navig.agent.model_router as mr
+    import navig.config as cfgmod
+
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr(mr, "_resolve_provider_api_key", lambda *_a, **_kw: "")
+    slot = {"provider": "openrouter", "model": "openai/gpt-4o-mini"}
+    global_cfg = {
+        "ai": {
+            "routing": routing,
+            "models": {"small": dict(slot), "big": dict(slot), "coder_big": dict(slot)},
+        }
+    }
+    monkeypatch.setattr(
+        cfgmod,
+        "get_config_manager",
+        lambda: type("CM", (), {"get_global_config": lambda self: global_cfg})(),
+    )
+
+
+@pytest.mark.parametrize(
+    "routing", [{"enabled": False, "mode": "rules_then_fallback"}, {"mode": "single"}]
+)
+def test_tiers_of_an_inactive_router_are_not_probed(monkeypatch, routing):
+    """The runtime bypasses the tiers when routing is off, so a dead model saved in an
+    unused slot must not reach the heartbeat as a [HIGH] issue."""
+    _routing_cfg(monkeypatch, routing)
+    assert liveness._configured_tiers() == []
+
+
+def test_tiers_of_an_active_router_are_probed(monkeypatch):
+    _routing_cfg(monkeypatch, {"enabled": True, "mode": "rules_then_fallback"})
+    assert [t for t, _p, _m in liveness._configured_tiers()] == ["small", "big", "coder_big"]

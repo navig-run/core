@@ -57,3 +57,15 @@ def test_a_schema_invalid_manifest_is_a_load_error(monkeypatch, tmp_path):
 
     assert [d for d, _ in errors] == [bad]
     assert "invalid formation.json" in errors[0][1]
+
+
+def test_aliases_are_not_counted_as_formations(monkeypatch):
+    # discover_formations() maps the id AND every alias to the same dir (review F0324).
+    a, b = Path("council"), Path("duo")
+    monkeypatch.setattr(
+        loader_mod,
+        "discover_formations",
+        lambda: {"council": a, "board": a, "senate": a, "duo": b},
+    )
+    row = check_formations()[0]
+    assert "2 discovered" in row[2]

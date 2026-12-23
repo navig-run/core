@@ -914,8 +914,11 @@ async def handle_deck_space_apps(request: "web.Request") -> "web.Response":
         if cfg is None:
             return _err(f"space '{sid}' not found", 404)
 
-        body = await request.json()
-        apps = body.get("apps")
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 — an empty/malformed body is the client's error
+            return _err("invalid JSON", 400)
+        apps = body.get("apps") if isinstance(body, dict) else None
         if not isinstance(apps, list) or not all(isinstance(a, str) and a.strip() for a in apps):
             return _err("body must be { apps: [module ids] }", 400)
         apps = [a.strip() for a in apps]
@@ -955,8 +958,11 @@ async def handle_deck_space_app_sections(request: "web.Request") -> "web.Respons
         if cfg is None:
             return _err(f"space '{sid}' not found", 404)
 
-        body = await request.json()
-        sections = body.get("sections")
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 — an empty/malformed body is the client's error
+            return _err("invalid JSON", 400)
+        sections = body.get("sections") if isinstance(body, dict) else None
         if not isinstance(sections, dict):
             return _err("body must be { sections: { appId: { order?, hidden? } } }", 400)
 
@@ -1010,7 +1016,10 @@ async def handle_deck_space_books(request: "web.Request") -> "web.Response":
         if cfg is None:
             return _err(f"space '{sid}' not found", 404)
 
-        body = await request.json()
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 — an empty/malformed body is the client's error
+            return _err("invalid JSON", 400)
         if not isinstance(body, dict) or "books" not in body:
             return _err("body must be { books: <name> | null }", 400)
         raw = body.get("books")
@@ -1033,6 +1042,25 @@ async def handle_deck_space_books(request: "web.Request") -> "web.Response":
 # manifest field every surface then has to render.
 _SPACE_INFO_LIMITS = {"display_name": 80, "description": 500, "category": 40}
 _MANIFEST_ID_KEYS = ("id", "space_id", "spaceId", "name")
+
+
+def _nested_manifest_fields(path: Path | None) -> set[str]:
+    """Keys a JSON manifest nests under ``space:`` that win over top-level ones on read.
+
+    Mirrors :func:`navig.spaces.space_manifest.load_space_manifest`'s merge rule: the
+    inner block applies only when the top level carries neither ``id`` nor ``space_id``.
+    Anything unreadable answers empty — the safe writer refuses that shape itself.
+    """
+    if path is None or path.suffix != ".json":
+        return set()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+    except Exception:  # noqa: BLE001
+        return set()
+    if not isinstance(data, dict) or "id" in data or "space_id" in data:
+        return set()
+    inner = data.get("space")
+    return set(inner) if isinstance(inner, dict) else set()
 
 
 async def handle_deck_space_info(request: "web.Request") -> "web.Response":
@@ -1061,7 +1089,10 @@ async def handle_deck_space_info(request: "web.Request") -> "web.Response":
         if cfg is None:
             return _err(f"space '{sid}' not found", 404)
 
-        body = await request.json()
+        try:
+            body = await request.json()
+        except Exception:  # noqa: BLE001 — an empty/malformed body is the client's error
+            return _err("invalid JSON", 400)
         if not isinstance(body, dict) or not any(k in body for k in _SPACE_INFO_LIMITS):
             return _err("body must be { display_name?, description?, category? } (string | null each)", 400)
         updates: dict[str, str | None] = {}
@@ -1080,6 +1111,13 @@ async def handle_deck_space_info(request: "web.Request") -> "web.Response":
 
         def _write() -> dict[str, Any]:
             manifest = load_space_manifest(space_dir)
+            # A manifest nesting its fields under "space:" lets the nested copy win on
+            # read, so a top-level write would change nothing — refuse BEFORE writing,
+            # so a 409 never leaves shadowed top-level fields behind.
+            nested = _nested_manifest_fields(manifest.source_path)
+            for key in updates:
+                if key in nested:
+                    raise ManifestNotWritable(f"space manifest keeps `{key}` nested — edit it by hand")
             if manifest.source_path is not None and not any(manifest.get(k) for k in _MANIFEST_ID_KEYS):
                 set_manifest_field(space_dir, "id", sid, id_hint=sid)
             for key, value in updates.items():

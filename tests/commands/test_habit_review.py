@@ -203,6 +203,29 @@ class TestBuild:
         assert "**Reading the week back**" in out
         assert "You kept circling the same client." in out
 
+    def test_the_cli_review_reflects_its_own_window(self, tracker, monkeypatch):
+        """`--days 1` must not read back six days outside the review; `--days 14` must
+        not reflect only half of it."""
+        from navig.commands import habit as habit_cmd
+        from navig.spaces import journal_reflection
+
+        windows: list[tuple[date, date]] = []
+
+        def fake_between(_tracker, start, end):
+            windows.append((start, end))
+            return []
+
+        monkeypatch.setattr(journal_reflection, "is_enabled", lambda: True)
+        monkeypatch.setattr(journal_reflection.journal, "entries_between", fake_between)
+        monkeypatch.setattr("builtins.print", lambda *a, **k: None)
+        monkeypatch.setattr(habit_cmd, "_tracker_path", lambda space: tracker)
+
+        habit_cmd.habit_review(ending="2026-08-23", days=1, write=False, space=None)
+        habit_cmd.habit_review(ending="2026-08-23", days=14, write=False, space=None)
+
+        assert windows[-2] == (SUN, SUN)
+        assert windows[-1] == (date(2026, 8, 10), SUN)
+
     def test_the_cli_review_renders_without_a_model_when_disabled(self, tracker, monkeypatch):
         from navig.spaces import journal_reflection
         from navig.telegram import ai_actions

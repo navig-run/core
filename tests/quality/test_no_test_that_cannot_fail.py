@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import ast
 import os
+import textwrap
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
@@ -101,24 +102,43 @@ def _test_files() -> list[Path]:
     return found
 
 
-def _has_failure_mechanism(fn: ast.AST) -> bool:
-    """True when anything in this function can turn a wrong answer into a failure."""
-    for node in ast.walk(fn):
-        if isinstance(node, (ast.Assert, ast.Raise)):
+def _has_failure_mechanism(fn: ast.AST, swallowed: str = "") -> bool:
+    """True when anything in this function can turn a wrong answer into a failure.
+
+    A failure that a swallowing ``try`` around it catches is no failure at all: ``assert``
+    raises ``AssertionError`` and ``except Exception: pass`` eats it, so the test passes
+    whatever the code does. ``swallowed`` names what an enclosing swallowing handler
+    catches -- ``"exception"`` for ``except Exception`` (pytest's own ``fail``/``raises``
+    outcomes derive from ``BaseException`` and still escape it) or ``"all"`` for a bare
+    ``except:`` / ``except BaseException``, which catches those too.
+    """
+    if isinstance(fn, ast.Try):
+        catches = [_catches(h) for h in fn.handlers if _discards_the_exception(h)]
+        inner = "all" if "all" in catches or swallowed == "all" else (
+            "exception" if "exception" in catches or swallowed else ""
+        )
+        if any(_has_failure_mechanism(stmt, inner) for stmt in fn.body):
             return True
-        if isinstance(node, ast.Call):
-            func = node.func
-            name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-            # `assert_called_once`, `assertEqual`, `assert_frame_equal`, ... all start with
-            # "assert"; pytest's own failure helpers are named explicitly.
-            if name.startswith("assert") or name in _FAILURE_CALLS:
+        rest = [*fn.handlers, *fn.orelse, *fn.finalbody]
+        return any(_has_failure_mechanism(stmt, swallowed) for stmt in rest)
+    if isinstance(fn, (ast.Assert, ast.Raise)) and not swallowed:
+        return True
+    if isinstance(fn, ast.Call):
+        func = fn.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        # `assert_called_once`, `assertEqual`, `assert_frame_equal`, ... all start with
+        # "assert" and raise AssertionError; pytest's own failure helpers are named
+        # explicitly and raise a BaseException outcome.
+        if name.startswith("assert") and not swallowed:
+            return True
+        if name in _FAILURE_CALLS and swallowed != "all":
+            return True
+    if isinstance(fn, ast.With) and swallowed != "all":
+        for item in fn.items:
+            expr = ast.unparse(item.context_expr)
+            if "raises" in expr or "warns" in expr:
                 return True
-        if isinstance(node, ast.With):
-            for item in node.items:
-                expr = ast.unparse(item.context_expr)
-                if "raises" in expr or "warns" in expr:
-                    return True
-    return False
+    return any(_has_failure_mechanism(child, swallowed) for child in ast.iter_child_nodes(fn))
 
 
 def _discards_the_exception(handler: ast.ExceptHandler) -> bool:
@@ -128,6 +148,17 @@ def _discards_the_exception(handler: ast.ExceptHandler) -> bool:
         or (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant))
         for stmt in handler.body
     )
+
+
+def _catches(handler: ast.ExceptHandler) -> str:
+    """``"all"`` for bare/BaseException, ``"exception"`` for Exception, else ``""``."""
+    if handler.type is None:  # bare `except:`
+        return "all"
+    names = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    ids = {getattr(n, "id", "") for n in names}
+    if "BaseException" in ids:
+        return "all"
+    return "exception" if "Exception" in ids else ""
 
 
 def _catches_everything(handler: ast.ExceptHandler) -> bool:
@@ -140,10 +171,7 @@ def _catches_everything(handler: ast.ExceptHandler) -> bool:
     defect this guard names, so they stay out rather than being waved through by a message
     that overstates what was found.
     """
-    if handler.type is None:  # bare `except:`
-        return True
-    names = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
-    return any(getattr(n, "id", "") in {"Exception", "BaseException"} for n in names)
+    return bool(_catches(handler))
 
 
 def _swallows(handler: ast.ExceptHandler) -> bool:
@@ -217,3 +245,62 @@ def test_no_test_can_be_written_so_that_it_cannot_fail():
         "that is `with pytest.raises(TheError):`; for one named `...does_not_raise...` it is "
         "simply calling it, since an uncaught exception is the failure signal."
     )
+
+
+def _fn(src: str) -> ast.AST:
+    return ast.parse(textwrap.dedent(src)).body[0]
+
+
+def test_detector_ignores_an_assert_its_own_handler_swallows():
+    fn = _fn(
+        """
+        def test_x():
+            try:
+                assert f() == 1
+            except Exception:
+                pass
+        """
+    )
+    assert not _has_failure_mechanism(fn)
+
+
+def test_detector_ignores_a_mock_assert_swallowed_by_bare_except():
+    fn = _fn(
+        """
+        def test_x():
+            try:
+                m.assert_called_once()
+            except:
+                pass
+        """
+    )
+    assert not _has_failure_mechanism(fn)
+
+
+def test_detector_keeps_failures_outside_or_escaping_the_handler():
+    after = """
+        def test_x():
+            try:
+                r = f()
+            except Exception:
+                pass
+            assert r
+        """
+    narrow = """
+        def test_x():
+            try:
+                assert f()
+            except KeyError:
+                pass
+        """
+    # pytest.raises' failure is a BaseException outcome: `except Exception` cannot eat it.
+    raises = """
+        def test_x():
+            try:
+                with pytest.raises(E):
+                    f()
+            except Exception:
+                pass
+        """
+    for src in (after, narrow, raises):
+        assert _has_failure_mechanism(_fn(src)), src

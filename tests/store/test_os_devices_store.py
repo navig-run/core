@@ -189,3 +189,20 @@ class TestScopes:
         assert version == OsDeviceStore.SCHEMA_VERSION
         # Opening it again must not try to add the column twice.
         OsDeviceStore(path).close()
+
+
+class TestAccessRequestRetention:
+    def test_finished_requests_are_pruned_so_the_table_stays_bounded(self, store, monkeypatch) -> None:
+        import navig.store.os_devices as od
+
+        clock = [1_000_000.0]
+        monkeypatch.setattr(od.time, "time", lambda: clock[0])
+        for i in range(30):
+            assert store.add_access_request(email="a@b.c", name="d", ua="", ticket_nonce=f"n{i}")
+            clock[0] += od.ACCESS_REQUEST_TTL_S + od.ACCESS_REQUEST_KEEP_S + 1
+        rows = sqlite3.connect(store.db_path).execute("SELECT COUNT(*) FROM access_requests").fetchone()[0]
+        assert rows <= 2
+
+    def test_a_live_tickets_nonce_is_still_refused_twice(self, store) -> None:
+        assert store.add_access_request(email="a@b.c", name="d", ua="", ticket_nonce="once")
+        assert store.add_access_request(email="a@b.c", name="d", ua="", ticket_nonce="once") is None

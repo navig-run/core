@@ -103,7 +103,7 @@ async def judge_tool_call(call: Mapping[str, Any]) -> dict[str, Any] | None:
         return None
     probabilities: dict[str, float] = {}
     for qid in RISK_IDS:
-        decision = out.answers.get(qid)
+        decision = out.get(qid)  # None below decide.min_confidence: not an answer
         if decision is None or "yes" not in decision.probs:
             return None  # a partial answer is not an answer
         probabilities[qid] = round(float(decision.probs["yes"]), 4)

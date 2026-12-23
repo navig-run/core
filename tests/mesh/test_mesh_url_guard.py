@@ -59,6 +59,26 @@ class TestIpIsLan(unittest.TestCase):
             self.assertTrue(__import__("ipaddress").ip_address(ip).is_private)  # premise
             self.assertFalse(ip_is_lan(ip), ip)
 
+    def test_unique_local_metadata_endpoint_is_not_lan(self):
+        """AWS's IPv6 IMDS is unique-local, not link-local — `is_private` lets it in."""
+        self.assertTrue(__import__("ipaddress").ip_address("fd00:ec2::254").is_private)
+        self.assertFalse(ip_is_lan("fd00:ec2::254"))
+
+    def test_tunnelled_public_ipv4_is_not_lan(self):
+        """6to4 / Teredo / NAT64 / IPv4-mapped forms are judged by the IPv4 they carry."""
+        for ip in (
+            "2002:5db8:d822::",  # 6to4 -> 93.184.216.34
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",  # Teredo, public server
+            "64:ff9b::5db8:d822",  # NAT64 -> 93.184.216.34
+            "64:ff9b::a9fe:a9fe",  # NAT64 -> 169.254.169.254
+            "::ffff:93.184.216.34",
+        ):
+            self.assertFalse(ip_is_lan(ip), ip)
+        self.assertTrue(ip_is_lan("::ffff:192.168.1.5"))
+        self.assertTrue(is_lan_gateway_url("http://192.168.1.5:8789"))
+        self.assertFalse(is_lan_gateway_url("http://[fd00:ec2::254]/"))
+        self.assertFalse(is_lan_gateway_url("http://[2002:5db8:d822::]/"))
+
     def test_non_address_is_not_lan(self):
         for s in ("", "not-an-ip", "example.com", "999.999.999.999"):
             self.assertFalse(ip_is_lan(s), s)

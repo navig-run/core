@@ -150,6 +150,16 @@ def test_a_trigger_that_saves_stays_quiet(caplog, tmp_path) -> None:
 # ── Tunnel ──────────────────────────────────────────────────────────────────
 
 
+@pytest.fixture
+def no_settle_sleep(monkeypatch):
+    """restart_tunnel waits 1 s before restarting; that delay is not under test."""
+    import navig.tunnel
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(navig.tunnel.time, "sleep", sleeps.append)
+    return sleeps
+
+
 def _tunnel_manager(status, stop_result: bool):
     from navig.tunnel import TunnelManager
 
@@ -162,7 +172,7 @@ def _tunnel_manager(status, stop_result: bool):
     return mgr
 
 
-def test_restart_refuses_when_the_running_tunnel_could_not_be_stopped() -> None:
+def test_restart_refuses_when_the_running_tunnel_could_not_be_stopped(no_settle_sleep) -> None:
     mgr = _tunnel_manager(status={"pid": 4242, "local_port": 3307}, stop_result=False)
 
     with pytest.raises(RuntimeError, match="Could not stop the running tunnel"):
@@ -174,7 +184,7 @@ def test_restart_refuses_when_the_running_tunnel_could_not_be_stopped() -> None:
     )
 
 
-def test_restart_proceeds_when_there_was_nothing_to_stop() -> None:
+def test_restart_proceeds_when_there_was_nothing_to_stop(no_settle_sleep) -> None:
     """The other meaning of False. `stop_tunnel` returns False for 'already
     stopped' too, so keying only on the bool would break the normal restart."""
     mgr = _tunnel_manager(status=None, stop_result=False)
@@ -183,12 +193,83 @@ def test_restart_proceeds_when_there_was_nothing_to_stop() -> None:
 
     assert result == {"local_port": 3307}
     assert mgr.start_tunnel.call_count == 1
+    assert no_settle_sleep == [1]
 
 
-def test_restart_proceeds_on_a_clean_stop() -> None:
+def test_restart_proceeds_on_a_clean_stop(no_settle_sleep) -> None:
     mgr = _tunnel_manager(status={"pid": 4242, "local_port": 3307}, stop_result=True)
 
     result = mgr.restart_tunnel("prod")
 
     assert result == {"local_port": 3307}
     assert mgr.start_tunnel.call_count == 1
+    assert no_settle_sleep == [1]
+
+
+def test_an_access_denied_stop_keeps_the_survivor_tracked_for_every_retry(
+    tmp_path, monkeypatch
+) -> None:
+    """Review F0717: `stop_tunnel` deleted the cache entry on AccessDenied, so the
+    retry the restart error suggests saw no tunnel and started a second one."""
+    import json
+
+    import psutil
+
+    from navig import tunnel as tunnel_mod
+    from navig.tunnel import TunnelManager
+
+    cfg = MagicMock()
+    cfg.tunnels_file = tmp_path / "tunnels.json"
+    cfg.log_file = tmp_path / "tunnel.log"
+    mgr = TunnelManager(cfg)
+    mgr._save_tunnels({"prod": {"pid": 4242, "local_port": 3307}})
+    mgr._is_process_running = lambda pid: True
+    mgr.start_tunnel = MagicMock(return_value={"local_port": 3308})
+
+    class _Denied:
+        def __init__(self, pid):
+            pass
+
+        def terminate(self):
+            raise psutil.AccessDenied(4242)
+
+    monkeypatch.setattr(tunnel_mod.psutil, "Process", _Denied)
+    monkeypatch.setattr(tunnel_mod.time, "sleep", lambda s: None)
+
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="Could not stop the running tunnel"):
+            mgr.restart_tunnel("prod")
+
+    assert mgr.start_tunnel.call_count == 0
+    assert "prod" in json.loads(cfg.tunnels_file.read_text(encoding="utf-8"))
+
+
+def test_restart_proceeds_when_the_tunnel_exits_before_it_is_stopped(
+    tmp_path, monkeypatch
+) -> None:
+    """Review F0718: the ssh process exiting between the status check and
+    `psutil.Process(pid)` raised NoSuchProcess, which `stop_tunnel` reported as
+    a failed stop — so `restart_tunnel` aborted although nothing was left running."""
+    import json
+
+    import psutil
+
+    from navig import tunnel as tunnel_mod
+    from navig.tunnel import TunnelManager
+
+    cfg = MagicMock()
+    cfg.tunnels_file = tmp_path / "tunnels.json"
+    cfg.log_file = tmp_path / "tunnel.log"
+    mgr = TunnelManager(cfg)
+    mgr._save_tunnels({"prod": {"pid": 4242, "local_port": 3307}})
+    mgr._is_process_running = lambda pid: True
+    mgr.start_tunnel = MagicMock(return_value={"local_port": 3307})
+
+    def _gone(pid):
+        raise psutil.NoSuchProcess(pid)
+
+    monkeypatch.setattr(tunnel_mod.psutil, "Process", _gone)
+
+    assert mgr.restart_tunnel("prod") == {"local_port": 3307}
+    assert mgr.start_tunnel.call_count == 1
+    assert "prod" not in json.loads(cfg.tunnels_file.read_text(encoding="utf-8"))

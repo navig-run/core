@@ -6,6 +6,7 @@ Extracted from navig/cli/__init__.py.
 
 from __future__ import annotations
 
+import re
 import shutil
 import tarfile
 import tempfile
@@ -18,32 +19,16 @@ import typer
 from navig import console_helper as ch
 
 # Asset-type prefixes we accept in a spec (`<type>:owner/repo`).
+# `persona` was missing: `persona:owner/repo` fell to the default type and installed the
+# persona into the skills store, where no persona loader looks.
 _KNOWN_TYPES = {
     "skill", "space", "plugin", "formation", "prompt", "playbook", "workflow", "webapp", "block",
-    "lens",
+    "lens", "persona",
 }
 
 # Legacy install types that normalize INTO the block format (no breaking rename —
 # a `playbook:`/`workflow:` spec installs as a block with a minimal generated manifest).
 _TYPE_ALIASES = {"playbook": "block", "workflow": "block"}
-
-# ============================================================================
-# Business-logic stubs — not yet implemented
-# ============================================================================
-# These functions were referenced by the inline install_app but never shipped.
-# They are defined here so that the CLI commands register cleanly and emit a
-# helpful message at invocation time rather than a raw ImportError.
-
-
-def _unavailable(name: str, instead: str) -> None:
-    """A verb that is registered but does nothing yet: say so, and fail.
-
-    These used to warn and return, so `navig install freeze > lock.txt` exited 0 with an
-    empty file. The verbs stay callable (hidden from help) so the message is reachable.
-    """
-    ch.error(f"'navig {name}' is not available yet.")
-    ch.info(f"  {instead}")
-    raise typer.Exit(1)
 
 
 class CatalogUnavailable(RuntimeError):
@@ -290,14 +275,30 @@ def _live_name_for_example(path: Path) -> Path | None:
     return path.with_name(f"{stem[: -len('.example')]}.{ext}")
 
 
+_COMMIT_ID = re.compile(r"[0-9a-f]{40}")
+
+
+def _archive_commit(tar: tarfile.TarFile) -> str | None:
+    """The commit a GitHub archive was cut from, or None when it does not say.
+
+    GitHub writes the commit id as the comment of the archive's pax global header (the
+    same value `git get-tar-commit-id` reads). It is what lets `install freeze` pin an
+    asset to the exact tree that is on disk, whatever branch or tag was asked for.
+    """
+    sha = str((tar.pax_headers or {}).get("comment", "")).strip()
+    return sha if _COMMIT_ID.fullmatch(sha) else None
+
+
 def _download_subtree(
     owner: str, repo: str, ref: str, subpath: list[str], dest: Path, force: bool,
     *, additive: bool = False, capabilities_only: bool = False,
+    meta: dict | None = None,
 ) -> dict[str, int] | None:
     """Download <owner>/<repo>@<ref>, place <subpath> into <dest>.
 
     ``additive=True`` merges (never deletes state); otherwise the legacy
     rmtree+copytree (force-overwrite) path — used only for pure-capability skills.
+    ``meta``, when given, receives ``{"commit": <sha or None>}`` for the archive fetched.
     """
     url = f"https://codeload.github.com/{owner}/{repo}/tar.gz/{ref}"
     with tempfile.TemporaryDirectory() as td:
@@ -309,6 +310,8 @@ def _download_subtree(
         extract_dir = Path(td) / "x"
         extract_dir.mkdir()
         with tarfile.open(tgz, "r:gz") as tar:
+            if meta is not None:
+                meta["commit"] = _archive_commit(tar)
             _safe_extract(tar, extract_dir)
 
         roots = [p for p in extract_dir.iterdir() if p.is_dir()]
@@ -415,13 +418,16 @@ def install_asset(
     refs = [info["ref"]] + (["master"] if info["ref"] == "main" else [])
     last_err: Exception | None = None
     merge_stats: dict[str, int] | None = None
+    fetched: dict = {}
+    used_ref = info["ref"]
     for ref in refs:
         try:
             merge_stats = _download_subtree(
                 info["owner"], info["repo"], ref, info["subpath"], dest, force,
-                additive=additive, capabilities_only=upgrade,
+                additive=additive, capabilities_only=upgrade, meta=fetched,
             )
             last_err = None
+            used_ref = ref
             break
         except urllib.error.HTTPError as exc:
             last_err = exc
@@ -435,6 +441,16 @@ def install_asset(
         ch.warning(f"Could not install '{spec}': {last_err}")
         raise ValueError(str(last_err))
 
+    _report_installed(info, dest, merge_stats, additive=additive)
+    if install_root is None:
+        # Only the user store is recorded: it is what `list`, `freeze` and `update` read.
+        _record_install(info, dest, ref=used_ref, commit=fetched.get("commit"))
+
+
+def _report_installed(
+    info: dict, dest: Path, merge_stats: dict[str, int] | None, *, additive: bool
+) -> None:
+    """Say what landed, after the kind's own check (a skill parses, a block finalizes)."""
     if additive:
         # Register the workshop in the spaces registry (enabled) so it's switchable.
         if info["type"] == "space":
@@ -577,6 +593,112 @@ def _finalize_block_install(dest: Path, asset_id: str) -> None:
     ch.dim(f"  apply: navig apply {block.id}")
 
 
+# ============================================================================
+# Install record — where each installed asset came from
+# ============================================================================
+# One JSON file beside the store's typed folders. Without it an install left no trace of
+# its source: `freeze` had nothing to print and `update` needed the spec typed again.
+# The folders stay the truth for WHAT is installed; this file only adds where it came from.
+
+
+def _record_file() -> Path:
+    from navig.platform.paths import store_dir
+
+    return store_dir() / "installed.json"
+
+
+def _load_records() -> dict[str, dict]:
+    """`{"<type>/<name>": record}` — read-only, empty when absent or unreadable."""
+    from navig.core.json_io import load_json_safe
+
+    data = load_json_safe(_record_file(), default={})
+    assets = data.get("assets") if isinstance(data, dict) else None
+    if not isinstance(assets, dict):
+        return {}
+    return {k: v for k, v in assets.items() if isinstance(v, dict)}
+
+
+def _record_install(info: dict, dest: Path, *, ref: str, commit: str | None) -> None:
+    """Remember the source of what was just installed. Never fails the install."""
+    from datetime import datetime, timezone
+
+    from navig.core.json_io import atomic_write_json, load_json_for_update
+
+    key = f"{info['type']}/{info['id']}"
+    try:
+        target = _record_file()
+        data = load_json_for_update(target, default={"version": 1, "assets": {}})
+        assets = data.setdefault("assets", {})
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        previous = assets.get(key) if isinstance(assets.get(key), dict) else {}
+        assets[key] = {
+            "type": info["type"],
+            "name": info["id"],
+            "source": "/".join([info["owner"], info["repo"], *info["subpath"]]),
+            "ref": ref,
+            "commit": commit,
+            "installed_at": previous.get("installed_at") or now,
+            "updated_at": now,
+        }
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(data, target)
+    except Exception as exc:  # noqa: BLE001 — the asset is installed; only its record is lost
+        ch.warning(
+            f"Installed, but its source could not be recorded ({exc}). "
+            f"'navig install update {info['id']}' will need the full spec."
+        )
+
+
+def _forget_record(typ: str, name: str) -> None:
+    """Drop the record of a removed asset. A failure here leaves a harmless stale entry."""
+    from navig.core.json_io import atomic_write_json, load_json_for_update
+
+    try:
+        target = _record_file()
+        if not target.is_file():
+            return
+        data = load_json_for_update(target, default={"version": 1, "assets": {}})
+        if isinstance(data.get("assets"), dict) and data["assets"].pop(f"{typ}/{name}", None):
+            atomic_write_json(data, target)
+    except Exception as exc:  # noqa: BLE001
+        ch.dim(f"  (install record not updated: {exc})")
+
+
+def _spec_of(record: dict, *, pinned: bool = False) -> str:
+    """The spec that reinstalls a recorded asset: at its ref, or *pinned* to its commit."""
+    ref = (record.get("commit") if pinned else None) or record.get("ref") or "main"
+    return f"{record['type']}:{record['source']}@{ref}"
+
+
+def _split_kind(spec: str) -> tuple[str | None, str]:
+    """`space:ops`, `space/ops`, `skill:owner/repo/x` or `ops` → (kind or None, folder name)."""
+    kinds = {typ for typ, _root in _install_roots()}
+    body = spec.strip().split("@", 1)[0]
+    head, sep, rest = body.partition(":")
+    if sep and head.lower() in kinds:
+        return head.lower(), _asset_name(rest)
+    parts = [p for p in body.strip("/").split("/") if p]
+    if not sep and len(parts) == 2 and parts[0].lower() in kinds:
+        return parts[0].lower(), parts[1]
+    return None, _asset_name(body)
+
+
+def _matching_assets(spec: str) -> list[tuple[str, str, Path]]:
+    kind, name = _split_kind(spec)
+    return [row for row in _installed_assets() if row[1] == name and kind in (None, row[0])]
+
+
+def _one_installed(spec: str) -> tuple[str, str, Path] | None:
+    """The single installed asset *spec* names; None when absent, exit 1 when ambiguous."""
+    matches = _matching_assets(spec)
+    if len(matches) > 1:
+        name = matches[0][1]
+        kinds = " and a ".join(typ for typ, _n, _p in matches)
+        ch.error(f"'{name}' is installed as a {kinds}. Say which one, e.g. {matches[0][0]}:{name}")
+        raise typer.Exit(1)
+    return matches[0] if matches else None
+
+
 def _install_roots() -> list[tuple[str, Path]]:
     """Every directory `install add` writes into, by asset type — the read side of `_dest_for`.
 
@@ -613,7 +735,8 @@ def _asset_name(spec: str) -> str:
 
 #: The file or folder each kind's loader reads. Its absence is the one fault `status`
 #: can state as a fact; kinds without an entry here are only checked for being non-empty.
-_ENTRY_POINT = {"skill": "SKILL.md", "space": ".navig"}
+#: A space is judged by the space system's own rule (``.navig/`` or a root manifest).
+_ENTRY_POINT = {"skill": "SKILL.md"}
 
 
 def _asset_fault(typ: str, path: Path) -> str | None:
@@ -623,6 +746,11 @@ def _asset_fault(typ: str, path: Path) -> str | None:
             return "the folder is empty"
     except OSError as exc:
         return f"unreadable: {exc}"
+    if typ == "space":
+        from navig.spaces.space_manifest import is_space_dir
+
+        if not is_space_dir(path):
+            return "no .navig/ folder or space manifest"
     entry = _ENTRY_POINT.get(typ)
     if entry and not (path / entry).exists():
         return f"{entry} is missing"
@@ -654,45 +782,126 @@ def list_assets(plain: bool = False):
     ch.dim(f"\n{len(found)} installed. Check them: navig install status")
 
 
+_REMOVAL_LOSES = {
+    "space": "The folder and everything in it is removed, including its memory, plans and "
+             "inbox. This cannot be undone.",
+}
+
+
 def remove_asset(spec: str, force: bool = False):
-    """Remove an installed skill or space by id (or full spec).
+    """Remove one installed asset of any kind, by name, `type:name` or its full spec.
 
     Asks first unless *force*. It used to delete at once — `--force` promised to "skip
     confirmation" that did not exist — and a Space folder holds memory, plans and inbox.
+    It also knew two of the seven kinds, so a block or persona could be installed and
+    listed but not removed.
     """
-    from navig.platform.paths import spaces_dir, store_dir
+    match = _one_installed(spec)
+    if match is None:
+        # Nothing was removed: that is a usage error (exit 2), not a success.
+        ch.error(f"'{_split_kind(spec)[1]}' is not installed.")
+        raise typer.Exit(2)
+    typ, name, dest = match
+    if not ch.confirm_operation(
+        operation_name=f"Delete {typ} '{name}' ({dest})",
+        operation_type="critical",
+        details=_REMOVAL_LOSES.get(
+            typ, "The folder and everything in it is removed. This cannot be undone."
+        ),
+        auto_confirm=force,
+    ):
+        ch.warning(f"Nothing removed: '{name}' is still installed.")
+        raise typer.Exit(1)
+    shutil.rmtree(dest)
+    if typ == "space":
+        # The registry row pointed at the folder that is now gone; leaving it listed a
+        # space that cannot be opened. No tombstone: a reinstall must be discoverable.
+        try:
+            from navig.spaces import registry as _registry  # noqa: PLC0415
 
-    name = _asset_name(spec)
-    for dest in (store_dir() / "skills" / name, spaces_dir() / name):
-        if dest.exists():
-            if not ch.confirm_operation(
-                operation_name=f"Delete {dest}",
-                operation_type="critical",
-                details="The folder and everything in it is removed. This cannot be undone.",
-                auto_confirm=force,
-            ):
-                ch.warning(f"Nothing removed: '{name}' is still installed.")
-                raise typer.Exit(1)
-            shutil.rmtree(dest)
-            ch.info(f"✓ Removed '{name}' ({dest})")
-            return
-    ch.warning(f"'{name}' is not installed.")
+            _registry.forget(str(dest), remember=False)
+        except Exception as exc:  # noqa: BLE001
+            ch.warning(
+                f"Removed, but the spaces registry still lists it ({exc}): navig space forget {name}"
+            )
+    _forget_record(typ, name)
+    ch.info(f"✓ Removed {typ} '{name}' ({dest})")
 
 
-def update_assets(spec: str | None = None, dry_run: bool = False):
-    """Update an installed asset by reinstalling it from source (requires full spec)."""
-    if not spec:
-        # Nothing was updated; the help used to promise "omit to update all".
-        ch.error("Name the asset to update, e.g. navig install update github:navig-run/registry/cli-skills/...")
+def _is_bare_name(spec: str) -> bool:
+    """True for `git-ops` or `skill:git-ops` — a name, not a source to download."""
+    return "/" not in spec.split(":", 1)[-1].strip("/")
+
+
+def _recorded_spec(spec: str) -> str:
+    """The source spec of the installed asset *spec* names. Exits 1 when it cannot be known."""
+    match = _one_installed(spec)
+    if match is None:
+        ch.error(f"'{_split_kind(spec)[1]}' is not installed.")
         ch.info("  Installed assets: navig install list")
         raise typer.Exit(1)
-    install_asset(spec, force=True, dry_run=dry_run)
+    typ, name, _path = match
+    record = _load_records().get(f"{typ}/{name}")
+    if not record or not record.get("source"):
+        ch.error(
+            f"No source is recorded for {typ} '{name}' "
+            "(installed before records were kept, or by hand)."
+        )
+        ch.info("  Give its full spec once: navig install update <type>:<owner>/<repo>/<path>")
+        raise typer.Exit(1)
+    return _spec_of(record)
+
+
+def update_assets(spec: str | None = None, dry_run: bool = False, all_assets: bool = False):
+    """Reinstall an asset from its source: by installed name, by full spec, or all of them."""
+    if all_assets:
+        _update_all(dry_run=dry_run)
+        return
+    if not spec:
+        # Nothing was updated; the help used to promise "omit to update all".
+        ch.error("Name the asset to update (navig install update <name>), or pass --all.")
+        ch.info("  Installed assets: navig install list")
+        raise typer.Exit(1)
+    install_asset(
+        _recorded_spec(spec) if _is_bare_name(spec) else spec, force=True, dry_run=dry_run
+    )
+
+
+def _update_all(*, dry_run: bool) -> None:
+    records = _load_records()
+    installed = _installed_assets()
+    known = [
+        (typ, name, records[f"{typ}/{name}"])
+        for typ, name, _p in installed
+        if (records.get(f"{typ}/{name}") or {}).get("source")
+    ]
+    unknown = len(installed) - len(known)
+    if not known:
+        ch.error("No installed asset has a recorded source, so there is nothing to update from.")
+        ch.info("  Update one by its full spec: navig install update <type>:<owner>/<repo>/<path>")
+        raise typer.Exit(1)
+    failed: list[str] = []
+    for typ, name, record in known:
+        try:
+            install_asset(_spec_of(record), force=True, dry_run=dry_run)
+        except (ValueError, OSError, SystemExit, typer.Exit) as exc:
+            failed.append(f"{typ}/{name}: {exc}")
+    done = len(known) - len(failed)
+    line = f"{done} of {len(known)} {'would be updated' if dry_run else 'updated'}"
+    if unknown:
+        line += f" · {unknown} skipped (no recorded source)"
+    if failed:
+        ch.error(line)
+        for item in failed:
+            ch.error(f"  ✗ {item}")
+        raise typer.Exit(1)
+    ch.info(f"✓ {line}")
 
 
 def show_asset(spec: str):
     """Print what is on disk for one installed asset; exit 1 when it is not installed."""
-    name = _asset_name(spec)
-    matches = [row for row in _installed_assets() if row[1] == name]
+    name = _split_kind(spec)[1]
+    matches = _matching_assets(spec)
     if not matches:
         ch.error(f"'{name}' is not installed.")
         ch.info("  Installed assets: navig install list")
@@ -702,7 +911,9 @@ def show_asset(spec: str):
 
     from navig.console_helper import Table
 
+    records = _load_records()
     for typ, _name, path in matches:
+        record = records.get(f"{typ}/{name}") or {}
         files = [f for f in path.rglob("*") if f.is_file()]
         size = sum(f.stat().st_size for f in files)
         newest = max((f.stat().st_mtime for f in files), default=path.stat().st_mtime)
@@ -713,19 +924,92 @@ def show_asset(spec: str):
         table.add_row("Name", name)
         table.add_row("Type", typ)
         table.add_row("Path", str(path))
+        if record.get("source"):
+            at = f"@{record.get('ref') or 'main'}"
+            if record.get("commit"):
+                at += f"  (commit {record['commit'][:12]})"
+            table.add_row("Source", f"{record['source']}{at}")
+            table.add_row(
+                "Installed", str(record.get("updated_at") or record.get("installed_at") or "—")
+            )
+        else:
+            table.add_row("Source", "[dim]○ not recorded[/dim]")
         table.add_row("Files", f"{len(files)}  ({size / 1024:.0f} KB)")
         table.add_row("Last changed", datetime.fromtimestamp(newest).strftime("%Y-%m-%d %H:%M"))
         table.add_row("State", f"[red]✗ {fault}[/red]" if fault else "[green]● ok[/green]")
         ch.console.print(table)
     if any(_asset_fault(typ, path) for typ, _n, path in matches):
-        ch.dim("\nReinstall it from its source: navig install update <spec>")
+        ch.dim(f"\nReinstall it from its source: navig install update {name}")
 
 
-def freeze_assets(plain: bool = False):
-    _unavailable(
-        "install freeze",
-        "Installs record no version yet. Installed assets: navig install list --plain",
-    )
+def freeze_rows() -> list[dict]:
+    """Every installed asset with the spec that reinstalls the exact tree on disk.
+
+    ``spec`` is None when no source is recorded; ``pinned`` is False when the archive did
+    not name its commit, so the spec follows a branch or tag instead.
+    """
+    records = _load_records()
+    rows: list[dict] = []
+    for typ, name, _path in _installed_assets():
+        record = records.get(f"{typ}/{name}") or {}
+        has_source = bool(record.get("source"))
+        rows.append({
+            "type": typ,
+            "name": name,
+            "spec": _spec_of(record, pinned=True) if has_source else None,
+            "pinned": bool(has_source and record.get("commit")),
+        })
+    return rows
+
+
+def freeze_assets(plain: bool = False, json_out: bool = False):
+    """Print installed assets as specs pinned to the commit each was installed from.
+
+    One spec per line, so the output is a lock file: `navig install add --from <file>`
+    restores it. Lines starting with `#` say what could not be pinned. *plain* is kept
+    for callers of the old signature; the output is always plain.
+    """
+    rows = freeze_rows()
+    if json_out:
+        ch.emit_json({"assets": rows}, ensure_ascii=False)
+        return
+    for row in rows:
+        if row["spec"] is None:
+            ch.raw_print(
+                f"# {row['type']} {row['name']}: no source recorded, cannot be reinstalled from here"
+            )
+            continue
+        if not row["pinned"]:
+            ch.raw_print(
+                f"# {row['type']} {row['name']}: commit unknown, the next line follows its branch or tag"
+            )
+        ch.raw_print(row["spec"])
+
+
+def install_from_file(path: Path, *, force: bool = False, dry_run: bool = False) -> None:
+    """Install every spec in a lock file written by `install freeze`. Exits 1 on any failure."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        ch.error(f"Cannot read {path}: {exc}")
+        raise typer.Exit(1) from exc
+    specs = [ln.strip() for ln in lines if ln.strip() and not ln.lstrip().startswith("#")]
+    if not specs:
+        ch.error(f"{path} names nothing to install.")
+        raise typer.Exit(1)
+    failed: list[str] = []
+    for spec in specs:
+        try:
+            install_asset(spec, force=force, dry_run=dry_run)
+        except (ValueError, OSError, SystemExit, typer.Exit) as exc:
+            failed.append(f"{spec}: {exc}")
+    if failed:
+        ch.error(f"{len(specs) - len(failed)} of {len(specs)} installed from {path}")
+        for item in failed:
+            ch.error(f"  ✗ {item}")
+        raise typer.Exit(1)
+    verb = "would be installed" if dry_run else "handled"
+    ch.info(f"✓ {len(specs)} of {len(specs)} {verb} from {path}")
 
 
 def status_assets(json_out: bool = False) -> None:
@@ -762,7 +1046,7 @@ def status_assets(json_out: bool = False) -> None:
                 table.add_row(r["type"], r["name"], "[green]● ok[/green]", "[dim]—[/dim]")
         ch.console.print(table)
         if broken:
-            ch.dim(f"\n{len(broken)} of {len(rows)} cannot load. Reinstall: navig install update <spec>")
+            ch.dim(f"\n{len(broken)} of {len(rows)} cannot load. Reinstall: navig install update <name>")
         else:
             ch.dim(f"\n{len(rows)} installed, all present. Find more: navig install browse")
     if broken:
@@ -869,19 +1153,20 @@ def install_callback(ctx: typer.Context):
 @install_app.command("add")
 def install_add(
     ctx: typer.Context,
-    spec: str = typer.Argument(..., help="type:owner/repo[@ref]  e.g. skill:myuser/my-skill"),
+    spec: str = typer.Argument(None, help="type:owner/repo[/path][@ref]  e.g. skill:myuser/my-skill"),
     force: bool = typer.Option(False, "--force", "-f", help="Refresh capabilities if already installed (state preserved for spaces)."),
     upgrade: bool = typer.Option(False, "--upgrade", "-u", help="Update capabilities only — never touch memory/plans/inbox/state."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview without writing files."),
+    from_file: Path = typer.Option(None, "--from", help="Install every spec in a lock file written by `navig install freeze`."),
 ):
     """Install an asset from GitHub.
 
-    SPEC format: <type>:<owner>/<repo>[@ref]
+    SPEC format: <type>:<owner>/<repo>[/path][@ref]
 
-    Types: skill, playbook, workflow, formation, stack, plugin, tool, prompt, webflow,
-    blueprint, deck
+    Types: skill, space, block (playbook and workflow install as blocks), persona,
+    formation, prompt, webapp, lens, plugin
 
-    Spaces/personas/packages install **additively** — capabilities merge & refresh,
+    Spaces/personas install **additively** — capabilities merge & refresh,
     but your ``memory``/``plans``/``inbox``/``state`` are never overwritten.
 
     Examples:
@@ -889,7 +1174,21 @@ def install_add(
       navig install add skill:myuser/my-skill
 
       navig install add space:myorg/ops-space@v1.2.0 --upgrade
+
+      navig install add --from navig.lock
     """
+    if from_file is not None:
+        if spec:
+            ch.error("Give a spec or --from <file>, not both.")
+            raise typer.Exit(1)
+        from navig.platform.paths import resolve_user_path
+
+        install_from_file(resolve_user_path(from_file), force=force, dry_run=dry_run)
+        return
+    if not spec:
+        ch.error("Name what to install, e.g. navig install add skill:myuser/my-skill")
+        ch.info("  See what is available: navig install browse")
+        raise typer.Exit(1)
     try:
         install_asset(spec, force=force, dry_run=dry_run, upgrade=upgrade)
     except (ValueError, SystemExit) as exc:
@@ -908,10 +1207,10 @@ def install_list(
 @install_app.command("remove")
 def install_remove(
     ctx: typer.Context,
-    spec: str = typer.Argument(..., help="type:owner/repo  or  type/name"),
+    spec: str = typer.Argument(..., help="The installed name, type:name when two kinds share it, or the full spec."),
     force: bool = typer.Option(False, "--force", "-f", help="Skip confirmation."),
 ):
-    """Remove an installed skill or space. Asks first; the folder is deleted."""
+    """Remove an installed asset of any kind. Asks first; the folder is deleted."""
     try:
         remove_asset(spec, force=force)
     except (ValueError, SystemExit) as exc:
@@ -921,12 +1220,13 @@ def install_remove(
 @install_app.command("update")
 def install_update(
     ctx: typer.Context,
-    spec: str = typer.Argument(None, help="The asset's full spec, as it was installed."),
+    spec: str = typer.Argument(None, help="The installed name, or a full spec."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview without changes."),
+    all_assets: bool = typer.Option(False, "--all", help="Update every installed asset that has a recorded source."),
 ):
-    """Update an installed asset by reinstalling it from its source."""
+    """Update an installed asset by reinstalling it from the source it was installed from."""
     try:
-        update_assets(spec, dry_run=dry_run)
+        update_assets(spec, dry_run=dry_run, all_assets=all_assets)
     except (ValueError, SystemExit) as exc:
         raise typer.Exit(1) from exc
 
@@ -934,7 +1234,7 @@ def install_update(
 @install_app.command("upgrade")
 def install_upgrade(
     ctx: typer.Context,
-    spec: str = typer.Argument(None, help="Specific asset spec to upgrade."),
+    spec: str = typer.Argument(None, help="The installed name, or a full spec."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview without changes."),
 ):
     """Upgrade an asset's **capabilities only** — memory/plans/inbox/state untouched."""
@@ -942,7 +1242,9 @@ def install_upgrade(
         ch.error("Name the asset to upgrade, e.g. navig install upgrade space:navig-run/…")
         raise typer.Exit(1)
     try:
-        install_asset(spec, upgrade=True, dry_run=dry_run)
+        install_asset(
+            _recorded_spec(spec) if _is_bare_name(spec) else spec, upgrade=True, dry_run=dry_run
+        )
     except (ValueError, SystemExit) as exc:
         raise typer.Exit(1) from exc
 
@@ -959,13 +1261,17 @@ def install_show(
         raise typer.Exit(1) from exc
 
 
-@install_app.command("freeze", hidden=True)
+@install_app.command("freeze")
 def install_freeze(
     ctx: typer.Context,
-    plain: bool = typer.Option(False, "--plain", help="Plain output for scripting."),
+    plain: bool = typer.Option(False, "--plain", hidden=True, help="Accepted for old scripts; the output is always plain."),
+    json_out: bool = typer.Option(False, "--json", help="JSON output."),
 ):
-    """Print installed assets as type/name==version specs."""
-    freeze_assets(plain=plain)
+    """Print installed assets as specs pinned to their commit — a lock file.
+
+    Restore it with: navig install add --from <file>
+    """
+    freeze_assets(plain=plain, json_out=json_out)
 
 
 @install_app.command("status")

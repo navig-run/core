@@ -203,6 +203,16 @@ def show_link(
 # ─────────────────────────── open ────────────────────────────────────────────
 
 
+def _attached_login(cred_id: str):
+    """The stored website login *cred_id* names (its vault item id or label), or None."""
+    from navig.vault.logins import list_logins
+
+    for info in list_logins():
+        if cred_id in (info.id, info.label):
+            return info
+    return None
+
+
 @links_app.command("open")
 def open_link(
     link_id: str = typer.Argument(..., help="Link ID"),
@@ -220,9 +230,9 @@ def open_link(
     Open a bookmark in the browser.
 
     If the bookmark has a vault credential attached, a NAVIG-launched browser opens the
-    page and fills the login from the vault (the credential is matched by the page's
-    domain, the same way ``navig cdp login`` does). Without a credential the link opens
-    in your default browser.
+    page and fills THAT login from the vault (it must still bind to the page's domain,
+    as with ``navig cdp login``). Without a credential the link opens in your default
+    browser.
     """
     import asyncio
 
@@ -251,6 +261,22 @@ def open_link(
     # executor" this Python-only core never had. Every credentialed `links open` since the
     # command existed hit that dead route, caught the error, and fell to a plain open. The
     # working stack is the CDP one behind `navig cdp new` + `navig cdp login`.
+    # The attached credential decides WHICH account logs in. Matching by the page's domain
+    # alone stops at "needs disambiguation" with two accounts, or signs in as a different
+    # one than the operator attached — so resolve it first, and never fall back to "any
+    # login for this domain" when it is gone.
+    try:
+        attached = _attached_login(link.vault_cred_id)
+    except Exception as exc:  # noqa: BLE001 -- a locked/unreadable vault: say so, log in as no one
+        _ch.error(f"Could not read the vault to find this link's credential: {exc}")
+        raise typer.Exit(1) from exc
+    if attached is None:
+        _ch.error(
+            f"The credential attached to this link ({link.vault_cred_id}) is not in the vault. "
+            f"Fix it with 'navig links edit {link_id} --cred <id>'."
+        )
+        raise typer.Exit(1)
+
     _ch.info(f"Opening [blue]{link.url}[/blue] with auto-login (cred: {link.vault_cred_id})")
     from navig.browser import cdp_actions
 
@@ -276,15 +302,26 @@ def open_link(
 
     port = launched["port"]
     try:
-        # login() navigates to open_url and matches the vaulted credential by that page's
-        # registrable domain; the password stays server-side and is never returned.
-        result = asyncio.run(cdp_actions.login(port, open_url=link.url))
+        # login() navigates to open_url and uses the ATTACHED credential, still bound to the
+        # page's registrable domain; the password stays server-side and is never returned.
+        result = asyncio.run(
+            cdp_actions.login(
+                port, open_url=link.url, domain=attached.domain, username=attached.username
+            )
+        )
     except Exception as exc:  # noqa: BLE001 -- the page is open either way; report, don't crash
         result = {"status": "error", "error": str(exc)}
 
-    status = result.get("status") or ("ok" if result.get("ok") else "error")
-    if status in ("ok", "submitted", "filled"):
+    status = result.get("status") or "error"
+    # login()'s statuses (mirrors `navig cdp login`): session_restored / logged_in are a
+    # confirmed sign-in; filled means the form was filled but the login NOT confirmed.
+    confirmed = status in ("session_restored", "logged_in")
+    if confirmed:
         _ch.success(f"Logged in on port {port}.")
+    elif status == "filled":
+        _ch.warning(
+            f"Credentials filled on port {port}, but the login was not confirmed (2FA/captcha?)."
+        )
     elif status == "no_credential":
         _ch.warning(
             f"No vault login found for {link.url}. Add one with 'navig vault login add', "
@@ -300,7 +337,8 @@ def open_link(
         # A headless browser is invisible; leaving it running is a leak. With --profile the
         # logged-in session is already persisted on disk, which is the point of the flag.
         cdp_actions.stop(port=port)
-        _ch.info("Headless session closed" + (f"; profile '{profile}' keeps the login." if profile else "."))
+        kept = f"; profile '{profile}' keeps the login." if profile and confirmed else "."
+        _ch.info("Headless session closed" + kept)
     else:
         _ch.info(f"Browser is open on port {port} — close it when you are done, or 'navig cdp stop --port {port}'.")
 
@@ -416,6 +454,7 @@ def import_links(
     added = 0
     skipped = 0
     normalized_items: list[dict] = []
+    source_unreadable = False
 
     if source in {"auto", "chrome", "edge", "firefox", "safari"}:
         try:
@@ -446,8 +485,15 @@ def import_links(
             if not normalized_items and engine.errors:
                 for src, reason in sorted(engine.errors.items()):
                     _ch.error(f"{src}: could not read source — {reason}")
+                source_unreadable = True
         except Exception as exc:
             _ch.warning(f"Universal importer unavailable ({exc}); falling back to JSON parser")
+
+    if source_unreadable:
+        # Stop HERE: the JSON fallback would json.load() the SQLite/plist file and replace
+        # the real cause just printed with an unrelated decode error. Raised outside the try
+        # because typer.Exit is an Exception the importer guard above would swallow.
+        raise typer.Exit(1)
 
     if not normalized_items:
         with open(path, encoding="utf-8") as fh:
@@ -477,9 +523,11 @@ def import_links(
         if existing is not None:
             # Same self-repair as `navig import` — a bookmark stored by the pre-fix Safari
             # parser carries its own URL as its title, and dedupe-on-url would otherwise
-            # keep it broken forever. Only that exact signature is touched.
+            # keep it broken forever. Only that exact signature, on a row that carries the
+            # Safari import provenance, is touched.
             new_title = str(item.get("title") or "").strip()
-            if new_title and new_title != url and existing.title == url:
+            safari_import = {"imported", "safari"} <= set(getattr(existing, "tags", None) or [])
+            if new_title and new_title != url and existing.title == url and safari_import:
                 db.update(existing.id, title=new_title)
                 repaired += 1
             else:

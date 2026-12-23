@@ -50,7 +50,7 @@ def _operator_in_repo_process_in_space(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     deck = repo / "apps" / "deck"
     deck.mkdir(parents=True)
-    (deck / "package.json").write_text("{}", encoding="utf-8")
+    (deck / "package.json").write_text('{"name": "navig-deck"}', encoding="utf-8")
     space = tmp_path / "space"
     space.mkdir()
     monkeypatch.delenv("NAVIG_DECK_DIR", raising=False)
@@ -122,6 +122,27 @@ def test_bake_lighthouse_noop_without_sentinel(tmp_path):
     (src / "index.html").write_text("no sentinel here", encoding="utf-8")
     # No sentinel → original dir returned unchanged (deck uses runtime Settings).
     assert m._bake_lighthouse_into_prebuilt(src, "https://edge.example.dev") == src
+
+
+def test_bake_lighthouse_failure_removes_its_staging_dir(tmp_path, monkeypatch):
+    # A bake that fails mid-copy returns the ORIGINAL dir, so the caller never learns the
+    # staging path; the helper must remove it itself or every failed deploy leaks one.
+    import shutil
+    import tempfile
+
+    src = tmp_path / "static"
+    src.mkdir()
+    (src / "app.js").write_text('const u="__NAVIG_LIGHTHOUSE_URL__";', encoding="utf-8")
+    temp_root = tmp_path / "tmp"
+    temp_root.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temp_root))
+
+    def _boom(*_a, **_k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(shutil, "copytree", _boom)
+    assert m._bake_lighthouse_into_prebuilt(src, "https://edge.example.dev") == src
+    assert list(temp_root.glob("navig-deck-deploy-*")) == []
 
 
 # ── Telegram Mini App cache-bust (the button URL must change when the deck does) ─
@@ -311,3 +332,63 @@ def test_only_the_named_config_files_are_synced(tmp_path):
     assert m._refresh_passthrough_assets(deck, deck / "out") == ["_headers"]
     assert (deck / "out" / "favicon.ico").read_text(encoding="utf-8") == "OLD"
     assert (deck / "out" / "robots.txt").read_text(encoding="utf-8") == "OLD"
+
+
+def test_a_headers_file_deleted_from_public_is_removed_from_a_reused_out(tmp_path):
+    """Deleting `_headers` from public/ is an instruction: `--skip-build` must not
+    keep deploying the copy a previous build left in out/."""
+    deck = _deck_with({}, {"_headers": "/*\n  X-Old: yes\n"}, tmp_path)
+    assert m._refresh_passthrough_assets(deck, deck / "out") == ["_headers"]
+    assert not (deck / "out" / "_headers").exists()
+
+
+def test_deck_bundle_signature_changes_with_the_baked_lighthouse_url(tmp_path):
+    """Baking rewrites chunk contents in place, not names: the same prebuilt bundle
+    re-pointed at another brain must still get a new cache-bust value."""
+    chunks = tmp_path / "_next" / "static" / "chunks"
+    chunks.mkdir(parents=True)
+    (chunks / "a-111.js").write_text("x", encoding="utf-8")
+    one = m._deck_bundle_signature(tmp_path, extra="https://lh-one.example")
+    two = m._deck_bundle_signature(tmp_path, extra="https://lh-two.example")
+    assert one and two and one != two
+    assert m._deck_bundle_signature(tmp_path) not in (one, two)
+
+
+def test_find_deck_dir_skips_an_unrelated_apps_deck_from_cwd(tmp_path, monkeypatch):
+    """Another monorepo's apps/deck is not the navig deck: running its cf:build
+    would fail or upload the wrong app instead of falling back to the prebuilt."""
+    other = tmp_path / "apps" / "deck"
+    other.mkdir(parents=True)
+    (other / "package.json").write_text('{"name": "some-other-deck"}', encoding="utf-8")
+    monkeypatch.delenv("NAVIG_DECK_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert m._find_deck_dir("") != other.resolve()
+
+
+def test_find_deck_dir_accepts_the_navig_deck_package_from_cwd(tmp_path, monkeypatch):
+    deck = tmp_path / "apps" / "deck"
+    deck.mkdir(parents=True)
+    (deck / "package.json").write_text('{"name": "navig-deck"}', encoding="utf-8")
+    monkeypatch.delenv("NAVIG_DECK_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert m._find_deck_dir("") == deck.resolve()
+
+
+def test_find_prebuilt_deck_out_still_finds_a_legacy_polyrepo_bundle(tmp_path, monkeypatch):
+    """A legacy checkout without npm keeps its prebuilt `navig-deck/out` fallback."""
+    import sys
+    from pathlib import Path
+
+    legacy = tmp_path / "navig-deck" / "out"  # dead-path-ok: legacy layout under test
+    legacy.mkdir(parents=True)
+    (legacy / "index.html").write_text("<html></html>", encoding="utf-8")
+    monkeypatch.delenv("NAVIG_DECK_DIR", raising=False)
+    monkeypatch.setitem(sys.modules, "navig_deck", None)  # wheel not installed
+    monkeypatch.chdir(tmp_path)
+    # The real checkout around tmp_path may hold a built apps/deck/out; hide every
+    # bundle outside tmp_path so only the legacy fixture can resolve.
+    real_is_file = Path.is_file
+    monkeypatch.setattr(
+        Path, "is_file", lambda self: tmp_path in self.resolve().parents and real_is_file(self)
+    )
+    assert m._find_prebuilt_deck_out("") == legacy.resolve()

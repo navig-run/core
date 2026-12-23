@@ -182,3 +182,44 @@ async def test_a_slow_reflection_never_holds_the_save(journal_env, monkeypatch):
         if len(feed.list_items()) == 2:
             break
     assert feed.list_items()[0]["type"] == "journal_reflection"
+
+
+@pytest.mark.parametrize(
+    "analysis, speech_error, expected",
+    [
+        ((None, None, "ffmpeg_unavailable"), None, "tiktok.err.no_ffmpeg"),
+        ((None, None, "ocr_unavailable"), None, "ocr-missing"),
+        (("", "", None), "boom", "tg.tt.speech_failed"),
+    ],
+)
+async def test_an_unreadable_clip_is_never_filed_as_empty(
+    tiktok_env, monkeypatch, tmp_path, analysis, speech_error, expected
+):
+    import contextlib
+
+    import navig.telegram.tiktok_actions as fake
+    from navig.gateway.channels import telegram_catalog_analyzer as analyzer
+
+    @contextlib.asynccontextmanager
+    async def _fetched(url):
+        yield types.SimpleNamespace(path=str(tmp_path / "clip.mp4"))
+
+    async def _analyze(path, *, status=None, **_):
+        if speech_error and status is not None:
+            status["speech_error"] = speech_error
+        return analysis
+
+    monkeypatch.setattr(analyzer, "analyze_video_file", _analyze)
+    fake._fetched = _fetched
+    fake._language = lambda: ""
+    fake._OCR_FRAMES = 1
+    fake._word = lambda s: s
+    fake._ocr_caveat = lambda s: "ocr-missing" if analysis[2] == "ocr_unavailable" else ""
+    fake._video_speech_caveat = lambda s: ""
+    tiktok_feed, feed = tiktok_env
+    status, _ = await _post("/api/deck/media/tiktok", tiktok_feed.handle_tiktok_from_os,
+                            {"url": "https://www.tiktok.com/@a/video/3", "action": "transcript"})
+    assert status == 202
+    await _settle()
+    (item,) = feed.list_items()
+    assert expected in item["body"]

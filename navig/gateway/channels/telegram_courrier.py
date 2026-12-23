@@ -77,7 +77,11 @@ def is_intake_caption(text: str) -> bool:
 
 
 def wants_intake(message: dict[str, Any]) -> bool:
-    """Should this Telegram message be filed as a letter instead of analysed?"""
+    """Is this Telegram message meant as a letter to file, not a picture to analyse?
+
+    The sender's intent only. The Paper mail switch is the caller's: answering False
+    because it is off would send the letter on to the cloud vision branch.
+    """
     if not (message.get("photo") or message.get("document")):
         return False
     caption = message.get("caption") or ""

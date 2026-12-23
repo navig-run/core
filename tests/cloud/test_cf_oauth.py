@@ -88,8 +88,11 @@ class FakeVault:
     def get(self, provider, caller=None):
         return self._cred
 
+    update_ok = True
+
     def update(self, cred_id, data=None):
         self.updated = (cred_id, data)
+        return self.update_ok
 
     def add(self, **kwargs):
         self.updated = ("add", kwargs)
@@ -146,3 +149,19 @@ def test_api_token_resolver_prefers_env(monkeypatch):
 
     monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "env-token")
     assert lighthouse.resolve_cf_api_token() == "env-token"
+
+
+def test_persist_cf_token_reports_failed_vault_update(monkeypatch):
+    # Vault.update() returns False when the credential vanished or its secret became
+    # unreadable — persist must say the token was NOT stored, so deploy warns.
+    import navig.vault as vault_mod
+    from navig.cloud import cf_token
+
+    fake_vault = FakeVault(FakeCred({"token": "old"}))
+    fake_vault.update_ok = False
+    monkeypatch.setattr(vault_mod, "get_vault", lambda *a, **k: fake_vault)
+    assert cf_token.persist_cf_token("new-token") is False
+    assert fake_vault.updated == ("cf-1", {"token": "new-token"})
+
+    fake_vault.update_ok = True
+    assert cf_token.persist_cf_token("new-token") is True

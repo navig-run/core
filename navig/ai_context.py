@@ -85,6 +85,9 @@ class AIContextManager:
         # is empty because the file couldn't be read, not because there are no errors, and
         # overwriting would wipe the recorded history. A later successful load clears it.
         self._load_failed = False
+        # Errors logged while the file stayed unreadable. Saves are refused then, so these
+        # live only here until a reload succeeds and merges them onto the real history.
+        self._pending: list[ErrorLog] = []
 
         self._load_error_logs()
 
@@ -106,12 +109,15 @@ class AIContextManager:
         except JsonReadError as e:
             ch.dim(f"Error log temporarily unreadable ({e}) — keeping history, saves paused")
             self._load_failed = True
-            self.error_logs = []
+            self.error_logs = list(self._pending)
             return
 
         self._load_failed = False
         try:
             self.error_logs = [ErrorLog.from_dict(entry) for entry in data]
+            if self._pending:
+                self.error_logs.extend(self._pending)
+                self._pending = []
 
             # Trim to max size
             if len(self.error_logs) > self.MAX_ERROR_LOGS:
@@ -166,6 +172,8 @@ class AIContextManager:
             context=context,
         )
 
+        if self._load_failed:
+            self._pending.append(error_log)
         self.error_logs.append(error_log)
 
         # Trim to max size

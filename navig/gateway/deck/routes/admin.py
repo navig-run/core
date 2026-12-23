@@ -557,6 +557,10 @@ async def handle_deck_admin_settings_update(request: "web.Request") -> "web.Resp
         body: dict = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "invalid JSON"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response(
+            {"ok": False, "error": "body must be a JSON object"}, status=400
+        )
 
     try:
         from navig.config import get_config_manager
@@ -594,7 +598,9 @@ async def handle_deck_admin_settings_update(request: "web.Request") -> "web.Resp
                 else:
                     _write(section, key, value)
             elif key in int_keys:
-                if not isinstance(value, (int, float)):
+                # bool is an int subclass: without the explicit check JSON `true`
+                # would be stored as 1 despite the "expected number" contract.
+                if isinstance(value, bool) or not isinstance(value, (int, float)):
                     errors.append(f"{section}.{key}: expected number")
                 else:
                     _write(section, key, int(value))
@@ -611,6 +617,18 @@ async def handle_deck_admin_settings_update(request: "web.Request") -> "web.Resp
                 errors.append(
                     f"{section}.{key}: unknown setting (known: {', '.join(known)})"
                 )
+
+    # Top-level shape: a misspelled group ({"indx": …}) or a non-object value for a
+    # known one ({"index": 5}) previously slipped past every group guard below, left
+    # `errors` empty and answered 200 ok/complete with nothing saved — the same
+    # silent-save the unknown-KEY branch above exists to kill.
+    _groups = ("code_interpreter", "chat_preferences", "index")
+    for group in body:
+        if group not in _groups:
+            errors.append(f"unknown group '{group}' (known: {', '.join(_groups)})")
+    for group in _groups:
+        if group in body and not isinstance(body[group], dict):
+            errors.append(f"{group}: expected an object")
 
     if "code_interpreter" in body and isinstance(body["code_interpreter"], dict):
         _validate_group(
@@ -635,10 +653,13 @@ async def handle_deck_admin_settings_update(request: "web.Request") -> "web.Resp
 
     return web.json_response({
         "ok": True,
-        # `ok` means "something landed"; `complete` means "everything you asked for
-        # landed". A partial patch (two keys valid, one rejected) is still a 200 —
-        # the valid writes really happened — but a caller that only checks `ok` would
-        # never learn about the rejected one. Same split as `navig backup export`.
+        # `ok` means "not every key was rejected" (a 400 covers that); `complete`
+        # means "no key in a handled group was rejected". Neither promises a write:
+        # an empty group, an empty body, or a top-level group this server does not
+        # handle (ignored, not an error) all return ok/complete with `updated: []` —
+        # read `updated` for what landed. A partial patch (two keys valid, one
+        # rejected) is still a 200, the valid writes really happened, but `complete`
+        # is false. Same split as `navig backup export`.
         "complete": not errors,
         "updated": updated,
         "errors": errors,

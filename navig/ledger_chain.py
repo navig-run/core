@@ -191,7 +191,9 @@ def verify_ledger(path: Path | str) -> LedgerVerification:
 
     Rules (per plan-evidence-ledger.md wrinkles):
 
-    - entries without ``hash`` are LEGACY (pre-chain) — counted, never a break;
+    - entries without ``hash`` BEFORE the first chained entry are LEGACY
+      (pre-chain) — counted, never a break; one after the chain started is an
+      insertion and IS a break;
     - a fresh file after ``clear_history()`` simply starts a new chain
       (``prev: null`` at the first chained entry) — a clean restart, not a
       failure;
@@ -241,6 +243,13 @@ def verify_ledger(path: Path | str) -> LedgerVerification:
         if not isinstance(data, dict) or "hash" not in data:
             result.total += 1
             result.unchained += 1
+            if saw_chained:
+                # Legacy entries only ever PRECEDE the chain (the writer always adds
+                # prev/hash). One after it started is an inserted line: skipping it
+                # leaves last_hash untouched, so its successor would still link.
+                result.breaks.append(
+                    ChainBreak(line_no, "unchained entry inside the chained region")
+                )
             continue
 
         result.total += 1

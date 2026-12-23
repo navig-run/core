@@ -62,3 +62,23 @@ def test_a_side_effect_keeps_its_warning(name: str, tools: dict[str, dict]) -> N
     assert tools[name]["annotations"]["readOnlyHint"] is False, (
         f"{name} has a side effect; calling it read-only would let an agent repeat it freely"
     )
+
+
+def test_a_closed_world_tool_says_so_explicitly() -> None:
+    """MCP reads an OMITTED openWorldHint as true, so silence advertised every local
+    tool as crossing an external trust boundary."""
+    from navig.mcp.annotations import OPEN_WORLD_TOOLS, annotations_for
+
+    assert annotations_for("navig_list_hosts", None)["openWorldHint"] is False
+    some_open = next(iter(OPEN_WORLD_TOOLS))
+    assert annotations_for(some_open, None)["openWorldHint"] is True
+
+
+def test_search_docs_declares_the_object_it_returns() -> None:
+    """It returns {success, query, results}; a "list" schema requires `items`, so every
+    successful call violated the schema it advertised."""
+    from navig.mcp.annotations import OUTPUT_SCHEMA_KINDS, output_schema
+
+    schema = output_schema(OUTPUT_SCHEMA_KINDS["navig_search_docs"])
+    result = {"success": True, "query": "q", "results": []}
+    assert all(key in result for key in schema.get("required", []))

@@ -372,3 +372,17 @@ def test_truncation_never_leaves_a_tag_open():
     html = card.classic_html()
     assert html.rfind("<b>") < html.rfind(">") or "<b>" not in html
     assert utf16_len(html) <= CLASSIC_LIMIT
+
+
+@pytest.mark.parametrize("limit", [200, 201, 500])
+def test_a_truncated_card_closes_every_tag_it_opened(limit):
+    html = Card("x").add(Para("word " * 2000, style="bold")).classic_html(limit)
+    assert utf16_len(html) <= limit
+    for tag in ("b", "i"):
+        assert html.count(f"<{tag}>") == html.count(f"</{tag}>"), html
+
+
+def test_a_truncated_code_block_keeps_its_closing_tag():
+    html = Card("x").add(Code("line of output\n" * 500)).classic_html(300)
+    assert html.count("<pre") == html.count("</pre>") and "</pre>" in html
+    assert utf16_len(html) <= 300

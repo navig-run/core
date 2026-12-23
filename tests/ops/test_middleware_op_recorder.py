@@ -285,6 +285,39 @@ def test_recorded_operation_adopts_the_middleware_record_when_asked(monkeypatch)
     assert started == [], f"a second record was started: {started}"
 
 
+def test_an_adopted_record_keeps_the_full_invocation(monkeypatch):
+    """Review F1970: `history replay` runs the recorded command, so adopting the
+    middleware record must not shrink it to the caller's `navig apply <id>`."""
+    from typer.testing import CliRunner
+
+    from navig.operation_recorder import OperationRecord, OperationType, RecordedOperation
+
+    full = "navig --host prod apply x --input a=1 --workdir D --yes"
+    app = typer.Typer()
+    seen: dict[str, object] = {}
+
+    @app.callback()
+    def _root(ctx: typer.Context) -> None:
+        ctx.ensure_object(dict)
+        ctx.obj["_operation_record"] = OperationRecord(
+            id="op-mw", timestamp="t", command=full, operation_type=OperationType.WORKFLOW_RUN,
+        )
+
+    @app.command()
+    def apply(ctx: typer.Context) -> None:
+        with RecordedOperation(
+            command="navig apply x", op_type=OperationType.WORKFLOW_RUN, claim=("apply",)
+        ) as rec:
+            seen["command"] = rec._record.command
+
+    import navig.operation_recorder as orec
+
+    monkeypatch.setattr(orec.OperationRecorder, "complete_operation", lambda self, *a, **k: None)
+    result = CliRunner().invoke(app, ["apply"])
+    assert result.exit_code == 0, result.output
+    assert seen["command"] == full
+
+
 def test_recorded_operation_without_claim_still_records_on_its_own(monkeypatch):
     import navig.operation_recorder as orec
     from navig.operation_recorder import OperationType, RecordedOperation
@@ -299,3 +332,42 @@ def test_recorded_operation_without_claim_still_records_on_its_own(monkeypatch):
     with RecordedOperation(command="navig lib call", op_type=OperationType.OTHER):
         pass
     assert started == ["navig lib call"]
+
+
+def test_an_adopted_read_verb_block_id_takes_the_callers_type(monkeypatch):
+    """Review F1971: `navig apply status` (no --dry-run) is classified READ_QUERY by the
+    middleware because the block id sits on the action token. The block executed, so
+    the single claimed ledger line must carry the caller's WORKFLOW_RUN."""
+    from typer.testing import CliRunner
+
+    from navig.operation_recorder import OperationRecord, OperationType, RecordedOperation
+
+    app = typer.Typer()
+    seen: dict[str, object] = {}
+
+    @app.callback()
+    def _root(ctx: typer.Context) -> None:
+        ctx.ensure_object(dict)
+        ctx.obj["_operation_record"] = OperationRecord(
+            id="op-mw", timestamp="t", command="navig apply status",
+            operation_type=OperationType.READ_QUERY,
+        )
+
+    @app.command()
+    def apply(ctx: typer.Context) -> None:
+        with RecordedOperation(
+            command="navig apply status",
+            op_type=OperationType.WORKFLOW_RUN,
+            claim=("apply",),
+        ) as rec:
+            seen["id"] = rec._record.id
+            seen["type"] = rec._record.operation_type
+
+    import navig.operation_recorder as orec
+
+    monkeypatch.setattr(orec.OperationRecorder, "complete_operation", lambda self, *a, **k: None)
+
+    result = CliRunner().invoke(app, ["apply"])
+    assert result.exit_code == 0, result.output
+    assert seen["id"] == "op-mw"
+    assert seen["type"] == OperationType.WORKFLOW_RUN

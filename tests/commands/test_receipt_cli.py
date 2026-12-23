@@ -118,3 +118,24 @@ def test_verify_of_an_unknown_receipt_exits_nonzero():
     assert res.exit_code == 1
     payload = json.loads(res.output)
     assert payload["error"] == "receipt not found"
+
+
+def test_list_filters_by_mission_before_applying_the_limit(monkeypatch):
+    """25 newer receipts of mission B used to push mission A's out of `-n 20`."""
+    from types import SimpleNamespace
+
+    def _row(i: int, mission: str):
+        return SimpleNamespace(
+            receipt_id=f"r{i}", mission_id=mission, node_id="n", capability="c",
+            outcome=SimpleNamespace(value="succeeded"), recorded_at=float(i), metadata={},
+        )
+
+    newest_first = [_row(i, "B") for i in range(26, 1, -1)] + [_row(1, "A")]
+    store = SimpleNamespace(list_receipts=lambda limit=100, **_k: newest_first[:limit])
+    monkeypatch.setattr("navig.contracts.store.get_runtime_store", lambda: store)
+
+    res = runner.invoke(receipt_app, ["list", "--mission-id", "A", "-n", "20", "--json"])
+    assert res.exit_code == 0, res.output
+    assert [r["receipt_id"] for r in json.loads(res.output)["receipts"]] == ["r1"]
+    capped = runner.invoke(receipt_app, ["list", "--mission-id", "B", "-n", "3", "--json"])
+    assert json.loads(capped.output)["count"] == 3

@@ -395,3 +395,68 @@ def test_cloud_key_rotate_retires_the_relay_while_the_old_key_is_live(monkeypatc
     assert result.exit_code == 0, result.output
     assert key_when_retired == [KEY], "retire must run while the old key is still the live one"
     assert cfg.get("deck.api_key") != KEY
+
+
+def test_cloud_key_rotate_warns_when_the_mirror_write_fails(monkeypatch):
+    """A failed mirror write leaves the RETIRED key recoverable — say so, loudly."""
+    from typer.testing import CliRunner
+
+    from navig.cloud import deck_key
+    from navig.commands import cloud
+
+    class _Cfg(FakeConfig):
+        def set(self, key, value, scope="global"):
+            self._v[key] = value
+
+        def save(self, scope="global"):
+            pass
+
+    cfg = _Cfg(**{"deck.api_key": KEY})
+    monkeypatch.setattr(cloud, "_config", lambda: cfg)
+    monkeypatch.setattr(rotation, "retire_os_relay", lambda: True)
+    monkeypatch.setattr(deck_key, "backup", lambda key: False)
+    monkeypatch.setattr(cloud, "_repoint_telegram_webhook", lambda c: None)
+
+    result = CliRunner().invoke(cloud.app, ["key", "--rotate"], input="yes\n")
+    assert result.exit_code == 0, result.output
+    assert "RETIRED" in result.output
+
+
+def test_backup_reports_a_failed_vault_update():
+    """Vault.update() returning False means the mirror still holds the old key."""
+    from navig.cloud import deck_key
+
+    class _Cred:
+        id = "m-1"
+        data = {"api_key": "navig_old_retired_key"}
+
+    class _Vault:
+        def get(self, provider, caller=None):
+            return _Cred()
+
+        def update(self, cred_id, data=None):
+            return False
+
+    import unittest.mock as _mock
+
+    with _mock.patch.object(deck_key, "_vault", lambda: _Vault()):
+        assert deck_key.backup("navig_brand_new_key") is False
+
+
+def test_rotation_says_the_restricted_edge_needs_a_redeploy(monkeypatch):
+    """An edge with ``ALLOWED_TENANTS`` refuses the new key until it is redeployed."""
+    from navig.cloud import rotation
+    from navig.commands import lighthouse
+
+    monkeypatch.setattr(lighthouse, "configure_telegram_webhook", lambda edge: f"{edge}/tg/x")
+    monkeypatch.setattr(rotation, "repoint_menu_button", lambda cfg=None: False)
+    cfg = {
+        "cloud.mode": "lighthouse",
+        "cloud.lighthouse_url": "https://edge.example",
+        "deck.api_key": "navig_new",
+        "cloud.lighthouse_tenant_gate": True,
+    }
+    _fixed, failed = rotation.repoint_owned(cfg)
+    assert any("lighthouse redeploy" in item for item in failed)
+    cfg["cloud.lighthouse_tenant_gate"] = False
+    assert rotation.repoint_owned(cfg)[1] == []

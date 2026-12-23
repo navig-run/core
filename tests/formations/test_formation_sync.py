@@ -217,3 +217,48 @@ def test_claude_model_line_accepts_aliases_and_full_ids_only():
     assert _claude_model_line("claude-sonnet-5-5") == "model: claude-sonnet-5-5"
     for bad in ("", "gpt-4", "sonnet\nfoo: bar", "SONNET", "claude-"):
         assert _claude_model_line(bad) is None, bad
+
+def test_sync_from_a_subdirectory_writes_beside_the_profile_it_read(tmp_path, monkeypatch):
+    """The profile is found by walking up, so the agents must land in THAT root's
+    .navig/agents — the one the `.claude/agents` junction points at — not under the
+    subdirectory the command was run from."""
+    _write_team(tmp_path)
+    _activate(tmp_path)
+    sub = tmp_path / "src" / "pkg"
+    sub.mkdir(parents=True)
+    monkeypatch.setenv("NAVIG_INVOCATION_CWD", str(sub))
+
+    res = runner.invoke(formation_app, ["sync", "--json"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output)["formation"] == _TEAM
+    assert (tmp_path / ".navig" / "agents" / "reviewer.md").is_file()
+    assert not (sub / ".navig" / "agents").exists()
+
+
+def test_sync_removes_stale_generated_agents_only(tmp_path):
+    """An agent that left the roster must leave `.claude/agents` too — but only a file
+    this command generated; a hand-written agent beside it is never deleted."""
+    _write_team(tmp_path)
+    _activate(tmp_path)
+    agents = tmp_path / ".navig" / "agents"
+    agents.mkdir(parents=True)
+    stale = agents / "stale.md"
+    stale.write_text(
+        "---\nname: stale\n---\n\n<!-- GENERATED from formation old by navig formation sync"
+        " — do not edit by hand. -->\nold\n",
+        encoding="utf-8",
+    )
+    keep = agents / "keep.md"
+    keep.write_text("---\nname: keep\n---\nhand-written\n", encoding="utf-8")
+
+    dry = runner.invoke(formation_app, ["sync", "--json", "--dry-run"])
+    assert dry.exit_code == 0, dry.output
+    assert json.loads(dry.output)["removed"] == [str(stale)]
+    assert stale.exists()                                  # dry-run deletes nothing
+
+    res = runner.invoke(formation_app, ["sync", "--json"])
+    assert res.exit_code == 0, res.output
+    assert json.loads(res.output)["removed"] == [str(stale)]
+    assert not stale.exists()
+    assert keep.exists()
+    assert (agents / "reviewer.md").exists() and (agents / "worker.md").exists()

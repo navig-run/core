@@ -275,6 +275,23 @@ class TestWikiSearch:
         results = search_wiki(temp_wiki, "nonexistent")
         assert len(results) == 0
 
+    def test_search_skips_a_symlink_that_leaves_the_wiki(self, temp_wiki, tmp_path):
+        """A symlinked page pointing outside the wiki must not leak its content."""
+        init_wiki(temp_wiki)
+
+        secret = tmp_path / "secret.md"
+        secret.write_text("outside token LEAKCANARY here", encoding="utf-8")
+        link = temp_wiki / "knowledge" / "leak.md"
+        try:
+            link.symlink_to(secret)
+        except (OSError, NotImplementedError):
+            pytest.skip("symlinks are not available on this platform/account")
+        (temp_wiki / "knowledge" / "inside.md").write_text("inside LEAKCANARY", encoding="utf-8")
+
+        results = search_wiki(temp_wiki, "LEAKCANARY")
+
+        assert [r["path"] for r in results] == ["knowledge/inside.md"]
+
 
 class TestWikiRagFactory:
     def test_get_wiki_rag_defaults_to_local_wiki(self, tmp_path, monkeypatch):

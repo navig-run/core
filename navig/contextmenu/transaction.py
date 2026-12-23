@@ -33,6 +33,7 @@ import platform
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -446,7 +447,9 @@ def build_edit_plan(
 
 
 def _plan_id() -> str:
-    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    # Microseconds: history, "latest" and pruning all order by this id, and two
+    # changes in one second were ordered by their random suffix.
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     return f"cm-{stamp}-{uuid.uuid4().hex[:8]}"
 
 

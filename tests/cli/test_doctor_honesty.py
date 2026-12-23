@@ -201,6 +201,33 @@ def test_mesh_token_warns_only_when_it_is_genuinely_absent(monkeypatch, tmp_path
     assert ok is False
 
 
+def test_doctor_does_not_create_a_missing_config(monkeypatch, tmp_path):
+    """`ConfigManager().global_config` CREATES a default config.yaml when it is absent —
+    doctor must inspect the install, never write to it."""
+    monkeypatch.setenv("NAVIG_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(doctor, "_gateway_reachable", lambda *a, **k: True)
+
+    doctor.check_gateway(port=8789)
+    doctor.check_config_health()
+
+    assert not (tmp_path / "config.yaml").exists()
+
+
+def test_a_corrupt_config_is_could_not_verify_and_left_untouched(monkeypatch, tmp_path):
+    """The failed-load recovery path copies config.yaml.corrupt and records an incident;
+    a read-only probe reports COULD NOT VERIFY instead."""
+    monkeypatch.setenv("NAVIG_CONFIG_DIR", str(tmp_path))
+    body = "deck: [unclosed\n"
+    (tmp_path / "config.yaml").write_text(body, encoding="utf-8")
+
+    rows = doctor.check_config_health()
+
+    _icon, ok, text = _row(rows, "Key recovery")
+    assert ok is False and "COULD NOT VERIFY" in text, text
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["config.yaml"]
+    assert (tmp_path / "config.yaml").read_text(encoding="utf-8") == body
+
+
 @pytest.mark.parametrize("label", ["Vault", "Telegram webhook"])
 def test_other_rows_do_not_print_a_green_not_checked(label):
     """The same lie appeared in the Vault row and in my own Reachability row."""
@@ -292,7 +319,7 @@ def test_config_health_incident_rows_are_never_green(monkeypatch):
         {"type": "DECK_KEY_REIDENTIFIED"},
         {"type": "DECK_KEY_REIDENTIFIED"},
     ]
-    monkeypatch.setattr(incidents, "recent", lambda limit=3: fake[:limit])
+    monkeypatch.setattr(incidents, "recent", lambda limit=3, **_kw: fake[:limit])
     monkeypatch.setattr(incidents, "describe", lambda e: f"desc:{e['type']}")
 
     rows = doctor.check_config_health()
@@ -320,7 +347,7 @@ def test_config_health_says_so_when_it_cannot_read_the_incident_log(monkeypatch)
     """
     from navig.core import incidents
 
-    def boom(limit=3):
+    def boom(limit=3, **_kw):
         raise OSError("incident log unreadable")
 
     monkeypatch.setattr(incidents, "recent", boom)
@@ -337,11 +364,30 @@ def test_config_health_says_so_when_it_cannot_read_the_incident_log(monkeypatch)
     )
 
 
+def test_config_health_warns_when_the_REAL_incident_log_cannot_be_read(monkeypatch, tmp_path):
+    """The stubbed-`recent()` test above hid the production shape: `incidents.recent()`
+    swallows its own read failure and returns [], which rendered the green "none — no
+    config rescue was needed". Point the real reader at an unreadable path (a directory)
+    and the row must be COULD NOT VERIFY, not a tick."""
+    from navig.core import incidents
+
+    unreadable = tmp_path / "incidents.jsonl"
+    unreadable.mkdir()
+    monkeypatch.setattr(incidents, "_log_path", lambda: unreadable)
+
+    assert incidents.recent(limit=3) == []  # the lenient default is unchanged
+    rows = [r for r in doctor.check_config_health() if r.label == "Incidents"]
+    assert len(rows) == 1, rows
+    icon, ok, text = rows[0]
+    assert ok is False and icon != doctor._OK, rows
+    assert "COULD NOT VERIFY" in text
+
+
 def test_config_health_is_silent_and_green_when_there_were_no_incidents(monkeypatch):
     """Honesty cuts both ways: a clean install must still go green — one ✓ 'none' row."""
     from navig.core import incidents
 
-    monkeypatch.setattr(incidents, "recent", lambda limit=3: [])
+    monkeypatch.setattr(incidents, "recent", lambda limit=3, **_kw: [])
 
     rows = doctor.check_config_health()
     incident_rows = [r for r in rows if r.label == "Incidents"]
@@ -419,6 +465,51 @@ def test_skills_row_is_green_when_the_loader_finds_skills():
     assert row[1] is True, row
     assert row.label == "Skills"
     assert "found across" in row.detail and int(row.detail.split()[0]) > 0
+
+
+def test_a_skill_the_loader_rejects_is_named_not_hidden(monkeypatch, tmp_path):
+    """load_all_skills SKIPS a SKILL.md it rejects without raising, so a non-empty result
+    used to render green while a user or plugin skill was broken."""
+    import navig.skills.loader as loader
+
+    good = tmp_path / "good"
+    good.mkdir()
+    (good / "SKILL.md").write_text(
+        "---\nname: good\ndescription: fine\n---\nbody\n", encoding="utf-8"
+    )
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    (bad / "SKILL.md").write_text(
+        "---\nid: bad\ninstall:\n  pip: 'evil; rm -rf /'\n---\nbody\n",
+        encoding="utf-8",
+    )
+    assert loader.parse_skill_file(bad / "SKILL.md") is None, "fixture must be rejected"
+    monkeypatch.setattr(loader, "get_skill_dirs", lambda: [tmp_path])
+
+    (row,) = doctor.check_skills()
+
+    assert row[1] is False and row[0] == doctor._WARN, row
+    assert "1 SKILL.md rejected" in row.detail
+    assert str((bad / "SKILL.md").resolve()) in row.detail
+
+
+def test_missing_builtin_skills_warn_even_when_other_skills_exist(monkeypatch, tmp_path):
+    """A user skill kept the aggregate non-empty, so a wheel with no builtin skills was green."""
+    import navig.platform.paths as paths
+    import navig.skills.loader as loader
+
+    user = tmp_path / "user" / "mine"
+    user.mkdir(parents=True)
+    (user / "SKILL.md").write_text(
+        "---\nname: mine\ndescription: fine\n---\nbody\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(loader, "get_skill_dirs", lambda: [tmp_path / "user"])
+    monkeypatch.setattr(paths, "builtin_store_dir", lambda: tmp_path / "no-builtin")
+
+    (row,) = doctor.check_skills()
+
+    assert row[1] is False and row[0] == doctor._WARN, row
+    assert "builtin skills are missing" in row.detail
 
 
 def test_skills_row_warns_when_the_loader_itself_fails(monkeypatch):

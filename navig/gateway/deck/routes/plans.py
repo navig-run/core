@@ -15,7 +15,7 @@ Routes (registered in navig/gateway/deck/__init__.py, prefix /api/deck/plans):
     POST /phase/unblock       → unblock the current phase
     POST /phase/complete      → mark the current phase completed
     POST /milestone/commit    → git-commit .navig/plans as a milestone checkpoint
-    POST /milestone/rollback  → HARD reset to the last milestone commit (confirm-gated)
+    POST /milestone/rollback  → restore .navig/plans to the last milestone (confirm-gated)
     POST /generate            → scaffold the standard plan-doc suite (skip existing);
                                 mode:"ai" drafts the suite from VISION.md via the
                                 agent layer (navig/agent/plan_drafter.py)
@@ -296,7 +296,14 @@ def _commit_milestone_sync(root: Path, name: str) -> dict[str, Any]:
 
 
 def _rollback_milestone_sync(root: Path) -> dict[str, Any]:
-    """``git reset --hard`` to the last milestone commit (caller confirm-gates)."""
+    """Restore ``.navig/plans`` to the last milestone commit (caller confirm-gates).
+
+    Only the plans path moves. This used to ``git reset --hard <milestone>``, which also
+    moved HEAD — and so discarded every COMMITTED change made outside the plans after
+    the milestone, though the dirty-tree guard below passed. Now the plan files are
+    restored from the milestone and the restore is committed path-scoped; HEAD and all
+    other work stay where they are.
+    """
     _require_git_repo(root)
 
     # Protect user work: refuse when anything OUTSIDE .navig/plans is dirty.
@@ -326,10 +333,23 @@ def _rollback_milestone_sync(root: Path) -> dict[str, Any]:
     if not target_sha:
         raise _PlanOpError("no milestone commit found", 404)
 
-    reset = _git(root, "reset", "--hard", target_sha)
-    if reset.returncode != 0:
-        raise _PlanOpError(f"git reset failed: {reset.stderr.strip()}", 500)
-    return {"resetTo": target_sha, "subject": subject}
+    # --source restores tracked plan files AND removes ones added after the milestone.
+    restore = _git(
+        root, "restore", "--source", target_sha, "--staged", "--worktree", "--", _PLANS_REL
+    )
+    if restore.returncode != 0:
+        raise _PlanOpError(f"git restore failed: {restore.stderr.strip()}", 500)
+    commit_sha = None
+    staged = _git(root, "diff", "--cached", "--quiet", "--", _PLANS_REL)
+    if staged.returncode != 0:
+        # Not a milestone subject: the next rollback must still find the real one.
+        message = f"[navig] Plans rolled back to: {subject}"
+        commit = _git(root, "commit", "-m", message, "--", _PLANS_REL)
+        if commit.returncode != 0:
+            detail = (commit.stderr or commit.stdout).strip()
+            raise _PlanOpError(f"git commit failed: {detail}", 500)
+        commit_sha = _git(root, "rev-parse", "HEAD").stdout.strip()
+    return {"resetTo": target_sha, "subject": subject, "commit": commit_sha}
 
 
 # ── State ────────────────────────────────────────────────────────────────────
@@ -573,10 +593,11 @@ async def handle_plans_milestone_commit(request: "web.Request") -> "web.Response
 
 
 async def handle_plans_milestone_rollback(request: "web.Request") -> "web.Response":
-    """HARD-DESTRUCTIVE: ``git reset --hard`` to the last milestone commit.
+    """DESTRUCTIVE for plans: restore ``.navig/plans`` to the last milestone commit.
 
     Requires ``{"confirm": "ROLLBACK"}`` and a working tree with no
-    uncommitted changes outside ``.navig/plans`` (user work is protected).
+    uncommitted changes outside ``.navig/plans`` (user work is protected). Commits
+    made after the milestone outside the plans are kept — HEAD never moves back.
     """
     body = await _json(request) or {}
     if body.get("confirm") != "ROLLBACK":

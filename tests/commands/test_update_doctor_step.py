@@ -59,9 +59,40 @@ def test_step_doctor_surfaces_warn_and_fail_rows(monkeypatch):
     assert result.ok is True  # the step itself never fails — it only reports
     assert result.warnings == ["deck.api_key: missing", "gateway: unreachable"]
     assert result.note == "2 warning(s)"
-    # skip_deps: the update step already refreshed the package; re-probing pip
-    # here would be redundant and slow.
-    assert captured.get("skip_deps") is True
+    # The dependency import probe runs: a broken runtime import after an update
+    # must not read as "no issues".
+    assert captured.get("skip_deps") is False
+
+
+def test_step_doctor_surfaces_a_broken_runtime_dependency(monkeypatch):
+    """A missing runtime import after an update is a warning, not "no issues"."""
+
+    def fake_collect_report(*args, skip_deps=False, **kwargs):
+        sections = [
+            ("Config", [{"label": "config.yaml", "ok": True, "warn": False, "detail": "loaded"}])
+        ]
+        if not skip_deps:
+            sections.append(
+                (
+                    "Python Deps",
+                    [
+                        {
+                            "label": "Python/yaml",
+                            "ok": False,
+                            "warn": False,
+                            "detail": "missing — affects config parsing",
+                        }
+                    ],
+                )
+            )
+        return _report(sections)
+
+    monkeypatch.setattr(doctor, "collect_report", fake_collect_report)
+
+    result = _step_doctor()
+
+    assert result.warnings == ["Python/yaml: missing — affects config parsing"]
+    assert result.note == "1 warning(s)"
 
 
 def test_step_doctor_reports_clean_when_all_ok(monkeypatch):

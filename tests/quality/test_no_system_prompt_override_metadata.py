@@ -17,7 +17,8 @@ operator-authored personality replacing the whole prompt, floor included). Anyth
 command wants to tell the model belongs in the USER turn, where it cannot displace
 the floor.
 
-Scanned on the AST: only a real ``metadata={...}`` keyword argument counts, so prose
+Scanned on the AST: only a real ``metadata={...}`` keyword argument, a dict literal
+assigned to a metadata-named variable, or a ``metadata["key"] = ...`` store counts, so prose
 describing this rule — including this file and the comment left at the removal site —
 cannot trip it, and cannot satisfy it either.
 """
@@ -38,8 +39,55 @@ _OVERRIDE_KEY = re.compile(
 )
 
 
+def _is_metadata_holder(node: ast.expr) -> bool:
+    """``metadata`` / ``msg_metadata`` / ``self._metadata`` — a name that holds metadata."""
+    if isinstance(node, ast.Name):
+        return "metadata" in node.id.lower()
+    if isinstance(node, ast.Attribute):
+        return "metadata" in node.attr.lower()
+    return False
+
+
+def _str_keys(d: ast.Dict) -> list[tuple[int, str]]:
+    return [
+        (key.lineno, key.value)
+        for key in d.keys
+        if isinstance(key, ast.Constant) and isinstance(key.value, str)
+    ]
+
+
+def _metadata_keys_in(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, key) for every literal key that ends up in router metadata.
+
+    Three shapes: a ``metadata={...}`` keyword, a dict literal assigned to a
+    metadata-named variable (then passed as ``metadata=metadata``), and a subscript
+    store ``metadata["key"] = ...`` on one.
+    """
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            for kw in node.keywords:
+                if kw.arg == "metadata" and isinstance(kw.value, ast.Dict):
+                    found += _str_keys(kw.value)
+            continue
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        else:
+            continue
+        for target in targets:
+            if isinstance(value, ast.Dict) and _is_metadata_holder(target):
+                found += _str_keys(value)
+            elif isinstance(target, ast.Subscript) and _is_metadata_holder(target.value):
+                key = target.slice
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    found.append((target.lineno, key.value))
+    return found
+
+
 def _metadata_dict_keys() -> list[tuple[str, int, str]]:
-    """(file, line, key) for every literal key in a ``metadata={...}`` argument."""
+    """(file, line, key) for every literal key that ends up in router metadata."""
     found: list[tuple[str, int, str]] = []
     for path in sorted(_NAVIG_ROOT.rglob("*.py")):
         if "__pycache__" in path.parts:
@@ -49,15 +97,7 @@ def _metadata_dict_keys() -> list[tuple[str, int, str]]:
         except (SyntaxError, OSError, UnicodeDecodeError):
             continue
         rel = path.relative_to(_CORE).as_posix()
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            for kw in node.keywords:
-                if kw.arg != "metadata" or not isinstance(kw.value, ast.Dict):
-                    continue
-                for key in kw.value.keys:
-                    if isinstance(key, ast.Constant) and isinstance(key.value, str):
-                        found.append((rel, key.lineno, key.value))
+        found += [(rel, line, key) for line, key in _metadata_keys_in(tree)]
     return found
 
 
@@ -85,3 +125,22 @@ def test_the_scan_actually_reads_metadata_arguments() -> None:
         "changed or the walk is reading the wrong node, so the check above is silently "
         "passing. It found dozens when written."
     )
+
+
+def test_metadata_built_in_a_local_variable_is_scanned() -> None:
+    """The common router-caller shape: build ``metadata`` first, pass ``metadata=metadata``."""
+    tree = ast.parse(
+        "metadata = {'chat_id': 1, 'system_override': 'x'}\n"
+        "msg_metadata: dict = {'override_prompt': 'y'}\n"
+        "metadata['system_prompt_override'] = 'z'\n"
+        "self._metadata['k'] = 1\n"
+        "other = {'system_override': 'not metadata'}\n"
+        "router.route(text, metadata=metadata)\n"
+    )
+    assert sorted(_metadata_keys_in(tree)) == [
+        (1, "chat_id"),
+        (1, "system_override"),
+        (2, "override_prompt"),
+        (3, "system_prompt_override"),
+        (4, "k"),
+    ]

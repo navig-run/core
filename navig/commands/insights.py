@@ -743,7 +743,7 @@ def show_insights_summary(time_range: str = "week", plain: bool = False, json_ou
                 if insight.severity == Severity.CRITICAL
                 else "blue"
             )
-            ch.console.print(f"  [{color}][{icon}][/{color}] {insight.title}")
+            ch.console.print(f"  [{color}]\\[{icon}][/{color}] {insight.title}")
             ch.console.print(f"      [dim]{insight.description}[/dim]")
 
     # Recommendations
@@ -976,7 +976,7 @@ def show_anomalies(time_range: str = "week", plain: bool = False, json_out: bool
             color = "blue"
             icon = "i"
 
-        ch.console.print(f"\n[{color}][{icon}] {a.title}[/{color}]")
+        ch.console.print(f"\n[{color}]\\[{icon}] {a.title}[/{color}]")
         ch.console.print(f"   {a.description}")
 
         if a.recommendations:

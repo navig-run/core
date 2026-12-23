@@ -46,3 +46,14 @@ def test_linux_installer_supports_telegram_token_bootstrap() -> None:
     assert "NAVIG_TELEGRAM_BOT_TOKEN" in source
     assert "TELEGRAM_BOT_TOKEN" in source
     assert "printf 'TELEGRAM_BOT_TOKEN=%s" in source
+
+
+def test_instruction_install_commands_name_existing_scripts() -> None:
+    """`core/scripts/` became `core/installers/`; the Windows line was left behind."""
+    root = _repo_root()
+    text = (root / ".github" / "instructions" / "navig.instructions.md").read_text(encoding="utf-8")
+    scripts = re.findall(r"\.[\\/]((?:\w+[\\/])*install_navig_\w+\.(?:ps1|sh))", text)
+
+    assert any(s.endswith("install_navig_windows.ps1") for s in scripts), scripts
+    missing = [s for s in scripts if not (root / s.replace("\\", "/")).is_file()]
+    assert not missing, missing

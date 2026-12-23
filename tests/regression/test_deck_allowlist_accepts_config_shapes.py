@@ -83,6 +83,17 @@ def test_a_configured_but_unusable_allowlist_denies_rather_than_opening() -> Non
     assert _decide(STRANGER) == "deny"
 
 
+@pytest.mark.parametrize("config_value", [True, "yes", {"id": 12345}])
+def test_a_wrong_shaped_allowlist_denies_rather_than_opening(config_value: object) -> None:
+    """`allowed_users: true` / `yes` / a mapping holds no usable id, but the operator
+    SET it. Treating a bool or a mapping as "unset" opened the deck to everyone."""
+    configure_deck_auth(bot_token="t", allowed_users=config_value, require_auth=True)
+
+    assert _deck_config["allowed_users_configured"] is True
+    assert _decide(OWNER) == "deny"
+    assert _decide(STRANGER) == "deny"
+
+
 def test_an_unparseable_entry_is_reported_not_dropped_in_silence(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -116,6 +127,8 @@ def test_an_unparseable_entry_is_reported_not_dropped_in_silence(
         ({12345}, {12345}, True),
         ("-100200", {-100200}, True),  # group ids are negative
         ("nobody", set(), True),  # configured, unusable → NOT "unset"
+        (True, set(), True),  # `allowed_users: true` is configured, not "unset"
+        ({"id": 12345}, set(), True),  # so is a mapping
     ],
 )
 def test_coerce_user_ids(raw: object, ids: set[int], configured: bool) -> None:
@@ -126,13 +139,42 @@ def test_the_middleware_reads_the_configured_flag_not_just_the_set() -> None:
     """Anti-vacuity: every test here models the decision with `_decide`. If the real
     middleware went back to keying on `allowed` alone, these would all still pass while
     the configured-but-unusable case silently re-opened."""
+    import ast
     import inspect
 
     from navig.gateway.deck import auth
 
-    source = inspect.getsource(auth)
-    middleware = source[source.index("allowed = _deck_config"):]
-    assert "allowed_users_configured" in middleware[:800], (
-        "the auth middleware no longer consults allowed_users_configured — a "
+    # AST, not text: the comment beside the read names the flag too, so a substring
+    # check would stay green after the read itself was deleted.
+    tree = ast.parse(inspect.getsource(auth))
+    functions = {
+        node.name: node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    # The middleware decides through deck_user_allowed (shared with the event stream).
+    assert any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "deck_user_allowed"
+        for node in ast.walk(functions["deck_auth_middleware"])
+    ), "the auth middleware no longer applies the deck allowlist"
+
+    def _reads_flag(node: ast.AST) -> bool:
+        if isinstance(node, ast.Subscript):
+            key = node.slice
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and node.args
+        ):
+            key = node.args[0]
+        else:
+            return False
+        return isinstance(key, ast.Constant) and key.value == "allowed_users_configured"
+
+    assert any(_reads_flag(node) for node in ast.walk(functions["deck_user_allowed"])), (
+        "the allowlist check no longer consults allowed_users_configured — a "
         "configured-but-unparseable allowlist would fall through to 'no restriction'"
     )

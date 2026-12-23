@@ -104,14 +104,7 @@ def migrate_config_cmd(
 
     # Pull in the logic from tools/migrate_navig_config.py
     try:
-        import sys
-        from pathlib import Path
-
-        scripts_dir = Path(__file__).parent.parent.parent / "scripts"
-        if str(scripts_dir) not in sys.path:
-            sys.path.insert(0, str(scripts_dir))
-        from migrate_navig_config import migrate_config  # type: ignore[import]
-
+        migrate_config = _load_config_helper()
         migrate_config(dry_run=dry_run, force=force)
     except ImportError:
         ch.warning("migrate_navig_config script not found — running built-in fallback.")
@@ -122,8 +115,31 @@ def migrate_config_cmd(
         ch.success(f"Migration '{step}' complete.")
 
 
+def _load_config_helper():
+    """Return ``migrate_config`` from the source checkout's ``core/tools/migrate_navig_config.py``.
+
+    This used to put ``core/scripts`` on sys.path — a directory that no longer exists — so the
+    import always failed and every run took the lightweight fallback. Loaded by file path, not
+    by putting ``tools/`` on sys.path, where its ``build.py`` would shadow the ``build`` package.
+    Raises ImportError when the helper is absent (an installed wheel ships no ``tools/``).
+    """
+    import importlib.util
+
+    helper = Path(__file__).parent.parent.parent / "tools" / "migrate_navig_config.py"
+    spec = (
+        importlib.util.spec_from_file_location("_navig_migrate_config_helper", helper)
+        if helper.is_file()
+        else None
+    )
+    if spec is None or spec.loader is None:
+        raise ImportError(f"migration helper not found: {helper}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.migrate_config
+
+
 def _builtin_config_migration(dry_run: bool) -> None:
-    """Lightweight built-in fallback if the scripts/ version is absent."""
+    """Lightweight built-in fallback if the tools/ helper is absent."""
     import shutil
 
     from navig.platform.paths import config_dir

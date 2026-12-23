@@ -78,7 +78,9 @@ def creation_flags(
     Args:
         interactive: The child talks to a human through its console (an ``ssh`` password
             prompt, ``gh auth login``). Suppressing its window would hide the prompt and
-            hang forever, so no window flag is added.
+            hang forever: under a console no window flag is added (the child inherits the
+            terminal); in a windowless process it gets ``CREATE_NEW_CONSOLE``, which the
+            installed windowless default leaves alone.
         new_group: Also request ``CREATE_NEW_PROCESS_GROUP`` (needed to send
             ``CTRL_BREAK_EVENT`` later). Composes with the window flag; it is not a
             substitute for it.
@@ -94,8 +96,14 @@ def creation_flags(
     flags = base
     if new_group:
         flags |= CREATE_NEW_PROCESS_GROUP
-    if interactive or (flags & _WINDOW_DECIDING):
+    if flags & _WINDOW_DECIDING:
         return flags
+    if interactive:
+        # With a console the child inherits the operator's terminal. A windowless parent
+        # (daemon, tray) has none to lend, and saying nothing there lets the installed
+        # windowless default add CREATE_NO_WINDOW — hiding the very prompt this flag
+        # exists to show. So the choice is made explicitly: a console of its own.
+        return flags if process_has_console() else flags | CREATE_NEW_CONSOLE
     return flags | CREATE_NO_WINDOW
 
 

@@ -36,8 +36,8 @@ _MARKERS = (
     "not implemented",
     "coming soon",
 )
-#: The exact sentence `navig/commands/` stubs use — kept for the "is this guard still
-#: needed?" check, which must key on the real marker rather than the loose family above.
+#: The sentence `navig/commands/` stubs used to print — the synthetic stub in the
+#: detector test below still announces itself with it.
 MARKER = "not yet implemented in this build"
 
 
@@ -150,14 +150,57 @@ def _stub_functions(path: Path):
                 break
 
 
+def _is_marker_warning(call: ast.Call) -> bool:
+    """A ``*.warning(...)`` call whose message carries one of the stub ``_MARKERS``."""
+    if getattr(call.func, "attr", None) != "warning":
+        return False
+    first = call.args[0] if call.args else None
+    # An f-string announcement counts too — `navig email search` used one.
+    if isinstance(first, ast.Constant) and isinstance(first.value, str):
+        text = first.value
+    elif isinstance(first, ast.JoinedStr):
+        text = "".join(
+            v.value for v in first.values
+            if isinstance(v, ast.Constant) and isinstance(v.value, str)
+        )
+    else:
+        text = ""
+    return any(m in text.lower() for m in _MARKERS)
+
+
+def _marker_warnings(path: Path) -> int:
+    """How many real stub-announcement warning CALLS ``path`` makes (prose does not count)."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except SyntaxError:
+        return 0
+    return sum(1 for n in ast.walk(tree) if isinstance(n, ast.Call) and _is_marker_warning(n))
+
+
 def test_the_marker_still_exists_somewhere():
     """If every stub is implemented this guard is vacuous — and that is worth noticing
-    rather than silently passing forever. Delete it when the count reaches zero."""
-    found = any(MARKER in p.read_text(encoding="utf-8") for p in _command_modules())
+    rather than silently passing forever. Delete it when the count reaches zero.
+
+    Counted from detected warning CALLS, not raw text: a docstring recalling that a
+    command "used to say" the marker kept a substring search green with no stub left.
+    """
+    found = sum(_marker_warnings(p) for p in _command_modules())
     assert found, (
-        f"no command still carries {MARKER!r} — every stub is implemented, so this guard "
-        "has nothing left to protect and should be deleted"
+        f"no command still announces itself with any of {_MARKERS} — every stub is "
+        "implemented, so this guard has nothing left to protect and should be deleted"
     )
+
+
+def test_the_vacuity_count_ignores_prose(tmp_path: Path) -> None:
+    prose = tmp_path / "prose_cmd.py"
+    prose.write_text(
+        f'def thing():\n    """It used to say {MARKER!r}."""\n    return 1\n',
+        encoding="utf-8",
+    )
+    assert _marker_warnings(prose) == 0
+    stub = tmp_path / "stub_cmd.py"
+    stub.write_text(f"def thing(ch):\n    ch.warning('thing is {MARKER}.')\n", encoding="utf-8")
+    assert _marker_warnings(stub) == 1
 
 
 def test_no_unimplemented_command_returns_success() -> None:

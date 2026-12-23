@@ -13,6 +13,7 @@ from navig.vault.validators import (
     GroqValidator,
     OpenAIValidator,
     OpenRouterValidator,
+    TelegramValidator,
 )
 
 # ---------------------------------------------------------------------------
@@ -331,3 +332,14 @@ class TestGitLabValidator:
             result = self._v.validate(_cred({"token": "glpat-test"}))
         assert result.success is False
         assert "connection" in result.message.lower()
+
+
+class TestTelegramValidatorRedaction:
+    def test_connection_error_never_echoes_the_token(self):
+        token = "123456:SECRET-bot-token"
+        url = f"https://api.telegram.org/bot{token}/getMe"
+        with patch("httpx.get", side_effect=Exception(f"Connection failed for url {url!r}")):
+            result = TelegramValidator().validate(_cred({"token": token}))
+        assert result.success is False
+        assert token not in result.message
+        assert "***" in result.message

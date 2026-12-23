@@ -210,8 +210,9 @@ class TestRequest:
         provider = parse_chat_request(
             {"model": "zai", "messages": [{"role": "user", "content": "x"}]}
         ).llm_kwargs()
-        assert provider["provider_override"] == "zai"
-        assert "model_override" not in provider
+        # llm_generate ignores a provider sent without a model.
+        assert provider["model_override"].startswith("zai:")
+        assert "provider_override" not in provider
 
 
 class TestPayloads:
@@ -321,29 +322,69 @@ class _Tracker:
         self.cost += 0.01
 
 
-class TestStreamingCost:
-    def test_reported_usage_is_priced_when_the_meter_saw_nothing(self):
-        from navig.gateway.routes.openai import _stream_cost
+class TestRequestCost:
+    def test_reported_usage_is_priced_and_recorded_once(self, monkeypatch):
+        from navig.gateway.routes.openai import _usage_cost
 
         tracker = _Tracker()
-        cost = _stream_cost(tracker, 0.0, {"prompt_tokens": 7, "completion_tokens": 2}, "glm-5.3-flash")
+        monkeypatch.setattr("navig.cost_tracker.get_session_tracker", lambda: tracker)
+        cost = _usage_cost("glm-5.3-flash", "zai", {"prompt_tokens": 7, "completion_tokens": 2})
 
-        assert cost > 0, "a stream that reported tokens must not bill $0.00"
+        assert cost > 0, "a call that reported tokens must not bill $0.00"
         assert tracker.records == [("glm-5.3-flash", 7, 2, 0)]
 
-    def test_an_already_recorded_stream_is_never_priced_twice(self):
-        from navig.gateway.routes.openai import _stream_cost
+    def test_another_request_s_spend_is_never_charged_to_this_one(self, monkeypatch):
+        """The session meter is process-global: an overlapping call moves it."""
+        from navig.gateway.routes.openai import _usage_cost
 
-        tracker = _Tracker(cost=0.25)  # the fallback path recorded it
-        cost = _stream_cost(tracker, 0.0, {"prompt_tokens": 7, "completion_tokens": 2}, "glm-5.3-flash")
+        tracker = _Tracker(cost=250.0)
+        monkeypatch.setattr("navig.cost_tracker.get_session_tracker", lambda: tracker)
+        usage = {"prompt_tokens": 7, "completion_tokens": 2}
 
-        assert cost == 0.25
-        assert tracker.records == [], "the tracker's own delta wins; usage must not double-count"
+        assert _usage_cost("glm-5.3-flash", "zai", usage) < 1.0
+        assert len(tracker.records) == 1
 
-    def test_no_usage_and_no_movement_bills_nothing(self):
-        from navig.gateway.routes.openai import _stream_cost
+    def test_no_tokens_bills_nothing(self):
+        from navig.gateway.routes.openai import _estimated_usage, _usage_cost
 
-        assert _stream_cost(_Tracker(), 0.0, None, "glm-5.3-flash") == 0.0
+        assert _estimated_usage([{"role": "user", "content": "hi"}], "") is None
+        assert _usage_cost("glm-5.3-flash", "zai", None) == 0.0
+
+
+async def test_a_json_completion_is_charged(monkeypatch, tmp_path):
+    """End to end: the non-streaming path records its usage and moves the budget."""
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from navig.gateway.routes import openai as mod
+
+    calls: list[dict] = []
+
+    def fake_rich(**kwargs):
+        calls.append(kwargs)
+        return "Hello", 1000, 500, {}
+
+    monkeypatch.setattr("navig.llm.generate._call_provider_rich", fake_rich)
+    monkeypatch.setattr("navig.cost_tracker.get_session_tracker", lambda: _Tracker())
+
+    store = mod.TokenStore(tmp_path / "tokens.json")
+    record = store.mint(label="json", budget_usd=1.0)
+    client = TestClient(TestServer(mod.make_app(store)))
+    await client.start_server()
+    try:
+        resp = await client.post(
+            "/v1/chat/completions",
+            json={"model": "zai", "messages": [{"role": "user", "content": "hi"}]},
+            headers={"Authorization": f"Bearer {record.token}"},
+        )
+        assert resp.status == 200
+        body = await resp.json()
+    finally:
+        await client.close()
+
+    assert calls[0]["provider"] == "zai", "a bare provider id must reach that provider"
+    assert calls[0]["model"]
+    assert body["x_navig"]["cost_usd"] > 0
+    assert store.get(record.token).spent_usd > 0
 
 
 async def test_the_stream_endpoint_emits_sse_and_charges_for_it(monkeypatch, tmp_path):

@@ -480,6 +480,22 @@ BUILTIN_MODULES: list[ModuleDef] = [
     ),
 ]
 
+# Builtins whose engine ships as an OPTIONAL extra: listed only when that package is
+# importable, so a bare install does not advertise a capability that raises on use.
+_OPTIONAL_ENGINE_BUILTINS: dict[str, str] = {"blackbox": "navig_blackbox"}
+
+
+def _builtin_available(module: ModuleDef) -> bool:
+    engine = _OPTIONAL_ENGINE_BUILTINS.get(module.id)
+    if engine is None:
+        return True
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec(engine) is not None
+    except (ImportError, ValueError):
+        return False
+
 
 class ModuleRegistry:
     """Discovers modules from built-ins + installed plugins (+ launchers via
@@ -492,7 +508,7 @@ class ModuleRegistry:
 
     # ── discovery ───────────────────────────────────────────────────────────
     def discover(self) -> "ModuleRegistry":
-        self._defs = {m.id: m for m in BUILTIN_MODULES}
+        self._defs = {m.id: m for m in BUILTIN_MODULES if _builtin_available(m)}
         # Make sure pip plugins' register() has run even OUTSIDE gateway boot
         # (plain CLI `navig modules` / `navig store`), so their ModuleDefs land
         # in _EXTERNAL_DEFS before we apply it.
@@ -823,6 +839,14 @@ def reset_entry_points() -> None:
         pass
 
 
+def _field_default(f: dataclasses.Field) -> Any:
+    if f.default is not dataclasses.MISSING:
+        return f.default
+    if f.default_factory is not dataclasses.MISSING:  # type: ignore[misc]
+        return f.default_factory()  # type: ignore[misc]
+    return None
+
+
 def _log_dropped_builtin_fields(module: ModuleDef) -> None:
     """Say so when a registration silently drops a field its builtin twin had set.
 
@@ -836,9 +860,11 @@ def _log_dropped_builtin_fields(module: ModuleDef) -> None:
     reads ``None`` several layers away, in a serialized payload. This line turns hours of
     bisecting into one grep.
 
-    Deliberately silent for the healthy case — only fields that go from a set value to an
-    empty one are reported, so a plugin that merely CHANGES a value (which is the whole
-    point of overriding) logs nothing.
+    Deliberately silent for the healthy case — only fields that go from a set value back to
+    the dataclass DEFAULT (what an omitted field holds) are reported, so a plugin that
+    merely CHANGES a value (which is the whole point of overriding) logs nothing. Booleans
+    are never reported: ``hidden=False`` / ``default_enabled=False`` are meaningful values,
+    and omission cannot be told apart from them.
     """
     builtin = next((m for m in BUILTIN_MODULES if m.id == module.id), None)
     if builtin is None:
@@ -846,7 +872,10 @@ def _log_dropped_builtin_fields(module: ModuleDef) -> None:
     dropped = [
         f.name
         for f in dataclasses.fields(ModuleDef)
-        if getattr(builtin, f.name, None) and not getattr(module, f.name, None)
+        if getattr(builtin, f.name, None)
+        and not isinstance(getattr(builtin, f.name, None), bool)
+        and not getattr(module, f.name, None)
+        and getattr(module, f.name, None) == _field_default(f)
     ]
     if dropped:
         logger.warning(

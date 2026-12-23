@@ -352,10 +352,22 @@ async def handle_discord_servers(request: "web.Request") -> "web.Response":
 
     def run() -> dict[str, Any]:
         from navig.discord import config
+        from navig.discord.api import DiscordAPIError
 
         identity = _pick(as_, prefer="account")
-        with _client(identity) as client:
-            guilds = client.guilds()
+        try:
+            with _client(identity) as client:
+                guilds = client.guilds()
+        except DiscordAPIError as exc:
+            # auto picks by "a token is stored", not "the token works": a revoked
+            # preferred token must not hide a working second identity.
+            other = "bot" if identity == "account" else "account"
+            auto = (as_ or "auto").strip().lower() == "auto"
+            if not auto or exc.status not in (401, 403) or not config.have_token(other):  # type: ignore[arg-type]
+                raise
+            identity = other
+            with _client(identity) as client:
+                guilds = client.guilds()
         bot_ids: set[str] | None = None
         bot_error: str | None = None
         if identity == "bot":

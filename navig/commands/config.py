@@ -1305,7 +1305,8 @@ def edit_config(options: dict = None):
         import shlex  # noqa: PLC0415
         import subprocess  # noqa: PLC0415
 
-        subprocess.Popen([*shlex.split(editor), str(config_path)])
+        # Wait: a terminal editor (vim, nano) owns this terminal until it exits.
+        subprocess.run([*shlex.split(editor), str(config_path)], check=False)
         ch.success("Configuration file opened in editor.")
         return
     if opener.open_path(config_path):
@@ -1590,9 +1591,26 @@ def config_audit_cmd(
 @config_app.command("show")
 def config_show_cmd(
     scope: str = typer.Argument("global", help="Scope: global or host name"),
+    include_secrets: bool = typer.Option(
+        False,
+        "--include-secrets",
+        help="Show secret values (tokens, passwords, API keys) unredacted",
+    ),
 ):
-    """Show the current configuration (global scope or a host)."""
+    """Show the current configuration (global scope or a host).
+
+    Secret values are redacted unless --include-secrets is given: this output is
+    what gets pasted into issues and logs.
+    """
+    from navig.core.security import redact_dict
+
     cm = get_config_manager()
+    # `is True`, not truthiness: a direct Python call leaves the typer OptionInfo
+    # default in place, and that object is truthy — it must not reveal secrets.
+    reveal = include_secrets is True
+
+    def _shown(data: Any) -> Any:
+        return data if reveal or not isinstance(data, dict) else redact_dict(data)
 
     if scope == "global":
         # NOT `_load_global_config()`. That returns the PYDANTIC-VALIDATED view
@@ -1606,11 +1624,11 @@ def config_show_cmd(
         # This is the command someone runs to find out why a setting is not taking
         # effect. Showing them a filtered copy sends them looking in the wrong place.
         config = cm.get_global_config() or {}
-        ch.print_json(config)
+        ch.print_json(_shown(config))
     else:
         try:
             config = cm.load_host_config(scope)
-            ch.print_json(config)
+            ch.print_json(_shown(config))
         except Exception as e:
             ch.error(str(e))
             raise typer.Exit(1) from e

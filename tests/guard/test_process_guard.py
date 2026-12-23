@@ -571,3 +571,39 @@ def test_sweep_task_is_bounded_and_runs_on_battery():
     assert "-Settings $set" in script
     assert "-ExecutionTimeLimit (New-TimeSpan -Minutes 30)" in script
     assert "-AllowStartIfOnBatteries" in script and "-RepetitionInterval" in script
+
+
+# ─── PowerShell transport ───────────────────────────────────────────────────
+
+
+def test_run_pwsh_passes_the_script_as_utf8_not_through_the_console_code_page(monkeypatch):
+    """`-Command -` read stdin in the console code page, so a non-ASCII character in
+    sys.executable/USERNAME became `?` in the registered task action. The script now
+    travels as a BOM-marked UTF-8 .ps1 that is removed afterwards."""
+    script = "'C:/Users/Jürgen/日本/python.exe'"
+    seen: dict = {}
+
+    class _Res:
+        returncode = 0
+        stdout = "ok"
+        stderr = ""
+
+    def fake_run(cmd, **kwargs):
+        seen["cmd"] = cmd
+        seen["kwargs"] = kwargs
+        path = cmd[cmd.index("-File") + 1]
+        seen["path"] = path
+        with open(path, "rb") as fh:
+            seen["bytes"] = fh.read()
+        return _Res()
+
+    monkeypatch.setattr(G.subprocess, "run", fake_run)
+    rc, out = G._run_pwsh(script)
+
+    assert (rc, out) == (0, "ok")
+    assert "input" not in seen["kwargs"] and "-Command" not in seen["cmd"]
+    assert seen["bytes"].startswith(b"\xef\xbb\xbf")
+    assert seen["bytes"].decode("utf-8-sig") == script
+    import os
+
+    assert not os.path.exists(seen["path"])

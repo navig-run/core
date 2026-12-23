@@ -322,6 +322,12 @@ def _stream_lines(
                     break
                 lines.append(raw.decode("utf-8", errors="replace").rstrip("\r\n"))
                 if len(lines) >= max_lines:
+                    # Stop the producer too: left writing into an undrained pipe it
+                    # blocks, and a capped search then reads as a timeout.
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
                     break
         except (OSError, ValueError):
             pass

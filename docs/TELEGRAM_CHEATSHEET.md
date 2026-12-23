@@ -217,8 +217,9 @@ When a TikTok link appears in a chat, the bot replies with a card
 
 - **⬇️ Download** — fetches the video and uploads it back to the chat.
 - **🔍 Analyse** — posts a markdown briefing (description + best comments combined).
-- **📝 Transcript** — transcribes what is actually *said* in the clip (audio-only
-  download → speech-to-text). Needs an STT provider; `navig voice --help`.
+- **📝 Transcript** — reads what the clip actually contains: the spoken words and the
+  on-screen text (full clip → speech-to-text + frame OCR). Needs an STT provider;
+  `navig voice --help`.
 - **🎧 Audio** — extracts just the soundtrack and sends it as a playable track.
 
 A file too large to upload (>50 MB), or one Telegram rejects, is **kept on disk** and
@@ -380,12 +381,12 @@ per-bot, no per-message latency). Disable with `navig config set telegram.rich_m
 
 ## 🗑️ Deletion alert
 
-Deletions in business conversations are reported to **you** only — never the deck or
-other channels. By default as a **digest**: one card per window naming each chat and
-whose messages went (`• Yck 🧢 — 1 (от тебя)`), with **Show** for the text and files
+Deletions in business conversations are reported to your DM, or to the log chat set with
+`deletions target <id>` — never the deck. By default as a **digest**: one card per window
+naming each chat and whose messages went (`• Yck 🧢 — 1 (от тебя)`), with **Show** for the text and files
 and **Quiet** to turn alerts off. Names only on the card — it shows on a lock screen.
-`business alerts on|off` is shorthand for `deletions mode digest|off`; the record is
-kept either way (`deletions record off` stops recording). See `deletions status`.
+`business alerts on` restores digest unless you chose `instant`; `off` is `deletions mode off`.
+The record is kept either way (`deletions record off` stops recording). See `deletions status`.
 
 Deletions **nobody chose** are recorded but not announced: a chat's **auto-delete timer**
 (a message that vanished a whole number of days after it was sent, ±10 min) and a

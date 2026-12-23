@@ -55,6 +55,10 @@ class NotFound(PlannerError):
     pass
 
 
+class PlannerDateError(PlannerError):
+    """A time value that cannot be read — the one refusal a dateless retry can fix."""
+
+
 class Forbidden(PlannerError):
     pass
 
@@ -183,7 +187,7 @@ def _iso(value: Any) -> str | None:
     raw = str(value)
     parsed = from_utc_iso(raw)
     if parsed is None:
-        raise PlannerError(f"unreadable time: {raw!r}")
+        raise PlannerDateError(f"unreadable time: {raw!r}")
     if "T" in raw and not raw.endswith("Z") and "+" not in raw[10:] and "-" not in raw[10:]:
         # A naive ISO string from a form is the operator's LOCAL wall clock.
         parsed = datetime.fromisoformat(raw).replace(tzinfo=LOCAL)
@@ -850,29 +854,39 @@ def import_legacy_tasks() -> dict[str, Any]:
     if not path.exists():
         return report
     try:
-        raw = json.loads(path.read_text(encoding="utf-8") or "[]")
-    except (OSError, json.JSONDecodeError) as exc:
+        snapshot = path.read_bytes()
+        raw = json.loads(snapshot.decode("utf-8") or "[]")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         # A transient/locked/corrupt read must NOT become "0 tasks, file retired" —
         # that would silently drop the operator's list. Surface it, leave the file.
         raise PlannerError(f"could not read {path.name}: {exc}") from exc
     rows = raw if isinstance(raw, list) else []
     report["found"] = len(rows)
+    # A row refused for a reason other than its own data (a full list) can land on a
+    # later run, so the file must stay in place for it.
+    retryable = False
     for row in rows:
         if not isinstance(row, dict):
             report["skipped"] += 1
             continue
         tid = str(row.get("id") or "").strip()
-        title = (row.get("title") or "").strip()
+        raw_title = row.get("title")
+        title = raw_title.strip() if isinstance(raw_title, str) else ""
         if not tid or not title:
             report["skipped"] += 1
             continue
         ref = f"{_LEGACY_REF}{tid}"
         try:
-            item = create_task(title=title, due_at=row.get("due_at") or None, origin_ref=ref)
+            try:
+                item = create_task(title=title, due_at=row.get("due_at") or None, origin_ref=ref)
+            except PlannerDateError:
+                # A bad due_at must not sink the whole import: keep the task, just dateless.
+                item = create_task(title=title, origin_ref=ref)
         except PlannerError:
-            # A bad due_at (or any one row's problem) must not sink the whole import:
-            # keep the task, just dateless.
-            item = create_task(title=title, origin_ref=ref)
+            # Any other refusal (the list is full) is one row's problem, not the batch's.
+            report["skipped"] += 1
+            retryable = True
+            continue
         if item is None:
             report["skipped"] += 1  # already imported on an earlier run
             continue
@@ -885,6 +899,17 @@ def import_legacy_tasks() -> dict[str, Any]:
                 pass
     # Retire the file only after a clean pass, so a crash mid-import re-runs safely
     # (every landed row is a no-op the next time via its origin_ref).
+    # And only the snapshot that was imported: the legacy deck app still writes this
+    # file, and retiring a newer version would hide its new rows from both surfaces.
+    # Left in place, the next run imports them (the rows already landed are no-ops).
+    if retryable:
+        return report
+    try:
+        unchanged = path.read_bytes() == snapshot
+    except OSError:
+        unchanged = False
+    if not unchanged:
+        return report
     target = path.with_name(path.name + ".imported")
     try:
         path.replace(target)

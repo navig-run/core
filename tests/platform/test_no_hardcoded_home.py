@@ -166,6 +166,12 @@ ALLOWED: dict[str, str] = {
         "legacy_store_path() — the dead pre-fix cron store, which by definition lived at "
         "~/.navig/daemon/cron_jobs.json; the live store is config-scoped"
     ),
+    # The migration SOURCE is the old literal default by definition: resolving it through
+    # config_dir() would make it equal the target, so nothing would ever be migrated.
+    "gateway/server.py": (
+        "_legacy_gateway_storage() — the old storage_dir default, read once to copy state "
+        "into the configured dir; the live storage_dir is config-scoped"
+    ),
     # A read-only probe of a file this codebase never writes. The producer is an external
     # bridge process, so ~/.navig is ITS contract, not ours to relocate unilaterally.
     "gateway/channels/telegram_commands.py": (
@@ -210,6 +216,7 @@ ALLOWED_HITS: dict[str, int] = {
     "debug_logger.py": 1,
     "scheduler/habit_store.py": 1,
     "gateway/channels/telegram_commands.py": 1,
+    "gateway/server.py": 1,
 }
 
 

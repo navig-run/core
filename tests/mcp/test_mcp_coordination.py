@@ -57,3 +57,11 @@ def test_stats_handler_reports_an_invalid_recipient(monkeypatch, store) -> None:
     monkeypatch.setattr("navig.coordination.get_coordination_store", lambda: store)
     out = _stats_handler(None, {"recipient": "bogus"})
     assert "error" in out
+
+
+def test_stats_handler_counts_the_whole_mailbox(monkeypatch, store) -> None:
+    monkeypatch.setattr("navig.coordination.get_coordination_store", lambda: store)
+    for n in range(101):
+        send("agent:a", "session:1", "result", {"n": n}, store=store)
+
+    assert _stats_handler(None, {"recipient": "session:1"})["total"] == 101

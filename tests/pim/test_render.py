@@ -171,6 +171,21 @@ def test_the_count_is_of_OPEN_todos(_=None) -> None:
     assert "1 open" in render_agenda(rows, NOW)
 
 
+def test_a_long_list_fits_one_telegram_message(_=None) -> None:
+    """Telegram rejects a message over 4096 characters; the keyboard was capped, the
+    text was not, so a long list made `/todo` and every redraw fail."""
+    rows = [
+        todo(id=str(i), title=f"Task number {i} with a reasonably long title", category="work")
+        for i in range(300)
+    ]
+    text = render_agenda(rows, NOW)
+    assert len(text) < 4096
+    assert "300 open" in text, "the header still counts every open task"
+    shown = text.count("Task number ")
+    assert 0 < shown < 300
+    assert f"and {300 - shown} more" in text
+
+
 # ── categories ───────────────────────────────────────────────────────────────
 
 def test_an_empty_category_still_appears(_=None) -> None:

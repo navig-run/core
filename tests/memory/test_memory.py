@@ -415,6 +415,18 @@ class TestKnowledgeBase:
 
         assert len(python_entries) == 2
 
+    def test_semantic_search_binds_tag_filters(self, tmp_path):
+        """A tag is a value, not SQL: one carrying a quote used to rewrite the predicate."""
+        provider = Mock()
+        provider.embed_text.return_value = [1.0, 0.0, 0.0]
+        provider.similarity.return_value = 1.0
+        kb = KnowledgeBase(tmp_path / "kb.db", embedding_provider=provider)
+        kb.upsert(KnowledgeEntry(key="e1", content="c1", tags=["python"]))
+        kb.upsert(KnowledgeEntry(key="e2", content="c2", tags=["secret"]))
+
+        assert [e.key for e, _ in kb.search("q", tags=["python"])] == ["e1"]
+        assert kb.search("q", tags=["x\"%' OR 1=1 --"]) == []
+
     def test_list_by_source(self, kb):
         """Test filtering by source."""
         entries = [

@@ -398,6 +398,9 @@ Guidelines:
                 ],
                 max_tokens=self.config.max_tokens,
                 temperature=self.config.temperature,
+                # Honour agent.brain.model — without it run_llm falls back to its
+                # default route, which an OpenRouter-only install cannot reach.
+                model_override=self.config.model or None,
             )
             return (result.content or "").strip() or None
         except Exception as exc:  # noqa: BLE001

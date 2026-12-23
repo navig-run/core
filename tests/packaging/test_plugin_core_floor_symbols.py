@@ -385,3 +385,71 @@ def test_a_floor_that_holds_is_still_a_pass(guard, tmp_path, monkeypatch, capsys
     out = capsys.readouterr().out
     assert "OK plugin core floor: 1 plugin(s)" in out
     assert "UNVERIFIED" not in out
+
+
+def test_a_conditional_star_import_makes_the_surface_undecidable(guard):
+    """The vault shim shape: `if TYPE_CHECKING: from navig_vault.core import *` plus a
+    sys.modules self-alias. Its static surface is only helper names, so judging it would
+    report every real symbol (get_vault, ...) missing."""
+    assert guard._module_names(
+        "import sys as _sys\n"
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from navig_vault.core import *\n"
+        "import navig_vault.core as _impl\n"
+        "_sys.modules[__name__] = _impl\n"
+    ) is None
+    assert guard._module_names(
+        "try:\n    from ._fast import *\nexcept ImportError:\n    pass\n"
+    ) is None
+
+
+@pytest.mark.parametrize("spec", ["navig", "navig<4", "navig==3.*"])
+def test_requiring_navig_without_a_floor_while_importing_it_fails(
+    guard, tmp_path, monkeypatch, capsys, spec
+):
+    """A bare/unbounded `navig` requirement is not "declares no navig": it must not be
+    laundered into standalone or the standalone-declared hand-off."""
+    _sourced_plugin(tmp_path, "navig-loose", [spec], "from navig.core.coerce import coerce_bool\n")
+    monkeypatch.setattr(guard, "PLUGINS", tmp_path)
+    monkeypatch.setattr(guard, "_navig_surface", lambda version: pytest.fail("no wheel to fetch"))
+    assert guard.main([]) == 1
+    out = capsys.readouterr().out
+    assert "1 navig without a floor" in out
+    assert "0 standalone-declared" in out
+    assert "0 standalone-clean" in out
+    assert "navig-loose" in out
+
+
+@pytest.mark.parametrize("spec,version", [("navig==3.25.0", "3.25.0"), ("navig~=3.25", "3.25")])
+def test_a_pinned_or_compatible_navig_is_checked_against_that_wheel(
+    guard, tmp_path, monkeypatch, capsys, spec, version
+):
+    _sourced_plugin(
+        tmp_path, "navig-pinned", [spec], "from navig.store.contacts import create_schema\n",
+    )
+    asked: list[str] = []
+
+    def _surface(v):
+        asked.append(v)
+        return {"navig.store.contacts"}, {"navig.store.contacts": {"OTHER"}}
+
+    monkeypatch.setattr(guard, "PLUGINS", tmp_path)
+    monkeypatch.setattr(guard, "_navig_surface", _surface)
+    assert guard.main([]) == 1
+    assert asked == [version]
+    out = capsys.readouterr().out
+    assert "1 floor-verified" in out
+    assert "create_schema" in out
+
+
+def test_a_bare_navig_with_no_core_imports_is_still_clean(guard, tmp_path, monkeypatch, capsys):
+    _sourced_plugin(tmp_path, "navig-quiet", ["navig"], "import os\n")
+    monkeypatch.setattr(guard, "PLUGINS", tmp_path)
+    assert guard.main([]) == 0
+
+
+def test_json_mode_with_no_plugin_found_still_fails(guard, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(guard, "PLUGINS", tmp_path)
+    assert guard.main(["--json"]) == 1
+    assert '"scanned": 0' in capsys.readouterr().out

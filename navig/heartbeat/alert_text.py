@@ -143,9 +143,14 @@ def repairable_modes(issues: list[str]) -> list[str]:
     return out
 
 
-def repair_keyboard(issues: list[str]) -> list[list[dict[str, str]]] | None:
-    """The one-tap fix button for *issues*, or ``None`` when nothing is fixable."""
-    modes = repairable_modes(issues)
+def repair_keyboard_for_modes(modes: list[str]) -> list[list[dict[str, str]]] | None:
+    """The one-tap fix button for *modes* (already parsed), or ``None`` when empty.
+
+    Shared by :func:`repair_keyboard` (parsed from alert issues) and the Telegram
+    ``hbfix:`` callback, which rebuilds the button for only the modes a partial
+    repair could not fix.
+    """
+    modes = [m for m in (modes or []) if m]
     if not modes:
         return None
     # Telegram caps callback_data at 64 bytes; keep as many whole names as fit.
@@ -155,6 +160,11 @@ def repair_keyboard(issues: list[str]) -> list[list[dict[str, str]]] | None:
     label = (_tr("heartbeat.button.switch_one", "🔁 Switch to a working model") if len(modes) == 1
              else _tr("heartbeat.button.switch_many", "🔁 Switch these to working models"))
     return [[{"text": label, "callback_data": data}]]
+
+
+def repair_keyboard(issues: list[str]) -> list[list[dict[str, str]]] | None:
+    """The one-tap fix button for *issues*, or ``None`` when nothing is fixable."""
+    return repair_keyboard_for_modes(repairable_modes(issues))
 
 
 # ── "How to fix" + "Check again" ─────────────────────────────────────────────

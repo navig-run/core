@@ -194,3 +194,58 @@ async def test_escalation_is_a_floor_and_never_lowers_a_bigger_budget(monkeypatc
     assert all(r.max_tokens == generous for r in client.requests), (
         "escalation clamped a larger configured budget down to the default"
     )
+
+
+@pytest.mark.asyncio
+async def test_escalation_lifts_the_provider_clients_http_timeout(monkeypatch):
+    """Raising only the asyncio budget left the HTTP read timeout at the chat value:
+    the client and its cached httpx.AsyncClient were built with 35s at run start."""
+    import httpx
+
+    from navig.agent.conv.agent import _AGENTIC_CHAT_TIMEOUT, _AGENTIC_CLIENT_TIMEOUT
+
+    registry = _Registry()
+    _patch(monkeypatch, registry)
+
+    class _TimedClient(_RecordingClient):
+        def __init__(self, turns, timeout):
+            super().__init__(turns)
+            self.timeout = timeout
+            self._client = httpx.AsyncClient(timeout=httpx.Timeout(timeout))
+            self.http_read_timeouts = []
+
+        async def complete(self, request):
+            self.http_read_timeouts.append((self.timeout, self._client.timeout.read))
+            return await super().complete(request)
+
+    holder = {}
+
+    def _create(provider_cfg, api_key=None, timeout=120.0, **kw):
+        holder["client"] = _TimedClient(
+            [
+                SimpleNamespace(
+                    content=None,
+                    tool_calls=[_tool_call("web_fetch", {"url": LINK})],
+                    usage=_usage(),
+                ),
+                SimpleNamespace(content="done", tool_calls=None, usage=_usage()),
+            ],
+            timeout,
+        )
+        return holder["client"]
+
+    monkeypatch.setattr("navig.providers.create_client", _create)
+
+    from navig.agent.conv import ConversationalAgent as ConvAgent
+
+    await ConvAgent().run_agentic(message=LINK)
+
+    client = holder["client"]
+    try:
+        assert client.http_read_timeouts[0] == (_AGENTIC_CHAT_TIMEOUT, _AGENTIC_CHAT_TIMEOUT)
+        assert client.http_read_timeouts[1] == (
+            _AGENTIC_CLIENT_TIMEOUT,
+            _AGENTIC_CLIENT_TIMEOUT,
+        ), "the HTTP client kept the chat timeout after the run escalated"
+    finally:
+        await client._client.aclose()

@@ -748,3 +748,21 @@ async def test_no_asyncio_iscoroutinefunction_deprecation_warning() -> None:
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
         await agent._emit_event(event)  # must not raise DeprecationWarning
+
+
+async def test_chat_forwards_the_channel_session_key_to_run_agentic() -> None:
+    """Todo state is keyed by the session key. Two agents for one channel session (one
+    rebuilt after a cache flush) must use the SAME key — not each its own random id."""
+    keys: list[str] = []
+
+    async def _fake_run(message, **kw):
+        keys.append(kw.get("session_key", ""))
+        return "ok"
+
+    for _ in range(2):
+        agent = _make_agent()
+        agent._agentic_tools_registered = True
+        agent.run_agentic = _fake_run
+        assert await agent.chat("hello", session_key="telegram:dm:42") == "ok"
+
+    assert keys == ["telegram:dm:42", "telegram:dm:42"]

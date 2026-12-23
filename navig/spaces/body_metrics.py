@@ -404,6 +404,17 @@ def latest(path: Path, field: str = "weight_kg") -> tuple[date, float] | None:
     return points[-1] if points else None
 
 
+def value_on(path: Path, day: str, field: str = "weight_kg") -> float | None:
+    """The value recorded for *field* on *day* (``YYYY-MM-DD``), or ``None``."""
+    target = _as_date(day)
+    if target is None:
+        return None
+    for point_day, value in series(path, field):
+        if point_day == target:
+            return value
+    return None
+
+
 def moving_average(
     path: Path, field: str = "weight_kg", *, days: int = 7, ending: date | None = None
 ) -> float | None:
@@ -776,12 +787,21 @@ def confirm_value(chat_id: int, value: float) -> bool:
     data = _read_state()
     entry = _chat_state(data, chat_id)
     prompt = entry.get("prompt")
-    if not isinstance(prompt, dict):
-        return False
-    if prompt.get("awaiting_confirm") == value:
-        return True
-    prompt["awaiting_confirm"] = value
-    entry["prompt"] = prompt
+    if isinstance(prompt, dict):
+        if prompt.get("awaiting_confirm") == value:
+            return True
+        prompt["awaiting_confirm"] = value
+        entry["prompt"] = prompt
+    else:
+        # No question is open: an inline `/weigh 188`. The pending value lives on
+        # the chat itself, and a confirmation consumes it so it cannot pre-approve
+        # a later send.
+        if entry.get("awaiting_confirm") == value:
+            entry.pop("awaiting_confirm", None)
+            data[str(chat_id)] = entry
+            _write_state(data)
+            return True
+        entry["awaiting_confirm"] = value
     data[str(chat_id)] = entry
     _write_state(data)
     return False

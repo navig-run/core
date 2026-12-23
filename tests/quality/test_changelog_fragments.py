@@ -164,6 +164,7 @@ def test_crlf_in_a_fragment_or_the_changelog_never_reaches_the_output(tool, tmp_
         ("thing.fixed.md", "Plain prose\n", "must start with"),
         ("thing.fixed.md", "- **x.**\nunindented continuation\n", "indented two spaces"),
         ("thing.fixed.md", "- **x.**\n<<<<<<< HEAD\n", "conflict marker"),
+        (".note.fixed.md", "- **x.**\n", "hidden fragment"),
     ],
 )
 def test_check_refuses_a_malformed_fragment_and_names_why(tool, tmp_path, name, body, why) -> None:
@@ -174,6 +175,45 @@ def test_check_refuses_a_malformed_fragment_and_names_why(tool, tmp_path, name, 
     assert (core / "CHANGELOG.md").read_bytes() == before
     _, problems = tool.load_fragments(core)
     assert problems and why in problems[0].why
+
+
+def test_a_hidden_non_markdown_file_is_still_ignored(tool, tmp_path) -> None:
+    core = _core(tmp_path, {".gitkeep": "", "one.added.md": "- **One.** 1\n"})
+    frags, problems = tool.load_fragments(core)
+    assert not problems and [f.path.name for f in frags] == ["one.added.md"]
+
+
+@pytest.mark.parametrize("fail_on", ["fragment", "changelog"])
+def test_a_failed_commit_leaves_the_changelog_and_every_fragment_untouched(
+    tool, tmp_path, monkeypatch, fail_on
+) -> None:
+    """A half-applied assembly re-folds the surviving fragments on retry: all or nothing."""
+    core = _core(tmp_path, {"a.added.md": "- **A.** a\n", "b.fixed.md": "- **B.** b\n"})
+    before = (core / "CHANGELOG.md").read_bytes()
+    real_replace = tool.os.replace
+    calls = {"n": 0}
+
+    def flaky(src, dst):
+        calls["n"] += 1
+        target = Path(dst).name
+        if (fail_on == "fragment" and calls["n"] == 2) or (
+            fail_on == "changelog" and target == "CHANGELOG.md"
+        ):
+            raise PermissionError(f"locked: {target}")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(tool.os, "replace", flaky)
+    assert tool.main(["--core", str(core)]) == 1
+    monkeypatch.setattr(tool.os, "replace", real_replace)
+
+    assert (core / "CHANGELOG.md").read_bytes() == before
+    names = sorted(p.name for p in (core / "changelog.d").iterdir())
+    assert names == ["README.md", "a.added.md", "b.fixed.md"], names
+    # And the retry folds each entry exactly once.
+    assert tool.main(["--core", str(core)]) == 0
+    text = (core / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert text.count("- **A.** a") == 1 and text.count("- **B.** b") == 1
+    assert sorted(p.name for p in (core / "changelog.d").iterdir()) == ["README.md"]
 
 
 def test_a_changelog_without_an_unreleased_heading_is_refused_not_mangled(tool, tmp_path) -> None:
@@ -257,6 +297,14 @@ def test_release_dry_run_writes_nothing(tool, tmp_path) -> None:
     assert (core / "changelog.d" / "one.added.md").exists()
 
 
+def test_release_with_check_writes_nothing(tool, tmp_path) -> None:
+    core = _core(tmp_path, {"one.added.md": "- **One.** 1\n"})
+    before = (core / "CHANGELOG.md").read_bytes()
+    assert tool.main(["--core", str(core), "--release", "3.26.0", "--date", "2026-09-19", "--check"]) == 0
+    assert (core / "CHANGELOG.md").read_bytes() == before, "--check means write nothing"
+    assert (core / "changelog.d" / "one.added.md").exists()
+
+
 def test_release_refuses_a_malformed_fragment_before_touching_anything(tool, tmp_path) -> None:
     core = _core(tmp_path, {"good.added.md": "- **Good.** g\n", "bad.bugfix.md": "- **Bad.** b\n"})
     before = (core / "CHANGELOG.md").read_bytes()
@@ -311,14 +359,40 @@ def test_release_notes_are_the_install_block_plus_the_full_section_when_it_fits(
 
 
 def test_release_notes_fall_back_to_the_headline_digest_when_over_the_limit(tool) -> None:
-    body = tool.release_notes(RELEASED, "3.26.0", limit=200)
-    assert len(body.encode("utf-8")) < 125_000
+    # The detail must outweigh the digest for the fallback to fit: a limit the digest
+    # itself exceeds is refused now (see the bounded-digest test below).
+    released = RELEASED.replace("long detail\n", "long detail " + "x" * 2000 + "\n")
+    body = tool.release_notes(released, "3.26.0", limit=1000)
+    assert len(body.encode("utf-8")) <= 1000
     assert "- Alpha shipped." in body and "- Beta shipped." in body and "- Gamma fixed." in body
     assert "long detail" not in body, "the digest is headlines, not bodies"
     assert body.index("### Added") < body.index("- Alpha shipped.") < body.index("### Fixed") < body.index("- Gamma fixed.")
     assert "_3 entries" in body and "releases" not in body.split("_3 entries")[0]
     assert "https://github.com/navig-run/core/blob/v3.26.0/CHANGELOG.md" in body
     assert "\n\n\n" not in body, "one blank line between sections, not two"
+
+
+def test_the_digest_itself_is_bounded_by_the_limit(tool) -> None:
+    """Fragments bound neither headline length nor entry count, so the digest can overflow too."""
+    entries = "".join(f"- **Headline {i:03} {'y' * 200}.** detail\n" for i in range(200))
+    big = (
+        "# C\n\n## [Unreleased]\n\n"
+        f"## [3.26.0] {EM_DASH} 2026-09-19\n\n### Added\n{entries}\n### Fixed\n- **Late fix.** d\n"
+    )
+    limit = 5_000
+    body = tool.release_notes(big, "3.26.0", limit=limit)
+    assert len(body.encode("utf-8")) <= limit
+    assert "- Headline 000" in body, "the digest keeps the leading headlines"
+    assert "### Fixed" not in body, "a section whose entries were all cut is not left dangling"
+    shown = body.count("\n- Headline ")
+    assert 0 < shown < 200
+    assert f"_{shown} of 201 entries shown" in body
+    assert "https://github.com/navig-run/core/blob/v3.26.0/CHANGELOG.md" in body
+
+
+def test_release_notes_refuse_a_limit_nothing_can_fit(tool) -> None:
+    with pytest.raises(ValueError, match="cannot fit"):
+        tool.release_notes(RELEASED, "3.26.0", limit=200)
 
 
 def test_the_live_changelog_never_yields_an_oversize_release_body(tool) -> None:

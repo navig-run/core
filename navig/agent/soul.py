@@ -287,6 +287,40 @@ class Soul(Component):
         self._interaction_count = 0
         self._last_interaction: datetime | None = None
 
+    @staticmethod
+    def _active_identity() -> tuple[str | None, str | None, Path | None]:
+        """``(persona, space, cwd)`` for the shared resolver.
+
+        A zero-argument ``resolve_soul()`` skips the persona, space and
+        folder-space candidates, so this surface ignored three of the sources the
+        chain exists to unify. The persona is the local runtime identity's (user
+        ``0``, the one ``navig agent continuation`` writes) and only when it was
+        explicitly chosen; each lookup degrades to ``None`` on its own.
+        """
+        persona: str | None = None
+        space: str | None = None
+        cwd: Path | None = None
+        try:
+            from navig.personas.store import get_persona_choice  # noqa: PLC0415
+
+            name, explicit = get_persona_choice(0)
+            persona = name if explicit else None
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Soul: active persona unavailable: %s", exc)
+        try:
+            from navig.commands.space import resolve_active_space  # noqa: PLC0415
+
+            space = resolve_active_space()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Soul: active space unavailable: %s", exc)
+        try:
+            from navig.platform.paths import invocation_cwd  # noqa: PLC0415
+
+            cwd = invocation_cwd()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Soul: invocation cwd unavailable: %s", exc)
+        return persona, space, cwd
+
     def _load_soul_file(self) -> None:
         """
         Load SOUL.md personality file.
@@ -304,7 +338,7 @@ class Soul(Component):
         try:
             from navig.personas.soul_loader import resolve_soul  # noqa: PLC0415
 
-            resolution = resolve_soul()
+            resolution = resolve_soul(*self._active_identity())
         except Exception as exc:  # noqa: BLE001 — identity must never break boot
             logger.warning("Soul: identity resolution failed (%s)", exc)
             resolution = None

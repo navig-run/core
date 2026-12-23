@@ -236,3 +236,13 @@ def test_help_ledger_end_to_end_serves_guide_not_flag_dump(tmp_path):
     assert "tamper-evident" in result.stdout
     assert "navig ledger --help" in result.stdout
     assert "Usage:" not in result.stdout
+
+
+def test_help_topic_with_a_suffix_global_still_renders_the_guide(capsys):
+    """`navig help db --host prod` must reach the guide, not fail on `--host`."""
+    import navig.main as main_mod
+
+    argv = main_mod._normalize_help_compat_args(["navig", "help", "db", "--host", "prod"])
+    code, out, err = _invoke_cli(argv[1:], capsys)
+    assert code == 0, out + err
+    assert "No such option" not in out + err

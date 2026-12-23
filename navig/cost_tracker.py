@@ -118,6 +118,7 @@ class SessionCostTracker:
         output_tokens: int = 0,
         cache_read_tokens: int = 0,
         api_duration_s: float = 0.0,
+        provider: str | None = None,
     ) -> None:
         """
         Record one LLM API response.
@@ -128,11 +129,14 @@ class SessionCostTracker:
             output_tokens:     Completion / assistant tokens billed.
             cache_read_tokens: Prompt-cache read tokens (billed at reduced rate).
             api_duration_s:    Wall-clock seconds spent waiting for the API.
+            provider:          The provider that served it. An OpenRouter id
+                               (``openai/gpt-4o``) is priced from OpenRouter's own
+                               list, and only the provider selects that list.
         """
         if not coerce_bool(self._cfg.get("enabled", True), default=True):
             return
 
-        pricing = self._get_pricing(model)
+        pricing = self._get_pricing(model, provider)
         per_k = 1_000.0
         cost = (
             (input_tokens / per_k) * pricing["input"]
@@ -290,7 +294,7 @@ class SessionCostTracker:
     # Private helpers
     # ------------------------------------------------------------------
 
-    def _get_pricing(self, model: str) -> dict[str, float]:
+    def _get_pricing(self, model: str, provider: str | None = None) -> dict[str, float]:
         """
         Look up per-1K-token pricing for *model* from config.
 
@@ -305,7 +309,7 @@ class SessionCostTracker:
         """
         pricing_table: dict[str, Any] = self._cfg.get("model_pricing", {})
         if not pricing_table:
-            return self._canonical_pricing(model)
+            return self._canonical_pricing(model, provider)
 
         # Same matching rule as the agent's per-turn tracker: exact, else the
         # longest key the model is a VARIANT of. A bare `startswith` let an
@@ -320,12 +324,12 @@ class SessionCostTracker:
         return self._normalise_pricing(default)
 
     @staticmethod
-    def _canonical_pricing(model: str) -> dict[str, float]:
+    def _canonical_pricing(model: str, provider: str | None = None) -> dict[str, float]:
         """Per-1K pricing from the agent's audited table (which is per-1M)."""
         try:
             from navig.agent.usage_tracker import _lookup_price
 
-            per_m_in, per_m_out, per_m_cache, _per_m_write = _lookup_price(model)
+            per_m_in, per_m_out, per_m_cache, _per_m_write = _lookup_price(model, provider)
         except Exception as exc:  # noqa: BLE001 — a price lookup must never break a call
             logger.debug("cost_tracker: canonical price lookup failed for %r: %s", model, exc)
             return {"input": 0.0, "output": 0.0, "cache_read": 0.0}

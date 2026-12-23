@@ -73,6 +73,23 @@ def test_never_rewrites_what_it_must_not_touch(url, cfg, why):
     assert corrected_webhook_url(url, cfg) is None, why
 
 
+def test_an_empty_mode_with_the_edge_from_the_env_is_still_repaired(monkeypatch):
+    """The gateway starts the lighthouse uplink with cloud.mode unset and the edge
+    from NAVIG_LIGHTHOUSE_URL — a stale tenant there must be corrected too."""
+    monkeypatch.setenv("NAVIG_LIGHTHOUSE_URL", EDGE)
+    cfg = FakeConfig(**{"cloud.mode": "", "cloud.lighthouse_url": "", "deck.api_key": NEW_KEY})
+
+    fixed = corrected_webhook_url(webhook_url_for(EDGE, OLD_KEY), cfg)
+
+    assert fixed == webhook_url_for(EDGE, NEW_KEY)
+
+
+def test_an_empty_mode_with_a_configured_edge_is_repaired(monkeypatch):
+    monkeypatch.delenv("NAVIG_LIGHTHOUSE_URL", raising=False)
+    fixed = corrected_webhook_url(webhook_url_for(EDGE, OLD_KEY), _cfg(mode=""))
+    assert fixed == webhook_url_for(EDGE, NEW_KEY)
+
+
 def test_business_updates_are_in_the_shared_list():
     """Business updates are NOT in Telegram's default set — omit them and the
     Business bot receives nothing, forever, with no error anywhere."""

@@ -198,8 +198,9 @@ class Scaffolder:
         # `validate_template` now rejects everything knowable up front; staging closes
         # the rest. It is also the pattern this class already used for the remote path.
         #
-        # The destination is not touched until staging succeeds, so a failed scaffold
-        # leaves nothing behind — not even an empty directory.
+        # The destination is not touched until staging succeeds, so a failure while
+        # rendering leaves nothing behind — not even an empty directory. The merge below
+        # is not atomic: an I/O error mid-copy can still leave part of the tree.
         with tempfile.TemporaryDirectory() as staging_dir:
             staging = Path(staging_dir)
             self._process_structure(structure, staging, merged_vars, template_dir)

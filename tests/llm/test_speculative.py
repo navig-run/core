@@ -82,6 +82,7 @@ class TestReadOnlyTools:
             "navig_host_monitor",
             "navig_docker_logs",
             "navig_host_test",
+            "navig_docker_ps",  # containers start, stop and crash outside the agent
         ):
             assert tool not in READ_ONLY_TOOLS, f"{tool} is live/external state — do not cache"
 

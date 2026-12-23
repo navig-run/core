@@ -72,6 +72,21 @@ def test_reply_markup_is_dropped_entirely_when_every_button_goes(habits_off):
     assert out["chat_id"] == 1
 
 
+
+def test_an_edit_clears_the_keyboard_when_every_button_goes(habits_off):
+    """An edit that omits reply_markup KEEPS the old keyboard, so the stripped
+    buttons would stay live. An edit must clear it explicitly instead."""
+    for key in ("message_id", "inline_message_id"):
+        payload = {
+            "chat_id": 1,
+            key: 9,
+            "reply_markup": {"inline_keyboard": [
+                [{"text": "Done", "callback_data": "hb:t:wake:20260901"}]
+            ]},
+        }
+        out = _strip_disabled_buttons(payload)
+        assert out["reply_markup"] == {"inline_keyboard": []}, key
+
 def test_non_inline_markups_are_never_touched(habits_off):
     for markup in ({"keyboard": [["a"]]}, {"remove_keyboard": True}, {"force_reply": True}):
         payload = {"chat_id": 1, "reply_markup": markup}

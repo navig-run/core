@@ -130,6 +130,8 @@ class InboxReader:
             # Only process markdown-family files
             if not self._is_inbox_file(entry.name):
                 continue
+            if not self._is_contained(entry):
+                continue
 
             state = parse_suffix_state(entry.name)
             if state == "done" and not include_done:
@@ -169,7 +171,7 @@ class InboxReader:
             The parsed item, or ``None`` if the file does not exist.
         """
         path = self._inbox_dir / filename
-        if not path.is_file():
+        if not path.is_file() or not self._is_contained(path):
             return None
 
         try:
@@ -187,6 +189,19 @@ class InboxReader:
             body=body,
             suffix_state=parse_suffix_state(path.name),
         )
+
+    def _is_contained(self, path: Path) -> bool:
+        """A regular file that really lives in the inbox — not a symlink, not ``../``.
+
+        The list, detail and approve routes serve and copy what this reader returns, so
+        a link to a file outside ``.navig/inbox`` would expose content from anywhere.
+        """
+        try:
+            if path.is_symlink():
+                return False
+            return path.resolve().parent == self._inbox_dir.resolve()
+        except OSError:
+            return False
 
     @staticmethod
     def _is_inbox_file(filename: str) -> bool:

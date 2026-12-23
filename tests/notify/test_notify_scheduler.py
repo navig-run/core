@@ -110,6 +110,13 @@ class TestStalledTickAcrossMidnight:
         now = datetime(2026, 7, 20, 8, 0, 0)
         assert _due_briefings(last, now, ["07:30"]) == ["07:30"]
 
+    def test_wholly_enclosed_date_is_scanned(self):
+        # A stall across two midnights: July 20 11:30 lies inside the window although
+        # neither endpoint date's 11:30 does.
+        last = datetime(2026, 7, 19, 12, 0, 0)
+        now = datetime(2026, 7, 21, 11, 0, 0)
+        assert _due_briefings(last, now, ["11:30"]) == ["11:30"]
+
     def test_malformed_entries_still_skipped_across_midnight(self):
         due = _due_briefings(self.LAST, self.NOW, ["bad", "25:00", "07:90", "23:55"])
         assert due == ["23:55"]
@@ -213,6 +220,21 @@ async def test_briefings_resume_once_the_clock_catches_up(monkeypatch):
         times=("08:00",),
     )
     assert fires == 1, "a normal briefing after the step-back must still fire"
+
+
+async def test_a_large_backwards_correction_does_not_suspend_briefings(monkeypatch):
+    """A clock corrected back by a week re-seeds the anchor instead of holding it."""
+    fires = await _run_loop_with_clock(
+        monkeypatch,
+        [
+            datetime(2026, 7, 30, 1, 0, 0),     # seed anchor (clock is a week fast)
+            datetime(2026, 7, 23, 1, 0, 0),     # ← corrected back 7 days
+            datetime(2026, 7, 23, 7, 29, 50),
+            datetime(2026, 7, 23, 7, 30, 40),   # 07:30 must fire, not wait until the 30th
+        ],
+        times=("07:30",),
+    )
+    assert fires == 1, "a large backwards correction suppressed the next briefing"
 
 
 async def test_a_normal_forward_sequence_still_fires(monkeypatch):

@@ -59,6 +59,8 @@ import fnmatch
 import functools
 import logging
 import re
+import sys
+import time
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -76,6 +78,9 @@ logger = logging.getLogger(__name__)
 MAX_ACTIVE_SKILLS = 3
 MAX_SKILL_CHARS = 8000  # per skill character budget (~2K tokens)
 PROJECT_SKILLS_DIR = ".navig/skills"
+#: How often a cached context re-checks its skill files for an install, removal or edit.
+#: The check is one ``stat()`` walk of the roots; the throttle keeps it off every turn.
+FRESHNESS_CHECK_INTERVAL_S = 5.0
 
 
 def _global_skills_dir() -> Path:
@@ -165,6 +170,44 @@ def _localized_hits(skill: "ContextSkill", msg_folded: str) -> int:
     return hits
 
 
+_PLATFORM_ALIASES = {
+    "windows": "windows",
+    "win": "windows",
+    "win32": "windows",
+    "linux": "linux",
+    "mac": "macos",
+    "macos": "macos",
+    "darwin": "macos",
+    "osx": "macos",
+}
+
+
+def _normalize_platforms(raw: Any) -> list[str]:
+    """Frontmatter ``os`` / ``platforms`` → normalized names; ``[]`` means any platform.
+
+    Non-string entries (a template placeholder parsed as a mapping) are ignored, and
+    ``all`` lifts the restriction, so a malformed list never hides a skill everywhere.
+    """
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    if not isinstance(raw, list):
+        return []
+    names = [str(v).strip().lower() for v in raw if isinstance(v, str) and v.strip()]
+    if not names or "all" in names or "any" in names:
+        return []
+    return sorted({_PLATFORM_ALIASES.get(n, n) for n in names})
+
+
+def _current_platform() -> str:
+    if sys.platform.startswith("win"):
+        return "windows"
+    if sys.platform == "darwin":
+        return "macos"
+    if sys.platform.startswith("linux"):
+        return "linux"
+    return sys.platform
+
+
 # ---------------------------------------------------------------------------
 # Data model
 # ---------------------------------------------------------------------------
@@ -190,6 +233,8 @@ class ContextSkill:
                              command surface that is not implemented yet, whose
                              instructions the agent could not carry out. Force-activation
                              still works.
+        platforms:           Normalized ``os`` / ``platforms`` frontmatter
+                             (``windows``/``linux``/``macos``); empty = any platform.
     """
 
     name: str
@@ -202,6 +247,7 @@ class ContextSkill:
     file_path: str = ""
     localized_keywords: dict[str, list[str]] = field(default_factory=dict)
     activatable: bool = True
+    platforms: list[str] = field(default_factory=list)
 
     # -- helpers --------------------------------------------------------------
 
@@ -253,6 +299,12 @@ def _parse_skill_file(path: Path, source: str) -> ContextSkill | None:
         logger.debug("skills_context: cannot read %s: %s", path, exc)
         return None
 
+    # A whole file wrapped in a ```skill fence hides its frontmatter from a byte-0
+    # parser; `navig skill list` already unwraps it, so the runtime must too or the
+    # skill lists with a description it never gets here (no auto-activation).
+    from navig.skills.loader import _unwrap_fenced_frontmatter
+
+    text, _unwrapped = _unwrap_fenced_frontmatter(text)
     fm, body = _load_frontmatter(text)
 
     # Truncate body to budget
@@ -291,6 +343,7 @@ def _parse_skill_file(path: Path, source: str) -> ContextSkill | None:
         file_path=str(path),
         localized_keywords=localized,
         activatable=coerce_bool(fm.get("activatable"), default=True),
+        platforms=_normalize_platforms(fm.get("os", fm.get("platforms"))),
     )
 
 
@@ -327,15 +380,14 @@ class SkillsContext:
         self._loaded = False
         self._force_activated: set[str] = set()
         self._force_deactivated: set[str] = set()
+        self._fingerprint: frozenset[tuple[str, int, int]] = frozenset()
+        self._checked_at = 0.0
 
     # -- Discovery ------------------------------------------------------------
 
-    def load(self) -> list[ContextSkill]:
-        """Scan project and global skill directories.
-
-        Returns the full list of discovered skills (regardless of activation).
-        """
-        skills: list[ContextSkill] = []
+    def _discover(self) -> list[tuple[Path, str]]:
+        """Every skill file under the scanned roots, as ``(path, source)`` in priority order."""
+        found: list[tuple[Path, str]] = []
         seen: set[Path] = set()
 
         def _scan(root: Path, source: str, pattern: str = "*.md") -> None:
@@ -346,9 +398,7 @@ class SkillsContext:
                 if rf in seen:  # de-dupe: stores/roots can overlap
                     continue
                 seen.add(rf)
-                skill = _parse_skill_file(f, source=source)
-                if skill:
-                    skills.append(skill)
+                found.append((f, source))
 
         # Project + global standalone-.md stores (highest priority first)
         _scan(self.workspace_dir / PROJECT_SKILLS_DIR, "project")
@@ -379,8 +429,38 @@ class SkillsContext:
         for d in self._extra_dirs:
             _scan(d, "extra")
 
+        return found
+
+    @staticmethod
+    def _fingerprint_of(files: list[tuple[Path, str]]) -> frozenset[tuple[str, int, int]]:
+        """``(path, mtime_ns, size)`` per skill file: changes on any install, removal or edit."""
+        stamps: set[tuple[str, int, int]] = set()
+        for f, _source in files:
+            try:
+                st = f.stat()
+            except OSError:
+                continue
+            stamps.add((str(f), st.st_mtime_ns, st.st_size))
+        return frozenset(stamps)
+
+    def load(self) -> list[ContextSkill]:
+        """Scan project and global skill directories.
+
+        Returns the full list of discovered skills (regardless of activation).
+        """
+        files = self._discover()
+        # Stamp BEFORE parsing, so an edit landing mid-parse reads as a change next check.
+        fingerprint = self._fingerprint_of(files)
+        skills: list[ContextSkill] = []
+        for f, source in files:
+            skill = _parse_skill_file(f, source=source)
+            if skill:
+                skills.append(skill)
+
         self._skills = skills
         self._loaded = True
+        self._fingerprint = fingerprint
+        self._checked_at = time.monotonic()
         logger.debug(
             "skills_context: loaded %d skills (%d project, %d global, %d extra)",
             len(skills),
@@ -406,6 +486,10 @@ class SkillsContext:
 
         Skills with score ≤ 0 are excluded unless force-activated.
         Force-deactivated skills are always excluded.
+
+        Every force-activated skill is included, even past ``max_active``: the
+        ``manage_skills`` tool promises each accepted activation lands in the next
+        turn. Scored skills fill only the slots the forced ones leave.
         """
         if not self._loaded:
             self.load()
@@ -416,7 +500,9 @@ class SkillsContext:
         # description matching.
         msg_words = {w.strip(".,;:!?()[]'\"") for w in msg_lower.split()}
         msg_folded = _fold(msg_lower)  # once per turn, not once per skill
+        platform = _current_platform()
 
+        forced: list[ContextSkill] = []
         scored: list[tuple[ContextSkill, int]] = []
 
         for skill in self._skills:
@@ -426,10 +512,15 @@ class SkillsContext:
 
             # Force-activation guarantees inclusion
             if skill.name in self._force_activated:
-                scored.append((skill, 10_000))
+                forced.append(skill)
                 continue
 
             if not skill.activatable:
+                continue
+
+            # Auto-activation never hands an agent a skill for another OS (an explicit
+            # force-activation above is the operator's call and is still honoured).
+            if skill.platforms and platform not in skill.platforms:
                 continue
 
             score = _compute_activation_score(
@@ -448,7 +539,11 @@ class SkillsContext:
             reverse=True,
         )
 
-        return [s for s, _ in scored[: self.max_active]]
+        forced.sort(
+            key=lambda s: (s.priority, 0 if s.source == "project" else -1), reverse=True
+        )
+        room = max(0, self.max_active - len(forced))
+        return forced + [s for s, _ in scored[:room]]
 
     # -- Force activation / deactivation --------------------------------------
 
@@ -535,6 +630,25 @@ class SkillsContext:
         self._loaded = False
         return self.load()
 
+    def refresh_if_changed(self) -> bool:
+        """Reload when a skill file was installed, removed or edited since the last load.
+
+        A cached context lives for the daemon's lifetime, so without this an operator's
+        new or edited skill would stay invisible until a restart. Throttled to one
+        ``stat()`` walk per ``FRESHNESS_CHECK_INTERVAL_S``; the force sets are kept.
+        Returns ``True`` when it reloaded.
+        """
+        if not self._loaded:
+            return False  # the first read loads anyway
+        now = time.monotonic()
+        if now - self._checked_at < FRESHNESS_CHECK_INTERVAL_S:
+            return False
+        self._checked_at = now
+        if self._fingerprint_of(self._discover()) == self._fingerprint:
+            return False
+        self.load()
+        return True
+
 
 # ---------------------------------------------------------------------------
 # Shared per-workspace contexts
@@ -579,6 +693,8 @@ def get_skills_context(
             workspace_dir=workspace_dir, include_installed=include_installed
         )
         _CONTEXTS[workspace_dir] = ctx
+    else:
+        ctx.refresh_if_changed()
     return ctx
 
 

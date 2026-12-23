@@ -258,6 +258,59 @@ def test_claim_event_is_durable_and_releasable(signals, monkeypatch):
     assert signals.claim_event("other", "evt_1") is True
 
 
+
+def _age_claims(seconds: int) -> None:
+    from navig.notify import store
+
+    c = store.conn()
+    with c:
+        c.execute(
+            "UPDATE notify_signal_seen SET seen_at = datetime('now', ?)", (f"-{seconds} seconds",)
+        )
+
+
+def test_a_claim_abandoned_mid_delivery_is_reclaimable_after_the_lease(signals):
+    """The claim was durable the moment it was taken: a daemon that died before
+    dispatch finished never released it, so Stripe's retry was acked as a
+    duplicate and the sale was never announced."""
+    assert signals.claim_event("grabnite", "evt_crash") is True
+    # In flight: a concurrent duplicate is still refused.
+    assert signals.claim_event("grabnite", "evt_crash") is False
+    _age_claims(signals._CLAIM_LEASE_SECONDS + 60)  # the process died; no release, no mark
+    assert signals.claim_event("grabnite", "evt_crash") is True
+
+
+def test_a_delivered_claim_never_expires_into_a_redelivery(signals):
+    assert signals.claim_event("grabnite", "evt_done") is True
+    signals.mark_delivered("grabnite", "evt_done")
+    _age_claims(signals._CLAIM_LEASE_SECONDS + 60)
+    assert signals.claim_event("grabnite", "evt_done") is False
+
+
+def test_claims_from_before_the_status_column_count_as_delivered(tmp_path, monkeypatch):
+    import sqlite3
+
+    from navig.notify import store
+
+    monkeypatch.setenv("NAVIG_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(store, "_initialised", False)
+    db = store._db_path()
+    db.parent.mkdir(parents=True, exist_ok=True)
+    legacy = sqlite3.connect(db)
+    legacy.execute(
+        "CREATE TABLE notify_signal_seen (source TEXT NOT NULL, event_id TEXT NOT NULL, "
+        "seen_at TEXT NOT NULL, PRIMARY KEY (source, event_id))"
+    )
+    legacy.execute(
+        "INSERT INTO notify_signal_seen VALUES ('grabnite', 'evt_old', datetime('now', '-1 hour'))"
+    )
+    legacy.commit()
+    legacy.close()
+
+    from navig.notify import signals as sig
+
+    assert sig.claim_event("grabnite", "evt_old") is False, "an acked legacy claim stays deduped"
+
 def test_remove_source_forgets_its_seen_events(signals):
     signals.add_source("grabnite", provider="stripe", secret=WHSEC)
     signals.claim_event("grabnite", "evt_1")
@@ -374,3 +427,48 @@ def test_normalize_name_is_the_rule_add_source_applies(signals):
         signals.normalize_name("x")
     with pytest.raises(ValueError):
         signals.add_source("-bad", provider="stripe", secret=WHSEC)
+
+
+def test_mask_email_never_returns_a_one_character_local_part_unmasked():
+    from navig.notify.stripe_events import mask_email
+
+    masked = mask_email("a@example.com")
+    assert masked != "a@example.com" and "*" in masked
+    assert masked == "*@example.com"
+    assert mask_email("ada@example.com") == "a**@example.com"
+
+
+def test_usd_sales_carry_a_numeric_total_for_the_ring_minimum():
+    """sale-sound.ts rings any sale with no ``total_usd`` through a configured minimum."""
+    from navig.notify import stripe_events as se
+
+    r = se.render(_checkout(amount_total=99, currency="usd"))
+    assert r is not None and r.data["total_usd"] == 0.99 and "test" not in r.data
+    assert se.render(_payment_intent()).data["total_usd"] == 9.0
+    inv = {"id": "evt_r", "type": "invoice.paid", "livemode": True,
+           "data": {"object": {"billing_reason": "subscription_cycle", "amount_paid": 500,
+                               "currency": "usd"}}}
+    assert se.render(inv).data["total_usd"] == 5.0
+    # A non-USD sale has no USD total to compare (the ring keeps its unknown-amount rule).
+    assert "total_usd" not in se.render(_checkout()).data
+
+
+def test_test_mode_sales_carry_the_test_marker():
+    from navig.notify import stripe_events as se
+
+    ev = _checkout(currency="usd")
+    ev["livemode"] = False
+    assert se.render(ev).data["test"] is True
+
+
+def test_a_second_partial_refund_reports_only_its_own_amount():
+    from navig.notify import stripe_events as se
+
+    refund = {"id": "e", "type": "charge.refunded", "livemode": True,
+              "data": {"object": {"amount_refunded": 800, "currency": "usd"},
+                       "previous_attributes": {"amount_refunded": 500}}}
+    r = se.render(refund)
+    assert r.title == "↩️ Refund — $3.00" and r.data["amount"] == "$3.00"
+    # The first refund (no prior amount) still reports the full figure.
+    del refund["data"]["previous_attributes"]
+    assert se.render(refund).data["amount"] == "$8.00"

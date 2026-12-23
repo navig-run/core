@@ -38,13 +38,58 @@ from __future__ import annotations
 
 import ast
 import importlib
-import re
 from enum import Enum
 from pathlib import Path
 
 CORE_TESTS = Path(__file__).resolve().parents[1]
 
-_RELOAD_RE = re.compile(r"importlib\.reload\(\s*([A-Za-z_][\w\.]*)\s*\)")
+
+def _dotted(node: ast.expr) -> str | None:
+    """``navig.x.y`` / ``mod`` as text; anything else -> None."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _dotted(node.value)
+        return f"{base}.{node.attr}" if base else None
+    return None
+
+
+def _reload_calls(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, argument text) for every ``reload(...)`` that is importlib's.
+
+    Matches ``importlib.reload(m)``, an aliased module (``import importlib as il``;
+    ``il.reload(m)``) and the bare-function form (``from importlib import reload
+    [as r]``; ``r(m)``) — a text match on ``importlib.reload(`` missed the last two.
+    """
+    module_names = {"importlib"}
+    func_names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name == "importlib":
+                    module_names.add(a.asname or a.name)
+        elif isinstance(node, ast.ImportFrom) and node.module == "importlib":
+            for a in node.names:
+                if a.name == "reload":
+                    func_names.add(a.asname or a.name)
+
+    out: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not (isinstance(node, ast.Call) and node.args):
+            continue
+        func = node.func
+        is_reload = (
+            isinstance(func, ast.Attribute)
+            and func.attr == "reload"
+            and isinstance(func.value, ast.Name)
+            and func.value.id in module_names
+        ) or (isinstance(func, ast.Name) and func.id in func_names)
+        if not is_reload:
+            continue
+        arg = _dotted(node.args[0])
+        if arg:
+            out.append((node.lineno, arg))
+    return sorted(out)
 
 
 def _resolve_alias(tree: ast.AST, alias: str) -> str | None:
@@ -87,8 +132,10 @@ def _defines_an_enum(module_name: str) -> tuple[bool, str | None]:
     except Exception as exc:  # noqa: BLE001
         return False, f"UNIMPORTABLE: {type(exc).__name__}: {exc}"
 
+    # Private Enums (``_Transport``) are rebound by a reload exactly like public ones;
+    # only dunders are skipped. ``__module__ == module_name`` keeps imported Enums out.
     for name in dir(module):
-        if name.startswith("_"):
+        if name.startswith("__"):
             continue
         value = getattr(module, name, None)
         if (
@@ -108,19 +155,24 @@ def _reload_targets() -> list[tuple[str, int, str]]:
             text = path.read_text(encoding="utf-8")
         except OSError:
             continue
-        if "importlib.reload(" not in text:
+        if "reload" not in text:
             continue
         try:
             tree = ast.parse(text)
         except SyntaxError:
             continue
 
-        rel = path.relative_to(CORE_TESTS.parent).as_posix()
-        for lineno, line in enumerate(text.splitlines(), start=1):
-            for alias in _RELOAD_RE.findall(line):
-                module_name = _resolve_alias(tree, alias)
-                if module_name and module_name.split(".")[0] == "navig":
-                    found.append((rel, lineno, module_name))
+        found += _reload_sites(path.relative_to(CORE_TESTS.parent).as_posix(), text, tree)
+    return found
+
+
+def _reload_sites(rel: str, text: str, tree: ast.AST) -> list[tuple[str, int, str]]:
+    """(rel, line, dotted module) for each reload of a navig module in one file."""
+    found: list[tuple[str, int, str]] = []
+    for lineno, alias in _reload_calls(tree):
+        module_name = _resolve_alias(tree, alias)
+        if module_name and module_name.split(".")[0] == "navig":
+            found.append((rel, lineno, module_name))
     return found
 
 
@@ -168,3 +220,43 @@ def test_the_scan_still_finds_the_reload_sites_it_is_meant_to_police() -> None:
         "handles `import x.y as m`, `from x import y` and `m = import_module('x.y')` — a "
         "regression there would silently shrink this guard's scope"
     )
+
+
+def test_a_reload_imported_from_importlib_is_seen_too() -> None:
+    """`from importlib import reload` then `reload(mod)` is the same operation — the
+    suite already uses it (tests/mcp/test_mcp_tools_windows_new.py)."""
+    text = (
+        "from importlib import reload\n"
+        "from importlib import reload as rl\n"
+        "import navig.remote as mod\n"
+        "def test_a():\n"
+        "    reload(mod)\n"
+        "    rl(mod)\n"
+        "    obj.reload(mod)\n"
+        "    my_reload(mod)\n"
+    )
+    sites = _reload_sites("t.py", text, ast.parse(text))
+    assert sites == [("t.py", 5, "navig.remote"), ("t.py", 6, "navig.remote")], sites
+
+
+def test_reload_is_recognised_in_every_import_form() -> None:
+    """``from importlib import reload [as r]`` and an aliased module are reloads too."""
+    tree = ast.parse(
+        "import importlib\n"
+        "import importlib as il\n"
+        "from importlib import reload\n"
+        "from importlib import reload as r\n"
+        "import navig.a as a\n"
+        "importlib.reload(a)\n"
+        "il.reload(a)\n"
+        "reload(a)\n"
+        "r(navig.b)\n"
+        "other.reload(a)\n"
+    )
+    assert _reload_calls(tree) == [(6, "a"), (7, "a"), (8, "a"), (9, "navig.b")]
+
+
+def test_a_private_enum_counts() -> None:
+    """``navig.commands.mcp_cmd`` defines only private Enums (``_Transport`` …)."""
+    defines_enum, name = _defines_an_enum("navig.commands.mcp_cmd")
+    assert defines_enum, f"private module-level Enum not detected ({name})"

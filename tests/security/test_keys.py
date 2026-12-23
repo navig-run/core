@@ -194,10 +194,6 @@ class TestDiscoverAllErrorHandling:
                                 "discover_application_paths",
                                 return_value={},
                             ):
-                                # Should either handle the error or raise - both acceptable
-                                try:
-                                    result = mock_discovery.discover_all(progress=False)
-                                    assert isinstance(result, dict)
-                                except Exception:
-                                    # Raising is also acceptable
-                                    pass
+                                # A failing detector is not swallowed: it propagates.
+                                with pytest.raises(Exception, match="Detection failed"):
+                                    mock_discovery.discover_all(progress=False)

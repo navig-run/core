@@ -186,3 +186,36 @@ class TestAddClientWiring:
             assert not manager._health_task.done()
         finally:
             await manager.stop()
+
+
+class TestRemoveCancelsInitialRetry:
+    async def test_removing_a_client_stops_its_sleeping_initial_retry(self, monkeypatch):
+        """add_client's first connect retries after a sleep. remove_client() used to
+        cancel only `_reconnect_tasks`, so that retry woke up and connected (for stdio:
+        launched) the server that had just been removed."""
+        from navig.mcp.client import MCPClient, MCPClientConfig
+
+        attempts: list[str] = []
+
+        async def _connect(self) -> None:
+            attempts.append(self.id)
+            raise RuntimeError("server not up yet")
+
+        monkeypatch.setattr(MCPClient, "connect", _connect)
+        manager = MCPClientManager()
+        monkeypatch.setattr(manager, "_ensure_health_loop", lambda: None)
+
+        await manager.add_client(MCPClientConfig(id="srv", command="dummy"))
+        for _ in range(50):  # bounded wait for the first attempt
+            await asyncio.sleep(0)
+            if attempts:
+                break
+        assert attempts == ["srv"]
+        task = manager._connect_tasks["srv"]
+
+        await manager.remove_client("srv")
+        await asyncio.gather(task, return_exceptions=True)
+
+        assert task.cancelled()
+        assert attempts == ["srv"], "a removed client was connected again"
+        assert "srv" not in manager._connect_tasks

@@ -18,6 +18,7 @@ left behind otherwise — the directory included.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -91,7 +92,7 @@ def _patch_fetch(monkeypatch, path):
 
 
 async def test_oversized_video_is_kept_where_the_message_says_it_is(
-    monkeypatch, video_file
+    monkeypatch, video_file, _keep_dir
 ):
     _patch_fetch(monkeypatch, video_file)
     monkeypatch.setattr(tiktok_actions, "_MAX_UPLOAD", 1024)  # force the big branch
@@ -106,6 +107,9 @@ async def test_oversized_video_is_kept_where_the_message_says_it_is(
     )
     assert "Temp" not in saved and "tmp" not in os.path.basename(os.path.dirname(saved)), (
         f"pointed the operator at a temp dir the OS may reap: {saved}"
+    )
+    assert Path(saved).resolve().is_relative_to((_keep_dir / "videos").resolve()), (
+        f"kept outside media_dir('videos'): {saved}"
     )
 
 

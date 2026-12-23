@@ -212,8 +212,9 @@ class FormatterStore:
             logger.warning("FormatterStore.get failed: %s", exc)
         return FormatterPrefs()
 
-    def save(self, user_id: int, prefs: FormatterPrefs) -> None:
-        """Persist *prefs* for *user_id* (upsert)."""
+    def save(self, user_id: int, prefs: FormatterPrefs) -> bool:
+        """Persist *prefs* for *user_id* (upsert). False when it did not persist, so a
+        caller never reports a change that the next ``get`` will not see."""
         try:
             conn = self._connect()
             conn.execute(
@@ -229,6 +230,8 @@ class FormatterStore:
             conn.commit()
         except Exception as exc:
             logger.warning("FormatterStore.save failed: %s", exc)
+            return False
+        return True
 
 
 _formatter_store: FormatterStore | None = None
@@ -497,6 +500,10 @@ def build_outfmt_picker_keyboard(current: str) -> list[list[dict]]:
 
 CALLBACK_PREFIX = "fmt:"
 
+#: The toast when a setter could not persist. The card is NOT redrawn: showing the
+#: new value would claim a change the next /format will not use.
+_SAVE_FAILED = "Couldn't save — try again"
+
 #: Heading level -> the FormatterPrefs field it writes. An explicit table, NEVER
 #: `setattr(prefs, f"{level}_symbol", …)`: `level` arrives from a callback payload,
 #: and building an attribute name out of remote input is how a dataclass grows a
@@ -585,7 +592,8 @@ async def handle_fmt_callback(
         if field is None or symbol not in SYMBOL_POOL:
             return _t("tg.fmt.toast_bad_symbol")
         setattr(prefs, field, symbol)
-        store.save(user_id, prefs)
+        if not store.save(user_id, prefs):
+            return _SAVE_FAILED
         await _edit(build_formatter_settings_keyboard(prefs))
         return f"{level.upper()} → {symbol}"
 
@@ -594,7 +602,8 @@ async def handle_fmt_callback(
         if value not in BULLET_OPTIONS:
             return _t("tg.fmt.toast_bad_bullet")
         prefs.bullet_style = value
-        store.save(user_id, prefs)
+        if not store.save(user_id, prefs):
+            return _SAVE_FAILED
         await _edit(build_formatter_settings_keyboard(prefs))
         return _t("tg.fmt.toast_bullet", value=value)
 
@@ -603,7 +612,8 @@ async def handle_fmt_callback(
         if value not in (NUMBERED_STYLE_EMOJI, NUMBERED_STYLE_PLAIN, NUMBERED_STYLE_ROMAN):
             return _t("tg.fmt.toast_bad_numbering")
         prefs.numbered_style = value
-        store.save(user_id, prefs)
+        if not store.save(user_id, prefs):
+            return _SAVE_FAILED
         await _edit(build_formatter_settings_keyboard(prefs))
         return _t("tg.fmt.toast_numbering", value=value)
 
@@ -612,7 +622,8 @@ async def handle_fmt_callback(
         if value not in (OUTPUT_FORMAT_PLAIN, OUTPUT_FORMAT_MDV2, OUTPUT_FORMAT_HTML):
             return _t("tg.fmt.toast_bad_output")
         prefs.output_format = value
-        store.save(user_id, prefs)
+        if not store.save(user_id, prefs):
+            return _SAVE_FAILED
         await _edit(build_formatter_settings_keyboard(prefs))
         return _t("tg.fmt.toast_output", value=value)
 

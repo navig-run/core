@@ -190,6 +190,29 @@ async def test_servers_lists_account_guilds_with_bot_presence(client, env):
     _no_secrets(text)
 
 
+async def test_servers_auto_falls_back_to_the_bot_when_the_account_token_is_rejected(
+    client, env, monkeypatch
+):
+    fake, tokens = env
+    tokens.update(bot=BOT_TOKEN, account=USER_TOKEN)
+    original = fake.handler
+
+    def revoked_account(req):
+        if not req.headers.get("Authorization", "").startswith("Bot "):
+            return httpx.Response(401, json={"message": "401: Unauthorized", "code": 0})
+        return original(req)
+
+    monkeypatch.setattr(fake, "handler", revoked_account)
+    status, body, text = await _json(await client.get("/api/deck/discord/servers?as=auto"))
+    assert status == 200
+    assert body["data"]["identity"] == "bot"
+    assert [r["id"] for r in body["data"]["servers"]] == [G]
+    # An explicit identity is honoured as asked — no silent switch.
+    status, _, _ = await _json(await client.get("/api/deck/discord/servers?as=account"))
+    assert status != 200
+    _no_secrets(text)
+
+
 async def test_server_detail_returns_channels_and_roles(client, env):
     _, tokens = env
     tokens["bot"] = BOT_TOKEN

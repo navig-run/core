@@ -166,3 +166,29 @@ def test_push_sends_the_release_commit_to_main_and_then_the_tag(bump) -> None:
     assert _git("rev-parse", "v3.25.1^{commit}", cwd=origin) == local_main
     assert "version" in _git("show", "refs/heads/main:pyproject.toml", cwd=origin)
     assert '3.25.1' in _git("show", "refs/heads/main:pyproject.toml", cwd=origin)
+
+
+def test_the_release_commit_passes_the_installed_main_branch_guard(bump, monkeypatch) -> None:
+    """`prepare`/`ci:hook` install a pre-commit guard that refuses every commit on main
+    unless NAVIG_ALLOW_MAIN_COMMIT=1. The documented release runs on main, so the bump's
+    own commit must carry that exception or the release stops before it is tagged."""
+    mod, core = bump
+    monkeypatch.delenv("NAVIG_ALLOW_MAIN_COMMIT", raising=False)
+    (core / "changelog.d" / "g.fixed.md").write_text("- **G.** g\n", encoding="utf-8")
+    _git("add", "changelog.d/g.fixed.md", cwd=core)
+    _git("commit", "-qm", "feat: g (fragment)", cwd=core)
+    hooks = core / ".git" / "hooks"
+    hooks.mkdir(parents=True, exist_ok=True)
+    hook = hooks / "pre-commit"
+    hook.write_bytes(
+        b'#!/bin/sh\nbranch=$(git symbolic-ref --quiet --short HEAD 2>/dev/null)\n'
+        b'if [ "$branch" = main ] && [ "${NAVIG_ALLOW_MAIN_COMMIT:-}" != 1 ]; then exit 1; fi\n'
+        b'exit 0\n'
+    )
+    hook.chmod(0o755)
+    _git("config", "core.hooksPath", hooks.as_posix(), cwd=core)
+    with pytest.raises(subprocess.CalledProcessError):
+        _git("commit", "--allow-empty", "-qm", "an ordinary main commit", cwd=core)
+
+    assert _run(mod, ["bump", "patch", "--commit"]) == 0
+    assert _git("log", "-1", "--format=%s", cwd=core) == "chore(release): bump version to 3.25.1"

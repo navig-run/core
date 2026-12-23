@@ -560,9 +560,9 @@ def get_block_dirs() -> list[Path]:
     project blocks override a plugin's block of the same id."""
     candidates: list[Path] = []
     try:
-        from navig.platform.paths import builtin_store_dir, find_app_root, store_dir
+        from navig.platform.paths import builtin_store_dir, project_root, store_dir
     except ImportError:  # pragma: no cover
-        builtin_store_dir = find_app_root = store_dir = None  # type: ignore[assignment]
+        builtin_store_dir = project_root = store_dir = None  # type: ignore[assignment]
 
     def _store(fn) -> None:
         if fn is None:
@@ -589,8 +589,8 @@ def get_block_dirs() -> list[Path]:
         pass
 
     _store(store_dir)
-    if find_app_root is not None:
-        root = find_app_root()
+    if project_root is not None:
+        root = project_root()
         if root is not None:
             local = root / ".navig" / "blocks"
             if local.exists():

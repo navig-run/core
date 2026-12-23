@@ -196,6 +196,7 @@ async def test_connect_validation_with_every_id_retired_does_not_blame_the_key(m
     assert result.ok is False
     assert result.health == "degraded"
     assert "retired" in result.error_message and "registry" in result.error_message
+    assert result.error_code == "models_retired", "connect needs the code to drop INFERENCE"
 
 
 async def test_custom_endpoint_probes_the_caller_model_only(monkeypatch):

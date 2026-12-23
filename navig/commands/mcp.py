@@ -1,5 +1,6 @@
 """MCP Management Commands"""
 
+import re
 from typing import Any
 
 import typer
@@ -93,8 +94,48 @@ def uninstall_mcp_cmd(name: str, options: dict[str, Any]):
             ch.warning("Cancelled")
             return
 
+    # Classify BEFORE uninstalling: uninstall_server() deletes the entry before it
+    # saves, so a failed save would otherwise read as "not found" (2) instead of 1.
+    failure_code = _exit_code_for(mcp_manager, name)
     if not mcp_manager.uninstall_server(name):
-        raise typer.Exit(_exit_code_for(mcp_manager, name))
+        raise typer.Exit(failure_code)
+
+
+#: A flag (or KEY=value name) that carries secret material in the next/attached value.
+_SECRET_ARG_RE = re.compile(
+    r"(?i)(api[_-]?key|apikey|secret|token|password|passwd|credential"
+    r"|private[_-]?key|access[_-]?key|auth|bearer)"
+)
+_BEARER_RE = re.compile(r"(?i)\bbearer\s+\S+")
+_MASK = "***"
+
+
+def _redact_args(args: list[Any]) -> list[str]:
+    """*args* with every secret value masked; flag names stay so the shape is readable.
+
+    Covers ``--api-key VALUE``, ``--token=VALUE``, ``API_KEY=VALUE`` and a literal
+    ``Bearer …`` header value. Over-masking a harmless value is fine; leaking one is not.
+    """
+    out: list[str] = []
+    mask_next = False
+    for raw in args:
+        arg = str(raw)
+        if mask_next and not arg.startswith("-"):
+            out.append(_MASK)
+            mask_next = False
+            continue
+        mask_next = False
+        name, eq, _value = arg.partition("=")
+        if eq and _SECRET_ARG_RE.search(name):
+            out.append(f"{name}={_MASK}")
+        elif arg.startswith("-") and _SECRET_ARG_RE.search(arg):
+            out.append(arg)
+            mask_next = True
+        elif _BEARER_RE.search(arg):
+            out.append(_BEARER_RE.sub(f"Bearer {_MASK}", arg))
+        else:
+            out.append(arg)
+    return out
 
 
 def _server_public_dict(server) -> dict[str, Any]:
@@ -116,7 +157,7 @@ def _server_public_dict(server) -> dict[str, Any]:
     if cfg.get("package"):
         out["package"] = cfg["package"]
     if cfg.get("args"):
-        out["args"] = cfg["args"]
+        out["args"] = _redact_args(list(cfg["args"]))  # credentials are often passed as flags
     env = cfg.get("env") or {}
     if env:
         out["env_keys"] = sorted(env.keys())  # names only — never values

@@ -135,3 +135,25 @@ async def test_muted_fanout_counts_as_delivered_not_failed():
         "a muted fan-out must not be treated as a failed delivery — otherwise the "
         "reporter churns against a user who deliberately silenced it"
     )
+
+
+async def test_a_recovery_during_a_failing_offline_dispatch_is_never_announced():
+    """The uplink returned while the offline dispatch was still awaiting — and that
+    dispatch then failed everywhere. The optimistic latch had already queued "Brain back
+    online" behind it, for an outage the operator was never told about."""
+    sent: list[str] = []
+
+    async def slow_failing_offline_sink(kind):
+        if kind == "offline":
+            await asyncio.sleep(0.05)
+        sent.append(kind)
+        return {"type": "connectivity", "channels": [{"channel": "telegram", "ok": False}]}
+
+    r = ConnectivityReporter(offline_grace_s=0.01, sink=slow_failing_offline_sink)
+    r.on_status("offline")
+    await asyncio.sleep(0.03)   # grace elapsed → the offline dispatch is in flight
+    r.on_status("online")       # uplink returns mid-dispatch
+    await asyncio.sleep(0.2)
+
+    assert sent == ["offline"], f"recovery announced for an untold outage: {sent}"
+    assert r._announced_offline is False

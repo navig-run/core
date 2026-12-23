@@ -31,18 +31,14 @@ def _inbox_handler(_server: Any, args: dict[str, Any]) -> Any:
 
 
 def _stats_handler(_server: Any, args: dict[str, Any]) -> Any:
-    from navig.coordination import CoordinationError, list_inbox  # noqa: PLC0415
+    from navig.coordination import CoordinationError, count_inbox_states  # noqa: PLC0415
 
     recipient = str(args.get("recipient") or "operator").strip()
     try:
-        rows = list_inbox(recipient)
+        counts = count_inbox_states(recipient)
     except CoordinationError as exc:
         return {"error": str(exc)}
-    counts: dict[str, int] = {}
-    for row in rows:
-        state = str(row.get("delivery_state") or row.get("state") or "unknown")
-        counts[state] = counts.get(state, 0) + 1
-    return {"recipient": recipient, "total": len(rows), "by_state": counts}
+    return {"recipient": recipient, "total": sum(counts.values()), "by_state": counts}
 
 
 def register(server: Any) -> None:

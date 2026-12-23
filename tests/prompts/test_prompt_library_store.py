@@ -54,6 +54,15 @@ def test_favorite_and_use_are_not_content_edits(store):
     assert store.list(sort="used")[0].id == pid
 
 
+def test_update_can_clear_an_existing_favorite(store):
+    # upsert() OR-ed the stored flag back in, so the OS "unfavorite" action reported
+    # success while the prompt stayed favorited after a refresh.
+    pid = "dev/coding/debug-root-cause"
+    store.set_favorite(pid, True)
+    assert store.update(pid, {"favorite": False}).favorite is False
+    assert store.get(pid).favorite is False
+
+
 def test_search_ranks_title_and_tolerates_odd_input(store):
     assert store.list(q="poster")[0].id == "creative/images/marketing-poster"
     assert store.list(q="debu")[0].id == "dev/coding/debug-root-cause"  # prefix match
@@ -74,7 +83,9 @@ def test_filters_and_facets(store):
     f = store.facets()
     assert f["total"] == 3
     assert f["domains"]["dev"]["count"] == 2 and f["domains"]["dev"]["categories"]["coding"] == 1
-    assert f["collections"] == [{"name": "app-quality", "domain": "dev", "count": 1}]
+    assert f["collections"] == [
+        {"name": "app-quality", "domain": "dev", "category": "workflows", "count": 1}
+    ]
     assert f["tags"] == {"debug": 1}
 
 
@@ -108,3 +119,11 @@ def test_singleton_follows_the_data_dir(tmp_path, monkeypatch):
 
 def test_slugify():
     assert slugify(" Dev\\Coding/My  Prompt?! ") == "dev/coding/my-prompt"
+
+
+def test_slugify_keeps_non_ascii_letters():
+    """Cyrillic/CJK paths used to slug to "" and collide on one id."""
+    first, second = slugify("русский/первый"), slugify("русский/второй")
+    assert first == "русский/первый"
+    assert first != second
+    assert slugify("日本語 プロンプト") == "日本語-プロンプト"

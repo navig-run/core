@@ -404,12 +404,11 @@ class TestValidateWithJsonschemaFallback(unittest.TestCase):
                 "properties": {"x": {"type": "string"}},
                 "additionalProperties": False,
             }
-            # It should not raise, just return errors or []
-            try:
-                result = schema_mod._validate_with_jsonschema({"x": "val"}, simple)
-                self.assertIsInstance(result, list)
-            except Exception:
-                pass  # ImportError path may behave differently in cached modules
+            # jsonschema is unimportable, so the manual validator answers: valid data has
+            # no errors, and the unknown field is still reported.
+            self.assertEqual(schema_mod._validate_with_jsonschema({"x": "val"}, simple), [])
+            errors = schema_mod._validate_with_jsonschema({"x": "val", "y": 1}, simple)
+            self.assertIn("Unknown field: 'y'", errors)
 
 
 if __name__ == "__main__":

@@ -95,6 +95,23 @@ def test_same_url_same_query_is_stable_key():
     assert a["callback_data"] == b["callback_data"]
 
 
+def test_same_url_and_query_with_different_siblings_do_not_collide():
+    """Regression: the key was (url, query) only, so a second search with the same url
+    and query but different results overwrote the first button's siblings, and tapping
+    the older button offered the later search's sources."""
+    store = CallbackStore()
+    url = "https://example.com/x"
+    a = build_read_site_button(url, store=store, query="q", siblings=[url, "https://a.org/1"])
+    b = build_read_site_button(url, store=store, query="q", siblings=[url, "https://b.org/2"])
+
+    assert a is not None and b is not None
+    assert a["callback_data"] != b["callback_data"]
+    pa = store.get(_WEBFETCH_STORE_PREFIX + a["callback_data"][len(_WEBFETCH_CB_PREFIX):])
+    pb = store.get(_WEBFETCH_STORE_PREFIX + b["callback_data"][len(_WEBFETCH_CB_PREFIX):])
+    assert pa["siblings"] == [url, "https://a.org/1"]
+    assert pb["siblings"] == [url, "https://b.org/2"]
+
+
 def test_build_read_site_button_rejects_non_http():
     assert build_read_site_button("") is None
     assert build_read_site_button("cybesis.com") is None  # no scheme
@@ -322,6 +339,42 @@ async def test_webfetch_callback_caches_summary_on_retap(monkeypatch):
     # Both taps still posted the summary body.
     assert channel.send_message.await_count == 2
     assert "SUMMARY" in channel.send_message.await_args_list[-1].args[1]
+
+
+async def test_webfetch_summary_cache_is_not_shared_between_users(monkeypatch):
+    """The summary comes from the USER-scoped route (session, persona, language), so a
+    second user tapping the same url + query must get their own, not the first's."""
+    from navig.gateway.channels.telegram import TelegramChannel
+    from navig.tools.web import WebFetchResult
+
+    channel = TelegramChannel(bot_token="1:FAKE")
+    channel._keep_typing = AsyncMock()
+    channel._api_call = AsyncMock(return_value={"ok": True})
+    channel.send_message = AsyncMock(return_value={"message_id": 1})
+    monkeypatch.setattr(
+        web, "web_fetch", lambda url, **kw: WebFetchResult(success=True, text="body", title="T")
+    )
+
+    routed: list[str] = []
+
+    async def _on_message(**kwargs):
+        routed.append(str(kwargs.get("user_id")))
+        return f"SUMMARY for {kwargs.get('user_id')}."
+
+    channel.on_message = _on_message
+
+    handler = kb.CallbackHandler(channel)
+    handler.store.put(
+        _WEBFETCH_STORE_PREFIX + "scopek",
+        {"url": "https://scope-test.example/page", "query": "unique-scope-query"},
+        ttl=60,
+    )
+    key = _WEBFETCH_STORE_PREFIX + "scopek"
+    await handler._handle_webfetch_callback(cb_id="a", chat_id=-50, user_id=111, url_key=key)
+    await handler._handle_webfetch_callback(cb_id="b", chat_id=-50, user_id=222, url_key=key)
+
+    assert len(routed) == 2, "user 222 was served user 111's cached summary"
+    assert "222" in channel.send_message.await_args_list[-1].args[1]
 
 
 async def test_webfetch_callback_reports_expired_link(monkeypatch):

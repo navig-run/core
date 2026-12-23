@@ -312,6 +312,8 @@ class ReviewQueue:
         ------
         ValueError
             When *target* is invalid (absolute, traversal, empty resolution).
+        OSError
+            When the source cannot be marked ``.md.done``; the routed copy is removed.
         """
         source = self.resolve_item(filename)
         if source is None:
@@ -337,8 +339,14 @@ class ReviewQueue:
         dest.write_text(item.content, encoding="utf-8")
 
         new_path = self.set_state(source.name, "done")
-        if new_path is None:  # routed copy exists; report but do not lose it
-            logger.error("Approved %s but could not mark it .done", filename)
+        if new_path is None:
+            # The source is still pending, so a reported success would leave it in the
+            # queue and every re-approve would route another copy. Undo the copy.
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("Could not roll back the routed copy %s", dest)
+            raise OSError(f"could not mark {source.name} done — the approval was not applied")
 
         base = self._navig_dir.resolve()
         routed_rel = dest.relative_to(base).as_posix()

@@ -3,7 +3,7 @@
 The bug this exists for
 -----------------------
 `scripts/test/tauri-bundle-guard.test.mjs` was written with a real `0x00` byte where
-the two-character JS escape `\0` was meant. JavaScript parses both to the same string,
+the two-character JS escape `\\0` was meant. JavaScript parses both to the same string,
 so every test passed -- and **git classifies any file containing a NUL as binary**. Its
 diff read `Bin 5145 -> 8811 bytes` and showed nothing.
 
@@ -39,7 +39,9 @@ acceptable, which is the thing being prevented.
 
 from __future__ import annotations
 
+import ast
 import subprocess
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -59,6 +61,9 @@ _TEXT_SUFFIXES = {
     ".json", ".jsonc", ".yaml", ".yml", ".toml", ".ini", ".cfg",
     ".md", ".txt", ".rst", ".css", ".scss", ".html", ".svg", ".xml",
     ".sh", ".bash", ".ps1", ".bat", ".cmd", ".sql", ".env", ".lock",
+    # Other tracked, executable source formats: a NUL or UTF-16 save breaks them the same way.
+    ".pyw", ".ahk", ".psm1", ".psd1", ".tf", ".go", ".dart", ".bats",
+    ".jsonl", ".xsd", ".tape", ".service", ".conf", ".hbs",
 }
 
 # Measured at 12,519 text files. The floor sits far below that so ordinary churn cannot
@@ -78,10 +83,20 @@ def _scan() -> tuple[tuple[tuple[str, int], ...], int]:
 
     One pass, cached: this runs on every change via `sourceGuardArgs`.
     """
+    return _scan_index(REPO)
+
+
+def _scan_index(root: Path) -> tuple[tuple[tuple[str, int], ...], int]:
+    """Scan the INDEX blobs of every tracked text file, not the working-tree copies.
+
+    The bytes that get committed and pushed are the staged ones. Reading the working
+    tree let a staged NUL through whenever the local copy had been cleaned without
+    restaging: the guard read the corrected file while the commit carried the bad blob.
+    """
     try:
         listing = subprocess.run(
-            ["git", "ls-files", "-z"],
-            cwd=REPO,
+            ["git", "ls-files", "-s", "-z"],
+            cwd=root,
             capture_output=True,
             check=True,
             timeout=60,
@@ -91,26 +106,60 @@ def _scan() -> tuple[tuple[tuple[str, int], ...], int]:
         # turns that into a loud failure instead.
         return (), 0
 
+    blobs: list[tuple[str, str]] = []  # (object id, path)
+    for entry in listing.decode("utf-8", "replace").split(_NUL_TEXT):
+        if not entry:
+            continue
+        meta, _, rel = entry.partition("\t")
+        mode, oid, _stage = meta.split(" ")
+        if not mode.startswith("100"):
+            continue  # a symlink or submodule: no file bytes of its own
+        if Path(rel).suffix.lower() not in _TEXT_SUFFIXES:
+            continue
+        blobs.append((oid, rel))
+    if not blobs:
+        return (), 0
+
+    try:
+        proc = subprocess.Popen(
+            ["git", "cat-file", "--batch"],
+            cwd=root,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+    except OSError:
+        return (), 0
+    # Feed the ids from a thread: cat-file streams output while it reads, so writing every
+    # id before reading would deadlock once both pipe buffers fill.
+    request = "".join(f"{oid}\n" for oid, _ in blobs).encode("ascii")
+
+    def _feed() -> None:
+        try:
+            proc.stdin.write(request)  # type: ignore[union-attr]
+        finally:
+            proc.stdin.close()  # type: ignore[union-attr]
+
+    writer = threading.Thread(target=_feed, daemon=True)
+    writer.start()
     offenders: list[tuple[str, int]] = []
     seen = 0
-    for rel in listing.decode("utf-8", "replace").split(_NUL_TEXT):
-        if not rel:
-            continue
-        path = REPO / rel
-        if path.suffix.lower() not in _TEXT_SUFFIXES:
-            continue
-        seen += 1
-        count = 0
-        try:
-            with path.open("rb") as fh:
-                while chunk := fh.read(1 << 20):
-                    count += chunk.count(_NUL)
-                    if count:
-                        break  # one is enough to fail; do not read the rest
-        except OSError:
-            continue  # tracked but not present (a sparse checkout)
-        if count:
-            offenders.append((rel, count))
+    out = proc.stdout
+    assert out is not None
+    try:
+        for _oid, rel in blobs:
+            header = out.readline().split()
+            if len(header) != 3:
+                continue  # "<oid> missing": nothing to read
+            data = out.read(int(header[2]))
+            out.read(1)  # the trailing newline after each object
+            seen += 1
+            count = data.count(_NUL)
+            if count:
+                offenders.append((rel, count))
+    finally:
+        writer.join(timeout=60)
+        proc.wait(timeout=60)
     return tuple(sorted(offenders)), seen
 
 
@@ -126,6 +175,23 @@ def test_the_scan_actually_reads_the_tree() -> None:
     )
 
 
+def test_the_scan_reads_the_staged_bytes_not_the_working_copy(tmp_path: Path) -> None:
+    """A staged NUL whose working copy was cleaned without restaging is still pushed."""
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, timeout=60)
+
+    git("init", "-q")
+    bad = tmp_path / "bad.py"
+    bad.write_bytes(b"x = 'a" + _NUL + b"b'\n")
+    (tmp_path / "ok.py").write_bytes(b"y = 1\n")
+    git("add", "bad.py", "ok.py")
+    bad.write_bytes(b"x = 'ab'\n")  # cleaned locally, never restaged
+
+    offenders, seen = _scan_index(tmp_path)
+    assert seen == 2
+    assert offenders == (("bad.py", 1),), f"the staged NUL was missed: {offenders}"
+
+
 def test_no_nul_bytes_in_text_source() -> None:
     offenders, _ = _scan()
     assert not offenders, (
@@ -135,9 +201,23 @@ def test_no_nul_bytes_in_text_source() -> None:
         "`Bin <n> -> <m> bytes` and shows nothing -- the change cannot be reviewed, and "
         "nothing else in this repo can see the problem because the program itself is "
         "valid.\n\n"
-        "If the NUL is deliberate, write the escape instead (PLACEHOLDER_A, "
-        "`` `${a}\\0${b}` ``, `\"\u0000\"` in JSON): identical value at runtime, readable "
+        "If the NUL is deliberate, write the escape instead (`\"\\0\"` in Python, "
+        "`` `${a}\\0${b}` `` in JS, `\"\\u0000\"` in JSON): identical value at runtime, readable "
         "source.\n"
         "If the file is UTF-16, it is an encoding accident -- re-save it as UTF-8. Such a "
         "file may not parse in ANY encoding, and no linter or test will tell you."
     )
+
+
+def test_this_guards_own_strings_render_no_nul() -> None:
+    """A `\\0` or `\\u0000` in a non-raw string here is a REAL NUL at runtime: it hides in
+    the docstring and in the failure message that is meant to show the escape to type."""
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+    hits = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and _NUL_TEXT in node.value
+    ]
+    assert not hits, f"string literals that evaluate to a NUL, at lines {hits}"

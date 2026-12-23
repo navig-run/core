@@ -14,7 +14,13 @@ import time
 from typing import Any
 from urllib.parse import unquote
 
-from navig.core.coerce import coerce_bool, coerce_id_rejects, coerce_id_set, coerce_int
+from navig.core.coerce import (
+    coerce_bool,
+    coerce_fail_closed,
+    coerce_id_rejects,
+    coerce_id_set,
+    coerce_int,
+)
 
 try:
     from aiohttp import web
@@ -75,6 +81,10 @@ def _coerce_user_ids(raw: Any) -> tuple[set[int], bool]:
     return ids, configured
 
 
+# The config schema's `le=86400` (DeckConfig.auth_max_age): initData older than a day
+# is never accepted, however the value was configured.
+_MAX_AUTH_AGE = 86400
+
 _deck_config: dict[str, Any] = {
     "bot_token": "",
     "allowed_users": set(),
@@ -95,7 +105,7 @@ _deck_config: dict[str, Any] = {
 
 def configure_deck_auth(
     bot_token: str,
-    allowed_users: list[int],
+    allowed_users: Any,
     require_auth: bool = True,
     dev_mode: bool = False,
     auth_max_age: int = 86400,
@@ -107,13 +117,13 @@ def configure_deck_auth(
     ids, configured = _coerce_user_ids(allowed_users)
     _deck_config["allowed_users"] = ids
     _deck_config["allowed_users_configured"] = configured
-    _deck_config["require_auth"] = require_auth
+    # Fail closed, with the SAME rule TelegramChannel applies to the same config key:
+    # an empty `telegram.require_auth` must not skip the Deck allowlist.
+    _deck_config["require_auth"] = coerce_fail_closed(require_auth)
     # coerce_bool: these arrive from config, where `navig config set` stores raw
     # STRINGS — and bool("false") is True, so a deck.dev_mode / deck.telegram_only
     # the operator disabled would silently stay ON. Both are security-relevant:
     # dev_mode gates a local auth bypass, telegram_only is the remote lockdown.
-    # (require_auth is intentionally left raw — it's read in several other
-    # subsystems too, so coercing it only here would make auth inconsistent.)
     _deck_config["dev_mode"] = coerce_bool(dev_mode, default=False)
     # coerce_int, not raw: `navig config set deck.auth_max_age 86400` stores the
     # STRING "86400", and validate_init_data does `time.time() - auth_date > max_age`
@@ -121,8 +131,12 @@ def configure_deck_auth(
     # valid". The result is not a wrong number; it is EVERY Mini App request
     # rejected as unauthorized, silently, the moment an operator tunes this key.
     # (Same class the coerce_bool lines above exist for.) Floor at 60s to match
-    # the config schema's `ge=60`.
-    _deck_config["auth_max_age"] = coerce_int(auth_max_age, 86400, minimum=60)
+    # the config schema's `ge=60`, and cap at its `le=86400`: config is loaded RAW
+    # (unvalidated), so an oversized value would make signed initData replayable for
+    # far longer than the 24-hour maximum.
+    _deck_config["auth_max_age"] = min(
+        coerce_int(auth_max_age, _MAX_AUTH_AGE, minimum=60), _MAX_AUTH_AGE
+    )
     _deck_config["api_key"] = api_key or ""
     _deck_config["telegram_only"] = coerce_bool(telegram_only, default=False)
     logger.info(
@@ -147,7 +161,7 @@ def deck_bot_token() -> str:
 
 def deck_auth_max_age() -> int:
     """Max age (seconds) accepted for Telegram initData auth_date."""
-    return coerce_int(_deck_config.get("auth_max_age"), 86400, minimum=60)
+    return min(coerce_int(_deck_config.get("auth_max_age"), _MAX_AUTH_AGE, minimum=60), _MAX_AUTH_AGE)
 
 
 # Fields EXCLUDED from the data-check-string for the BOT-TOKEN HMAC: `hash` only.
@@ -199,14 +213,18 @@ def validate_init_data(
             reason.append(why)
         return None
 
-    if not init_data or not bot_token:
+    if not init_data:
         return _reject("no initData presented")
+    if not bot_token:
+        # The client did its part; the server cannot check it. Saying "no initData"
+        # here pointed operators at the Mini App payload instead of the missing token.
+        return _reject("server has no bot token configured")
 
     # Defensive: this is where the whole class bites — `time.time() - auth_date >
     # max_age` raises TypeError if max_age is a str ("86400" from `navig config
     # set`), and the `except` below turns that into a silent "invalid". Coerce
     # here too so the validator is correct no matter how a caller sourced max_age.
-    max_age = coerce_int(max_age, 86400, minimum=60)
+    max_age = min(coerce_int(max_age, _MAX_AUTH_AGE, minimum=60), _MAX_AUTH_AGE)
     try:
         fields = _parse_init_data(init_data)
         received_hash = fields.get("hash")
@@ -275,15 +293,71 @@ def _forwarded_client_ip(request: "web.Request") -> str | None:
 RELAY_VIA_HEADER = "X-Navig-Via"
 
 
+def _is_loopback_address(value: str) -> bool:
+    """True only for text that parses as a loopback address. Unparseable is not loopback.
+
+    Accepts the spellings a proxy header can carry: a bare address, ``host:port``,
+    ``[v6]:port``, a quoted value, and an IPv4 address mapped into IPv6.
+    """
+    text = value.strip().strip('"').strip()
+    if text.startswith("["):
+        text = text[1:].split("]", 1)[0]
+    elif text.count(":") == 1:
+        text = text.split(":", 1)[0]
+    try:
+        addr = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    mapped = getattr(addr, "ipv4_mapped", None)
+    return bool((mapped or addr).is_loopback)
+
+
+def _header_values(request: "web.Request", name: str) -> list[str]:
+    """Every value of a header. aiohttp keeps both lines of a header that was sent twice."""
+    getall = getattr(request.headers, "getall", None)
+    if getall is not None:
+        return [str(v) for v in getall(name, [])]
+    value = request.headers.get(name, "")
+    return [str(value)] if value else []
+
+
+def _claimed_client_addresses(request: "web.Request") -> list[str]:
+    """Every client address any forwarding header on the request claims.
+
+    All of them, in every dialect: a caller chooses which headers to send, and a proxy in
+    front of the gateway may pass a caller's header through beside the one it sets itself.
+    """
+    claimed: list[str] = []
+    for name in ("CF-Connecting-IP", "True-Client-IP", "X-Real-IP"):
+        claimed += [v.strip() for v in _header_values(request, name) if v.strip()]
+    for line in _header_values(request, "X-Forwarded-For"):
+        claimed += [hop.strip() for hop in line.split(",") if hop.strip()]
+    for line in _header_values(request, "Forwarded"):  # RFC 7239: for=…;proto=…, for=…
+        for part in re.split(r"[;,]", line):
+            key, _, value = part.strip().partition("=")
+            if key.strip().lower() == "for" and value.strip():
+                claimed.append(value.strip())
+    return claimed
+
+
 def _request_is_local(request: "web.Request") -> bool:
     """True only if the request genuinely originates from this machine.
 
-    Accepts a direct loopback connection AND a *local* reverse proxy / Next dev
-    rewrite (whose forwarded client IP is itself loopback). Rejects anything that
-    arrived via the cloudflared tunnel: Cloudflare always stamps CF-Ray plus a
-    public CF-Connecting-IP that the caller cannot strip, so tunneled traffic can
-    never masquerade as local — even though cloudflared connects to the daemon
-    from 127.0.0.1.
+    The SOCKET decides: the peer must be loopback. A header can only take that away,
+    never grant it. This used to read the forwarding headers first and believe the first
+    value, so any machine that could reach the port sent ``X-Forwarded-For: 127.0.0.1``
+    and was treated as the operator's own desktop on every deck route.
+
+    A loopback peer is a direct local client, or a proxy on this machine (the Next dev
+    rewrite, cloudflared, a reverse proxy). So every address a forwarding header claims
+    must be loopback as well: one that is not, or that cannot be parsed, means the proxy
+    relayed someone else. All of them, because a proxy may append to a list the caller
+    started, or pass the caller's own ``CF-Connecting-IP`` through beside its own header.
+
+    Rejects anything that arrived via the cloudflared tunnel: Cloudflare always stamps
+    CF-Ray plus a public CF-Connecting-IP that the caller cannot strip, so tunneled
+    traffic can never masquerade as local — even though cloudflared connects to the
+    daemon from 127.0.0.1.
     """
     # Lighthouse replays remote requests into the gateway FROM 127.0.0.1, and the uplink
     # stamps every one of them. Check it first: it is the rule that does not depend on
@@ -293,14 +367,10 @@ def _request_is_local(request: "web.Request") -> bool:
     # CF-Ray is only ever present on Cloudflare edge/tunnel traffic.
     if request.headers.get("CF-Ray"):
         return False
-    fwd = _forwarded_client_ip(request)
-    if fwd is not None:
-        try:
-            return ipaddress.ip_address(fwd).is_loopback
-        except ValueError:
-            return False
     remote = getattr(request, "remote", "") or ""
-    return remote in _LOOPBACK_REMOTES
+    if remote not in _LOOPBACK_REMOTES:
+        return False
+    return all(_is_loopback_address(addr) for addr in _claimed_client_addresses(request))
 
 
 def is_local_request(request: "web.Request") -> bool:
@@ -373,6 +443,23 @@ def _get_user_id(request: "web.Request", bot_token: str = "") -> int | None:
     max_age = _deck_config["auth_max_age"]
     telegram_only = bool(_deck_config.get("telegram_only"))
 
+    # Telegram initData FIRST. The Mini App sends it together with the Bearer (the edge
+    # needs the Bearer to route), and the Bearer resolves to the bypass sentinel — so
+    # checking it first stamped every Mini App user as the bypass user, skipped the
+    # allowlist, and read/wrote per-user settings under the wrong id. A valid initData
+    # is the more specific identity; an invalid one falls through to the Bearer.
+    init_data = request.headers.get("X-Telegram-Init-Data", "")
+    # Validated even with no token: validate_init_data rejects it and names the
+    # missing server-side token as the reason.
+    if init_data:
+        reasons: list[str] = []
+        result = validate_init_data(init_data, token, max_age, reason=reasons)
+        if result and result.get("user"):
+            return result["user"]["id"]
+        # Keep the specific reason for the middleware's one WARNING line. A valid
+        # signature with no `user` field falls here too (rare) — say so.
+        request["_deck_auth_reason"] = reasons[0] if reasons else "initData had no user"
+
     # Bearer token: accepted from desktop browser (api_key set in deck config).
     # Disabled in telegram_only mode — Telegram initData is then the ONLY credential.
     auth_header = request.headers.get("Authorization", "")
@@ -397,16 +484,6 @@ def _get_user_id(request: "web.Request", bot_token: str = "") -> int | None:
         if device_id:
             request["deck_brain_device"] = device_id
             return _DEV_BYPASS_SENTINEL
-
-    init_data = request.headers.get("X-Telegram-Init-Data", "")
-    if init_data and token:
-        reasons: list[str] = []
-        result = validate_init_data(init_data, token, max_age, reason=reasons)
-        if result and result.get("user"):
-            return result["user"]["id"]
-        # Keep the specific reason for the middleware's one WARNING line. A valid
-        # signature with no `user` field falls here too (rare) — say so.
-        request["_deck_auth_reason"] = reasons[0] if reasons else "initData had no user"
 
     # Locked to the Telegram Mini App: valid initData above is the ONLY
     # *remote* credential — no Bearer api_key, no dev-header. Genuinely-local
@@ -510,6 +587,74 @@ def trusted_local_desktop(request: "web.Request") -> bool:
     return not _deck_config["dev_mode"] and _local_desktop_bypass(request)
 
 
+def deck_user_allowed(user_id: int) -> bool:
+    """Whether a Telegram user id passes the deck allowlist (``deck.allowed_users``).
+
+    `allowed_users_configured`, not the parsed set: an allowlist the operator set but
+    which parsed to nothing must DENY, not fall through to "no restriction". See
+    _coerce_user_ids.
+    """
+    allowed = _deck_config["allowed_users"]
+    configured = _deck_config.get("allowed_users_configured", bool(allowed))
+    return not (_deck_config["require_auth"] and configured and user_id not in allowed)
+
+
+def _event_stream_query_credential(request: "web.Request", telegram_only: bool) -> int | None:
+    """A credential carried in the query string, for the one client that cannot send a
+    header: the browser's EventSource. ``init_data`` is Telegram initData; ``key`` is the
+    deck api key, which ``telegram_only`` retires as a remote credential here exactly as
+    it does on the REST surface."""
+    init_data = request.query.get("init_data", "")
+    token = _deck_config["bot_token"]
+    # Validated even with no token: validate_init_data rejects it and names the
+    # missing server-side token as the reason.
+    if init_data:
+        reasons: list[str] = []
+        result = validate_init_data(init_data, token, _deck_config["auth_max_age"], reason=reasons)
+        if result and result.get("user"):
+            return int(result["user"]["id"])
+        request["_deck_auth_reason"] = reasons[0] if reasons else "initData had no user"
+    if not telegram_only:
+        key = str(request.query.get("key", ""))
+        configured = str(_deck_config.get("api_key", "") or "")
+        if key and configured and hmac.compare_digest(key.encode(), configured.encode()):
+            return _DEV_BYPASS_SENTINEL
+    return None
+
+
+def authorize_event_stream(request: "web.Request") -> str | None:
+    """Why this caller may not hold ``GET /api/events`` open, or None when it may.
+
+    The stream sits outside ``/api/deck`` (an EventSource cannot send the headers the
+    deck middleware reads), and for a long time that meant it had no rule at all unless
+    ``deck.telegram_only`` was on: any machine that could reach the port could subscribe
+    to every system event. It now takes what the REST surface takes — this machine's own
+    client, the deck key, a brain-link device token, or Telegram initData from an allowed
+    user — with the key and initData also accepted as query parameters.
+    """
+    telegram_only = bool(_deck_config.get("telegram_only"))
+    if trusted_local_desktop(request):
+        return None
+    if not telegram_only and _local_desktop_bypass(request):
+        # dev_mode switches the REST bypass off to exercise per-user auth; a local page's
+        # event stream is not part of that exercise.
+        return None
+    user_id = _get_user_id(request)
+    if user_id is None:
+        user_id = _event_stream_query_credential(request, telegram_only)
+    if user_id is None:
+        return str(request.get("_deck_auth_reason") or "no credential presented")
+    if user_id != _DEV_BYPASS_SENTINEL and not deck_user_allowed(user_id):
+        return f"user {user_id} not in allowed_users"
+    scope = request.get("deck_brain_scope", "")
+    if scope and request.get("deck_brain_device"):
+        from navig.gateway.deck.scopes import scope_allows
+
+        if not scope_allows(scope, "GET", "/api/events"):
+            return f"device scope {scope} does not include the event stream"
+    return None
+
+
 if web:
 
     # Paths under /api/deck that bypass auth. The OAuth provider redirect lands
@@ -575,19 +720,8 @@ if web:
                 headers=_CORS_HEADERS,
             )
 
-        allowed = _deck_config["allowed_users"]
-        require_auth = _deck_config["require_auth"]
-        # Bypass: dev/localhost sentinel — skip the allowlist check entirely
-        # `allowed_users_configured`, not `allowed`: an allowlist the operator set
-        # but which parsed to nothing must DENY, not fall through to "no
-        # restriction". See _coerce_user_ids.
-        configured = _deck_config.get("allowed_users_configured", bool(allowed))
-        if (
-            user_id != _DEV_BYPASS_SENTINEL
-            and require_auth
-            and configured
-            and user_id not in allowed
-        ):
+        # Bypass: dev/localhost sentinel — skip the allowlist check entirely.
+        if user_id != _DEV_BYPASS_SENTINEL and not deck_user_allowed(user_id):
             logger.warning("Deck API forbidden: user %d not in allowed_users", user_id)
             return web.json_response(
                 {"error": "forbidden", "detail": "User not authorized for Deck"},

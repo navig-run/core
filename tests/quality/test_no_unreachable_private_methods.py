@@ -11,8 +11,8 @@ Nothing in the build could see that. `check_module_attrs.py` catches the opposit
 a call to a function that does not exist — and an unreferenced *definition* raises no
 warning in any linter the gate runs, because it is perfectly valid Python.
 
-So: every private method in the gateway package — the Telegram channels, the server and
-the route modules — must be referenced somewhere,
+So: every private method — and every module-level private function, which is how the
+route modules define their handlers — must be referenced somewhere,
 or be listed below with a reason. The listing is the point — "unwired" is then a decision
 someone made, not a thing nobody noticed.
 
@@ -109,6 +109,12 @@ KNOWN_UNWIRED: dict[str, str] = {
     "_pin_message": "Bot API wrapper kept ahead of a caller",
     "_unpin_message": "Bot API wrapper kept ahead of a caller",
     "_answer_inline_query": "Bot API wrapper kept ahead of a caller",
+    # Module-level helpers nothing calls today, found once the scan covered module-level
+    # private functions. Each is a small, self-contained formatter; wiring or deleting one
+    # is a product call for its owning module, not for this guard.
+    "_format_bridge_status": "Bridge Grid status line, localized; no /bridge caller yet",
+    "_floor_title": "localized habit floor title; the card still reads FLOOR_TITLE directly",
+    "_media_line": "approval-card media summary line; the card builds its own today",
     # Reaction Intelligence, retired on purpose: `_process_update` now does
     # `if update.get("message_reaction"): return` with "replaced by reply keywords
     # (see navig.telegram.reply_actions)". The module's own header asserted both
@@ -153,7 +159,41 @@ KNOWN_UNWIRED: dict[str, str] = {
         "value-only wrapper over _cached_entry; resolve_detail switched to the entry for "
         "its version metadata and no other caller exists"
     ),
+    # ── static/class helpers ───────────────────────────────────────────────────
+    # Hidden until `@staticmethod` / `@classmethod` stopped counting as a registration
+    # (see NON_REGISTERING). Each was read and has no caller anywhere in the tree.
+    "_has_cjk": "CJK filter helper on the legacy conversational agent; no caller",
+    "_strip_cjk": "CJK filter helper on the legacy conversational agent; no caller",
+    "_call_worker_model": "sync worker-model call meant for asyncio.to_thread; no caller",
+    "_fmt_provider": "provider display-name normaliser with no caller left",
+    "_normalize_md": "Telegram Markdown V1 converter with no caller left",
+    "_workspace_file_cache": "accessor for the module-level workspace file cache; no caller",
+    "_matches_cron": "five-field cron matcher on CronParser with no caller",
+    "_build_pr_body": "self-heal PR body builder, the finished half of an unsurfaced flow",
 }
+
+# ── module-level private functions ──────────────────────────────────────────────
+# Hidden until module-level `_name` functions joined the scan (2026-10-25). Each has no
+# bare-name load, import, attribute read or string literal in core/navig or the plugins;
+# the split is `git grep -w` over the test trees. Wire, delete, or keep them listed.
+_TESTS_ONLY = "module-level helper exercised or patched only by tests"
+_NO_CALLER = "module-level helper with no caller anywhere in the tree"
+KNOWN_UNWIRED.update(
+    dict.fromkeys((
+        "_get_tunnel_manager", "_get_remote_operations", "_get_ai_assistant",  # cli shims
+        "_redact_dict", "_daemon_pid_file", "_daemon_state_file", "_tunnels_file",
+        "_check_port", "_check_pid_alive", "_count_yaml_files", "_mask_token",
+        "_has_llm_modes_config", "_call_legacy", "_resolve_audio_file_params",
+        "_get_interceptor", "_pathspec_covers", "_update_sidecar",  # landed after this list
+    ), _TESTS_ONLY)
+    | dict.fromkeys((
+        "_expand_reg_sz", "_schema_fingerprint", "_run_gh", "_run_ai_chat", "_valid_modes",
+        "_print_success", "_source_link", "_escape_markdown_v2", "_read_text", "_normcase",
+        "_create_watchdog_watcher", "_extract_access_token", "_is_space", "_catalog_stats",
+        "_auto_approve", "_minute", "_rows_by_title", "_telegram_text", "_telegram_file",
+        "_ribbon", "_days_since", "_folder_meta",
+    ), _NO_CALLER)
+)
 
 
 def _is_test_file(path: Path) -> bool:
@@ -228,8 +268,9 @@ def _grafted_classes(tree: ast.Module) -> set[str]:
 
 
 @lru_cache(maxsize=1)
-def _references() -> tuple[Counter, dict[str, set[str]], dict[str, str]]:
-    """(global counts, name -> classes that self-reference it, class -> family id).
+def _references() -> tuple[Counter, dict[str, set[str]], dict[str, str], Counter]:
+    """(global counts, name -> classes that self-reference it, class -> family id,
+    bare-name loads and imports -- how a module-level FUNCTION is reached).
 
     ⚠ A bare-name tally let ANY class's ``self._handle_message`` keep EVERY
     ``_handle_message`` alive: ``NavigGateway._handle_message`` had no caller, masked by
@@ -243,6 +284,10 @@ def _references() -> tuple[Counter, dict[str, set[str]], dict[str, str]]:
     counts: Counter = Counter()
     scoped: dict[str, set[str]] = {}
     edges: dict[str, set[str]] = {}
+    # Kept APART from ``counts``: a bare name never reaches a method (counting
+    # ``ast.Name`` let an unrelated module-level ``def`` of the same name mask one),
+    # but it is the only way a module-level function is called or imported.
+    names: Counter = Counter()
 
     def join(a: str, b: str) -> None:
         edges.setdefault(a, set()).add(b)
@@ -291,6 +336,10 @@ def _references() -> tuple[Counter, dict[str, set[str]], dict[str, str]]:
                 and WORD.fullmatch(node.value)
             ):
                 counts[node.value] += 1                  # handler="_handle_start"
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                names[node.id] += 1                      # _shutdown(gw)
+            elif isinstance(node, ast.alias):
+                names[node.name.rsplit(".", 1)[-1]] += 1  # from .core import _shutdown
 
     family: dict[str, str] = {}
     for start in edges:
@@ -303,7 +352,7 @@ def _references() -> tuple[Counter, dict[str, set[str]], dict[str, str]]:
                 if nxt not in family:
                     family[nxt] = start
                     stack.append(nxt)
-    return counts, scoped, family
+    return counts, scoped, family, names
 
 
 def _identifier_counts() -> Counter:
@@ -324,18 +373,40 @@ def _identifier_counts() -> Counter:
     return _references()[0]
 
 
-@lru_cache(maxsize=1)
-def _private_methods() -> tuple[tuple[str, int, str, str, bool], ...]:
-    """(file, line, class, name) for every private method in the scanned package.
+# The `class` of a module-level function row.
+MODULE = "<module>"
 
-    Cached: three tests need it and the scan parses every module in the package.
-    """
-    found: list[tuple[str, int, str, str, bool]] = []
+
+# Decorators that only change how a method BINDS or caches -- none of them hands the
+# method to anything, so a method carrying only these still needs a caller.
+# `@staticmethod` / `@classmethod` exempted every dead static helper outright.
+NON_REGISTERING = {
+    "staticmethod", "classmethod", "abstractmethod", "override",
+    "wraps", "cache", "lru_cache",
+}
+
+
+def _decorator_name(dec: ast.expr) -> str:
+    target = dec.func if isinstance(dec, ast.Call) else dec
+    return target.attr if isinstance(target, ast.Attribute) else getattr(target, "id", "")
+
+
+def _registers(decorators: list[ast.expr]) -> bool:
+    """True when any decorator may register the method somewhere this scan cannot follow."""
+    return any(_decorator_name(d) not in NON_REGISTERING for d in decorators)
+
+
+@lru_cache(maxsize=1)
+def _definitions() -> tuple[tuple[tuple[str, int, str, str, bool], ...], ...]:
+    """``(methods, functions)`` rows, from ONE parse of every scanned module."""
+    methods: list[tuple[str, int, str, str, bool]] = []
+    functions: list[tuple[str, int, str, str, bool]] = []
     for path in _scanned_files():
         try:
             tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"))
         except SyntaxError:  # pragma: no cover - a parse failure is another test's job
             continue
+        rel = _display_path(path)
         for node in ast.walk(tree):
             if not isinstance(node, ast.ClassDef):
                 continue
@@ -343,10 +414,33 @@ def _private_methods() -> tuple[tuple[str, int, str, str, bool], ...]:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     name = item.name
                     if name.startswith("_") and not name.startswith("__"):
-                        rel = _display_path(path)
-                        found.append((rel, item.lineno, node.name, name,
-                                      bool(item.decorator_list)))
-    return tuple(found)
+                        methods.append((rel, item.lineno, node.name, name,
+                                        _registers(item.decorator_list)))
+        for item in tree.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = item.name
+                if name.startswith("_") and not name.startswith("__"):
+                    functions.append((rel, item.lineno, MODULE, name,
+                                      _registers(item.decorator_list)))
+    return tuple(methods), tuple(functions)
+
+
+def _private_methods() -> tuple[tuple[str, int, str, str, bool], ...]:
+    """(file, line, class, name, registers) for every private method in the scan.
+
+    Cached via ``_definitions``: several tests need it and the scan parses every module.
+    """
+    return _definitions()[0]
+
+
+def _private_functions() -> tuple[tuple[str, int, str, str, bool], ...]:
+    """Module-level private functions, as rows whose class is ``MODULE``.
+
+    Route handlers such as ``gateway/routes/core.py::_shutdown`` are module-level
+    factories, not methods: a scan of ``ClassDef`` bodies alone never saw them, so a
+    dropped registration left the guard green.
+    """
+    return _definitions()[1]
 
 
 def _unreferenced() -> list[tuple[str, int, str, str, bool]]:
@@ -358,19 +452,25 @@ def _unreferenced() -> list[tuple[str, int, str, str, bool]]:
     core/navig: **69** private methods are unreferenced-but-decorated, 40 of them Textual
     button handlers in `tui/screens/`. Every one is live, and calling them dead would have
     made this guard useless outside the gateway — the packages it most needed to cover.
+    Binding-only decorators (NON_REGISTERING: `@staticmethod`, `@classmethod`, ...) do not
+    exempt: they register nothing, and exempting them hid eight dead helpers.
     """
-    counts, scoped, family = _references()
+    counts, scoped, family, names = _references()
 
     def reached_by_its_family(cls: str, name: str) -> bool:
         mine = family.get(cls, cls)
         return any(family.get(c, c) == mine for c in scoped.get(name, ()))
 
+    def referenced(cls: str, name: str) -> bool:
+        if cls == MODULE:  # a bare name or import reaches a module-level FUNCTION
+            return counts[name] > 0 or names[name] > 0
+        return counts[name] > 0 or reached_by_its_family(cls, name)
+
     return [
-        row for row in _private_methods()
-        if counts[row[3]] == 0
-        and not reached_by_its_family(row[2], row[3])
-        and not CONSTRUCTED.match(row[3])
+        row for row in (*_private_methods(), *_private_functions())
+        if not CONSTRUCTED.match(row[3])
         and not row[4]
+        and not referenced(row[2], row[3])
     ]
 
 
@@ -447,8 +547,8 @@ def test_no_stale_exemptions():
     """An entry that is now wired (or gone) is a note describing a world that moved on."""
     unreferenced = {row[3] for row in _unreferenced()}
     unreferenced |= {f"{row[2]}.{row[3]}" for row in _unreferenced()}
-    defined = {row[3] for row in _private_methods()}
-    defined |= {f"{row[2]}.{row[3]}" for row in _private_methods()}
+    rows = (*_private_methods(), *_private_functions())
+    defined = {row[3] for row in rows} | {f"{row[2]}.{row[3]}" for row in rows}
     for name, reason in KNOWN_UNWIRED.items():
         assert name in defined, f"KNOWN_UNWIRED lists '{name}', which no longer exists — drop it"
         assert name in unreferenced, (
@@ -493,7 +593,7 @@ def test_a_same_named_method_on_another_class_does_not_keep_one_alive(tmp_path, 
         encoding="utf-8",
     )
     files = sorted(tmp_path.glob("*.py"))
-    caches = (_references, _private_methods)
+    caches = (_references, _definitions)
     monkeypatch.setattr(module, "_scanned_files", lambda: files)
     for cached in caches:
         cached.cache_clear()
@@ -505,3 +605,62 @@ def test_a_same_named_method_on_another_class_does_not_keep_one_alive(tmp_path, 
     assert ("Gateway", "_handle") in flagged, "a same-named call on another class hid it"
     assert ("Router", "_handle") not in flagged
     assert ("Channel", "_ping") not in flagged, "a grafted mixin's self-call was not followed"
+
+
+def _decorators(src: str) -> list[ast.expr]:
+    return ast.parse(src).body[0].body[0].decorator_list
+
+
+def test_binding_decorators_do_not_exempt_a_method():
+    """`@staticmethod` hands the method to nothing: a dead static helper must be flagged."""
+    for dec in ("@staticmethod", "@classmethod", "@functools.lru_cache(maxsize=8)"):
+        src = f"class C:\n    {dec}\n    def _helper(x):\n        return x\n"
+        assert not _registers(_decorators(src)), dec
+
+
+def test_registering_decorators_still_exempt_a_method():
+    for dec in ('@on(Button.Pressed, "#ok")', "@property", '@app.route("/x")'):
+        src = f"class C:\n    {dec}\n    def _handler(self):\n        pass\n"
+        assert _registers(_decorators(src)), dec
+
+
+def test_a_module_level_route_handler_needs_its_registration(tmp_path, monkeypatch):
+    """Teeth for module-level functions: drop `_shutdown`'s route and it is unreferenced."""
+    import sys as _sys
+
+    # Real tree first, while `_scanned_files` still points at it: the route factories
+    # this scan exists for must be in the corpus at all.
+    assert "core/navig/gateway/routes/core.py" in {
+        row[0] for row in _private_functions() if row[3] == "_shutdown"
+    }, "module-level route handlers are not being scanned"
+
+    module = _sys.modules[__name__]
+    routes = tmp_path / "routes.py"
+    routes.write_text(
+        "def _shutdown(gw):\n"
+        "    async def h(request): pass\n"
+        "    return h\n",
+        encoding="utf-8",
+    )
+    files = sorted(tmp_path.glob("*.py"))
+    caches = (_references, _definitions)
+    monkeypatch.setattr(module, "_scanned_files", lambda: files)
+    for cached in caches:
+        cached.cache_clear()
+    try:
+        dead = {(row[2], row[3]) for row in _unreferenced()}
+        assert (MODULE, "_shutdown") in dead, "a never-loaded route factory is not flagged"
+
+        routes.write_text(
+            routes.read_text(encoding="utf-8")
+            + "def register(app, gw):\n"
+            "    app.router.add_post('/shutdown', _shutdown(gw))\n",
+            encoding="utf-8",
+        )
+        for cached in caches:
+            cached.cache_clear()
+        live = {(row[2], row[3]) for row in _unreferenced()}
+        assert (MODULE, "_shutdown") not in live, "the bare-name load was not counted"
+    finally:
+        for cached in caches:
+            cached.cache_clear()

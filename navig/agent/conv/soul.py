@@ -218,6 +218,35 @@ def _scan_soul_files(
     return "", False, ""
 
 
+def _identity_files_stamp(persona: str, space: str, cwd: Path | None) -> tuple:
+    """``(path, mtime_ns, size)`` for every file :meth:`SoulLoader.resolve` may read.
+
+    Part of the resolve cache key: a handful of ``stat`` calls, and a file that is
+    created, edited or deleted changes the key. Absent files stamp as ``None`` so
+    a newly created one is noticed too. Never raises — a failed stamp is empty.
+    """
+    try:
+        from navig.agent.conv.guardrails import guardrails_paths  # noqa: PLC0415
+        from navig.personas.soul_loader import _persona_dir, soul_candidates  # noqa: PLC0415
+
+        paths = [p for p, _tag in soul_candidates(persona or None, space or None, cwd)]
+        paths += [p for p, _tag in guardrails_paths(cwd)]
+        persona_dir = _persona_dir(persona, cwd) if persona else None
+        if persona_dir is not None:
+            paths += [persona_dir / "soul.yaml", persona_dir / "persona.yaml"]
+    except Exception as exc:  # noqa: BLE001 — identity must never break a turn
+        logger.debug("identity stamp unavailable: %s", exc)
+        return ()
+    stamp: list[tuple[str, int, int] | tuple[str, None]] = []
+    for path in paths:
+        try:
+            st = os.stat(path)
+            stamp.append((str(path), st.st_mtime_ns, st.st_size))
+        except OSError:
+            stamp.append((str(path), None))
+    return tuple(stamp)
+
+
 def _persona_traits(persona: str, cwd: Path | None) -> tuple[str, tuple[str, ...]]:
     """Return ``(tone, banned_phrases)`` for *persona*, or neutral defaults.
 
@@ -388,15 +417,22 @@ class SoulLoader:
     ) -> SoulContext:
         """Resolve ONE session's identity: soul + persona traits + guardrails.
 
-        Cached on ``(persona, space, cwd)`` and invalidated by the file watcher,
-        so a long-lived session pays for this once. The result belongs to the
+        Cached on ``(persona, space, cwd)`` plus a stat stamp of every candidate
+        identity and guardrail file, so an edit to ``IDENTITY.md``, a persona or
+        space soul, or ``GUARDRAILS.md`` re-resolves on the next call — the file
+        watcher only sees the workspace ``SOUL.md``. The result belongs to the
         caller's agent instance — this loader must never be asked to hold
         per-session state, or two chats in one daemon share an identity again.
         """
         self._start_watcher_once()
-        return self._resolve_ctx(persona or "", space or "", str(cwd) if cwd else "")
+        persona, space = persona or "", space or ""
+        return self._resolve_ctx(
+            persona, space, str(cwd) if cwd else "", _identity_files_stamp(persona, space, cwd)
+        )
 
-    def _resolve_impl(self, persona: str, space: str, cwd_str: str) -> SoulContext:
+    def _resolve_impl(
+        self, persona: str, space: str, cwd_str: str, _stamp: tuple = ()
+    ) -> SoulContext:
         from navig.agent.conv.budget import apply_budget  # noqa: PLC0415
         from navig.agent.conv.guardrails import guardrail_block, load_guardrails_extra
         from navig.personas.soul_loader import resolve_soul  # noqa: PLC0415
@@ -623,6 +659,7 @@ class SoulLoader:
         lang_instruction: str = "",
         capabilities: str = "",
         style: tuple[tuple[str, str], ...] = (),
+        guardrail_extra: str = "",
     ) -> str:
         """Slim system prompt for short chat-feel messages.
 
@@ -642,11 +679,17 @@ class SoulLoader:
         completely unguarded, and a short turn is exactly where a jailbreak is
         cheapest to attempt.
 
+        *guardrail_extra* is the operator's ``GUARDRAILS.md`` text. It rides along after
+        the floor: a short turn ("deploy production now") still has tools, so the
+        installation's own constraints must not drop out on it.
+
         Used when the conv-agent classifies a turn as ``_short_chat``.
         """
         from navig.agent.conv.guardrails import guardrail_floor_minimal  # noqa: PLC0415
 
         lines: list[str] = [guardrail_floor_minimal()]
+        if guardrail_extra and guardrail_extra.strip():
+            lines.append(f"Operator rules (always apply):\n{guardrail_extra.strip()}")
         if lang_instruction:
             lines.append(lang_instruction)
         lines.append(

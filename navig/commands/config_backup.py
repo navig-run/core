@@ -931,12 +931,16 @@ def export_config(options: dict[str, Any]):
         # complete and is not.
         # Enumerating the config dir can itself fail (a malformed host file makes
         # `list_hosts()` raise) — and that must not turn an archive that was written
-        # successfully into "Export failed". It only supplies the "of N" denominator.
+        # successfully into "Export failed". It only supplies the "of N" denominator —
+        # and when it fails that denominator is UNKNOWN, so it is not printed (and is
+        # null in --json) rather than invented from the exported count.
+        enumerated = True
         try:
             hosts = config_manager.list_hosts()
             found_hosts = len(hosts)
             found_apps = sum(len(config_manager.list_apps(h)) for h in hosts)
         except Exception as exc:  # noqa: BLE001
+            enumerated = False
             found_hosts = found_apps = 0
             failures.append(f"could not enumerate the config directory: {exc}")
 
@@ -969,8 +973,8 @@ def export_config(options: dict[str, Any]):
                         "output": str(output),
                         "hosts": exported_hosts,
                         "apps": exported_apps,
-                        "hosts_found": found_hosts,
-                        "apps_found": found_apps,
+                        "hosts_found": found_hosts if enumerated else None,
+                        "apps_found": found_apps if enumerated else None,
                         "failures": failures,
                         "dropped_unredactable": dropped,
                         "shadowed": shadowed,
@@ -986,8 +990,9 @@ def export_config(options: dict[str, Any]):
                 ch.success(f"✓ Configuration exported to: {output}")
             else:
                 ch.warning(f"Configuration exported INCOMPLETE to: {output}")
-            ch.dim(f"  Hosts: {exported_hosts}" + (f" of {found_hosts}" if not complete else ""))
-            ch.dim(f"  Apps: {exported_apps}" + (f" of {found_apps}" if not complete else ""))
+            show_of = enumerated and not complete
+            ch.dim(f"  Hosts: {exported_hosts}" + (f" of {found_hosts}" if show_of else ""))
+            ch.dim(f"  Apps: {exported_apps}" + (f" of {found_apps}" if show_of else ""))
             if encrypt:
                 ch.dim("  Encrypted: Yes")
             if include_secrets:

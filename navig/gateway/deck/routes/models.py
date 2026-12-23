@@ -7,7 +7,7 @@ try:
 except ImportError:
     web = None
 
-from navig.gateway.deck.routes.telegram_bot import resolve_owner_user_id
+from navig.gateway.deck.routes.telegram_bot import _OWNER_UNKNOWN, resolve_owner_user_id
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +120,10 @@ async def handle_deck_models_set(request: "web.Request") -> "web.Response":
         gateway = request.app.get("gateway")
         if gateway and hasattr(gateway, "channels"):
             tg = gateway.channels.get("telegram")
+            if tg and owner is None and hasattr(tg, "_set_user_tier_pref"):
+                # The real bot keys tiers by Telegram user: a write under the Bearer
+                # sentinel would be kept by no one and lost on restart. Refuse it.
+                return web.json_response({"ok": False, "error": _OWNER_UNKNOWN}, status=409)
             if tg and owner is not None and hasattr(tg, "_set_user_tier_pref"):
                 # Same write the bot's tier buttons make: memory AND the owner's DM
                 # session, so the choice survives a daemon restart. Writing memory

@@ -176,12 +176,18 @@ class RuntimeStore:
         node_id: str | None = None,
         status: MissionStatus | None = None,
         limit: int = 100,
+        capability: str | None = None,
     ) -> list[Mission]:
         missions = list(self._missions.values())
         if node_id:
             missions = [m for m in missions if m.node_id == node_id]
         if status:
             missions = [m for m in missions if m.status == status]
+        if capability:
+            # Before the limit: a caller looking for one capability must not have
+            # its older matches crowded out by newer missions of other kinds.
+            wanted = capability.lower()
+            missions = [m for m in missions if (m.capability or "").lower() == wanted]
         # newest first
         missions.sort(key=lambda m: m.created_at, reverse=True)
         return missions[:limit]

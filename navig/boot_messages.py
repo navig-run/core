@@ -20,6 +20,10 @@ Usage::
 from __future__ import annotations
 
 import logging
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
 
 __all__ = [
     "NAVIG_BOOT_MESSAGES",
@@ -139,6 +143,52 @@ def _marker_path():
     return paths.cache_dir() / "boot_greeting.claim"
 
 
+@contextmanager
+def _claim_lock(marker: Path) -> Iterator[None]:
+    """Serialise the stale-marker check-and-replace across processes.
+
+    ``open(..., "x")`` makes the FIRST claim exclusive, but replacing a stale marker
+    is a read-then-write: two siblings can both read the old timestamp and both
+    ``os.replace`` it. An OS lock is released when its holder dies, so a crash never
+    wedges the claim. Degrades to unlocked if the lock cannot be taken — the
+    pre-existing race, never a lost greeting.
+    """
+    handle = None
+    try:
+        handle = open(marker.with_suffix(marker.suffix + ".lock"), "a+b")  # noqa: SIM115
+        if sys.platform == "win32":
+            import msvcrt  # noqa: PLC0415
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)  # ~10 s, then OSError
+        else:
+            import fcntl  # noqa: PLC0415
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    except OSError as exc:
+        logger.debug("boot greeting lock unavailable, claiming unlocked: %s", exc)
+        if handle is not None:
+            handle.close()
+            handle = None
+    try:
+        yield
+    finally:
+        if handle is not None:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt  # noqa: PLC0415
+
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl  # noqa: PLC0415
+
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass  # closing the handle releases it anyway
+            handle.close()
+
+
 def claim_boot_greeting(*, now: float | None = None) -> bool:
     """Claim the right to greet, for this boot, across every navig process.
 
@@ -156,24 +206,25 @@ def claim_boot_greeting(*, now: float | None = None) -> bool:
     path = _marker_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with open(path, "x", encoding="utf-8") as fh:
-                fh.write(str(ts))
-            return True
-        except FileExistsError:
+        with _claim_lock(path):
             try:
-                age = ts - float(path.read_text(encoding="utf-8").strip() or 0)
-            except (OSError, ValueError):
-                age = float("inf")     # unreadable marker: treat as stale
-            if age < _dedupe_sec():
-                return False
-            # Stale: replace it and greet. os.replace is atomic, so a sibling
-            # arriving mid-swap sees either the old or the new marker, never a
-            # half-written one.
-            tmp = path.with_suffix(".claim.tmp")
-            tmp.write_text(str(ts), encoding="utf-8")
-            os.replace(tmp, path)
-            return True
+                with open(path, "x", encoding="utf-8") as fh:
+                    fh.write(str(ts))
+                return True
+            except FileExistsError:
+                try:
+                    age = ts - float(path.read_text(encoding="utf-8").strip() or 0)
+                except (OSError, ValueError):
+                    age = float("inf")     # unreadable marker: treat as stale
+                if age < _dedupe_sec():
+                    return False
+                # Stale: replace it and greet. The lock makes this check-and-replace
+                # exclusive; os.replace keeps an unlocked reader from seeing a
+                # half-written marker.
+                tmp = path.with_suffix(".claim.tmp")
+                tmp.write_text(str(ts), encoding="utf-8")
+                os.replace(tmp, path)
+                return True
     except OSError:
         logger.debug("boot greeting claim could not be recorded; greeting anyway",
                      exc_info=True)

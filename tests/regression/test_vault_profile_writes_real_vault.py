@@ -164,3 +164,24 @@ def test_config_set_leaves_an_unreadable_vault_credential_alone(tmp_path, monkey
         assert after.encrypted_blob == before.encrypted_blob
     finally:
         v._store.close()
+
+
+def test_the_hyphen_api_key_spelling_reaches_the_provider_credential(vault):
+    """`openai/api-key` is what provider manifests advertise; it used to become an
+    own-path secret that `get_api_key("openai")` (the LLM router's read) never saw."""
+    res = runner.invoke(vault_app, ["set", "openai/api-key", "sk-HYPHEN"])
+    assert res.exit_code == 0, res.output
+    assert vault.get_api_key("openai") == "sk-HYPHEN"
+
+
+def test_a_dotted_get_answers_from_the_profile_asked_for(vault):
+    """`vault set` mirrors a dotted path to ONE unscoped label for every profile, so
+    reading the label first returned whichever profile was written last."""
+    for value, profile in (("DEFAULT_ID", "default"), ("SANDBOX_ID", "sandbox")):
+        res = runner.invoke(vault_app, ["set", "telegram.user_id", value, "--profile", profile])
+        assert res.exit_code == 0, res.output
+    res = runner.invoke(vault_app, ["get", "telegram.user_id", "--profile", "default", "--raw"])
+    assert res.exit_code == 0, res.output
+    assert res.stdout.strip() == "DEFAULT_ID"
+    res = runner.invoke(vault_app, ["get", "telegram.user_id", "--profile", "sandbox", "--raw"])
+    assert res.stdout.strip() == "SANDBOX_ID"

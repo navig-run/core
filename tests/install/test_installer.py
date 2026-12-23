@@ -702,3 +702,16 @@ class TestProfileCoverage:
         from navig.installer.profiles import PROFILE_MODULES
 
         assert "tray" in PROFILE_MODULES["system_deep"]
+
+
+@pytest.mark.parametrize("shell", ["sh", "dash", "ksh", "ash"])
+def test_a_posix_login_shell_keeps_its_own_profile_beside_bash_leftovers(
+    tmp_path, monkeypatch, shell
+):
+    from navig.installer.modules import shell_integration as si
+
+    for name in (".profile", ".bashrc", ".bash_profile"):
+        (tmp_path / name).write_text("# mine\n", encoding="utf-8")
+    monkeypatch.setattr(si.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(si, "_login_shell_name", lambda: shell)
+    assert si._shell_rc_candidates() == [tmp_path / ".profile"]

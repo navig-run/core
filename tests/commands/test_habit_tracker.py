@@ -230,6 +230,12 @@ class TestHabitToday:
         result = CliRunner().invoke(habit_app, ["today"])
         assert result.exit_code == 0
 
+    def test_bad_date_is_an_error_not_an_empty_day(self, tracker):
+        """A typo must not read as "Nothing logged" + "all open" at exit 0."""
+        result = CliRunner().invoke(habit_app, ["today", "--date", "2026-13-01"])
+        assert result.exit_code == 1
+        assert "Nothing logged" not in result.output
+
 
 class TestTrackerPathResolution:
     """Which habits.csv an invocation means.

@@ -61,7 +61,7 @@ def test_parse_at_returns_none_for_what_it_cannot_read(phrase):
         ("0 11 9 10 *", (9, 10)),  # the incident: oliviers:relance-rappel
         ("0 18 30 9 *", (30, 9)),
         ("0 9 7 10 *", (7, 10)),
-        ("0 9 7 10 1", (7, 10)),  # a weekday on top does not make it recur more
+        ("0 9 7 10 */1", (7, 10)),  # a starred weekday is unrestricted: still one date
     ],
 )
 def test_a_literal_day_and_month_is_a_yearly_pin(schedule, pin):
@@ -78,6 +78,7 @@ def test_a_literal_day_and_month_is_a_yearly_pin(schedule, pin):
         "0 9 1 1,4,7,10 *",  # quarterly
         "0 9 * 10 *",  # every day in October
         "0 9 1-7 10 *",
+        "0 9 7 10 1",  # DOM/DOW OR: 7 October AND every Monday in October
         "every 30 minutes",
         "daily at 9am",
         "",
@@ -139,6 +140,17 @@ def test_todo_add_at_unreadable_is_refused_not_stored(todo_cli):
     result = CliRunner().invoke(app, ["add", "something", "--at", "whenever"])
     assert result.exit_code == 1
     assert store.created == []
+
+
+def test_todo_when_in_the_past_is_refused_and_the_date_kept(todo_cli):
+    app, store = todo_cli
+    row = {"id": "t1", "title": "dentist", "due_at": "2026-10-20T07:00:00.000Z"}
+    updates: list[dict] = []
+    store.get_todo = lambda tid: row if tid == "t1" else None
+    store.update_todo = lambda tid, fields: updates.append(fields) or {**row, **fields}
+    result = CliRunner().invoke(app, ["when", "t1", "2020-01-01T09:00"])
+    assert result.exit_code == 1, result.output
+    assert updates == []   # due_at untouched, future reminders not re-synced away
 
 
 # ── navig cron add ──────────────────────────────────────────────────────────

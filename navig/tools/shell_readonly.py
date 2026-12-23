@@ -288,6 +288,17 @@ _WRITE_FLAGS_FOR: dict[str, re.Pattern[str]] = {
         r"^-(delete|exec|execdir|ok|okdir|fls|fprint\d*|fprintf)$",
         re.I,
     ),
+    # curl takes short flags CLUSTERED and with the value ATTACHED: `-sSo /tmp/f`,
+    # `-o/tmp/f`, `-sLO` all write a file, and the exact-token `-o` rule above sees
+    # none of them. So any short cluster containing a writing/uploading letter rejects
+    # (o O output, d data, X request, T upload, F form, D dump-header, c cookie-jar,
+    # K config — a config file can set `output`). Case-sensitive on purpose: `-b`
+    # reads cookies, `-C` resumes. The long forms below write a file too.
+    "curl": re.compile(
+        r"^(-[A-Za-z0-9]*[oOdXTFDcK]|--(dump-header|cookie-jar|config|trace|trace-ascii|"
+        r"stderr|libcurl|output-dir|create-dirs|etag-save|hsts|alt-svc|remote-name-all|"
+        r"remote-header-name)(=.*)?$)"
+    ),
 }
 #: Verbs whose own grammar reuses a generic write flag for something harmless. `find`'s
 #: `-o` is its logical OR and `-d` its depth-first switch; read as curl's `-o FILE` and
@@ -309,6 +320,17 @@ def _has_write_flag(verb: str, rest: list[str]) -> bool:
     return per_verb is not None and any(per_verb.match(a) for a in rest)
 
 
+
+#: `ip OBJECT [COMMAND]` — the COMMAND decides. `ip link set eth0 down`,
+#: `ip route add …`, `ip addr flush …` are allow-listed-verb writes; only these
+#: commands (or none, which means `show`) print. Single-letter abbreviations are
+#: left out on purpose: iproute2 resolves them by prefix, and `s` can mean `set`.
+_IP_READ_COMMANDS: frozenset[str] = frozenset({"show", "list", "lst", "ls", "sh", "get"})
+#: `ip` global options that consume the next token. `-b`/`-batch` run a FILE of
+#: commands and `-force` keeps going on errors in one, so those reject outright.
+_IP_VALUE_OPTS: frozenset[str] = frozenset(
+    {"-n", "-netns", "-f", "-family", "-rc", "-rcvbuf", "-l", "-loops"}
+)
 #: Shell composition and redirection — `bash_exec` has no shell, but a model that
 #: writes these wanted one, and composition can write.
 _COMPOSITION_RE = re.compile(r"(\|\||&&|;|\||>|<|`|\$\()")
@@ -575,12 +597,25 @@ def _segment_is_read_only(segment: str, _depth: int = 0) -> bool:
         return False
     if _has_write_flag(verb, rest):
         return False
+    if verb == "awk" and not _awk_is_read(rest):
+        return False
+    if verb == "env":
+        return _env_is_read(rest, _depth)
     if verb == "navig":
         return _navig_is_read(rest)
     if verb == "git":
         return _git_is_read(rest)
     if verb == "gh":
         return _gh_is_read(rest)
+    if verb == "ip":
+        return _ip_is_read(rest)
+    if verb == "route":
+        # bare `route` / `route -n` / Windows `route print` list; add/del/change write.
+        words = [a.lower() for a in rest if not a.startswith("-")]
+        return not words or words == ["print"]
+    if verb == "ifconfig":
+        # bare / `-a` / one interface name print; `ifconfig eth0 down|up|<addr>` writes.
+        return len([a for a in rest if not a.startswith("-")]) <= 1
     if verb in _READ_ONLY_SUBCOMMANDS:
         subs = _READ_ONLY_SUBCOMMANDS[verb]
         if verb == "wmic":  # `wmic <alias> [where …] get|list …` — the verb sits later
@@ -590,6 +625,56 @@ def _segment_is_read_only(segment: str, _depth: int = 0) -> bool:
         first = next((a for a in rest if not a.startswith("-")), None)
         return first is not None and first.lower() in subs
     return verb in _READ_ONLY_VERBS
+
+
+#: awk options that load code from elsewhere (or edit in place: gawk `-i inplace`),
+#: so the program cannot be judged from the command line.
+_AWK_CODE_FLAGS_RE = re.compile(r"^(-[filE]|--(file|include|load|exec)(=.*)?$)")
+#: An awk program that calls system() runs an arbitrary command. Output and
+#: input pipes (`print | "sh"`, `"cmd" | getline`) and `>` redirects are already
+#: rejected as composition before a segment reaches here.
+_AWK_SYSTEM_RE = re.compile(r"\bsystem\s*\(")
+
+
+def _awk_is_read(rest: list[str]) -> bool:
+    """False when the awk program can run commands or comes from a file."""
+    if any(_AWK_CODE_FLAGS_RE.match(a) for a in rest):
+        return False
+    return not any(_AWK_SYSTEM_RE.search(a) for a in rest)
+
+
+def _env_command(rest: list[str]) -> list[str] | None:
+    """The command `env` would run (``[]`` when it only prints), or None when an
+    option is not one we can account for (``-S`` splits a string into a command,
+    ``-C`` changes directory, …)."""
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        if a in ("-i", "--ignore-environment", "-0", "--null", "-"):
+            i += 1
+        elif a in ("-u", "--unset"):
+            i += 2
+        elif a.startswith("--unset="):
+            i += 1
+        elif a.startswith("-"):
+            return None
+        elif re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", a):
+            i += 1
+        else:
+            break
+    return rest[i:]
+
+
+def _env_is_read(rest: list[str], _depth: int = 0) -> bool:
+    """`env` alone prints; `env [VAR=v…] CMD …` RUNS CMD, so CMD is what decides."""
+    cmd = _env_command(rest)
+    if cmd is None:
+        return False
+    if not cmd:
+        return True
+    if _depth >= _UNWRAP_MAX_DEPTH:
+        return False
+    return _segment_is_read_only(shlex.join(cmd), _depth + 1)
 
 
 def _git_is_read(rest: list[str]) -> bool:
@@ -633,6 +718,30 @@ def _git_is_read(rest: list[str]) -> bool:
         # bare `git stash` SAVES the working tree — only list/show are reads.
         return bool(words) and words[0] in ("list", "show")
     return False
+
+
+def _ip_is_read(rest: list[str]) -> bool:
+    """`ip [OPTIONS] OBJECT [COMMAND …]` — only a listing COMMAND (or none) is a read."""
+    words: list[str] = []
+    i = 0
+    while i < len(rest):
+        a = rest[i]
+        low = a.lower()
+        if low in ("-b", "-batch", "-force") or low.startswith("-batch="):
+            return False  # reads commands from a file — cannot be judged from here
+        if low in _IP_VALUE_OPTS:
+            i += 2
+            continue
+        if a.startswith("-"):
+            i += 1
+            continue
+        words.append(low)
+        if len(words) == 2:
+            break
+        i += 1
+    if len(words) < 2:
+        return True  # bare `ip` prints usage; `ip addr` means `ip addr show`
+    return words[1] in _IP_READ_COMMANDS
 
 
 def _gh_is_read(rest: list[str]) -> bool:
@@ -719,9 +828,16 @@ def _single_reason(segment: str, _depth: int = 0) -> str:
         return f"`{verb}` changes state"
     if _has_write_flag(verb, rest):
         return "carries a flag that writes"
+    if verb == "awk" and not _awk_is_read(rest):
+        return "the awk program can run commands (system()) or is loaded from a file"
+    if verb == "env" and not _env_is_read(rest, _depth):
+        cmd = _env_command(rest)
+        if cmd is None:
+            return "`env` carries an option that can run a command"
+        return f"`env` runs `{' '.join(cmd)}`, which is not a read"
     if verb == "navig":
         return "not a read-only navig verb (status/list/show/doctor/…)"
-    if verb in ("git", "gh"):
+    if verb in ("git", "gh", "ip", "route", "ifconfig"):
         return f"not a read-only `{verb}` sub-command"
     if verb in _READ_ONLY_SUBCOMMANDS:
         return f"not a read-only `{verb}` sub-command"

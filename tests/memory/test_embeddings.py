@@ -290,6 +290,28 @@ class TestCachedEmbeddingProvider:
         assert _key("text0") in c._cache  # survived — it was refreshed by the read
         assert _key("text1") not in c._cache  # now the oldest → evicted
 
+    def test_oversized_cache_file_is_trimmed_on_disk_at_load(self, tmp_path, monkeypatch):
+        """Trimming only in memory left an unbounded file on disk for a hit-only process."""
+        cache_file = tmp_path / "embeddings_cache.json"
+        cache_file.write_text(json.dumps({f"k{i}": [float(i)] for i in range(10)}))
+        monkeypatch.setattr(CachedEmbeddingProvider, "_MAX_ENTRIES", 4)
+
+        base = self._mock_base()
+        CachedEmbeddingProvider(base, cache_dir=tmp_path)
+
+        data = json.loads(cache_file.read_text())
+        assert list(data) == ["k6", "k7", "k8", "k9"]  # most-recent kept, on disk
+        base.embed_text.assert_not_called()
+
+    def test_cache_within_the_cap_is_not_rewritten_at_load(self, tmp_path):
+        cache_file = tmp_path / "embeddings_cache.json"
+        original = json.dumps({"k0": [0.0]})
+        cache_file.write_text(original)
+
+        CachedEmbeddingProvider(self._mock_base(), cache_dir=tmp_path)
+
+        assert cache_file.read_text() == original
+
 
 # ──────────────────────────────────────────────────────────────────────
 # get_embedding_provider factory

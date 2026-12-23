@@ -128,9 +128,17 @@ def test_list_worktrees_reads_the_lock_reason(repo: Path) -> None:
 # ── remove: a dead add's lock is cleared; any other lock is named ────────────
 
 
+def _backdate_lock(repo: Path, name: str, minutes: float = 60) -> None:
+    """Age git's worktree lock file past the dead-add grace period."""
+    locked = repo / ".git" / "worktrees" / name / "locked"
+    old = time.time() - minutes * 60
+    os.utime(locked, (old, old))
+
+
 def test_remove_clears_the_lock_a_dead_add_left_behind(repo: Path) -> None:
     wt = _worktree(repo, "dead-add")
     _run("worktree", "lock", "--reason", "initializing", str(wt), cwd=repo)
+    _backdate_lock(repo, "dead-add")
     result = runner.invoke(repo_app, ["remove", "dead-add", "--repo", str(repo)])
     assert result.exit_code == 0, result.output
     assert not wt.exists()
@@ -215,9 +223,33 @@ def test_remove_still_protects_uncommitted_work_after_unlocking(repo: Path) -> N
     wt = _worktree(repo, "dirty-dead")
     (wt / "wip.txt").write_text("unsaved\n", encoding="utf-8")
     _run("worktree", "lock", "--reason", "initializing", str(wt), cwd=repo)
+    _backdate_lock(repo, "dirty-dead")
     result = runner.invoke(repo_app, ["remove", "dirty-dead", "--repo", str(repo)])
     assert result.exit_code == 1
     assert "--force" in result.output and wt.exists()
+
+
+def test_remove_refuses_a_fresh_initializing_lock(repo: Path) -> None:
+    """A fresh "initializing" lock may be a `git worktree add` still checking out — run
+    from the repo root, so no process sits inside the worktree to give it away. Unlocking
+    it would let `worktree remove` delete the directory under the live add."""
+    wt = _worktree(repo, "adding")
+    _run("worktree", "lock", "--reason", "initializing", str(wt), cwd=repo)
+    result = runner.invoke(repo_app, ["remove", "adding", "--repo", str(repo)])
+    assert result.exit_code == 1
+    assert "still initializing" in result.output
+    assert wt.exists()
+    by_name = {w["path"].name: w for w in list_worktrees(repo)}
+    assert by_name["adding"]["locked"] == "initializing", "the live add's lock must stay"
+
+
+def test_remove_force_clears_a_fresh_initializing_lock(repo: Path) -> None:
+    """`repo new` tells the operator to `--force` right after its own add timed out."""
+    wt = _worktree(repo, "timed-out")
+    _run("worktree", "lock", "--reason", "initializing", str(wt), cwd=repo)
+    result = runner.invoke(repo_app, ["remove", "timed-out", "--force", "--repo", str(repo)])
+    assert result.exit_code == 0, result.output
+    assert not wt.exists()
 
 
 # ── new: a timeout says what is on disk ──────────────────────────────────────

@@ -353,6 +353,26 @@ async def test_approve_collision_gets_unique_name(space):
     assert (target / "wire_routes_1.md").read_text(encoding="utf-8") == TASK_MD
 
 
+async def test_approve_fails_and_rolls_back_when_the_source_cannot_be_marked_done(
+    space, monkeypatch
+):
+    """A locked inbox file left the source pending while the API said "approved", so
+    every retry routed another copy. The copy is undone and the call fails."""
+    from navig.plans.review_queue import ReviewQueue
+
+    monkeypatch.setattr(ReviewQueue, "set_state", lambda self, name, state: None)
+    async with TestClient(TestServer(_app())) as client:
+        status, _ = await _post(
+            client, "/api/deck/inbox/review/approve", {"name": "wire_routes.md"}
+        )
+    assert status == 500
+    routed = space / ".navig" / "plans" / "tasks" / "active"
+    assert not list(routed.glob("*.md")), "the routed copy survived a failed approval"
+    assert (space / ".navig" / "inbox" / "wire_routes.md").is_file()
+    queue = space / ".navig" / "staging" / "reconciliation_queue.json"
+    assert not queue.exists() or '"approved"' not in queue.read_text(encoding="utf-8")
+
+
 # ── Reject / requeue ─────────────────────────────────────────────────────────
 
 

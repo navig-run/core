@@ -152,9 +152,11 @@ def detect(platform: str, run: Runner) -> PackageManager | None:
     raising: the caller's answer is still "I do not know which manager this is", and
     :func:`unsupported_reason` says so.
     """
+    # cmd.exe and PowerShell have no `command -v`; where.exe works in both.
+    probe = "where.exe" if platform == "windows" else "command -v"
     for binary, manager in _PROBES.get(platform, ()):
         try:
-            code, out = run(f"command -v {binary}")
+            code, out = run(f"{probe} {binary}")
         except Exception:  # noqa: BLE001 — a failed probe is an absent manager
             return None
         if code == 0 and str(out).strip():

@@ -159,6 +159,32 @@ async def _authorize_registration(
     )
 
 
+def _connect_shape_error(data: dict) -> str | None:
+    """Why a ``POST /mcp/connect`` body has the wrong shape, or ``None`` when it is fine.
+
+    A missing ``name`` is left to the ``KeyError`` handler so its message stays
+    "Missing required field".
+    """
+    name = data.get("name")
+    if "name" in data and (not isinstance(name, str) or not name.strip()):
+        return "name must be a non-empty string"
+    command = data.get("command")
+    if isinstance(command, list):
+        if not command or not all(isinstance(a, str) and a for a in command):
+            return "command must be a string or a non-empty list of strings"
+    elif command is not None and not isinstance(command, str):
+        return "command must be a string or a non-empty list of strings"
+    args = data.get("args")
+    if args is not None and (
+        not isinstance(args, list) or not all(isinstance(a, str) for a in args)
+    ):
+        return "args must be a list of strings"
+    url = data.get("url")
+    if url is not None and not isinstance(url, str):
+        return "url must be a string"
+    return None
+
+
 def _connect(gw):
     async def h(r):
         auth = require_bearer_auth(r, gw)
@@ -171,13 +197,39 @@ def _connect(gw):
             from navig.mcp.client import MCPClientConfig
 
             data = await r.json()
+            if not isinstance(data, dict):
+                return json_error_response(
+                    "Request body must be a JSON object", status=400, code="validation_error"
+                )
+            # Shape-check BEFORE the approval prompt: this route is an approval
+            # boundary, and an unchecked shape made the prompt and the exec disagree
+            # (a list `command` reached StdioTransport as a list; a string `args` was
+            # splatted into one argv entry per character).
+            invalid = _connect_shape_error(data)
+            if invalid is not None:
+                return json_error_response(invalid, status=400, code="validation_error")
+            command = data.get("command")
+            args = list(data.get("args") or [])
+            if isinstance(command, list):
+                # Flatten to argv[0] + argv[1:] so the operator approves exactly what
+                # StdioTransport will execute.
+                command, args = command[0], [*command[1:], *args]
+            data = {**data, "command": command, "args": args}
             # add_client() takes ONE MCPClientConfig — the old name=/command=/url=
             # keywords raised TypeError, so every connect failed with a 500.
-            command = data.get("command")
             url = data.get("url")
-            # transport defaults to "stdio"; a url-only request means an HTTP server,
-            # which would otherwise build a stdio transport with no command.
-            transport = data.get("transport") or ("sse" if url and not command else "stdio")
+            # transport defaults to "stdio"; a url-only request means a remote server,
+            # which would otherwise build a stdio transport with no command. Its
+            # scheme picks which: ws(s):// is a WebSocket server (an SSE transport
+            # never completes against it), anything else the HTTP/SSE transport —
+            # the same rule as MCPClientConfig.from_server_entry.
+            transport = data.get("transport")
+            if not transport:
+                if url and not command:
+                    is_ws = str(url).lower().startswith(("ws://", "wss://"))
+                    transport = "websocket" if is_ws else "sse"
+                else:
+                    transport = "stdio"
 
             denial = await _authorize_registration(data, command, url, transport)
             if denial is not None:
@@ -187,7 +239,7 @@ def _connect(gw):
                 MCPClientConfig(
                     id=data["name"],
                     command=command,
-                    args=data.get("args", []),
+                    args=args,
                     url=url,
                     transport=transport,
                 )

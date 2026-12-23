@@ -61,7 +61,9 @@ bash tools/release.sh 3.26.0 --publish            # everything below
    `pyproject.toml` carries exactly the version you named (else it points you at
    `version_bump.py`; a tag over a wheel of another version is the one mistake you cannot
    take back).
-2. **Changelog** rotated under `## [X.Y.Z]` (a no-op after `version_bump`) + manifests, committed.
+2. **Changelog** rotated under `## [X.Y.Z]` (a no-op after `version_bump`) + manifests + the
+   site snapshots (`cli-reference`, `bay-catalog`, from the release tree's own manifest),
+   committed — so the tagged commit passes `test_site_snapshot_matches_release.py`.
 3. **Build** wheel + sdist, `twine check`, prove the wheel is `navig-X.Y.Z-*.whl`, then the
    **real-install smoke** (`scripts/verify-install.mjs`: install into a clean venv and drive
    it — the gate every repo-side check cannot be). `--skip-verify` skips only that.
@@ -82,12 +84,13 @@ body from the same writer and refuses a tag whose `pyproject.toml` says another 
 
 ### Quick bump commands (maintainers)
 
-Use the helper script to bump `pyproject.toml` and create/push a tag in one command:
+Use the helper script to bump `pyproject.toml` in one release commit. It does not tag:
+`release.sh` refuses a tag that already exists, and tags and pushes main itself.
 
 ```bash
-python tools/version_bump.py bump patch --commit --tag --push
-python tools/version_bump.py bump minor --commit --tag --push
-python tools/version_bump.py bump major --commit --tag --push
+python tools/version_bump.py bump patch --commit
+python tools/version_bump.py bump minor --commit
+python tools/version_bump.py bump major --commit
 ```
 
 Optional npm-style shortcuts are available at repo root:
@@ -101,7 +104,7 @@ npm run release:big
 
 Command mapping:
 
-- `release:normal` → patch bump (`X.Y.Z` -> `X.Y.(Z+1)`) — folds `changelog.d/` fragments, rotates `[Unreleased]` under the new version, bumps `pyproject.toml`, syncs `latest.json`, commits (one commit, all of it), tags, pushes main **and** the tag. Then `bash tools/release.sh X.Y.Z --publish` builds, verifies, publishes and creates the release.
+- `release:normal` → patch bump (`X.Y.Z` -> `X.Y.(Z+1)`) — folds `changelog.d/` fragments, rotates `[Unreleased]` under the new version, bumps `pyproject.toml`, syncs `latest.json`, commits (one commit, all of it) — no tag, no push. Then `bash tools/release.sh X.Y.Z --publish` builds, verifies, pushes main, tags, publishes and creates the release.
 - `release:minor` → minor bump (`X.Y.Z` -> `X.(Y+1).0`)
 - `release:big` → major bump (`X.Y.Z` -> `(X+1).0.0`)
 - `release:dry` → preview next patch version only (no file or git changes)
@@ -127,13 +130,11 @@ npm run version:sync
 - [ ] **Update documentation** if needed:
   - Installation instructions
   - Breaking change migration guides
-- [ ] **Refresh the site's published snapshot** — `cd web/www && npm run sync:site`, then
-  commit `content/cli-reference.generated.json`, `content/bay-catalog.generated.json`,
-  `public/latest.json` (and `core/navig/data/bay-catalog.json`). These are what
-  navig.run documents; they must describe the **released** CLI, so this is the one
-  moment to regenerate and commit them. Run between releases, the builders overwrite
-  the committed files and print a ⚠ saying so — `git checkout -- <file>` puts the site
-  back on the shipped version.
+- The site's published snapshots (`content/cli-reference.generated.json`,
+  `content/bay-catalog.generated.json`, `core/navig/data/bay-catalog.json`) are
+  regenerated and committed by `release.sh` step 2, in the commit that is tagged. Run
+  between releases, the builders overwrite the committed files and print a ⚠ saying so —
+  `git checkout -- <file>` puts the site back on the shipped version.
 
 ## Hotfix Process
 

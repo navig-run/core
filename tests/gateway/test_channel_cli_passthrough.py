@@ -35,7 +35,10 @@ class _FakeAgent:
     def set_language_preferences(self, detected_language="", last_detected_language=""):
         pass
 
-    async def chat(self, message, tier_override="", *, on_partial=None, effort=""):
+    async def chat(
+        self, message, tier_override="", *, on_partial=None, effort="", session_key=""
+    ):
+        self.chat_session_key = session_key
         self.chats.append(message)
         return "agent-reply"
 

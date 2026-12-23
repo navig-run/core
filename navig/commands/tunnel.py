@@ -40,7 +40,7 @@ def start_tunnel(options: dict[str, Any]):
         ch.info("  2. Restart tunnel: navig tunnel run")
         ch.info("  3. Check for zombie processes: ps aux | grep ssh")
         ch.info("  4. Verify SSH connection: ssh user@host 'echo test'")
-        ch.info("  5. Check server logs: navig logs show")
+        ch.info("  5. Check SSH server logs: navig logs show sshd")
         if options.get("verbose"):
             import traceback
 

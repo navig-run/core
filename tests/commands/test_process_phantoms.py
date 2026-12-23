@@ -131,3 +131,56 @@ def test_ppid_zero_is_the_system_not_an_orphan(monkeypatch):
     monkeypatch.setattr(P.psutil, "process_iter", lambda attrs=None: iter(procs))
     monkeypatch.setattr(P.psutil, "pid_exists", lambda pid: False)
     assert P.find_orphan_processes() == []
+
+
+# ── sample_cpu_delta: per process, not a tree total ──────────────────────────
+
+
+@pytest.mark.skipif(P.psutil is None, reason="psutil not installed")
+def test_a_worker_replaced_mid_sample_does_not_hide_the_new_one_s_cpu(monkeypatch):
+    """100 CPU-seconds leave with the old worker; the new one burnt 2. A tree
+    total goes negative, clamps to 0, and a live gate is named a leftover."""
+    from types import SimpleNamespace
+
+    class _Proc:
+        def __init__(self, pid, cpu, born, kids=()):
+            self.pid, self.cpu, self.born, self.kids = pid, cpu, born, list(kids)
+
+        def cpu_times(self):
+            return SimpleNamespace(user=self.cpu, system=0.0)
+
+        def create_time(self):
+            return self.born
+
+        def children(self, recursive=False):
+            return self.kids
+
+    root = _Proc(10, 1.0, 1.0, [_Proc(11, 100.0, 2.0)])
+
+    def _swap(_seconds):
+        root.kids = [_Proc(12, 2.0, 3.0)]
+
+    monkeypatch.setattr(P.psutil, "Process", lambda _pid: root)
+    monkeypatch.setattr(P.time, "sleep", _swap)
+    (row,) = P.sample_cpu_delta([{"pid": 10, "name": "node"}], seconds=1)
+    assert row["cpu_delta"] == 2.0
+    assert P.classify_phantoms([row])[0]["verdict"] == "working"
+
+
+# ── --json stays JSON ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("rows", [[], [{"pid": 10, "name": "node", "ppid": 1}]])
+def test_orphans_json_output_is_only_json(monkeypatch, rows):
+    import json
+
+    from typer.testing import CliRunner
+
+    from navig.cli import app
+
+    monkeypatch.setattr(P, "find_orphan_processes", lambda: [dict(r) for r in rows])
+    monkeypatch.setattr(P, "describe_processes", lambda r: r)
+    monkeypatch.setattr(P, "sample_cpu_delta", lambda r, seconds=0: r)
+    result = CliRunner().invoke(app, ["procs", "--orphans", "--json"])
+    assert result.exit_code == 0, result.output
+    assert [r["pid"] for r in json.loads(result.stdout)] == [r["pid"] for r in rows]

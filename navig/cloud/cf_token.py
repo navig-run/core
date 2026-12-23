@@ -146,7 +146,9 @@ def _vault_put_cloudflare(data: dict) -> bool:
             return False
         existing = vault.get("cloudflare", caller="lighthouse.persist")
         if existing is not None:
-            vault.update(existing.id, data=data)
+            # update() returns False when the credential vanished or its secret
+            # became unreadable mid-update: the token was NOT stored.
+            return bool(vault.update(existing.id, data=data))
         else:
             vault.add(
                 provider="cloudflare",

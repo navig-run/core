@@ -75,7 +75,7 @@ class _Registry:
         return _TOOL_OUTPUT
 
 
-async def _run_one_tool_turn(monkeypatch):
+async def _run_one_tool_turn(monkeypatch, **run_kwargs):
     """Drive one real agent turn: the model calls a tool, then answers."""
     from navig.agent.conv import ConversationalAgent as ConvAgent
     from navig.agent.speculative import get_speculative_executor  # noqa: F401
@@ -106,7 +106,9 @@ async def _run_one_tool_turn(monkeypatch):
     )
 
     agent = ConvAgent()
-    result = await agent.run_agentic(message="restart nginx on prod", max_iterations=5)
+    result = await agent.run_agentic(
+        message="restart nginx on prod", max_iterations=5, **run_kwargs
+    )
     return agent, result
 
 
@@ -140,6 +142,23 @@ async def test_tool_results_reach_the_index_when_enabled(monkeypatch) -> None:
     # "something was stored") is what proves event_kind_for_tool is reached through the
     # real loop, with the real tool name.
     assert hits[0].kind == "action"
+
+
+@pytest.mark.asyncio
+async def test_events_are_keyed_by_the_stable_session_key(monkeypatch) -> None:
+    """A rebuilt agent for the same chat gets a new random ``_session_id``; events keyed
+    by it would be unreachable after a flush or restart. The caller's key is stable."""
+    monkeypatch.setattr(
+        "navig.memory.session_index.session_index_enabled", lambda: True
+    )
+
+    agent, result = await _run_one_tool_turn(monkeypatch, session_key="chat-42")
+    assert result == "done"
+
+    index = get_session_index()
+    assert index is not None
+    assert index.search("chat-42", "nginx prod-web-01"), "not keyed by the session key"
+    assert index.stats(agent._session_id)["events"] == 0
 
 
 @pytest.mark.asyncio

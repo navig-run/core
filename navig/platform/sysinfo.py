@@ -46,13 +46,16 @@ _MACOS: dict[str, str] = {
     ),
     "cpu_cores": "sysctl -n hw.ncpu 2>/dev/null",
     "memory_total": "sysctl -n hw.memsize 2>/dev/null | awk '{printf \"%.1fG\", $1/1073741824}'",
+    # The page size comes from vm_stat's own header: 16 KiB on Apple Silicon.
     "memory_used": (
-        'vm_stat | awk \'/Pages active/ {gsub(/\\./,"",$3); a=$3} '
+        'vm_stat | awk \'/page size of/ {for (i=1; i<NF; i++) if ($i=="of") p=$(i+1)} '
+        '/Pages active/ {gsub(/\\./,"",$3); a=$3} '
         '/Pages wired/ {gsub(/\\./,"",$4); w=$4} '
-        'END {printf "%.1fG", (a+w)*4096/1073741824}\''
+        'END {printf "%.1fG", (a+w)*p/1073741824}\''
     ),
     "memory_free": (
-        'vm_stat | awk \'/Pages free/ {gsub(/\\./,"",$3); printf "%.1fG", $3*4096/1073741824}\''
+        'vm_stat | awk \'/page size of/ {for (i=1; i<NF; i++) if ($i=="of") p=$(i+1)} '
+        '/Pages free/ {gsub(/\\./,"",$3); printf "%.1fG", $3*p/1073741824}\''
     ),
     "disk_root": 'df -h / | awk \'NR==2 {print $3"/"$2" ("$5" used)"}\'',
 }
@@ -73,16 +76,16 @@ _WINDOWS: dict[str, str] = {
     "cpu_model": f'{_PS} "(Get-CimInstance Win32_Processor).Name"',
     "cpu_cores": f'{_PS} "$env:NUMBER_OF_PROCESSORS"',
     "memory_total": (
-        f'{_PS} ""{{0:N1}}G" -f ((Get-CimInstance Win32_OperatingSystem)'
+        f"{_PS} \"'{{0:N1}}G' -f ((Get-CimInstance Win32_OperatingSystem)"
         f'.TotalVisibleMemorySize/1MB)"'
     ),
     "memory_used": (
-        f'{_PS} ""{{0:N1}}G" -f (((Get-CimInstance Win32_OperatingSystem)'
+        f"{_PS} \"'{{0:N1}}G' -f (((Get-CimInstance Win32_OperatingSystem)"
         f".TotalVisibleMemorySize - (Get-CimInstance Win32_OperatingSystem)"
         f'.FreePhysicalMemory)/1MB)"'
     ),
     "memory_free": (
-        f'{_PS} ""{{0:N1}}G" -f ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB)"'
+        f"{_PS} \"'{{0:N1}}G' -f ((Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB)\""
     ),
     "disk_root": (
         f"{_PS} \"$d=Get-PSDrive C; '{{0:N1}}G/{{1:N1}}G ({{2:N0}}% used)' -f "

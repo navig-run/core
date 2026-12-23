@@ -112,6 +112,8 @@ def test_a_stopped_daemon_is_not_a_green_tick(monkeypatch, tmp_path) -> None:
     row = _row(doctor.check_logs(), "daemon log path")
     assert row[1] is False
     assert "not running" in row.detail
+    # Its future location depends on the launch cwd: never predict the global path.
+    assert str(tmp_path / "navig.log") not in row.detail
 
 
 def test_missing_psutil_degrades_instead_of_crashing(monkeypatch, tmp_path) -> None:

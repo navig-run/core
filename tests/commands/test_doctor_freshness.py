@@ -189,3 +189,47 @@ def test_build_date_unreadable_falls_back_to_a_version_match(monkeypatch):
     _icon, ok, text = rows[0]
     assert ok is True, "equal versions are a verified claim even without a build date"
     assert "9.9.9" in text and "wheels carry no commit" in text
+
+def test_compares_against_the_daemons_recorded_source_dir(monkeypatch, tmp_path):
+    """Doctor run from worktree B must judge the daemon by the checkout it booted from (A)."""
+    daemon_src = tmp_path / "checkout-a" / "core"
+    daemon_src.mkdir(parents=True)
+    _patch_daemon(
+        monkeypatch,
+        running=True,
+        state={"boot_code": {"commit": "a" * 40, "branch": "main", "src": str(daemon_src)}},
+    )
+    seen = []
+
+    def fake_head(src):
+        seen.append(src)
+        return ("a" * 40, "aaaaaaa") if src == daemon_src else ("b" * 40, "bbbbbbb")
+
+    monkeypatch.setattr(doctor, "_git_head", fake_head)
+    monkeypatch.setattr(doctor, "_git_count", lambda _src, _rng: None)
+    (row,) = doctor.check_daemon_freshness()
+    assert seen == [daemon_src]
+    assert row[1] is True and "running current commit" in row[2]
+
+
+def test_a_reinstall_after_boot_is_stale_even_at_the_same_version(monkeypatch):
+    boot = {**_pip_boot(), "build_time": 1_700_000_000.0}
+    _patch_daemon(monkeypatch, running=True, state={"boot_code": boot})
+    _checkout(monkeypatch)
+    monkeypatch.setattr(doctor, "_installed_build_time", lambda _b: 1_700_900_000.0)
+    monkeypatch.setattr(doctor, "_core_last_change", lambda _src: 1_700_500_000)
+    import navig as _nav
+
+    monkeypatch.setattr(_nav, "__version__", "9.9.9", raising=False)
+    _icon, ok, text = doctor.check_daemon_freshness()[0]
+    assert ok is False and "reinstalled" in text
+
+
+def test_a_wheel_only_upgrade_is_not_told_to_rebuild(monkeypatch):
+    _patch_daemon(monkeypatch, running=True, state={"boot_code": _pip_boot("3.20.0")})
+    monkeypatch.setattr(doctor, "_git_head", lambda _src: None)
+    import navig as _nav
+
+    monkeypatch.setattr(_nav, "__version__", "3.24.0", raising=False)
+    _icon, ok, text = doctor.check_daemon_freshness()[0]
+    assert ok is False and "Restart to load it" in text and "npm run" not in text

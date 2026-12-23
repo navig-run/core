@@ -204,6 +204,51 @@ def _is_entity_parse_error(description: str) -> bool:
     return "can't parse entities" in d or "can't find end of the entity" in d
 
 
+class PartialDelivery(dict):
+    """A long send that delivered a prefix and then had a part rejected.
+
+    FALSY, so ``if not sent`` still reads it as "not fully delivered", but NOT ``None``
+    (None means nothing went out, so a retry is safe). A caller that retries must check
+    ``.partial`` first: resending the whole body would duplicate the delivered prefix.
+    Carries the last delivered part's result plus ``delivered`` / ``total`` counts.
+    """
+
+    partial = True
+
+    def __bool__(self) -> bool:
+        return False
+
+
+def _voice_extension_on() -> bool:
+    """The Voice notes extension switch (STT and TTS both). Fails open."""
+    try:
+        from navig.gateway.channels.telegram_extensions import is_enabled
+
+        return is_enabled("voice")
+    except Exception:  # noqa: BLE001
+        logger.debug("voice extension state unreadable", exc_info=True)
+        return True
+
+
+def _webhook_origin(url: str) -> str:
+    """``scheme://host[:port]`` of a webhook URL — safe to log.
+
+    A webhook registered by another integration may carry its secret in the path or
+    query (navig's own voice bot builds token-bearing paths), and userinfo is a
+    credential by definition, so only the origin ever reaches the log.
+    """
+    try:
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if parts.port:
+            host = f"{host}:{parts.port}"
+        return f"{parts.scheme}://{host}" if parts.scheme and host else "<redacted>"
+    except ValueError:
+        return "<redacted>"
+
+
 def _should_retry_without_markup() -> bool:
     """Whether the last refused call is worth resending with ``parse_mode`` stripped.
 
@@ -311,9 +356,14 @@ def _strip_disabled_buttons(data: dict | None) -> dict | None:
             return data
         out = dict(data)
         if filtered is None:
-            # Every button was stripped. Drop the key entirely rather than send an
-            # empty inline_keyboard, which renders as a dead strip under the message.
-            out.pop("reply_markup", None)
+            if "message_id" in out or "inline_message_id" in out:
+                # An EDIT that omits reply_markup keeps the message's existing
+                # keyboard -- the disabled buttons would stay. Clear it explicitly.
+                out["reply_markup"] = {"inline_keyboard": []}
+            else:
+                # Every button was stripped. Drop the key entirely rather than send
+                # an empty inline_keyboard, which renders as a dead strip.
+                out.pop("reply_markup", None)
         else:
             out["reply_markup"] = filtered
         return out
@@ -445,8 +495,8 @@ _PHOTO_OCR_AGENT_CHARS = 4000
 #: Synthetic `text` for a photo sent with NO caption — what lets the bare-photo
 #: branch fall through to the normal pipeline (auth → mention gate → dispatch).
 #: Deliberately ≤2 words:
-#:   * classify_mode() short-circuits 1-2-word messages to TALK (never ACT/CODE,
-#:     the two modes that do NOT prepend photo_context) and the NL intent gate
+#:   * classify_mode() short-circuits 1-2-word messages to TALK (never ACT/CODE)
+#:     and the NL intent gate
 #:     (`word_count >= 3 or is_media_caption`) stays shut;
 #:   * date-free, so appointments.maybe_capture can never fire;
 #:   * not a reply-keyword and never starts with "/".
@@ -966,8 +1016,8 @@ class TelegramChannel:
                 self._notifier = TelegramNotifier(self, default_chat)
                 await self._notifier.start()
             logger.info("Telegram notifier started for chat %s", default_chat)
-        except Exception as e:
-            logger.error("Failed to start notifier: %s", e)
+        except Exception:
+            logger.exception("Failed to start notifier")
 
     async def stop(self, *, release_webhook: bool = True):
         """Stop the Telegram channel.
@@ -1044,6 +1094,10 @@ class TelegramChannel:
                             _API_CALL_MAX_RETRIES,
                             method,
                         )
+                        # A definite verdict, not a transport failure: an empty error
+                        # would tell the callers to resend without parse_mode, and a
+                        # resend that lands once the limit clears shows raw HTML tags.
+                        _LAST_API_ERROR.set("Too Many Requests: retry budget exhausted")
                         return None
                     # Get retry_after from response or use exponential backoff
                     retry_after = 1
@@ -1083,9 +1137,11 @@ class TelegramChannel:
                     # so the content still lands as a plain message — the same graceful
                     # degradation _send_into_business_chat gets from
                     # allow_sending_without_reply, applied to every _api_call reply path.
+                    # Not gated on _retry_count: that counter is the 429 budget, and a
+                    # send that was rate-limited three times must still fall back. The
+                    # stripped payload has no reply keys, so this recurses at most once.
                     if (
-                        _retry_count < _API_CALL_MAX_RETRIES
-                        and isinstance(data, dict)
+                        isinstance(data, dict)
                         and ("reply_to_message_id" in data or "reply_parameters" in data)
                         and (
                             "message to be replied not found" in _desc_l
@@ -1205,7 +1261,7 @@ class TelegramChannel:
                                 "Telegram webhook is registered (%s), so this "
                                 "process will not poll — updates arrive through "
                                 "the webhook. Re-checking every %ds.",
-                                url,
+                                _webhook_origin(url),
                                 int(_WEBHOOK_RECHECK_S),
                             )
                             # PARK. Only the probe runs in here — getUpdates is
@@ -1398,12 +1454,13 @@ class TelegramChannel:
         # poller, but not a RETRY: when a send reached Telegram and the settle step then
         # failed, the row was pushed 60 s forward and the same words arrived again (the
         # owner reported one reminder twice on 2026-10-26, one copy with raw markdown).
-        # Keyed on the chat and the exact message; a failed send gives the claim back.
+        # Keyed on the chat, the row and the message; a failed send gives the claim back.
         _already_shown: str | None = None
         try:
             from navig.notify import dedupe as _dedupe
 
-            _already_shown = _dedupe.payload_key("reminder", str(chat_id), msg)
+            # The row id too: two reminders may carry the same words on purpose.
+            _already_shown = _dedupe.payload_key("reminder", str(chat_id), str(reminder_id), msg)
             if not _dedupe.claim(_already_shown, 900):
                 logger.info(
                     "reminder id=%s already delivered in this window; closing it", reminder_id
@@ -1602,8 +1659,8 @@ class TelegramChannel:
         Telegram refuses a business post when the chat has had no recent activity or the
         connection lost its reply right. Retrying a refusal only repeats it, so the
         owner gets the ping in their DM — with a line saying where it was meant to go —
-        and the row is completed either way. With the `business` extension off, the DM
-        is the only target.
+        and the row is completed either way. With the `business` extension or the
+        shared list (`telegram.business.shared_todo`) off, the DM is the only target.
         """
         reminder_id = int(reminder.get("id") or 0)
         chat_id = int(reminder.get("chat_id") or 0)
@@ -1623,6 +1680,12 @@ class TelegramChannel:
             business_on = is_enabled("business")
         except Exception:  # noqa: BLE001
             logger.debug("business extension state unreadable", exc_info=True)
+        if business_on:
+            # The shared-list switch gates delivery too, not just the command: a ping
+            # scheduled before it was turned off must not still post into the chat.
+            from navig.telegram import biz_todo
+
+            business_on = biz_todo._enabled()
 
         sent = None
         if business_on:
@@ -1805,8 +1868,12 @@ class TelegramChannel:
             # only place that discards, and only when asked.
             "drop_pending_updates": self._drop_pending_on_webhook(),
         }
-        if self.webhook_secret:
-            params["secret_token"] = self.webhook_secret
+        if not self.webhook_secret:
+            # A webhook with no secret is an open door: handle_webhook_update refuses
+            # every pushed update that cannot prove where it came from. Give this one a
+            # secret before registering it, so Telegram sends it back with each update.
+            self.webhook_secret = self._mint_webhook_secret()
+        params["secret_token"] = self.webhook_secret
 
         # Seconds to wait between attempts; total attempts = len + 1 (~10s worst case).
         backoffs = (3, 7)
@@ -1837,6 +1904,31 @@ class TelegramChannel:
         else:
             logger.warning("Poll task already running — skipping duplicate")
 
+    def _mint_webhook_secret(self) -> str:
+        """A new webhook secret, saved for the next boot when the config can take it.
+
+        Saving is best-effort: this method is only called on the way into setWebhook,
+        which registers whatever secret this boot holds, so a secret that could not be
+        saved is simply minted again next time.
+        """
+        import secrets as _secrets
+
+        secret = _secrets.token_hex(24)
+        try:
+            from navig.core import Config, incidents
+
+            cfg = Config()
+            cfg.set("telegram.webhook_secret", secret, scope="global")
+            cfg.save(scope="global")
+            incidents.record(incidents.WEBHOOK_SECRET_MINTED)
+        except Exception:  # noqa: BLE001 — never block startup on persistence
+            logger.warning(
+                "Telegram webhook secret generated but not saved; a new one will be "
+                "registered on the next start",
+                exc_info=True,
+            )
+        return secret
+
     async def handle_webhook_update(self, update: dict, secret_header: str = "") -> bool:
         """
         Process a webhook update pushed by Telegram.
@@ -1849,10 +1941,26 @@ class TelegramChannel:
             secret_header: Value of the ``X-Telegram-Bot-Api-Secret-Token``
                            header sent by Telegram (for HMAC validation).
         """
-        # Validate secret token if configured. Constant-time compare to avoid a
-        # timing side-channel on the webhook secret (R9; mirrors the deck api_key
-        # hardening in gateway/deck/auth.py).
-        if self.webhook_secret and not hmac.compare_digest(secret_header or "", self.webhook_secret):
+        # The secret is the ONLY thing that says an update came from Telegram: the route
+        # is reachable by anything that can reach the port, and the sender id inside an
+        # update is whatever the sender wrote. So no configured secret means no pushed
+        # update is accepted. This check used to be skipped when no secret was set, which
+        # is every bot that long-polls: anyone on the network could POST an update
+        # carrying the operator's Telegram id and have it run as the operator.
+        # (A webhook registered by NAVIG always has a secret: _setup_webhook mints one.)
+        if not self.webhook_secret:
+            logger.warning(
+                "Pushed Telegram update refused: no telegram.webhook_secret is configured, "
+                "so its origin cannot be verified"
+            )
+            return False
+        # Constant-time compare to avoid a timing side-channel on the webhook secret (R9;
+        # mirrors the deck api_key hardening in gateway/deck/auth.py). Compared as bytes:
+        # compare_digest raises on non-ASCII text, and a header is attacker-chosen.
+        if not hmac.compare_digest(
+            (secret_header or "").encode("utf-8", "surrogatepass"),
+            self.webhook_secret.encode("utf-8", "surrogatepass"),
+        ):
             logger.warning("Webhook secret mismatch — rejecting update")
             return False
 
@@ -1874,8 +1982,14 @@ class TelegramChannel:
         # here — a forget-on-exception would re-run vision+agent on every retry
         # of a failing update). After the secret check so an unauthenticated POST
         # cannot poison the durable ledger.
+        # update_ids are bot-scoped: the key carries the bot id (the token's part before
+        # ":") so a replacement bot sharing dedup_updates.json never collides with the
+        # old bot's retained ids and gets its updates acked unprocessed.
         update_id = update.get("update_id")
-        if update_id is not None and self._update_dedupe.check_and_record(str(update_id)):
+        _bot_id = str(self.bot_token or "").split(":", 1)[0]
+        if update_id is not None and self._update_dedupe.check_and_record(
+            f"{_bot_id}:{update_id}"
+        ):
             logger.info(
                 "Duplicate telegram update_id=%s — already accepted, skipping replay",
                 update_id,
@@ -2273,26 +2387,46 @@ class TelegramChannel:
             # the extensions catalog as a pre-existing defect, and fixed here.
             if cb_data.startswith("app_use:"):
                 app_name_cb = cb_data[len("app_use:"):]
+                # Switch FIRST, then toast the outcome: a toast sent before the
+                # attempt said "Switched" even when the switch raised. A stale card
+                # can also name an app deleted since it rendered, and set_active_app()
+                # does not validate -- it would overwrite a good cache with a dead
+                # name, so check against the host the card was built for.
+                switched = False
+                gone = False
+                try:
+                    from navig.config import get_config_manager
+
+                    _cm = get_config_manager()
+                    _host = _cm.get_active_host() or "localhost"
+                    if _cm.app_exists(_host, app_name_cb):
+                        # set_active_app takes (app_name, local=False) -- no host.
+                        _cm.set_active_app(app_name_cb)
+                        switched = True
+                    else:
+                        gone = True
+                except Exception as _app_exc:  # noqa: BLE001
+                    logger.warning("app_use: switch failed for %r: %s", app_name_cb, _app_exc)
                 try:
                     await self._api_call(
                         "answerCallbackQuery",
                         {
                             "callback_query_id": callback_query["id"],
-                            "text": _tr("tg.main.switched_to", name=app_name_cb),
-                            "show_alert": False,
+                            "text": (
+                                _tr("tg.main.switched_to", name=app_name_cb)
+                                if switched
+                                else _tr("tg.main.app_gone", name=app_name_cb)
+                                if gone
+                                else _tr("tg.main.switch_failed", name=app_name_cb)
+                            ),
+                            "show_alert": not (switched or gone),
                         },
                     )
                 except Exception:
                     pass
-                try:
-                    from navig.config import get_config_manager
-
-                    # set_active_app takes (app_name, local=False) -- no host.
-                    get_config_manager().set_active_app(app_name_cb)
-                except Exception as _app_exc:  # noqa: BLE001
-                    logger.warning("app_use: switch failed for %r: %s", app_name_cb, _app_exc)
-                # Refresh the apps card in place. The switch already landed, so a
-                # failed refresh must not read as a failed switch.
+                # Refresh the apps card in place either way: a stale card is redrawn
+                # from the current app list, and a failed refresh must not read as a
+                # failed switch -- the toast above already reported that.
                 try:
                     import functools as _ft
 
@@ -2339,6 +2473,11 @@ class TelegramChannel:
         # True when a photo with NO caption is routed into the normal pipeline
         # with a synthetic instruction as `text` (OCR rides photo_context).
         bare_photo = False
+        # Decided ONCE, before any media handling: every media intercept below
+        # (audio card, voice STT, photo vision, `/read`, `/courrier` filing) downloads
+        # sender-supplied data or spends OCR/model budget, so none of it may run for a
+        # sender the access gate would refuse.
+        is_authorized = self._is_user_authorized(user_id, chat_id, is_group)
         # ── Handle non-text messages (voice, sticker, photo, etc.) ──
         if not text and not message.get("caption"):
             # Check what kind of non-text content it is
@@ -2361,6 +2500,15 @@ class TelegramChannel:
             else:
                 content_type = None
 
+            if content_type and not is_authorized:
+                logger.warning(
+                    "Unauthorized access: user_id=%s username=%s chat_id=%s media=%s",
+                    user_id,
+                    username,
+                    chat_id,
+                    content_type,
+                )
+                return
             if content_type:
                 # ── Audio FILE: an info card + actions, not a spoken command ──────
                 # A voice note is someone talking TO the bot, so its transcript is fed
@@ -2475,7 +2623,7 @@ class TelegramChannel:
         # only — and checked here, before any document handling, so the file is never
         # offered to a model first. (A chapter cannot be pasted: a message is capped at
         # 4096 characters, which is why the file is the way in for a long text.)
-        if not is_group and message.get("document"):
+        if is_authorized and not is_group and message.get("document"):
             from navig.telegram import read_actions
 
             if read_actions.wants_read(message):
@@ -2486,7 +2634,7 @@ class TelegramChannel:
         # (or `mailroom.photos: courrier` for every bare photo) files it into the paperwork
         # space with local OCR — and must be decided BEFORE the vision branches below, or
         # the page goes to a cloud vision model first. Only DMs: a group photo is not mail.
-        if not is_group and (message.get("photo") or message.get("document")):
+        if is_authorized and not is_group and (message.get("photo") or message.get("document")):
             from navig.gateway.channels.telegram_courrier import (
                 handle_courrier_intake,
                 wants_intake,
@@ -2517,7 +2665,7 @@ class TelegramChannel:
         # photo paths (photo_result/bare_photo are declared above the non-text
         # branch; the courrier gate above runs first so `mailroom.photos:
         # courrier` owns bare photos before any cloud vision call).
-        if message.get("photo") and (
+        if is_authorized and message.get("photo") and (
             bare_photo or (not text and message.get("caption"))
         ):
             try:
@@ -2549,7 +2697,7 @@ class TelegramChannel:
         # ── Access control ──
         # When require_auth is True (default), only listed users get through.
         # An empty allowed_users list with require_auth = deny everyone.
-        is_authorized = self._is_user_authorized(user_id, chat_id, is_group)
+        # (is_authorized was decided above, before any media handling.)
         if not is_authorized:
             logger.warning(
                 "Unauthorized access: user_id=%s username=%s chat_id=%s text=%.60s",
@@ -2683,8 +2831,16 @@ class TelegramChannel:
                         parse_mode=None,
                     )
             if auto_state and auto_state.get("mode") == "active":
+                from navig.gateway.channels.telegram_extensions import is_enabled
+
                 state_chat_id = auto_state.get("chat_id")
-                if state_chat_id is not None and int(state_chat_id) == int(chat_id):
+                # AI autopilot switched off stops a mode that was ALREADY active, not
+                # only the commands that start it: no mention-gate bypass, no auto-reply.
+                if (
+                    state_chat_id is not None
+                    and int(state_chat_id) == int(chat_id)
+                    and is_enabled("autopilot")
+                ):
                     auto_active_in_chat = True
                     auto_persona = str(auto_state.get("persona") or "")
         except Exception as e:
@@ -3034,7 +3190,12 @@ class TelegramChannel:
                 # the Deck. Locked commands (start/help/settings/status/extensions)
                 # bypass BOTH this gate and the extension gate below.
                 if cmd.startswith("/"):
-                    _cmd_bare = cmd.split(" ", 1)[0][1:].split("@", 1)[0]
+                    # bare_command() splits on ANY whitespace, exactly as the registry
+                    # dispatch does: a space-only split read `/run<newline>id` as one
+                    # token, missed both switches, and the dispatcher still ran `/run`.
+                    from .telegram_commands import bare_command
+
+                    _cmd_bare = bare_command(cmd)
                     # Forum topic routing (opt-in: telegram.forum_routing_enabled). Resolved
                     # here, before either the registry path or the CLI path, so every send
                     # that follows for this command lands in its topic. The mixin returns
@@ -3058,8 +3219,8 @@ class TelegramChannel:
                     # matches below use it so `/skills` is not `/skill` and
                     # `/status@MyBot` is still `/status`.
                     if _cmd_bare:
-                        _head, _sep, _rest = cmd.partition(" ")
-                        cmd = f"/{_cmd_bare}{_sep}{_rest}"
+                        _parts = cmd.split(None, 1)
+                        cmd = f"/{_cmd_bare}" + (f" {_parts[1]}" if len(_parts) > 1 else "")
 
                 if cmd == "/status":
                     await self._handle_status(chat_id, user_id)
@@ -4184,12 +4345,19 @@ class TelegramChannel:
         )
         intro_id = (intro or {}).get("message_id")
 
+        # Photo context (OCR + description) goes to the LLM only, as in TALK/REASON —
+        # a captioned photo ("debug this screenshot") classifies CODE too.
+        _llm_message = text
+        if _photo_ctx := str(metadata.get("photo_context") or ""):
+            _llm_message = f"{_photo_ctx}\n\n{text}"
+            _mark_raw_user_message(metadata, text)
+
         typing_task = asyncio.create_task(self._keep_typing(chat_id))
         try:
             response = await self.on_message(
                 channel="telegram",
                 user_id=str(user_id),
-                message=text,
+                message=_llm_message,
                 metadata=metadata,
             )
         finally:
@@ -4402,6 +4570,12 @@ class TelegramChannel:
                         )
                 except Exception:  # noqa: BLE001
                     pass  # buttons are best-effort; never block the reply
+
+        # Photo context (OCR + description) for the LLM only — the tools above
+        # still ran on the clean caption ("scan this invoice" must see the OCR).
+        if _photo_ctx := str(metadata.get("photo_context") or ""):
+            augmented_message = f"{_photo_ctx}\n\n{augmented_message}"
+            _mark_raw_user_message(metadata, text)
 
         typing_task = asyncio.create_task(self._keep_typing(chat_id))
         try:
@@ -5158,6 +5332,15 @@ class TelegramChannel:
         import tempfile
         from pathlib import Path
 
+        if not _voice_extension_on():
+            # Voice notes switched off: nothing is downloaded or sent to an STT
+            # provider. Say so in a DM; a group stays quiet.
+            if not is_group:
+                await self.send_message(
+                    chat_id, _tr("tg.main.voice_off_dm"), parse_mode=None
+                )
+            return None, ""
+
         file_id = voice_data.get("file_id") if voice_data else None
         if not file_id:
             await self.send_message(chat_id, _tr("tg.main.voice_unreadable"), parse_mode=None)
@@ -5445,11 +5628,14 @@ class TelegramChannel:
         markdown: str,
         original_query: str,
         keyboard: list | dict | None,
+        *,
+        business_connection_id: str | None = None,
     ) -> dict | None:
         """Send *markdown* as a native checklist if enabled and it qualifies, else None.
 
         None means "not sent -- use the ordinary path", covering: feature off, the reply
-        is not a list, or ``sendChecklist`` failed. The caller falls through to HTML in
+        is not a list, no business connection (the Bot API sends checklists only on
+        behalf of one), or ``sendChecklist`` failed. The caller falls through to HTML in
         every one of those cases, so an unavailable API costs one debug line, never a
         lost reply.
         """
@@ -5471,7 +5657,8 @@ class TelegramChannel:
             return None
         title = _derive_checklist_title(markdown, original_query)
         return await TelegramChecklistMixin._try_send_checklist(
-            self, chat_id, title, tasks, keyboard=keyboard
+            self, chat_id, title, tasks, keyboard=keyboard,
+            business_connection_id=business_connection_id,
         )
 
     async def _maybe_send_voice(
@@ -5483,9 +5670,10 @@ class TelegramChannel:
     ) -> None:
         """Synthesize a TTS voice reply and send it as a Telegram voice message.
         Non-fatal: the text reply has already been delivered before this is called.
-        Skipped for group chats and users who have opted out via /voiceoff.
+        Skipped for group chats, users who have opted out via /voiceoff, and when the
+        Voice notes extension is switched off.
         """
-        if not HAS_VOICE or is_group:
+        if not HAS_VOICE or is_group or not _voice_extension_on():
             return
 
         # Two surfaces set this and they used to disagree. `/voiceon` writes SESSION
@@ -6370,24 +6558,29 @@ class TelegramChannel:
         # not cover: it only rescued the failing edit.
         receipt = f"✅ {confirmation}"
         finished = None
+        # The text the prompt is rewritten to if it cannot be deleted; None keeps it.
+        retire: str | None = None
         try:
             from navig.spaces import body_metrics as _bm  # noqa: PLC0415
             from navig.telegram import body_actions as _ba  # noqa: PLC0415
 
-            latest = _bm.latest(_bm.resolve_target(chat_id))
-            if _kind == "weigh" and latest is not None:
-                settled = _ba.settled_text(_bm.resolve_target(chat_id), _day, latest[1])
-                # Delete first; only rewrite the ones too old to delete (Telegram
-                # refuses a bot delete past 48 h), because a rewritten prompt is
-                # still an armed reply box.
-                if await _ba.dismiss_prompt(self, chat_id, prompt_id):
-                    # The rewritten prompt used to be where the 7-day average was
-                    # shown. Deleting it would drop that, so the receipt — the one
-                    # message that survives — carries it instead. `settled_text`
-                    # already leads with the ✅.
-                    receipt = settled
-                else:
-                    await _ba.settle_prompt(self, chat_id, prompt_id, settled)
+            # Settle only an ANSWERED prompt: consume_reply keeps it open on an
+            # unreadable answer or a first implausible jump, and rewriting it to
+            # "recorded" then would make the needed retry look unnecessary. And
+            # show the value recorded for THIS prompt's day -- not the newest
+            # reading, which may belong to a later day.
+            _target = _bm.resolve_target(chat_id)
+            _answered = _bm.pending_prompt(chat_id) != (_kind, _day, prompt_id)
+            _value = _bm.value_on(_target, _day) if _answered else None
+            if _kind == "weigh" and _answered and _value is None:
+                # Answered without a reading (skip): retire the armed reply box;
+                # the receipt stays the "skipped" text, not a value.
+                retire = receipt
+            elif _kind == "weigh" and _value is not None:
+                # The rewritten prompt used to be where the 7-day average was shown.
+                # Deleting it would drop that, so the receipt -- the one message that
+                # survives -- carries it instead. `settled_text` already leads with the tick.
+                receipt = retire = _ba.settled_text(_target, _day, _value)
             elif _kind == "note":
                 # The treatment note is the weekly card's third answer. Redraw the
                 # card so it shows it, and when this note finished the week, the
@@ -6415,6 +6608,20 @@ class TelegramChannel:
                 _bm.unclaim_weekly_done(chat_id, _day)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("body check-in completion unclaim failed: %s", exc)
+
+        if retire is not None:
+            # Delete only AFTER the receipt landed: send_message reports a rejection
+            # by returning None, and deleting first left neither a receipt nor the
+            # prompt. Otherwise — or when the prompt is too old to delete (Telegram
+            # refuses a bot delete past 48 h) — rewrite it in place, so something
+            # visible says the answer was taken (a rewrite still leaves the box armed).
+            try:
+                from navig.telegram import body_actions as _ba  # noqa: PLC0415
+
+                if not (sent and await _ba.dismiss_prompt(self, chat_id, prompt_id)):
+                    await _ba.settle_prompt(self, chat_id, prompt_id, retire)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("settling the body check-in prompt failed: %s", exc)
         return True
 
     async def _handle_pending_checkin_input(
@@ -7393,8 +7600,9 @@ class TelegramChannel:
         first part, the keyboard the last. ``text`` is already parse-mode-rendered —
         this does not re-convert it.
 
-        Returns the LAST part's result on full delivery, or ``None`` the moment a part
-        is rejected. It used to return ``last`` unconditionally, which decided the whole
+        Returns the LAST part's result on full delivery, ``None`` when the first part is
+        rejected (nothing went out), or a falsy :class:`PartialDelivery` when a later
+        part is rejected after a prefix went out. It used to return ``last`` unconditionally, which decided the whole
         send from the final part alone — the same defect ``_send_with_attachments``
         documents, at the other end of the list:
 
@@ -7450,7 +7658,14 @@ class TelegramChannel:
                     len(parts),
                     i,
                 )
-                return None
+                if i == 0:
+                    return None
+                # A prefix is on screen: distinct from "nothing sent", so a retrying
+                # caller does not resend (and duplicate) the parts already delivered.
+                partial = PartialDelivery(last or {})
+                partial["delivered"] = i
+                partial["total"] = len(parts)
+                return partial
             last = res
         return last
 
@@ -7805,7 +8020,13 @@ class TelegramChannel:
         instead of failing with ``400 message to be replied not found``. Multipart
         media sends post directly and bypass ``_api_call``'s reply-to backstop, so
         they need the flag inline — the same degradation ``send_rich_message`` gets.
+
+        It also applies the forum thread for the same reason: ``_api_call`` is the
+        injection point for ``_FORUM_THREAD``, and these direct posts never reach it.
         """
+        thread = _FORUM_THREAD.get()
+        if thread is not None:
+            form.add_field("message_thread_id", str(thread))
         if not reply_to_message_id:
             return
         form.add_field("reply_to_message_id", str(reply_to_message_id))
@@ -8156,6 +8377,10 @@ class TelegramChannel:
         data: dict = {"chat_id": chat_id, "rich_message": rich}
         if business_connection_id:
             data["business_connection_id"] = business_connection_id
+        # Posts directly, bypassing _api_call's forum injection — apply it here.
+        thread = _FORUM_THREAD.get()
+        if thread is not None:
+            data["message_thread_id"] = thread
         if reply_to_message_id:
             # allow_sending_without_reply: if the threaded message is gone (deleted,
             # or not repliable in a business chat) send it anyway instead of 400ing.
@@ -8643,6 +8868,7 @@ _INLINE_METHODS = (                # @bot <query> in any chat
     "_inline_ask_ai",
 )
 _MESH_METHODS = (                  # /mesh … commands
+    "_mesh_enabled",
     "_mesh_get",
     "_unwrap",
 )

@@ -146,6 +146,21 @@ def _stage_classify(file_bytes: bytes) -> dict:
     return result
 
 
+#: Stamped on every cached result. Entries without it predate the rule that only a
+#: successful analysis is cached, and are trusted only when they carry a description.
+_CACHE_VERSION = 2
+
+
+def _output_language() -> str:
+    """The pinned output language (``user.language``), or ``""`` for auto."""
+    try:
+        from navig.core.language import resolve_language
+
+        return resolve_language() or ""
+    except Exception:  # noqa: BLE001 — never fail an analysis on the preference read
+        return ""
+
+
 async def _stage_vision(file_bytes: bytes, budget: BudgetGuard) -> str | None:
     """Describe image using GPT-4o Vision."""
     from .credentials import provider_key  # vault-by-provider-id, not only env names
@@ -160,6 +175,7 @@ async def _stage_vision(file_bytes: bytes, budget: BudgetGuard) -> str | None:
         import httpx
 
         from navig.config import get_config_manager
+        from navig.core.language import language_directive
 
         _vision_model: str = (
             get_config_manager()
@@ -191,7 +207,10 @@ async def _stage_vision(file_bytes: bytes, budget: BudgetGuard) -> str | None:
                             "text": (
                                 "Describe this image concisely (2-4 sentences). "
                                 "Focus on what's depicted, key subjects, setting, "
-                                "and any notable details. Be factual."
+                                "and any notable details. Be factual. "
+                                # `/lang` promises AI summaries follow user.language;
+                                # a prompt that names no language answers in English.
+                                + language_directive("description", "English")
                             ),
                         },
                     ],
@@ -478,16 +497,30 @@ class ImageEngine:
         t_start = time.perf_counter()
         cache_key = MediaCache.key(file_bytes)
 
+        # The description is written in user.language, so a result cached under another
+        # language is not this answer. Entries from before the stamp count as auto ("").
+        language = _output_language()
         cached = self._cache.get(cache_key)
-        # A cached result WITHOUT a description is a failed vision run, not an
-        # answer: until 2026-09-29 the key lookup missed the vault, and every image
-        # analysed in that time was cached as "nothing to see". Trusting those would
-        # keep failing on exactly the photos the operator already tried. Re-analyse.
-        if cached and cached.get("description"):
+        # An UNVERSIONED cached result without a description is a failed vision run,
+        # not an answer: until 2026-09-29 the key lookup missed the vault, and every
+        # image analysed in that time was cached as "nothing to see". Trusting those
+        # would keep failing on exactly the photos the operator already tried, so
+        # legacy entries still need a description. A versioned entry was written only
+        # because some stage succeeded (OCR, SerpAPI, landmark) — honour it, or every
+        # repeat re-pays the SerpAPI and Google Vision calls.
+        if (
+            cached
+            and (cached.get("cache_v") == _CACHE_VERSION or cached.get("description"))
+            and (cached.get("language") or "") == language
+        ):
             cached["cached"] = True
             return cached
 
-        result: dict[str, Any] = {"cached": False}
+        result: dict[str, Any] = {
+            "cached": False,
+            "language": language,
+            "cache_v": _CACHE_VERSION,
+        }
         try:
             loop = asyncio.get_running_loop()
 
@@ -546,10 +579,13 @@ class ImageEngine:
             )
             result["analyzed_ms"] = round(elapsed_ms)
 
-            # Only a described image is worth remembering. A missing key, a
-            # timeout or a refused call is a reason to try again next time — not
-            # the answer for this file for the rest of the cache's TTL.
-            if result.get("description"):
+            # Remember any analysis that learned something. One where EVERY stage
+            # came back empty (a missing key, a timeout, a refused call) is a reason
+            # to try again next time — not the answer for the rest of the TTL.
+            if any(
+                result.get(k)
+                for k in ("description", "ocr_text", "serp_matches", "landmarks")
+            ):
                 self._cache.put(cache_key, result)
 
         except Exception as exc:

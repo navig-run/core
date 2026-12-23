@@ -153,6 +153,14 @@ def _git_exe_names(scope: ast.AST, nodes: list[ast.AST] | None = None) -> set[st
     for node in nodes if nodes is not None else ast.walk(scope):
         if isinstance(node, ast.Assign) and _resolves_to_git_exe(node.value):
             names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        # `git_exe: str = shutil.which("git") or "git"` — an annotation changes nothing.
+        elif (
+            isinstance(node, ast.AnnAssign)
+            and node.value is not None
+            and isinstance(node.target, ast.Name)
+            and _resolves_to_git_exe(node.value)
+        ):
+            names.add(node.target.id)
     return names
 
 
@@ -206,8 +214,16 @@ def _git_command_names(scope: ast.AST) -> tuple[set[str], set[str]]:
                 if isinstance(head, ast.Name) and head.id in exe_names:
                     names.update(t.id for t in node.targets if isinstance(t, ast.Name))
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            if _is_git_token(_head_token(node.value)) and isinstance(node.target, ast.Name):
+            if not isinstance(node.target, ast.Name):
+                continue
+            value = node.value
+            if _is_git_token(_head_token(value)):
                 names.add(node.target.id)
+            # cmd: list[str] = [<git-exe name>, *args]
+            elif isinstance(value, (ast.List, ast.Tuple)) and value.elts:
+                head = value.elts[0]
+                if isinstance(head, ast.Name) and head.id in exe_names:
+                    names.add(node.target.id)
     return names, exe_names
 
 
@@ -388,6 +404,18 @@ def test_the_detector_matches_the_shapes_it_claims_to() -> None:
         '    git_exe = shutil.which("git") or "git"\n'
         '    subprocess.run([git_exe, "log"], text=True, encoding="utf-8", errors="replace")\n'
     ) == []
+    # A type annotation on either binding changes nothing — both forms are still git.
+    assert why(
+        'def f():\n'
+        '    git_exe: str = shutil.which("git") or "git"\n'
+        '    subprocess.run([git_exe, "log"], text=True)\n'
+    ) == ['missing encoding="utf-8"']
+    assert why(
+        'def f():\n'
+        '    git_exe: str = shutil.which("git") or "git"\n'
+        '    cmd: list[str] = [git_exe, *args]\n'
+        '    subprocess.run(cmd, text=True)\n'
+    ) == ['missing encoding="utf-8"']
     # A different executable resolved the same way must NOT be dragged in.
     assert why(
         'def f():\n'

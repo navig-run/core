@@ -98,8 +98,22 @@ class TestWorkspaceFileCache:
         f = tmp_path / "AGENTS.md"
         f.write_text("first", encoding="utf-8")
         assert _read_workspace_file(f) == "first"
-        # Rewrite behind the cache's back with the ORIGINAL stat restored: a real
-        # edit changes mtime_ns, so this only proves the cache is consulted.
+        # Rewrite behind the cache's back with the SAME size and the ORIGINAL mtime_ns,
+        # so the (mtime_ns, size) key is identical: only a cache hit returns "first".
+        stat = f.stat()
+        f.write_text("FIRST", encoding="utf-8")
+        import os
+
+        os.utime(f, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert f.stat().st_mtime_ns == stat.st_mtime_ns
+        assert f.stat().st_size == stat.st_size
+        assert _read_workspace_file(f) == "first", "an unchanged stat key must hit the cache"
+
+    def test_size_change_invalidates(self, tmp_path):
+        f = tmp_path / "SOUL.md"
+        f.write_text("first", encoding="utf-8")
+        assert _read_workspace_file(f) == "first"
+        # Rewrite with the ORIGINAL mtime restored, so only the size differs.
         stat = f.stat()
         f.write_text("secondary", encoding="utf-8")
         import os

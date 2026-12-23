@@ -96,15 +96,17 @@ def test_extract_changed_ingests_then_extracts_with_the_live_flag(fs, tmp_path: 
         calls.append(argv)
         return 0, "ok"
 
+    ingested: list[list[Path]] = []
     monkeypatch.setattr(fs, "transcript_files", lambda: [a])
+    monkeypatch.setattr(fs, "ingest_changed", lambda paths: ingested.append(paths) or (0, "ok"))
     monkeypatch.setattr(fs, "run_recall", fake_recall)
     rep = fs.extract_changed(before, budget=1.5, settle=0.0)
 
     assert rep["ok"] is True and rep["changed_sources"] == 1
     assert rep["source_ids"] == ["cc:aaaaaaaa-0000-0000-0000-000000000000"]
-    assert calls[0] == ["ingest", "-s", "claude-code"]  # the bank must know the source first
-    assert calls[1][:4] == ["extract", "--include-live", "--budget", "1.5"]
-    assert "cc:aaaaaaaa-0000-0000-0000-000000000000" in calls[1]
+    assert ingested == [[a]]  # only what changed, and before the extraction
+    assert calls[0][:4] == ["extract", "--include-live", "--budget", "1.5"]
+    assert "cc:aaaaaaaa-0000-0000-0000-000000000000" in calls[0]
 
 
 def test_extract_changed_stops_when_ingest_fails(fs, tmp_path: Path,
@@ -117,14 +119,15 @@ def test_extract_changed_stops_when_ingest_fails(fs, tmp_path: Path,
 
     def fake_recall(argv: list[str], *, timeout: float = 600.0) -> tuple[int, str]:
         calls.append(argv)
-        return 3, "ingest exploded"
+        return 0, "ok"
 
     monkeypatch.setattr(fs, "transcript_files", lambda: [a])
+    monkeypatch.setattr(fs, "ingest_changed", lambda paths: (3, "ingest exploded"))
     monkeypatch.setattr(fs, "run_recall", fake_recall)
     rep = fs.extract_changed(before, budget=1.0, settle=0.0)
 
     assert rep["ingest_rc"] == 3 and "extract" not in rep
-    assert len(calls) == 1  # never extracts a source the bank has not ingested
+    assert calls == []  # never extracts a source the bank has not ingested
 
 
 def test_run_recall_failure_is_a_reported_tuple_not_an_exception(fs, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -134,3 +137,17 @@ def test_run_recall_failure_is_a_reported_tuple_not_an_exception(fs, monkeypatch
     monkeypatch.setattr(fs.subprocess, "run", boom)
     rc, out = fs.run_recall(["status"])
     assert rc == -1 and "OSError" in out
+
+
+def test_cdp_frames_only_targets_claude_code_webviews(fs, monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import json
+    import urllib.request
+
+    def target(tid: str, ext: str) -> dict:
+        return {"type": "iframe", "id": tid, "webSocketDebuggerUrl": f"ws://x/{tid}",
+                "url": f"vscode-webview://{tid}/index.html?extensionId={ext}&purpose=webviewView"}
+
+    body = json.dumps([target("a", "Anthropic.claude-code"), target("b", "navig.navig-prompts")])
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(body.encode()))
+    assert [f.ws_url for f in fs.cdp_frames("http://127.0.0.1:9")] == ["ws://x/a"]

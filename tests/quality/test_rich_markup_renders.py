@@ -142,14 +142,9 @@ def _bad_literals(tree: ast.AST) -> list[tuple[int, str]]:
                 yield tagged[sub.id]
 
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        func = node.func
-        if not isinstance(func, ast.Attribute) or func.attr not in _RICH_CALLS:
-            continue
-        recv = func.value
-        recv_name = recv.id if isinstance(recv, ast.Name) else getattr(recv, "attr", "")
-        if recv_name not in _RICH_RECEIVERS:
+        # The same call surface as the other two detectors -- receiver calls AND the bare
+        # wrappers: `print_info("[dry-run] x")` swallows the marker just as `ch.dim` does.
+        if not (isinstance(node, ast.Call) and _is_rich_call(node)):
             continue
         for value in node.args:
             for text in strings_of(value):
@@ -209,6 +204,12 @@ def test_guard_detects_a_tag_stored_in_a_variable() -> None:
     assert _bad_literals(tree) == [(2, "[dry-run] ")]
 
 
+def test_guard_detects_a_dry_run_tag_behind_a_bare_helper() -> None:
+    """`print_info` embeds its argument in a Rich print, so the marker is swallowed too."""
+    tree = ast.parse('print_info("[dry-run] Would execute")\n')
+    assert _bad_literals(tree) == [(1, "[dry-run] Would execute")]
+
+
 def test_guard_ignores_plain_output() -> None:
     """typer.echo does not parse markup — the brackets survive there and are fine."""
     tree = ast.parse('typer.echo("[dry-run] Would write")\n')
@@ -245,6 +246,30 @@ def _is_rich_call(node: ast.Call) -> bool:
     return name in _RICH_RECEIVERS
 
 
+def _closed_later(parts: list[ast.expr], i: int) -> bool:
+    """Is the ``[{value}]`` at ``parts[i]`` closed by a later ``[/{value}]`` or ``[/]``?"""
+    expr = ast.unparse(parts[i])
+    for j in range(i + 1, len(parts)):
+        part = parts[j]
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            if "[/]" in part.value:
+                return True
+            continue
+        before = parts[j - 1]
+        after = parts[j + 1] if j + 1 < len(parts) else None
+        if (
+            ast.unparse(part) == expr
+            and isinstance(before, ast.Constant)
+            and isinstance(before.value, str)
+            and before.value.endswith("[/")
+            and isinstance(after, ast.Constant)
+            and isinstance(after.value, str)
+            and after.value.startswith("]")
+        ):
+            return True
+    return False
+
+
 def _bracketed_interpolations(tree: ast.AST) -> list[tuple[int, str]]:
     """(lineno, text) for `f"[{value}]"` in a Rich call, unescaped and not a style tag."""
     hits: list[tuple[int, str]] = []
@@ -259,10 +284,6 @@ def _bracketed_interpolations(tree: ast.AST) -> list[tuple[int, str]]:
                     p.value if isinstance(p, ast.Constant) and isinstance(p.value, str) else "{}"
                     for p in parts
                 )
-                # `[{style}]text[/{style}]` interpolates a STYLE NAME — the closing tag
-                # proves it, and that usage is correct.
-                if "[/" in rendered:
-                    continue
                 for i, part in enumerate(parts):
                     if not isinstance(part, ast.FormattedValue):
                         continue
@@ -276,6 +297,12 @@ def _bracketed_interpolations(tree: ast.AST) -> list[tuple[int, str]]:
                         continue
                     if before.value.endswith(chr(92) + "["):
                         continue  # already escaped — this is the fix, not the bug
+                    # `[{style}]text[/{style}]` (or `…[/]`) interpolates a STYLE NAME — a
+                    # later closing tag for THIS value proves it, and that usage is correct.
+                    # Judged per interpolation: one closed style elsewhere in the string
+                    # says nothing about `[{job_id}]` beside it, which Rich still swallows.
+                    if _closed_later(parts, i):
+                        continue
                     hits.append((fstring.lineno, rendered[:70]))
                     break
     return hits
@@ -318,12 +345,25 @@ def test_interpolation_guard_accepts_the_escape_and_style_tags() -> None:
     styled = ast.parse('ch.console.print(f"[{colour}]{text}[/{colour}]")\n')
     assert _bracketed_interpolations(styled) == []
 
+    bare_close = ast.parse('ch.console.print(f"[{colour}]{text}[/]")\n')
+    assert _bracketed_interpolations(bare_close) == []
+
+
+def test_interpolation_guard_judges_each_value_on_its_own() -> None:
+    """A closed style elsewhere in the string does not excuse a swallowed id beside it."""
+    mixed = ast.parse('ch.info(f"[{job_id}] [bold]{name}[/bold]")\n')
+    assert _bracketed_interpolations(mixed) == [(1, "[{}] [bold]{}[/bold]")]
+
+    other_style = ast.parse('ch.info(f"[{job_id}] [{c}]t[/{c}]")\n')
+    assert _bracketed_interpolations(other_style) == [(1, "[{}] [{}]t[/{}]")]
+
 
 # ── the third shape: a closing tag with no opener, which RAISES ─────────────────
 
 #: `[link=url]`, `[color(3)]` etc. carry an attribute — the tag NAME is what pairs with
-#: the closing tag, so match up to the first "=" or "(".
-_TAG_RE = re.compile(r"(?<!\\)\[(/?)([a-z][a-z0-9_ .#]*)(?:[=(][^\]]*)?\]")
+#: the closing tag, so match up to the first "=" or "(". The name is optional so Rich's
+#: bare closing tag `[/]` matches too; a nameless OPENING bracket is not a tag.
+_TAG_RE = re.compile(r"(?<!\\)\[(/?)([a-z][a-z0-9_ .#]*)?(?:[=(][^\]]*)?\]")
 
 
 def _flatten(node: ast.AST) -> str | None:
@@ -350,11 +390,19 @@ def _orphan_closing_tags(tree: ast.AST) -> list[tuple[int, str]]:
             if not text or "[/" not in text:
                 continue
             open_tags: list[str] = []
+            last_end = 0
             for match in _TAG_RE.finditer(text):
-                closing, name = match.group(1), match.group(2).strip()
+                closing, name = match.group(1), (match.group(2) or "").strip()
+                since_last_tag, last_end = text[last_end:match.start()], match.end()
                 if not closing:
-                    open_tags.append(name)
+                    if name:
+                        open_tags.append(name)
                 elif not name:                  # bare [/] closes the most recent
+                    if not open_tags and "{}" in since_last_tag:
+                        # `[{style}]{x}[/]` or `{status}{x}[/]`: the opener is a runtime
+                        # VALUE, so a placeholder since the last tag may be it. Only a
+                        # bare close with no placeholder to open it is a certain orphan.
+                        continue
                     if not open_tags:
                         hits.append((getattr(arg, "lineno", node.lineno), text[:70]))
                         break
@@ -424,6 +472,16 @@ def test_orphan_guard_accepts_balanced_and_attribute_tags() -> None:
     # a bare [/] closes the most recent open tag
     bare = ast.parse('console.print("[cyan]text[/]")\n')
     assert _orphan_closing_tags(bare) == []
+
+
+def test_orphan_guard_detects_a_bare_close_with_no_opener() -> None:
+    """`[/]` with nothing open raises MarkupError exactly as a named orphan does."""
+    tree = ast.parse('console.print("status[/]")\n')
+    assert _orphan_closing_tags(tree) == [(1, "status[/]")]
+
+    # …but an opener that is a runtime value may close that way, and is not flagged
+    dynamic = ast.parse('console.print(f"[{c}]{x}[/]")\nconsole.print(f"{status}{x}[/]")\n')
+    assert _orphan_closing_tags(dynamic) == []
 
 
 def test_scan_actually_reaches_outside_core() -> None:

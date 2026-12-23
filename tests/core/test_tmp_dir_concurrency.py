@@ -40,11 +40,33 @@ def test_no_fixed_basetemp_is_pinned() -> None:
     )
 
 
+def _acceptable_temp_root(root: Path) -> bool:
+    """The conftest default, or an explicit override that stays inside this checkout.
+
+    ``conftest.py`` uses ``setdefault``, so an operator's ``PYTEST_DEBUG_TEMPROOT`` wins (the
+    elevated-land workaround points it at another in-repo dir). Only an override that leaves the
+    checkout breaks the ``.git``/``.navig`` ancestor contract, so only that is refused.
+    """
+    resolved = root.resolve()
+    return resolved == (CORE / ".dev" / "tmp").resolve() or CORE.parent.resolve() in resolved.parents
+
+
 def test_temp_root_is_configured_under_core_dev_tmp() -> None:
-    """Importing conftest must have pointed pytest's temp root into core/.dev/tmp."""
+    """Importing conftest must have pointed pytest's temp root into core/.dev/tmp (or kept an
+    in-checkout override)."""
     root = os.environ.get("PYTEST_DEBUG_TEMPROOT")
     assert root, "conftest.py should set PYTEST_DEBUG_TEMPROOT"
-    assert Path(root).resolve() == (CORE / ".dev" / "tmp").resolve()
+    assert _acceptable_temp_root(Path(root)), (
+        f"PYTEST_DEBUG_TEMPROOT={root!r} is outside this checkout; tmp_path would lose its "
+        ".git/.navig ancestors (see test_tmp_dir_repo_boundary.py)"
+    )
+
+
+def test_an_in_checkout_override_is_accepted_and_an_outside_one_is_not(temp_dir: Path) -> None:
+    """An override inside the checkout is honoured; one outside it is refused."""
+    assert _acceptable_temp_root(CORE / ".dev" / "tmp")
+    assert _acceptable_temp_root(CORE.parent / ".dev" / "tmp" / "elevated")
+    assert not _acceptable_temp_root(temp_dir)
 
 
 def test_tmp_path_lives_under_that_root(tmp_path: Path) -> None:

@@ -37,6 +37,47 @@ def _get_executor() -> RemoteAgentExecutor:
     return _executor
 
 
+def _target_runs_cmd_exe() -> bool:
+    """True when ``navig run`` will execute on THIS Windows machine, through ComSpec.
+
+    ``navig run`` targets the active host; a local host on Windows runs the decoded
+    command with ``cmd.exe``, which keeps POSIX single quotes as literal characters.
+    """
+    from navig.platform import capabilities
+
+    if not capabilities.is_windows():
+        return False
+    try:
+        from navig.config import get_config_manager
+        from navig.remote import is_local_host
+
+        cm = get_config_manager()
+        active = cm.get_active_host()
+        if not active:
+            return False
+        return active == "local" or is_local_host(cm.load_host_config(active))
+    except Exception as exc:  # noqa: BLE001 — fall back to POSIX quoting
+        logger.debug("remote_file_read: could not resolve the active host: %s", exc)
+        return False
+
+
+#: Characters cmd.exe cannot carry safely inside a double-quoted argument: a quote
+#: ends the quoting, a newline ends the command, ``%`` expands a variable.
+_CMD_UNSAFE = frozenset('"\r\n\0%')
+
+
+def _cmd_quote(value: str) -> str:
+    """Double-quote *value* for cmd.exe and the MSVCRT argv parser behind it.
+
+    Always quoted, so ``&``, ``|``, ``<``, ``>`` and ``^`` stay literal. A trailing
+    backslash run is doubled so it cannot escape the closing quote.
+    """
+    if _CMD_UNSAFE & set(value):
+        raise ValueError(f"unsupported character in {value!r} for a Windows local host")
+    trailing = len(value) - len(value.rstrip("\\"))
+    return '"' + value + "\\" * trailing + '"'
+
+
 # ═════════════════════════════════════════════════════════════
 # Tool implementations
 # ═════════════════════════════════════════════════════════════
@@ -170,18 +211,21 @@ class RemoteFileReadTool(BaseTool):
                 return ToolResult(name=self.name, success=False, error="'path' is required")
 
             # Build navig file show command. Every caller-supplied value is
-            # shlex-quoted so shell metacharacters ($(), ;, backticks, |) in a
+            # quoted so shell metacharacters ($(), ;, backticks, |) in a
             # path/host/lines value cannot break out of their argument on the
-            # REMOTE shell (an attacker could reach this via prompt injection).
-            parts = ["navig", "file", "show", shlex.quote(path)]
+            # target shell (an attacker could reach this via prompt injection).
+            # The target shell decides HOW: cmd.exe on a local Windows host keeps
+            # single quotes literally, so it gets double quotes instead.
+            quote = _cmd_quote if _target_runs_cmd_exe() else shlex.quote
+            parts = ["navig", "file", "show", quote(path)]
             host = args.get("host")
             if host:
-                parts.extend(["--host", shlex.quote(str(host))])
+                parts.extend(["--host", quote(str(host))])
             if args.get("tail"):
                 parts.append("--tail")
             lines = args.get("lines")
             if lines:
-                parts.extend(["--lines", shlex.quote(str(lines))])
+                parts.extend(["--lines", quote(str(lines))])
 
             cmd = " ".join(parts)
             await self._emit(on_status, "remote", f"Reading {path}", 10)

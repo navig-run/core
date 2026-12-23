@@ -19,7 +19,9 @@ moment instead of freezing clocks.
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
+
+UTC = timezone.utc  # the stdlib UTC alias is 3.11+; core supports Python 3.10
 
 
 def local_tz() -> tzinfo:

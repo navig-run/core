@@ -41,6 +41,7 @@ _CHECKLIST_MIN_ITEMS: int = 3          # minimum list items to trigger
 _CHECKLIST_MIN_LIST_RATIO: float = 0.5 # fraction of non-blank lines that must be list items
 _CHECKLIST_MAX_TITLE_LEN: int = 255    # Telegram's title field limit
 _CHECKLIST_MAX_TASK_LEN: int = 100     # Telegram's per-task text limit
+_CHECKLIST_MAX_TASKS: int = 30         # InputChecklist accepts 1-30 tasks
 
 # Patterns that identify a line as a list item
 _LIST_ITEM_RE = re.compile(
@@ -186,6 +187,7 @@ class TelegramChecklistMixin:
         reply_to: int | None = None,
         thread_id: int | None = None,
         keyboard: list | dict | None = None,
+        business_connection_id: str | None = None,
     ) -> dict | None:
         """Call ``sendChecklist`` API.  Returns the result dict or ``None`` on failure.
 
@@ -193,14 +195,30 @@ class TelegramChecklistMixin:
         wrapped markup dict). An AI reply almost always carries one -- the explore
         questions, dig-deeper, fresh-ideas -- and upgrading the text to a checklist must
         not silently drop those buttons. ``sendChecklist`` accepts ``reply_markup``.
+
+        The Bot API only sends a checklist ON BEHALF OF a business connection: it
+        requires ``business_connection_id`` plus a nested ``checklist`` (InputChecklist)
+        whose tasks carry unique ids. Without a bcid Telegram rejects every call, so
+        none is made -- ``None`` sends the caller straight to its HTML path.
         """
+        if not business_connection_id:
+            return None
         payload: dict = {
+            "business_connection_id": str(business_connection_id),
             "chat_id": chat_id,
-            "title": title,
-            "tasks": [{"text": t, "completed": False} for t in tasks],
+            "checklist": {
+                "title": title,
+                "tasks": [
+                    {"id": i + 1, "text": t}
+                    for i, t in enumerate(tasks[:_CHECKLIST_MAX_TASKS])
+                ],
+            },
         }
         if reply_to:
-            payload["reply_to_message_id"] = reply_to
+            payload["reply_parameters"] = {
+                "message_id": reply_to,
+                "allow_sending_without_reply": True,
+            }
         if thread_id:
             payload["message_thread_id"] = thread_id
         if keyboard:

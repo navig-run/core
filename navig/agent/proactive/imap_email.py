@@ -76,8 +76,10 @@ class IMAPEmailProvider(EmailProvider):
                 # user's real inbox. A read-write SELECT lets the FETCH below set \Seen.
                 imap.select("INBOX", readonly=True)
 
-                # Search for unread messages
-                status, data = imap.search(None, "UNSEEN")
+                # Search by UID, not sequence number: a sequence number shifts whenever
+                # an earlier message is expunged, so an unchanged unread mail would get a
+                # new id and be announced again by the engine's once-only ledger.
+                status, data = imap.uid("SEARCH", None, "UNSEEN")
                 if status != "OK":
                     return messages
 
@@ -88,7 +90,7 @@ class IMAPEmailProvider(EmailProvider):
                     # BODY.PEEK[] returns the same raw bytes as RFC822 but, unlike
                     # RFC822/BODY[], does NOT set the \Seen flag — so merely LISTING
                     # unread mail can't silently mark it read on the server.
-                    status, msg_data = imap.fetch(msg_id, "(BODY.PEEK[])")
+                    status, msg_data = imap.uid("FETCH", msg_id, "(BODY.PEEK[])")
                     if status != "OK":
                         continue
 

@@ -314,7 +314,28 @@ def _normalize_help_compat_args(argv: list[str]) -> list[str]:
     # `navig <cmd> --help` behaviour is unchanged for every other command.
     if non_global_tokens[0] == "help" and len(non_global_tokens) >= 2:
         if len(non_global_tokens) == 2 and _has_help_page(non_global_tokens[1]):
-            return argv
+            # Root-only globals after `help` (`navig help db --host prod`) would be
+            # parsed as options of the `help` command, which rejects them: move them
+            # (with their values) before `help`. The help command's own flags stay.
+            help_own_flags = {"--plain", "--json", "--raw", "--schema", "--help"}
+            moved: list[str] = []
+            kept: list[str] = []
+            seen_help = False
+            idx = 0
+            while idx < len(args):
+                token = args[idx]
+                if token == "help" and not seen_help:
+                    seen_help = True
+                    kept.append(token)
+                elif token in value_flags and idx + 1 < len(args):
+                    moved.extend(args[idx : idx + 2])
+                    idx += 1
+                elif token in global_flags and (not seen_help or token not in help_own_flags):
+                    moved.append(token)
+                else:
+                    kept.append(token)
+                idx += 1
+            return [argv[0], *moved, *kept]
         normalized = list(argv)
         help_arg_index = 1 + non_global_positions[0]
         del normalized[help_arg_index]
@@ -1018,7 +1039,8 @@ def main() -> None:
                 # worth a hint is a transposed `<command> <group>` (`navig init
                 # space`); everything else here is a genuine bad flag/argument.
                 try:
-                    _suggest_transposed_command(cli_app, command_tokens)
+                    if not _has_command_option(sys.argv[1:]):
+                        _suggest_transposed_command(cli_app, command_tokens)
                 except Exception as _te:  # noqa: BLE001 — never mask the exit
                     _log.debug("transposed-command suggestion failed: %s", _te)
         raise
@@ -1109,6 +1131,24 @@ def _resolves_as_command_path(app, tokens: list[str]) -> bool:
         return False
 
 
+def _has_command_option(args: list[str]) -> bool:
+    """True when *args* carry an option that is not a global navig flag.
+
+    Such a usage failure may be the option's own fault (`navig run flow --bad`), and
+    ``extract_non_global_tokens`` has already dropped it, so no transposition hint
+    can be trusted.
+    """
+    from navig.cli.registration import _GLOBAL_FLAGS, _VALUE_CONSUMING_GLOBAL_FLAGS
+
+    known = set(_GLOBAL_FLAGS) | set(_VALUE_CONSUMING_GLOBAL_FLAGS)
+    for arg in args:
+        if arg == "--":
+            break
+        if len(arg) > 1 and arg.startswith("-") and arg.split("=", 1)[0] not in known:
+            return True
+    return False
+
+
 def _suggest_transposed_command(app, tokens: list[str]) -> bool:
     """``navig init space`` → *Did you mean: navig space init*.
 
@@ -1119,9 +1159,8 @@ def _suggest_transposed_command(app, tokens: list[str]) -> bool:
     two leading tokens, swapped, name a real ``<group> <command>`` path. A flag
     is never transposed, so a bad option on a real command can never produce a
     hint. Trailing POSITIONAL tokens are carried across (``navig init space foo``
-    → ``navig space init foo``); flags are not, because ``extract_non_global_tokens``
-    drops every flag, global or not — the hint names the command path, and the
-    operator re-adds their options.
+    → ``navig space init foo``). The caller skips this when the invocation carried a
+    non-global option (see ``_has_command_option``).
 
     Returns True when a hint was printed.
     """

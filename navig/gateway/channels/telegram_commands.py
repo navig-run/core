@@ -2821,14 +2821,24 @@ class TelegramCommandsMixin:
         )
         await read_actions.handle_command(self, chat_id, argument)
 
-    async def _handle_todo(self, chat_id: int, text: str = "", **_: Any) -> None:
+    async def _handle_todo(
+        self, chat_id: int, text: str = "", user_id: int | None = None, **_: Any
+    ) -> None:
         """`/todo` \u2014 open the list, or capture a task when given one.
 
         One command for both because capture must be the shortest possible path: a
         task you have to navigate to before you can type is a task you do not write
         down. `/todo Dentist tomorrow 10:30` is one message from lock screen to list.
+
+        Owner only: the list is the operator's personal one, and an allowed group
+        admits every member.
         """
         from navig.telegram import todo_actions
+
+        refusal = todo_actions.owner_refusal(user_id)
+        if refusal:
+            await self._api_call("sendMessage", {"chat_id": chat_id, "text": refusal})
+            return
 
         argument = (text or "").split(" ", 1)[1].strip() if " " in (text or "") else ""
 
@@ -2874,7 +2884,10 @@ class TelegramCommandsMixin:
                 reschedule(
                     get_board_store(),
                     created,
-                    user_id=int(chat_id),
+                    # The SENDER, not the chat: a reminder is cancelled by (id,
+                    # user_id), and the todo buttons cancel with the tapping user.
+                    # In a group the chat id is negative and matches nobody.
+                    user_id=int(user_id or chat_id),
                     chat_id=int(chat_id),
                     now=local_now(),
                 )
@@ -3793,6 +3806,10 @@ class TelegramCommandsMixin:
             command = entry.command
             if command in TelegramCommandsMixin._NL_SNIFF_ONLY:
                 continue
+            # A switched-off command must not win (or tie) a natural-language match:
+            # resolving it here is how a disabled extension ran from free text.
+            if not command_is_live(command, entry.category):
+                continue
             phrases = {command, command.replace("_", " ")}
             phrases.update(alias_map.get(command, ()))
 
@@ -4124,7 +4141,7 @@ class TelegramCommandsMixin:
         slash_text = f"/{cmd}" + (f" {args}" if args else "")
 
         entry = next((e for e in _iter_unique_registry() if e.command == cmd), None)
-        if not entry:
+        if not entry or not command_is_live(entry.command, entry.category):
             await self.send_message(chat_id, _tr("tg.cmd.cmd_unavailable"), parse_mode=None)
             return
 
@@ -4587,37 +4604,37 @@ class TelegramCommandsMixin:
             return
 
         # Below roughly a sentence there is nothing to read back, and saying
-        # something anyway is how a reflection becomes noise.
-        if len((entry or "").strip()) < 40:
-            return
+        # something anyway is how a reflection becomes noise. That gates the DAY's
+        # read-back only: the week is judged on its own entries, so a short or
+        # failed Sunday entry must not skip it — nothing in this block returns.
+        if len((entry or "").strip()) >= 40:
+            try:
+                from navig.telegram import ai_actions  # noqa: PLC0415
+                from navig.telegram.habit_actions import _t  # noqa: PLC0415
 
-        try:
-            from navig.telegram import ai_actions  # noqa: PLC0415
-            from navig.telegram.habit_actions import _t  # noqa: PLC0415
-
-            res = await ai_actions.run_text_action(
-                "reflect",
-                entry,
-                is_owner=True,
-                max_chars=journal_reflection.DAY_MAX_CHARS,
-                mode=journal_reflection.DEFAULT_MODE,
-                model_override=journal_reflection.model_override(),
-            )
-            body = (res.get("result") or "").strip() if res.get("ok") else ""
-            if not body:
-                # Say so rather than going quiet: silence here is
-                # indistinguishable from "the feature is off", and the operator
-                # turned it on.
-                logger.info("journal reflection unavailable: %s", res.get("reason") or "empty")
-                await self.send_message(
-                    chat_id, _t("habit.journal.reflect.failed"), parse_mode=None
+                res = await ai_actions.run_text_action(
+                    "reflect",
+                    entry,
+                    is_owner=True,
+                    max_chars=journal_reflection.DAY_MAX_CHARS,
+                    mode=journal_reflection.DEFAULT_MODE,
+                    model_override=journal_reflection.model_override(),
                 )
-                return
-            heading = _t("habit.journal.reflect.heading")
-            await self.send_message(chat_id, f"{heading}\n\n{body}", parse_mode=None)
-            await _feed_reply("journal_reflection", heading, body)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("journal reflection failed (chat=%s): %s", chat_id, exc)
+                body = (res.get("result") or "").strip() if res.get("ok") else ""
+                if not body:
+                    # Say so rather than going quiet: silence here is
+                    # indistinguishable from "the feature is off", and the operator
+                    # turned it on.
+                    logger.info("journal reflection unavailable: %s", res.get("reason") or "empty")
+                    await self.send_message(
+                        chat_id, _t("habit.journal.reflect.failed"), parse_mode=None
+                    )
+                else:
+                    heading = _t("habit.journal.reflect.heading")
+                    await self.send_message(chat_id, f"{heading}\n\n{body}", parse_mode=None)
+                    await _feed_reply("journal_reflection", heading, body)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("journal reflection failed (chat=%s): %s", chat_id, exc)
 
         # The week, on the day it closes — AFTER the day's own read-back and in
         # its own guard, so a failure here can cost neither the entry nor the
@@ -4629,11 +4646,13 @@ class TelegramCommandsMixin:
         try:
             from datetime import date as _date  # noqa: PLC0415
 
+            from navig.telegram.habit_actions import _t  # noqa: PLC0415
+
             week_body = await journal_reflection.week(tracker, _date.fromisoformat(day))
             if not week_body:
                 # Fewer than two entries this week, or the model declined:
                 # nothing to say is said with silence here, because the daily
-                # read-back a moment ago already proved the feature is on.
+                # read-backs already show the feature is on.
                 return
             week_heading = _t("habit.journal.reflect.week_heading")
             await self.send_message(chat_id, f"{week_heading}\n\n{week_body}", parse_mode=None)
@@ -4673,7 +4692,7 @@ class TelegramCommandsMixin:
             store.set_ai_state(
                 user_id=user_id,
                 chat_id=chat_id,
-                mode=state.get("mode") or "active",
+                mode=state.get("mode") or "inactive",  # a pending reply never enables auto mode
                 persona=state.get("persona"),  # None keeps the stored persona
                 context=context,
             )
@@ -4712,12 +4731,16 @@ class TelegramCommandsMixin:
                 # User text into an HTML-parsed message — escape it.
                 _tr("tg.cmd.evening_save_failed", text=html.escape(text.strip()))
             )
+            # The prompt stays armed: clearing it here routed the resent text as an
+            # ordinary message, so "send it again" could never log anything.
+            await self.send_message(chat_id, confirm, parse_mode="HTML")
+            return True
 
         context["eve_pending"] = {"active": False}
         store.set_ai_state(
             user_id=user_id,
             chat_id=chat_id,
-            mode=state.get("mode") or "active",
+            mode=state.get("mode") or "inactive",  # a pending reply never enables auto mode
             persona=state.get("persona"),  # None keeps the stored persona
             context=context,
         )
@@ -5151,9 +5174,16 @@ class TelegramCommandsMixin:
             saved = normalise_language(ConfigManager().get(CFG_LANGUAGE, ""))
         except Exception as exc:  # noqa: BLE001
             logger.warning("/lang could not save the language: %s", exc)
+            # Name the cause only when it IS the cause: a validation or
+            # serialisation failure is not an unwritable config.
+            reason_text = (
+                _tr("tg.cmd.language_save_failed")
+                if isinstance(exc, OSError)
+                else _tr("tg.cmd.language_save_failed_other", error=type(exc).__name__)
+            )
             await self.send_message(
                 chat_id,
-                _tr("tg.cmd.language_save_failed"),
+                reason_text,
                 parse_mode=None,
             )
             return
@@ -6443,12 +6473,14 @@ class TelegramCommandsMixin:
                     # Cloud catalogs list ids that cannot chat (NVIDIA: guard,
                     # embed, reward models) — keep them out of the keyboard and
                     # out of the tier-default fallback, which takes models[0].
+                    # Retired ids too: NVIDIA still lists models that 404/410.
+                    from navig.llm.liveness import is_retired
                     from navig.providers.capabilities import is_chat_model
 
                     live = [
                         m["id"]
                         for m in data.get("data", [])
-                        if m.get("id") and is_chat_model(m["id"])
+                        if m.get("id") and is_chat_model(m["id"]) and not is_retired(m["id"], prov_id)
                     ]
                     if live:
                         models = live
@@ -7278,9 +7310,19 @@ class TelegramCommandsMixin:
     # ── End Provider control surface ─────────────────────────────────────
 
     async def _handle_providers_and_models(
-        self, chat_id: int, user_id: int = 0, is_group: bool = False
+        self,
+        chat_id: int,
+        user_id: int = 0,
+        is_group: bool = False,
+        message_id: int | None = None,
     ) -> None:
-        """Combined view: model routing table + AI provider hub."""
+        """Combined view: model routing table + AI provider hub.
+
+        ``message_id`` is accepted (and unused — the view sends fresh messages) so the
+        settings nav call ``method(chat_id, user_id, is_group, message_id=…)`` binds:
+        without it the TypeError fallback re-ran this as ``method(chat_id)`` and every
+        provider preference was read for user 0.
+        """
         await self._handle_models_command(chat_id, user_id)
         await self._handle_providers(chat_id, user_id)
 
@@ -7510,8 +7552,12 @@ class TelegramCommandsMixin:
                     "failed",
                     "critical",
                 )
-                daemon_issues = [ln.strip() for ln in _tail if any(kw in ln.lower() for kw in _kw)]
-                break
+                # Every candidate, not the first that exists: debug.log is nearly
+                # always present, and the daemon service writes to daemon.log — a
+                # `break` here meant daemon.log was never read.
+                daemon_issues.extend(
+                    ln.strip() for ln in _tail if any(kw in ln.lower() for kw in _kw)
+                )
             except OSError:
                 pass  # best-effort cleanup
 
@@ -7528,9 +7574,21 @@ class TelegramCommandsMixin:
         latency: list[str] = []
         try:
             from navig.agent.turn_latency import read_last, render_trace_block
+            from navig.gateway.session_manager import NavigSessionKey
+
+            def _this_conversation(key: str) -> bool:
+                # The ledger is process-wide (other chats, CLI and mission runs);
+                # show only the turns this caller is asking about.
+                info = NavigSessionKey.parse(key)
+                if info.get("channel") != "telegram":
+                    return False
+                peer = str(user_id) if info.get("peer_kind") == "dm" else str(chat_id)
+                return info.get("peer_id") == peer
 
             latency = render_trace_block(
-                trace_card.LATENCY_BUDGET, read_last(20), width=24
+                trace_card.LATENCY_BUDGET,
+                read_last(20, session_filter=_this_conversation),
+                width=24,
             ) or []
         except Exception as exc:  # noqa: BLE001 — the trace must render without it
             logger.debug("trace latency block skipped: %s", exc)
@@ -7953,8 +8011,8 @@ class TelegramCommandsMixin:
             # is missing its middle. A short prefix is visibly cut off.
             if await self.send_message(chat_id, chunk, parse_mode=None) is None:
                 logger.error(
-                    "/format: reply TRUNCATED — chunk %d of %d was rejected "
-                    "(API retry budget exhausted); %d already delivered.",
+                    "/format: reply TRUNCATED — chunk %d of %d was not delivered "
+                    "(send failed or was withheld); %d already delivered.",
                     i + 1,
                     len(chunks),
                     i,
@@ -10057,6 +10115,32 @@ class TelegramCommandsMixin:
         target = parts[1]
         force = parts[2] == "force"
 
+        # Consume the confirmation card BEFORE killing: one tap, one kill. A card left
+        # with its button live could be tapped again — or hours later, after the
+        # matching processes restarted — and each tap re-ran kill_group with no fresh
+        # preview. The in-memory guard covers a double tap that races the edit.
+        if message_id:
+            consumed = getattr(self, "_kill_cards_consumed", None)
+            if consumed is None:
+                consumed = set()
+                self._kill_cards_consumed = consumed
+            if (chat_id, message_id) in consumed:
+                return
+            consumed.add((chat_id, message_id))
+            try:
+                await self._api_call(
+                    "editMessageText",
+                    {
+                        "chat_id": chat_id,
+                        "message_id": message_id,
+                        "text": _tr("tg.cmd.killing", target=html.escape(target)),
+                        "parse_mode": "HTML",
+                        "reply_markup": {"inline_keyboard": []},
+                    },
+                )
+            except Exception:  # noqa: BLE001 — the guard above still blocks a replay
+                logger.debug("kill confirm: could not consume the card", exc_info=True)
+
         report = _proc.kill_group(target, force=force, exclude_self=True, dry_run=False)
 
         from navig.telegram import card_transport, kill_card
@@ -10703,7 +10787,8 @@ class TelegramCommandsMixin:
         # sent bare, which for `/lang Russian` means reporting the current value
         # instead of setting it. The live dispatcher in TelegramChannel passes it;
         # this one is currently unwired, and diverging here is how it would come
-        # back the day someone wires it. `test_slash_registry` pins the parity.
+        # back the day someone wires it. `tests/telegram/test_slash_dispatch_parity.py`
+        # pins the parity.
         _ctx = {
             "chat_id": chat_id,
             "user_id": user_id,
@@ -11092,6 +11177,21 @@ class TelegramCommandsMixin:
         # No name → keep the current persona (NAVIG unless one was chosen). Switching
         # to it would mark an incidental persona as an explicit choice.
         role = args[0].strip().lower() if args else _active_persona_name(user_id)
+
+        def _unchanged() -> str:
+            # A refusal leaves the stored state as it was — say what that state IS.
+            # "still off" to someone already in auto mode (changing persona) was false.
+            try:
+                from navig.store.runtime import get_runtime_store
+
+                prior = get_runtime_store().get_ai_state(user_id) or {}
+            except Exception:  # noqa: BLE001 — the wording must not fail the reply
+                prior = {}
+            if prior.get("mode") == "active":
+                who = html.escape(str(prior.get("persona") or "default"))
+                return _tr("tg.cmd.auto_unchanged_on", persona=who)
+            return _tr("tg.cmd.auto_still_off")
+
         if args:
             try:
                 from navig.personas.resolver import discover_persona_paths
@@ -11106,7 +11206,12 @@ class TelegramCommandsMixin:
                 )
                 await self.send_message(
                     chat_id,
-                    _tr("tg.cmd.persona_unknown", persona=html.escape(role), available=listing),
+                    _tr(
+                        "tg.cmd.persona_unknown",
+                        persona=html.escape(role),
+                        available=listing,
+                        state=_unchanged(),
+                    ),
                     parse_mode="HTML",
                 )
                 return
@@ -11124,7 +11229,11 @@ class TelegramCommandsMixin:
                 logger.warning("persona switch during /auto_start failed: %s", exc)
                 await self.send_message(
                     chat_id,
-                    _tr("tg.cmd.persona_switch_failed", persona=html.escape(role)),
+                    _tr(
+                        "tg.cmd.persona_switch_failed",
+                        persona=html.escape(role),
+                        state=_unchanged(),
+                    ),
                     parse_mode="HTML",
                 )
                 return
@@ -11450,6 +11559,10 @@ class TelegramCommandsMixin:
                     channel="telegram",
                     user_id=str(user_id or chat_id),
                     message=prompt,
+                    # `metadata` is a REQUIRED argument of the gateway handler that
+                    # `create_telegram_channel()` installs (the telegram worker path);
+                    # omitting it raised TypeError on every /explain_ai there.
+                    metadata={},
                     # NO `system_override` here, and none should be added back.
                     #
                     # This used to pass metadata={"system_override": "You are an expert
@@ -11753,9 +11866,11 @@ class TelegramCommandsMixin:
             return
 
         if not keyboard.get("inline_keyboard"):
+            # The menu's own localized empty state (and its extension banner), plus
+            # the next step — a hard-coded English line used to replace both.
             await self.send_message(
                 chat_id,
-                _tr("tg.cmd.no_habits"),
+                f"{body}\n\n{habit_actions._t('habit.pause.none_hint')}",
                 parse_mode="HTML",
             )
             return
@@ -11837,6 +11952,24 @@ class TelegramCommandsMixin:
             value = bm.parse_weight(arg)
         except bm.WeightParseError as exc:
             await self.send_message(chat_id, f"⚠️ {html.escape(str(exc))}")
+            return
+        # The same typo guard as the reply path and the CLI: `/weigh 188` after
+        # 88 kg is asked about, not written. Sending it once more confirms.
+        try:
+            last = bm.latest(path)
+            if bm.is_implausible_jump(value, last[1] if last else None):
+                if not bm.confirm_value(chat_id, value):
+                    delta = abs(value - last[1]) if last else 0.0
+                    await self.send_message(
+                        chat_id,
+                        "⚠️ " + html.escape(
+                            ba.t("weigh.implausible", value=f"{value:g}", delta=f"{delta:.1f}")
+                        ),
+                    )
+                    return
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("/weigh could not check the previous reading: %s", exc)
+            await self.send_message(chat_id, _tr("tg.cmd.record_failed"))
             return
         try:
             bm.upsert(path, day, {"weight_kg": f"{value:g}"})
@@ -11972,7 +12105,6 @@ class TelegramCommandsMixin:
         /workout daily 07:30 — create/update recurring workout habit
         """
         import re as _re
-        from datetime import datetime as _dt
         from datetime import timedelta as _td
 
         arg = text[len("/workout") :].strip()
@@ -12032,8 +12164,11 @@ class TelegramCommandsMixin:
             # Build the time in the server's LOCAL timezone, then store it as UTC. The reminder
             # poller compares remind_at lexicographically against a UTC-canonical now, so a naive
             # local time (the old bug) fired off by the server's UTC offset. Mirrors the correct
-            # sibling `_parse_remindme_request`.
-            now_local = _dt.now().astimezone()
+            # sibling `_parse_remindme_request`. The zone is LOCAL (DST rules), not a bare
+            # `.astimezone()` whose fixed offset kept the old offset across a DST change.
+            from navig.pim.clock import local_now
+
+            now_local = local_now()
             remind_local = now_local.replace(hour=h, minute=m, second=0, microsecond=0)
             rolled = remind_local <= now_local
             if rolled:

@@ -29,6 +29,8 @@ MARK = "NAVIGCONNECT "
 DESCRIPTION = "NAVIG — sale notifications (Signals)"
 _API = "https://api.stripe.com/v1/"
 _LIVE = ("sk_live_", "rk_live_")
+# Stripe caps an account's endpoints far below this; the bound only stops a runaway loop.
+_MAX_LIST_PAGES = 50
 
 
 def read_env_key(path: str, var: str) -> str:
@@ -89,13 +91,25 @@ def connect(
     account = _api(key, "GET", "account")
     if "error" in account:
         return {"status": "error", "error": account["error"]["message"]}
-    listing = _api(key, "GET", "webhook_endpoints?limit=100")
-    if "error" in listing:
-        return {"status": "error", "error": listing["error"]["message"]}
     base = {"account_id": account.get("id", ""), "account_name": _account_name(account)}
-    for ep in listing.get("data") or []:
-        if ep.get("url") == url:
-            return {**base, "status": "exists", "endpoint_id": ep.get("id", "")}
+    # Every page, not just the first: an existing endpoint past page one would otherwise
+    # look absent and be created a second time.
+    path = "webhook_endpoints?limit=100"
+    for _ in range(_MAX_LIST_PAGES):
+        listing = _api(key, "GET", path)
+        if "error" in listing:
+            return {"status": "error", "error": listing["error"]["message"]}
+        page = listing.get("data") or []
+        for ep in page:
+            if ep.get("url") == url:
+                return {**base, "status": "exists", "endpoint_id": ep.get("id", "")}
+        if not listing.get("has_more") or not page:
+            break
+        last = urllib.parse.quote(str(page[-1].get("id", "")), safe="")
+        path = f"webhook_endpoints?limit=100&starting_after={last}"
+    else:
+        return {**base, "status": "error",
+                "error": "too many webhook endpoints to check for an existing one"}
 
     form = [("url", url), ("description", description)] + [("enabled_events[]", e) for e in events]
     created = _api(key, "POST", "webhook_endpoints", form)

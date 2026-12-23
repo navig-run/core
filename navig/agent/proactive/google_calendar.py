@@ -16,6 +16,18 @@ from googleapiclient.discovery import build
 
 from .providers import CalendarEvent, CalendarProvider
 
+
+def _rfc3339_utc(value: datetime.datetime) -> str:
+    """A ``timeMin``/``timeMax`` the Calendar API accepts.
+
+    Appending ``Z`` to an AWARE value's ``isoformat()`` gives ``...+02:00Z``, which is
+    not RFC 3339, and the request is rejected. Aware values are converted to UTC; a
+    naive value keeps its old meaning (already UTC) and just gets the ``Z``.
+    """
+    if value.tzinfo is not None and value.utcoffset() is not None:
+        return value.astimezone(datetime.timezone.utc).replace(tzinfo=None).isoformat() + "Z"
+    return value.isoformat() + "Z"
+
 logger = logging.getLogger(__name__)
 
 # If modifying these scopes, delete the file token.pickle.
@@ -122,8 +134,8 @@ class GoogleCalendar(CalendarProvider):
             self.service.events()
             .list(
                 calendarId="primary",
-                timeMin=start.isoformat() + "Z",
-                timeMax=end.isoformat() + "Z",
+                timeMin=_rfc3339_utc(start),
+                timeMax=_rfc3339_utc(end),
                 singleEvents=True,
                 orderBy="startTime",
             )

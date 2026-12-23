@@ -231,6 +231,11 @@ def _capture_code_identity(src_dir: Path | None = None) -> dict[str, Any]:
         if src_dir is None:
             src_dir = Path(__file__).resolve().parents[2]
         info["src"] = str(src_dir)
+        try:
+            # Taken NOW: a later reinstall replaces the files but not the loaded code.
+            info["build_time"] = (src_dir / "navig" / "__init__.py").stat().st_mtime
+        except OSError:
+            pass
         if not _tracks_navig_source(src_dir):
             info["install"] = "pip"  # a wheel, even one inside an unrelated repo
             return info

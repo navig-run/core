@@ -214,3 +214,32 @@ async def test_the_router_fallthrough_is_gated_too(monkeypatch) -> None:
     await TaskExecutor(max_attempts=3).execute(_task("bash_exec"))
 
     assert routed == []
+
+
+async def test_the_action_registry_command_action_is_gated(dispatched) -> None:
+    """ActionRegistry's own `command` action runs `cmd` with `shell=True`; under the
+    default policy it reached the dispatcher with no approval asked, because the gate
+    only knew the shell under its other names (`run_command`, `bash_exec`)."""
+    from navig.tools.approval import is_destructive_tool, needs_approval
+
+    assert is_destructive_tool("command")
+    assert needs_approval("command")
+
+    _deny()
+    task = Task(
+        id="t1",
+        goal="g",
+        status=TaskStatus.EXECUTING,
+        plan=[
+            ExecutionStep(
+                action="command",
+                description="command",
+                params={"cmd": "navig mode set big_tasks --provider x"},
+            )
+        ],
+    )
+
+    await TaskExecutor(max_attempts=3).execute(task)
+
+    assert dispatched == [], "the shell `command` action ran despite the operator denying it"
+    assert task.status is TaskStatus.FAILED

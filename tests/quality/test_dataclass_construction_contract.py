@@ -139,8 +139,8 @@ def _module_of(path: Path) -> str:
     return ".".join(["navig", *parts])
 
 
-def _visible_names(tree: ast.AST) -> tuple[set[str], dict[str, set[str]]]:
-    """(names defined in this file, name -> the modules this file imports it from).
+def _visible_names(tree: ast.AST) -> tuple[set[str], dict[str, set[str]], dict[str, str]]:
+    """(names defined here, bound name -> the modules it is imported from, alias -> real name).
 
     A construction is judged only when we can prove WHICH class it means. Two names
     collide tree-wide today that nothing is wrong with: `navig.telegram.card_doc`
@@ -150,17 +150,21 @@ def _visible_names(tree: ast.AST) -> tuple[set[str], dict[str, set[str]]]:
     """
     local: set[str] = set()
     imported: dict[str, set[str]] = defaultdict(set)
+    aliases: dict[str, str] = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             module = node.module or ""
             for alias in node.names:
                 imported[alias.asname or alias.name].add(module)
+                if alias.asname:
+                    # `from x import WindowInfo as WI; WI(bad=1)` is a WindowInfo construction
+                    aliases[alias.asname] = alias.name
         elif isinstance(node, ast.Import):
             for alias in node.names:
                 imported[alias.asname or alias.name.split(".")[0]].add(alias.name)
         elif isinstance(node, ast.ClassDef):
             local.add(node.name)
-    return local, imported
+    return local, imported, aliases
 
 
 def _imports_from(modules: set[str], defining: str) -> bool:
@@ -177,16 +181,17 @@ def _scan() -> list[str]:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except SyntaxError:  # pragma: no cover
             continue
-        local, imported = _visible_names(tree)
+        local, imported, aliases = _visible_names(tree)
         rel = path.relative_to(CORE.parent).as_posix()
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
                 continue
-            spec = models.get(node.func.id)
+            real = aliases.get(node.func.id, node.func.id)
+            spec = models.get(real)
             if spec is None:
                 continue
             if node.func.id not in local:
-                defining = _ORIGINS.get(node.func.id, "")
+                defining = _ORIGINS.get(real, "")
                 if node.func.id not in imported or not _imports_from(imported[node.func.id], defining):
                     continue
             allowed, required = spec
@@ -231,7 +236,7 @@ def test_guard_detects_planted_violations(tmp_path):
         "w = WindowInfo(id='1', title='t', x=0, y=0, width=1, height=1, pid=0, bogus=2)\n"
     )
     models = _collect_dataclasses()
-    local, imported = _visible_names(planted)
+    local, imported, _aliases = _visible_names(planted)
     allowed, required = models["WindowInfo"]
     call = next(
         n for n in ast.walk(planted)
@@ -243,3 +248,15 @@ def test_guard_detects_planted_violations(tmp_path):
     assert _imports_from(imported["WindowInfo"], _ORIGINS["WindowInfo"])
     assert kwargs - allowed == {"bogus"}  # unknown kwarg caught
     assert "class_name" in required - kwargs  # missing required caught
+
+
+def test_guard_resolves_an_aliased_import():
+    """`import WindowInfo as WI` must not hide a bad construction behind the alias."""
+    planted = ast.parse(
+        "from navig.adapters.automation.types import WindowInfo as WI\n"
+        "w = WI(id='1', title='t', x=0, y=0, width=1, height=1, pid=0, bogus=2)\n"
+    )
+    _collect_dataclasses()  # fills _ORIGINS
+    _local, imported, aliases = _visible_names(planted)
+    assert aliases == {"WI": "WindowInfo"}
+    assert _imports_from(imported["WI"], _ORIGINS["WindowInfo"])

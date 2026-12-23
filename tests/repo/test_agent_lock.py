@@ -78,8 +78,12 @@ def test_readonly_tools_are_exempt(hook, root: Path) -> None:
         "git stash",
         "git stash pop",
         "cd sub && git cherry-pick abc123",
-        # Tree-writing plumbing: `merge-file` rewrites its first file in place.
+        # Tree-writing plumbing: `merge-file` rewrites its first file in place
+        # (unless `-p`/`--stdout`), `merge-index` runs a merge program over
+        # unmerged index entries, and `checkout-index`/`read-tree -u` check files out.
         "git merge-file a.txt base.txt b.txt",
+        "git merge-file -L a -L b -L c current base other",
+        "git merge-index git-merge-one-file -a",
         "git checkout-index -a -f",
         "git read-tree -u -m HEAD",
     ],
@@ -103,6 +107,9 @@ def test_mutating_git_is_enforced(hook, root: Path, command: str) -> None:
         # i.e. the careful look you take BEFORE deciding to touch anything.
         "git merge-base --is-ancestor HEAD origin/main",
         "git merge-tree main feat/x",
+        # `-p`/`--stdout` sends the merge result to stdout: the file is untouched.
+        "git merge-file -p current base other",
+        "git merge-file --stdout current base other > out.txt",
         "git worktree add .dev/worktrees/slug -b feat/slug",
         "git worktree list --porcelain",
         "cd .dev/worktrees/slug && git rebase origin/main",
@@ -225,6 +232,28 @@ def test_git_c_via_an_unexpandable_shell_variable(hook, root: Path) -> None:
     # A bare mention must still NOT rescue it — that was the original bypass.
     bare = _bash('git -C $wt checkout main  # see .dev/worktrees', cwd=str(root))
     assert hook.classify_tool(bare, root) == "enforce"
+
+    # An ABSOLUTE worktree path that is not the variable's value proves nothing either.
+    comment = _bash(f"wt=$PWD; git -C $wt checkout main # {wt}", cwd=str(root))
+    assert hook.classify_tool(comment, root) == "enforce"
+    other = _bash(f'other="{wt}"; git -C $wt checkout main', cwd=str(root))
+    assert hook.classify_tool(other, root) == "enforce"
+    for form in (f'export WT="{wt}"; git -C "$WT" commit -m x',
+                 f"$env:WT = '{wt}'; git -C $env:WT commit -m x",
+                 f'wt={wt} && git -C ${{wt}} commit -m x'):
+        assert hook.classify_tool(_bash(form, cwd=str(root)), root) == "exempt", form
+
+
+def test_git_c_judges_the_dangerous_invocation_not_the_first_one(hook, root: Path) -> None:
+    """The `-C` of a read-only git earlier in the line must not exempt a later mutation."""
+    wt = root / ".dev" / "worktrees" / "slug"
+    for cmd in ("git -C /tmp/other status && git checkout main",
+                f'git -C "{wt}" status; git reset --hard origin/main'):
+        assert hook.classify_tool(_bash(cmd, cwd=str(root)), root) == "enforce", cmd
+    # ...while the dangerous invocation's own -C still decides.
+    assert hook.classify_tool(
+        _bash(f'git status && git -C "{wt}" checkout main', cwd=str(root)), root
+    ) == "exempt"
 
 
 def test_from_msys_converts_only_bash_drive_paths(hook, monkeypatch) -> None:
@@ -1437,3 +1466,52 @@ def test_a_quoted_subcommand_is_still_the_verb(hook, root: Path) -> None:
         assert hook.classify_tool(_bash(command), root) == "enforce", command
     for command in ('git log --grep "reset"', "git 'status'", 'git show "HEAD"'):
         assert hook.classify_tool(_bash(command), root) == "exempt", command
+
+
+def test_concurrent_claims_have_exactly_one_winner(hook, root: Path, monkeypatch) -> None:
+    """Two hooks that both read an absent lock must not both claim it.
+
+    The read is slowed so both racers sit between "read: no lock" and "write: mine" at
+    once -- without the claim mutex each one decides `claim` and both are allowed.
+    """
+    import threading
+    import time
+
+    real_read = hook.read_lock
+
+    def slow_read(r: Path):
+        lock = real_read(r)
+        time.sleep(0.2)
+        return lock
+
+    monkeypatch.setattr(hook, "read_lock", slow_read)
+    results: dict[str, str | None] = {}
+    start = threading.Barrier(2)
+
+    def race(sid: str) -> None:
+        start.wait()
+        results[sid] = hook.acquire(root, sid)
+
+    threads = [threading.Thread(target=race, args=(sid,)) for sid in ("s-one", "s-two")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+
+    winners = [sid for sid, refused in results.items() if refused is None]
+    assert len(results) == 2
+    assert len(winners) == 1, results
+    assert real_read(root)["session_id"] == winners[0]
+    assert not hook.lock_path(root).with_suffix(".lock.claim").exists()
+
+
+def test_abandoned_claim_file_does_not_wedge_the_lock(hook, root: Path) -> None:
+    """A claim file left by a crashed hook is reclaimed once it is stale."""
+    claim = hook.lock_path(root).with_suffix(".lock.claim")
+    claim.parent.mkdir(parents=True, exist_ok=True)
+    claim.write_text("", encoding="utf-8")
+    old = datetime.now(timezone.utc).timestamp() - hook._CLAIM_STALE_S - 5
+    os.utime(claim, (old, old))
+    assert hook.acquire(root, "s-new") is None
+    assert hook.read_lock(root)["session_id"] == "s-new"
+    assert not claim.exists()

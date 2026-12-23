@@ -52,7 +52,7 @@ def _urlopen_ok(data: Any):
 def test_api_get_json_success():
     payload = {"result": "ok", "value": 42}
     resp = _FakeResp(payload)
-    with patch("urllib.request.urlopen", return_value=resp):
+    with patch("urllib.request.OpenerDirector.open", return_value=resp):
         result = _api_get_json("http://example.com/api")
     assert result["status"] == "ok"
     assert result["normalized"]["result"] == "ok"
@@ -61,7 +61,7 @@ def test_api_get_json_success():
 def test_api_get_json_list_wraps_in_data():
     payload = [1, 2, 3]
     resp = _FakeResp(payload)
-    with patch("urllib.request.urlopen", return_value=resp):
+    with patch("urllib.request.OpenerDirector.open", return_value=resp):
         result = _api_get_json("http://example.com/api")
     assert result["status"] == "ok"
     assert result["normalized"] == {"data": [1, 2, 3]}
@@ -70,13 +70,13 @@ def test_api_get_json_list_wraps_in_data():
 def test_api_get_json_with_params():
     payload = {"ok": True}
     resp = _FakeResp(payload)
-    with patch("urllib.request.urlopen", return_value=resp):
+    with patch("urllib.request.OpenerDirector.open", return_value=resp):
         result = _api_get_json("http://example.com/api", params={"q": "test"})
     assert result["status"] == "ok"
 
 
 def test_api_get_json_error():
-    with patch("urllib.request.urlopen", side_effect=Exception("network down")):
+    with patch("urllib.request.OpenerDirector.open", side_effect=Exception("network down")):
         result = _api_get_json("http://example.com/api")
     assert result["status"] == "error"
     assert "network down" in result.get("error", "") or "network down" in str(result)
@@ -85,7 +85,7 @@ def test_api_get_json_error():
 def test_api_post_json_success():
     payload = {"created": True}
     resp = _FakeResp(payload)
-    with patch("urllib.request.urlopen", return_value=resp):
+    with patch("urllib.request.OpenerDirector.open", return_value=resp):
         result = _api_post_json("http://example.com/api", body={"name": "test"})
     assert result["status"] == "ok"
 
@@ -93,13 +93,13 @@ def test_api_post_json_success():
 def test_api_post_json_list_response():
     payload = ["a", "b"]
     resp = _FakeResp(payload)
-    with patch("urllib.request.urlopen", return_value=resp):
+    with patch("urllib.request.OpenerDirector.open", return_value=resp):
         result = _api_post_json("http://example.com/api")
     assert result["normalized"] == {"data": ["a", "b"]}
 
 
 def test_api_post_json_error():
-    with patch("urllib.request.urlopen", side_effect=OSError("refused")):
+    with patch("urllib.request.OpenerDirector.open", side_effect=OSError("refused")):
         result = _api_post_json("http://example.com/api")
     assert result["status"] == "error"
 

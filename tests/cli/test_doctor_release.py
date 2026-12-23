@@ -260,3 +260,72 @@ def test_release_rows_describe_the_worktree_you_stand_in_not_the_main_tree(
     assert doctor._invocation_checkout_root().resolve() == wt.resolve()
     rows = _by_label(doctor.check_release())
     assert "tree is 3.26.0" in rows["Release · PyPI"].detail or "3.26.0" in rows["Release · tree"].detail
+
+
+def test_monorepo_fix_commands_name_core_tools(tmp_path: Path, monkeypatch) -> None:
+    """The release tools live under core/tools/ in the monorepo; a bare `tools/...` fix
+    printed for a root-level checkout pointed at a path that does not exist there."""
+    root = tmp_path / "navig"
+    (root / "core").mkdir(parents=True)
+    (root / "core" / "pyproject.toml").write_text(
+        '[project]\nname = "navig"\nversion = "3.26.0"\n', encoding="utf-8"
+    )
+    monkeypatch.setattr(doctor, "_invocation_checkout_root", lambda: root)
+    monkeypatch.setattr(doctor, "_newest_local_tag", lambda _r: "3.25.0")
+    monkeypatch.setattr(doctor, "_pypi_latest", lambda *a, **k: ("3.25.0", None))
+    rows = _by_label(doctor.check_release())
+    assert "python core/tools/_version_sync.py" in rows["Release · tree"].detail
+    assert "bash core/tools/release.sh 3.26.0" in rows["Release · tag"].detail
+    assert "bash core/tools/release.sh 3.26.0 --publish" in rows["Release · PyPI"].detail
+
+
+def test_a_core_only_checkout_keeps_the_bare_tools_path() -> None:
+    tree = _by_label(doctor._judge_release("3.25.0", None, "3.25.0", "3.25.0"))["Release · tree"]
+    assert "python tools/_version_sync.py" in tree.detail
+
+
+def test_a_json_404_is_confirmed_against_the_simple_index(monkeypatch) -> None:
+    """PyPI's JSON API lags a same-session upload; the Simple index already lists the
+    package, so a JSON 404 alone must not report the next wheel as uninstallable."""
+    import io
+    import urllib.error
+    import urllib.request
+
+    simple = (
+        b'<a href="x">navig_contacts-0.1.0-py3-none-any.whl</a>'
+        b'<a href="y">navig_contacts-0.2.0.tar.gz</a>'
+        b'<a href="z">navig_contacts-0.10.0-py3-none-any.whl</a>'
+    )
+
+    def fake_urlopen(req, **_k):
+        url = req.full_url
+        if "/pypi/" in url:
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, io.BytesIO())
+        assert url == "https://pypi.org/simple/navig-contacts/"
+        return io.BytesIO(simple)
+
+    monkeypatch.delenv("NAVIG_VERSION_SYNC_OFFLINE", raising=False)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    assert doctor._pypi_latest("navig-contacts") == ("0.10.0", None)
+
+
+def test_the_publish_command_names_missing_and_behind_deps_together() -> None:
+    row = doctor._judge_hard_deps([
+        ("navig-vault", "0.6.0", "0.5.9", None),
+        ("navig-contacts", "0.1.0", None, doctor._NOT_ON_PYPI),
+    ])
+    assert "publish-plugins.mjs navig-contacts navig-vault --publish" in row.detail
+
+
+def test_a_non_object_latest_json_is_an_unreadable_manifest(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "navig"
+    (root / "core").mkdir(parents=True)
+    (root / "core" / "pyproject.toml").write_text(
+        '[project]\nname = "navig"\nversion = "3.25.0"\n', encoding="utf-8"
+    )
+    (root / "core" / "latest.json").write_text("[]\n", encoding="utf-8")
+    monkeypatch.setattr(doctor, "_invocation_checkout_root", lambda: root)
+    monkeypatch.setattr(doctor, "_newest_local_tag", lambda _r: "3.25.0")
+    monkeypatch.setattr(doctor, "_pypi_latest", lambda *a, **k: ("3.25.0", None))
+    tree = _by_label(doctor.check_release())["Release · tree"]
+    assert tree[0] == doctor._WARN and "missing or unreadable" in tree.detail

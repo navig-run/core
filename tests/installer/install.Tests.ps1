@@ -205,7 +205,9 @@ Describe "Stop-NavigBackgroundArtifacts — source checks" {
         # The daemon runs as pythonw.exe with "navig" deliberately absent from its command
         # line, so `Get-Process navig` matches nothing live. Without this the interpreter
         # keeps ~/.navig/runtime/venv open and the runtime removal can fail on a file lock.
-        $Script:StopFn | Should -Match 'service.*uninstall'
+        # Match the argument array itself: the function's comments also say "service
+        # uninstall", so a looser pattern passes with the Start-Process call removed.
+        $Script:StopFn | Should -Match '-ArgumentList\s+@\(\s*"service",\s*"uninstall"'
         $Script:StopFn | Should -Match 'RUNTIME_VENV'
     }
 
@@ -229,6 +231,54 @@ Describe "Stop-NavigBackgroundArtifacts — source checks" {
         $stopAt   | Should -BeGreaterThan -1
         $removeAt | Should -BeGreaterThan -1
         $stopAt   | Should -BeLessThan $removeAt
+    }
+}
+
+Describe "Stop-NavigBackgroundArtifacts — temp-file failure" {
+    # Every side effect is mocked: nothing here touches a real process, service or task.
+    It "still reaches the fallbacks when %TEMP% cannot allocate a file" {
+        Mock Test-Path { $true }
+        Mock New-NavigTempFile { throw "temp dir is full" }
+        Mock Start-Process { throw "Start-Process must not run without capture files" }
+        Mock Get-Process { @() }
+        Mock Get-Service { [pscustomobject]@{ Status = "Running" } }
+        Mock Stop-Service {}
+        Mock Remove-Item {}
+
+        $old = $ErrorActionPreference
+        $ErrorActionPreference = "Stop"
+        try { { Stop-NavigBackgroundArtifacts } | Should -Not -Throw }
+        finally { $ErrorActionPreference = $old }
+
+        Should -Invoke Get-Process -Times 1
+        Should -Invoke Stop-Service -Times 1
+        Should -Invoke Start-Process -Times 0
+        Should -Invoke Remove-Item -Times 0
+    }
+}
+
+Describe "Stop-NavigBackgroundArtifacts — timed-out stop" {
+    # Every side effect is mocked: the "process" is a stub object, nothing is signalled.
+    It "waits for the killed child to exit before the venv can be removed" {
+        $Script:Calls = [System.Collections.Generic.List[string]]::new()
+        $stub = [pscustomobject]@{ ExitCode = 0 }
+        $stub | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value {
+            param([int]$ms) $Script:Calls.Add("wait:$ms"); return $false }
+        $stub | Add-Member -MemberType ScriptMethod -Name Kill -Value { $Script:Calls.Add("kill") }
+
+        Mock Test-Path { $true }
+        Mock New-NavigTempFile { "stub-capture-file" }
+        Mock Start-Process { $stub }
+        Mock Get-Process { @() }
+        Mock Get-Service { $null }
+        Mock Remove-Item {}
+
+        { Stop-NavigBackgroundArtifacts } | Should -Not -Throw
+
+        $killAt = $Script:Calls.IndexOf("kill")
+        $killAt | Should -BeGreaterThan 0
+        $after = @($Script:Calls | Select-Object -Skip ($killAt + 1))
+        ($after | Where-Object { $_ -like "wait:*" }).Count | Should -BeGreaterThan 0
     }
 }
 
@@ -484,7 +534,36 @@ Describe "Install-Navig — NAVIG_INSTALL_SPEC" {
         $src = Get-Content $Script:InstallerPath -Raw
         $fn  = [regex]::Match($src, '(?s)function Install-Navig \{.*?\n\}').Value
         $fn | Should -Match 'NAVIG_INSTALL_SPEC'
-        $fn.IndexOf('NAVIG_INSTALL_SPEC') | Should -BeLessThan $fn.IndexOf('navig[interactive]==')
+        $fn.IndexOf('NAVIG_INSTALL_SPEC') | Should -BeLessThan $fn.IndexOf('navig[$Extras]==')
+    }
+}
+
+Describe "Get-NavigInstallExtras — reinstall keeps the SMS extra" {
+    BeforeAll {
+        $Script:ExtrasDir = Join-Path ([IO.Path]::GetTempPath()) ("navig-extras-" + [guid]::NewGuid())
+        New-Item -ItemType Directory -Path $Script:ExtrasDir | Out-Null
+        # A fake runtime python: `import twilio` succeeds (exit 0) or fails (exit 1).
+        $Script:WithTwilio    = Join-Path $Script:ExtrasDir "with.cmd"
+        $Script:WithoutTwilio = Join-Path $Script:ExtrasDir "without.cmd"
+        Set-Content -Path $Script:WithTwilio -Value "@exit /b 0" -Encoding ascii
+        Set-Content -Path $Script:WithoutTwilio -Value "@exit /b 1" -Encoding ascii
+    }
+    AfterAll { Remove-Item -Recurse -Force $Script:ExtrasDir -ErrorAction SilentlyContinue }
+
+    It "adds sms when the old runtime has twilio" {
+        Get-NavigInstallExtras -PythonExe $Script:WithTwilio | Should -Be "interactive,sms"
+    }
+    It "keeps interactive only when twilio is absent" {
+        Get-NavigInstallExtras -PythonExe $Script:WithoutTwilio | Should -Be "interactive"
+    }
+    It "keeps interactive only when there is no runtime" {
+        Get-NavigInstallExtras -PythonExe (Join-Path $Script:ExtrasDir "missing.exe") | Should -Be "interactive"
+    }
+    It "probes BEFORE the reinstall teardown and passes the extras to Install-Navig" {
+        $src = Get-Content $Script:InstallerPath -Raw
+        $fn  = [regex]::Match($src, '(?s)function Main \{.*?\n\}').Value
+        $fn.IndexOf('Get-NavigInstallExtras') | Should -BeLessThan $fn.IndexOf('Invoke-NavigUninstall -PreserveUserData')
+        $fn | Should -Match 'Install-Navig -PinVersion \$Version -Extras \$extras'
     }
 }
 

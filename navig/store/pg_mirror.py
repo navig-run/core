@@ -32,6 +32,18 @@ class SyncTarget(Protocol):
 
     def emit(self, table: str, op: str, data: dict[str, Any]) -> None: ...
 
+# Additive upgrades for a ``navig_audit`` created by an older ``deploy/init-db.sql``
+# (which also lacked columns the audit store has always mirrored).
+_AUDIT_UPGRADES = (
+    "ALTER TABLE navig_audit ADD COLUMN IF NOT EXISTS event_uuid UUID",
+    "ALTER TABLE navig_audit ADD COLUMN IF NOT EXISTS channel VARCHAR(255)",
+    "ALTER TABLE navig_audit ADD COLUMN IF NOT EXISTS host VARCHAR(255)",
+    "ALTER TABLE navig_audit ADD COLUMN IF NOT EXISTS session_id VARCHAR(255)",
+    "ALTER TABLE navig_audit ADD COLUMN IF NOT EXISTS status VARCHAR(64)",
+    "ALTER TABLE navig_audit ADD COLUMN IF NOT EXISTS duration_ms BIGINT",
+    "CREATE UNIQUE INDEX IF NOT EXISTS idx_audit_event_uuid ON navig_audit (event_uuid)",
+)
+
 # ── PgMirror ──────────────────────────────────────────────────
 
 class PgMirror:
@@ -69,6 +81,9 @@ class PgMirror:
         self._buffer: list[dict[str, Any]] = []
         self._lock = threading.Lock()
         self._conn = None
+        # Columns of the PG ``navig_audit`` table, read on connect. None = unknown,
+        # and every payload key is sent as before.
+        self._audit_columns: set[str] | None = None
 
     # ── Properties ────────────────────────────────────────────
 
@@ -196,6 +211,7 @@ class PgMirror:
             self._conn = psycopg2.connect(self.pg_url)
             self._conn.autocommit = False
             logger.info("PG mirror connected to %s", self.pg_url.split("@")[-1])
+            self._prepare_audit_table(self._conn)
             return self._conn
         except ImportError:
             logger.warning("psycopg2 not installed — PG mirror disabled")
@@ -204,6 +220,43 @@ class PgMirror:
         except Exception as exc:
             logger.error("PG mirror connection failed: %s", exc)
             return None
+
+    def _prepare_audit_table(self, conn) -> None:
+        """Bring ``navig_audit`` up to the shape the mirror writes. Additive only.
+
+        ``event_uuid`` (unique) is what makes a retry safe: after a commit whose
+        acknowledgement was lost, the kept batch is sent again and
+        ``ON CONFLICT DO NOTHING`` drops the rows PG already has. A role without
+        ALTER rights keeps its table: columns it lacks are left out of the insert
+        (so no de-duplication there, as before).
+        """
+        try:
+            cursor = conn.cursor()
+            for statement in _AUDIT_UPGRADES:
+                cursor.execute(statement)
+            conn.commit()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("PG mirror could not upgrade navig_audit: %s", exc)
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'navig_audit'"
+            )
+            names = {row[0] for row in cursor.fetchall()}
+            conn.commit()
+            self._audit_columns = names or None
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("PG mirror could not read the navig_audit columns: %s", exc)
+            self._audit_columns = None
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
 
     # ── SQL execution ─────────────────────────────────────────
 
@@ -214,6 +267,8 @@ class PgMirror:
         data = entry["data"]
 
         if op == "INSERT":
+            if table == "navig_audit" and self._audit_columns is not None:
+                data = {k: v for k, v in data.items() if k in self._audit_columns}
             columns = list(data.keys())
             placeholders = ", ".join(["%s"] * len(columns))
             col_str = ", ".join(columns)

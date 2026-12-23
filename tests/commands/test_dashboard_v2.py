@@ -282,3 +282,32 @@ def test_an_overlay_replaces_the_grid_instead_of_showing_placeholders(
     out = _render_text(layout, width=cols, height=34)
     assert "Layout(name=" not in out
     assert ("Help" if overlay == "help" else "Doctor") in out
+
+
+# ── a dead in-flight marker is interrupted, not running (review F2281) ─────────
+
+
+def test_a_dead_inflight_marker_reads_as_interrupted(monkeypatch, tmp_path) -> None:
+    from types import SimpleNamespace
+
+    from navig import operation_inflight, operation_recorder
+
+    markers = [
+        SimpleNamespace(pid=111, create_time=1.0),  # alive
+        SimpleNamespace(pid=222, create_time=2.0),  # owner killed before cleanup
+    ]
+    recorder = SimpleNamespace(
+        history_file=str(tmp_path / "history.jsonl"), iter_inflight=lambda: markers
+    )
+    monkeypatch.setattr(operation_recorder, "get_operation_recorder", lambda: recorder)
+    monkeypatch.setattr(
+        operation_inflight, "pid_is_alive", lambda pid, create_time=None: pid == 111
+    )
+
+    safety = dashboard.collect_safety(_FakeConfig({}))
+    assert safety["inflight"] == 1
+    assert safety["interrupted"] == 1
+
+    out = _render_text(dashboard.make_safety_panel({"safety": safety}))
+    assert "1 running" in out
+    assert "navig ledger reap" in out

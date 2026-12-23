@@ -96,7 +96,9 @@ fix next to each finding.
   servers.
 - **Provenance.** [`MANIFEST.json`](MANIFEST.json) records the navig version and commit, the VHS / ffmpeg /
   Chrome builds, the font, and a SHA-256 per asset. `npm run showcase:check` verifies the committed GIFs
-  against it.
+  against it. `commit` is a SHA in the private `navig-run/labs` monorepo (`commit_repo`), where the
+  recordings are made; a published copy of this folder is mirrored with different commits, so there
+  `navig_version` is the identifier that resolves: it names the navig release the scenes ran.
 - **Regenerate.** `npm run showcase:setup` (WSL Ubuntu: VHS, ttyd, ffmpeg, Chrome, the Nerd Font, the lab
   sshd — maintainer tooling that **changes the WSL distro it runs in**; its header lists every change,
   and you never need it to run navig) then `npm run showcase:record`. GIFs land here; MP4/WebM land in `core/.dev/showcase/video/` for the

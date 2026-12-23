@@ -51,6 +51,11 @@ class WebFetchTool(BaseTool):
 
         await self._emit(on_status, "Connecting…", url[:60], 20)
 
+        from navig.tools import adaptive_read  # noqa: PLC0415
+
+        if adaptive_read.adaptive_enabled():
+            return await self._run_adaptive(url, on_status)
+
         try:
             result = web_fetch(
                 url=url,
@@ -86,3 +91,28 @@ class WebFetchTool(BaseTool):
 
         except Exception as exc:
             return ToolResult(name=self.name, success=False, error=str(exc))
+
+    async def _run_adaptive(self, url: str, on_status: StatusCallback | None) -> ToolResult:
+        """``web.read.adaptive`` on. This tool has no browser rights, so Playwright is never used."""
+        from navig.tools.adaptive_read import (  # noqa: PLC0415
+            ReadRequest,
+            failure_text,
+            read_page,
+            tool_output,
+        )
+
+        async def status(text: str) -> None:
+            await self._emit(on_status, text, url[:60], 55)
+
+        read = await read_page(ReadRequest(url=url, max_chars=_MAX_CHARS), status)
+        output = {
+            "url": read.final_url or url,
+            "status_code": read.http_status,
+            "content": read.content,
+            "cached": read.cached,
+            **tool_output(read),
+        }
+        if not read.ok:
+            return ToolResult(name=self.name, success=False, output=output, error=failure_text(read))
+        await self._emit(on_status, "Parsing content…", f"{len(read.content):,} chars extracted", 80)
+        return ToolResult(name=self.name, success=True, output=output)

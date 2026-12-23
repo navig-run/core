@@ -195,7 +195,12 @@ def prompts_categories(as_json: bool = typer.Option(False, "--json", help="Machi
         table.add_row(name or "[dim](none)[/dim]", str(d["count"]), cats)
     console.print(table)
     if f["collections"]:
-        cols = " · ".join(f"{c['name']} [dim]{c['count']}[/dim]" for c in f["collections"])
+        names = [c["name"] for c in f["collections"]]
+        cols = " · ".join(
+            (f"{c['domain']}/{c['category']}/" if names.count(c["name"]) > 1 else "")
+            + f"{c['name']} [dim]{c['count']}[/dim]"
+            for c in f["collections"]
+        )
         console.print(f"[bold]Workflows[/bold]  {cols}")
     console.print(
         f"[dim]{f['total']} prompts · {f['favorites']} favourites · filter with[/dim] "

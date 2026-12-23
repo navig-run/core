@@ -13,8 +13,6 @@ credential — run `navig lighthouse login`", both over a token that was present
 
 from __future__ import annotations
 
-import pytest
-
 from navig.core import vault_health
 
 
@@ -92,8 +90,7 @@ def test_resolve_cf_token_returns_empty_when_the_engine_is_missing(monkeypatch):
     assert lighthouse.resolve_cf_token() == ""
 
 
-@pytest.mark.parametrize("what", ["Cloudflare API token", "Cloudflare credential"])
-def test_cloudflare_surfaces_use_the_shared_explanation(what):
+def test_cloudflare_surfaces_use_the_shared_explanation():
     """The message the user sees comes from one place, so it cannot drift per command."""
     from pathlib import Path
 

@@ -187,3 +187,60 @@ async def test_a_successful_speculation_is_still_cached() -> None:
 def test_asyncio_is_importable_for_these_tests() -> None:
     """Guard against an unused-import cleanup breaking the async fixtures."""
     assert asyncio is not None
+
+
+# ── the success bit, not the text ───────────────────────────────────────────
+
+
+def _registry_with(result):
+    """A real AgentToolRegistry holding one tool that returns *result*."""
+    from navig.agent.agent_tool_registry import AgentToolRegistry
+    from navig.tools.registry import BaseTool
+
+    class _Tool(BaseTool):
+        pass
+
+    _Tool.name = "read_log"
+    _Tool.description = "returns a fixed ToolResult"
+    _Tool.parameters = []
+
+    async def _run(self, args, on_status=None):
+        return result
+
+    _Tool.run = _run
+    _Tool.__abstractmethods__ = frozenset()
+    registry = AgentToolRegistry()
+    registry.register(_Tool(), toolset="test")
+    return registry
+
+
+def test_a_successful_output_that_looks_like_a_marker_is_not_a_failure() -> None:
+    """`read_file` of a log whose first line is `[ERROR] ...` SUCCEEDED; the prefix
+    check classed it failed because `dispatch` had dropped `ToolResult.success`."""
+    from navig.agent.agent_tool_registry import is_failure_result
+    from navig.tools.registry import ToolResult
+
+    ok = _registry_with(ToolResult(name="read_log", success=True, output="[ERROR] disk full"))
+    out = ok.dispatch("read_log", {})
+    assert out == "[ERROR] disk full"
+    assert not is_failure_result(out)
+
+    bad = _registry_with(ToolResult(name="read_log", success=False, error="permission denied"))
+    assert is_failure_result(bad.dispatch("read_log", {}))
+
+
+async def test_a_plan_step_with_marker_like_success_output_succeeds(monkeypatch) -> None:
+    from navig.tools.registry import ToolResult
+
+    registry = _registry_with(
+        ToolResult(name="read_log", success=True, output="[ERROR] 03:12 disk full")
+    )
+    monkeypatch.setattr("navig.agent.agent_tool_registry._AGENT_REGISTRY", registry)
+    from navig.agent.plan_execute import PlanExecuteAgent
+
+    agent = PlanExecuteAgent(MagicMock())
+    plan, step = _plan_with_one_step(tool="read_log")
+    await agent._execute(plan, toolset=["core"], max_retries=0)
+
+    assert step.status == "success"
+    assert step.output == "[ERROR] 03:12 disk full"

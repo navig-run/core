@@ -26,6 +26,7 @@ from navig.core.yaml_io import (
     atomic_write_text,
     atomic_write_yaml,
     file_lock,
+    file_stamp,
     load_yaml_for_update,
 )
 from navig.platform.paths import config_dir
@@ -77,13 +78,13 @@ class ConfigSingleton:
                 self._global_load_failed = False
                 self._project_load_failed = False
                 self._project_cache_path: Path | None = None
-                self._project_cache_mtime_ns: int | None = None
+                self._project_cache_stamp: tuple[int, int] | None = None
                 # Global config was read ONCE and never again, while project config
                 # refreshed on every get(). A `navig config set` / `/lang` write was
                 # therefore invisible to this singleton for the life of the process
                 # — and the daemon lives for days.
                 self._global_cache_path: Path | None = None
-                self._global_cache_mtime_ns: int | None = None
+                self._global_cache_stamp: tuple[int, int] | None = None
                 # Global writes made since the last save, in order, as (dotted key →
                 # value). A refresh re-applies them on top of the fresh copy and a save
                 # is refresh → re-apply → write, so neither a read nor a save can lose
@@ -185,9 +186,9 @@ class ConfigSingleton:
     def _remember_global_stat(self) -> None:
         path = self.global_config_path
         try:
-            self._global_cache_mtime_ns = path.stat().st_mtime_ns if path.exists() else None
+            self._global_cache_stamp = file_stamp(path)
         except OSError:
-            self._global_cache_mtime_ns = None
+            self._global_cache_stamp = None
         self._global_cache_path = path
 
     def _refresh_global_data(self) -> None:
@@ -206,16 +207,16 @@ class ConfigSingleton:
         """
         path = self.global_config_path
         try:
-            mtime_ns = path.stat().st_mtime_ns if path.exists() else None
+            stamp = file_stamp(path)
         except OSError:
-            mtime_ns = None
+            stamp = None
 
-        if path == self._global_cache_path and mtime_ns == self._global_cache_mtime_ns:
+        if path == self._global_cache_path and stamp == self._global_cache_stamp:
             return
         if not path.exists():
             moved = self._global_cache_path is not None and path != self._global_cache_path
             self._global_cache_path = path
-            self._global_cache_mtime_ns = mtime_ns
+            self._global_cache_stamp = stamp
             if moved:
                 # The config ROOT changed (NAVIG_CONFIG_DIR now names another dir)
                 # and the new one has no config yet. What is held describes the OLD
@@ -234,12 +235,12 @@ class ConfigSingleton:
         except ConfigReadError as exc:
             self._global_load_failed = True
             self._global_cache_path = None
-            self._global_cache_mtime_ns = None
+            self._global_cache_stamp = None
             logger.warning("global config %s could not be re-read: %s", path, exc)
             return
 
         self._global_cache_path = path
-        self._global_cache_mtime_ns = mtime_ns
+        self._global_cache_stamp = stamp
         self._global_load_failed = False
         self._global_data = data
         self._reapply_pending_global()
@@ -303,16 +304,16 @@ class ConfigSingleton:
         """
         path = self.project_config_path
         try:
-            mtime_ns = path.stat().st_mtime_ns if path.exists() else None
+            stamp = file_stamp(path)
         except OSError:
-            mtime_ns = None
+            stamp = None
 
-        if not force and path == self._project_cache_path and mtime_ns == self._project_cache_mtime_ns:
+        if not force and path == self._project_cache_path and stamp == self._project_cache_stamp:
             return
 
         if not path.exists():
             self._project_cache_path = path
-            self._project_cache_mtime_ns = mtime_ns
+            self._project_cache_stamp = stamp
             self._project_load_failed = False
             self._project_data = {}
             return
@@ -324,12 +325,12 @@ class ConfigSingleton:
             # NOT cache this path/mtime, so the next call retries the read.
             self._project_load_failed = True
             self._project_cache_path = None
-            self._project_cache_mtime_ns = None
+            self._project_cache_stamp = None
             logger.warning("project config %s could not be read: %s", path, exc)
             return
 
         self._project_cache_path = path
-        self._project_cache_mtime_ns = mtime_ns
+        self._project_cache_stamp = stamp
         self._project_load_failed = False
         self._project_data = data
 
@@ -424,9 +425,9 @@ class ConfigSingleton:
         self.project_config_path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_yaml(self._project_data, self.project_config_path, allow_unicode=True)
         try:
-            self._project_cache_mtime_ns = self.project_config_path.stat().st_mtime_ns
+            self._project_cache_stamp = file_stamp(self.project_config_path)
         except OSError:
-            self._project_cache_mtime_ns = None
+            self._project_cache_stamp = None
 
     def _get_nested(self, data: dict[str, Any], key: str, default: Any = None) -> Any:
         """Get value using dot notation (e.g., 'plugins.brain.db_path').

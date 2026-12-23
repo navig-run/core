@@ -29,18 +29,55 @@ from urllib.parse import urlparse
 __all__ = ["ip_is_lan", "is_lan_gateway_url"]
 
 
+# Cloud metadata endpoints that are NOT link-local, so the link-local exclusion below
+# cannot catch them: AWS's IPv6 IMDS lives in unique-local space (``fd00::/8`` counts as
+# private).
+_METADATA_IPS = frozenset({ipaddress.ip_address("fd00:ec2::254")})
+
+# NAT64 well-known prefix (RFC 6052): the low 32 bits carry an IPv4 destination.
+_NAT64_PREFIX = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _embedded_ipv4s(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
+    """IPv4 destinations tunnelled inside *ip* — IPv4-mapped, 6to4, Teredo and NAT64."""
+    out: list[ipaddress.IPv4Address] = []
+    if ip.ipv4_mapped is not None:
+        out.append(ip.ipv4_mapped)
+    if ip.sixtofour is not None:
+        out.append(ip.sixtofour)
+    if ip.teredo is not None:
+        out.extend(v for v in ip.teredo if v is not None)
+    if ip in _NAT64_PREFIX:
+        out.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return out
+
+
+def _addr_is_lan(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if ip in _METADATA_IPS:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address):
+        embedded = _embedded_ipv4s(ip)
+        if embedded:
+            # 6to4 / Teredo / NAT64 ranges report ``is_private`` while carrying an
+            # off-LAN IPv4 destination: judge what the packet would actually reach.
+            return all(_addr_is_lan(v4) for v4 in embedded)
+    return (ip.is_private or ip.is_loopback) and not ip.is_link_local
+
+
 def ip_is_lan(ip_str: str) -> bool:
     """``True`` if *ip_str* is a private or loopback address that is not link-local.
 
     Link-local is excluded explicitly: Python counts ``169.254.0.0/16`` as private, and
     ``169.254.169.254`` is the cloud metadata endpoint — the single most valuable SSRF
-    target. A non-address string is never LAN.
+    target. Known metadata addresses outside link-local are rejected by name, and an IPv6
+    address that tunnels an IPv4 destination is judged by that IPv4. A non-address string
+    is never LAN.
     """
     try:
         ip = ipaddress.ip_address(ip_str)
     except ValueError:
         return False
-    return (ip.is_private or ip.is_loopback) and not ip.is_link_local
+    return _addr_is_lan(ip)
 
 
 def is_lan_gateway_url(url: str) -> bool:

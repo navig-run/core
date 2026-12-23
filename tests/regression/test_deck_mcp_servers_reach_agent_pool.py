@@ -59,3 +59,56 @@ def test_malformed_deck_entries_are_skipped_not_fatal(config):
 def test_no_deck_servers_changes_nothing(config):
     config["agent.mcp"] = {"servers": [{"name": "a", "transport": "stdio", "command": ["a"]}]}
     assert [c.name for c in MCPClientPool()._load_server_configs()] == ["a"]
+
+
+def test_deck_http_headers_reach_the_pool_config(config):
+    """The Deck stores ``headers`` (commonly ``Authorization``); dropping them in the
+    translation left every authenticated server failing with 401 for the agent."""
+    config["mcp"] = {"servers": [
+        {"name": "linear", "type": "http", "url": "https://mcp.linear.app/mcp",
+         "headers": {"Authorization": "Bearer x"}},
+    ]}
+    (cfg,) = MCPClientPool()._load_server_configs()
+    assert cfg.headers == {"Authorization": "Bearer x"}
+
+
+async def test_the_http_transport_sends_the_configured_headers(monkeypatch):
+    import sys
+    import types
+
+    from navig.agent.mcp_client import _HttpTransport
+
+    sent: list[dict] = []
+
+    class _Resp:
+        headers: dict = {}
+
+        async def json(self):
+            return {"result": {"ok": True}}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class _Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        def post(self, url, json=None, headers=None, timeout=None):
+            sent.append(dict(headers or {}))
+            return _Resp()
+
+    fake = types.ModuleType("aiohttp")
+    fake.ClientSession = _Session
+    fake.ClientTimeout = lambda total=None: None
+    monkeypatch.setitem(sys.modules, "aiohttp", fake)
+
+    t = _HttpTransport("https://mcp.example/mcp", {"Authorization": "Bearer x"})
+    assert await t.send_request("tools/list") == {"ok": True}
+    assert sent and sent[0]["Authorization"] == "Bearer x"
+    assert sent[0]["Content-Type"] == "application/json"

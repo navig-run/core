@@ -1300,3 +1300,34 @@ def test_cli_history_summarises_a_cycle_by_its_content(tmp_path, board, calls, m
     out = CliRunner().invoke(cli.goal_app, ["history", goal["id"]]).output
 
     assert "Needs you: Выбрать маршрут" in out and "Теперь проверю" not in out
+
+
+def test_cli_resume_rolls_back_when_scheduling_fails(board, calls, monkeypatch):
+    """A failed schedule on resume must leave the goal paused (retryable), not an
+    'active' goal with no job that resume then refuses to repair."""
+    from typer.testing import CliRunner
+
+    from navig.commands import goal as cli
+
+    monkeypatch.setattr(cli, "_store", lambda: board)
+    run = CliRunner().invoke
+    gid = json.loads(run(cli.goal_app, ["add", "Keep backups fresh", "--json"]).output)["id"]
+    assert run(cli.goal_app, ["pause", gid]).exit_code == 0
+
+    def broken_schedule(goal):
+        raise OSError("scheduler store locked")
+
+    monkeypatch.setattr(sg, "schedule", broken_schedule)
+    result = run(cli.goal_app, ["resume", gid])
+
+    assert result.exit_code == 1
+    assert board.get_goal(gid)["run_state"] == "paused"
+
+
+def test_the_overview_gives_screens_an_offset_aware_next_run(board, monkeypatch):
+    """A desktop in another timezone must not read this host's wall clock as its own."""
+    goal = _goal(board)
+    monkeypatch.setattr(sg, "next_run_of", lambda gid: "2026-12-19T10:00:00")
+    shown = datetime.fromisoformat(sg.overview(goal)["next_run"])
+    assert shown.utcoffset() is not None
+    assert shown == datetime(2026, 12, 19, 10, 0).astimezone()

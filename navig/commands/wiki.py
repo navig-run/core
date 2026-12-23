@@ -321,6 +321,7 @@ def search_wiki(wiki_path: Path, query: str, case_sensitive: bool = False) -> li
     results = []
     flags = 0 if case_sensitive else re.IGNORECASE
     pattern = re.compile(re.escape(query), flags)
+    wiki_root = wiki_path.resolve()
 
     for md_file in wiki_path.glob("**/*.md"):
         rel_path = md_file.relative_to(wiki_path)
@@ -328,6 +329,11 @@ def search_wiki(wiki_path: Path, query: str, case_sensitive: bool = False) -> li
             continue
 
         try:
+            # A symlinked page (or folder) may point outside the wiki; its content
+            # must never be returned as match context (the deck search route and
+            # memory query surface these results directly).
+            if not md_file.resolve().is_relative_to(wiki_root):
+                continue
             content = md_file.read_text(encoding="utf-8")
             matches = list(pattern.finditer(content))
 

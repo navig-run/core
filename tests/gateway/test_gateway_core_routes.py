@@ -639,3 +639,20 @@ async def test_single_session_routes_require_the_token(tmp_path):
     async with TestClient(TestServer(app)) as client:
         assert (await client.get("/sessions/k")).status == 401
         assert (await client.delete("/sessions/k")).status == 401
+
+
+async def test_gateway_status_carries_the_event_processor_block():
+    """/status is always mounted, so it carries `events` for no-deck installs (F0166)."""
+    pytest.importorskip("aiohttp")
+    from aiohttp.test_utils import TestClient, TestServer
+
+    gateway = _build_gateway()
+    gateway.system_events = SimpleNamespace(running=False, pending_count=7, history_count=2)
+    app = _build_core_app(gateway)  # core routes only — no deck routes registered
+
+    async with TestClient(TestServer(app)) as client:
+        assert (await client.get("/api/deck/status", headers=_AUTH)).status == 404
+        resp = await client.get("/status", headers=_AUTH)
+        assert resp.status == 200
+        body = await resp.json()
+        assert body["data"]["events"] == {"running": False, "pending": 7, "history": 2}

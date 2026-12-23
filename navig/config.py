@@ -28,7 +28,7 @@ from navig.core.apps import AppManager
 from navig.core.context import ContextManager
 from navig.core.execution import ExecutionSettings
 from navig.core.hosts import HostManager
-from navig.core.yaml_io import atomic_write_text, file_lock, log_shadow_anomaly
+from navig.core.yaml_io import atomic_write_text, file_lock, file_stamp, log_shadow_anomaly
 from navig.core.yaml_io import atomic_write_yaml as _atomic_write_yaml
 from navig.platform import paths
 
@@ -224,10 +224,14 @@ class ConfigManager:
         # global_config is loaded lazily on first access (see @property below)
         self._global_config = None
         self._global_config_loaded = False
-        # mtime of config.yaml when our snapshot was taken. The daemon caches
+        # (mtime, size) of config.yaml when our snapshot was taken. The daemon caches
         # global_config for its whole life, so this is how a save detects that
         # another process (a CLI run) has written the file underneath us.
-        self._global_config_mtime_ns: int | None = None
+        self._global_config_mtime_ns: tuple[int, int] | None = None
+        # True while the last load of config.yaml FAILED (the snapshot is {} or a
+        # last-known-good cache, not the file). A save is refused while it holds and
+        # the file on disk is populated — see the wipe guard in _save_global_config.
+        self._last_load_failed = False
 
         # Phase 1 Stability: Resolve static paths immediately on initialization
         # to ensure any filesystem or permission failures crash the app immediately
@@ -598,13 +602,14 @@ class ConfigManager:
         # ── 1. Fast path: try the pickle cache ────────────────────────────────
         if global_config_file.exists() and cache_file.exists():
             try:
-                source_mtime = global_config_file.stat().st_mtime
+                source_stamp = file_stamp(global_config_file)
                 with open(cache_file, "rb") as _f:
                     cached = _safe_pickle_load(_f)
 
                 if (
                     isinstance(cached, dict)
-                    and cached.get("_mtime") == source_mtime
+                    and source_stamp is not None
+                    and cached.get("_mtime") == source_stamp
                     and "_config" in cached
                 ):
                     fast_result = cached["_config"]
@@ -675,8 +680,8 @@ class ConfigManager:
         # ── 3. Persist cache for next invocation ────────────────────────────
         if global_config_file.exists():
             try:
-                source_mtime = global_config_file.stat().st_mtime
-                payload = {"_mtime": source_mtime, "_config": slow_result}
+                source_stamp = file_stamp(global_config_file)
+                payload = {"_mtime": source_stamp, "_config": slow_result}
                 self.global_config_dir.mkdir(parents=True, exist_ok=True)
                 tmp = cache_file.with_suffix(".tmp")
                 with open(tmp, "wb") as _f:
@@ -720,6 +725,7 @@ class ConfigManager:
         global_config_file = self.global_config_path
 
         if not global_config_file.exists():
+            self._last_load_failed = False
             return self._create_default_global_config()
 
         try:
@@ -732,6 +738,7 @@ class ConfigManager:
                 schema_type=None,  # Don't validate yet, schema might define new fields
                 strict=False,
             )
+            self._last_load_failed = False
 
             # 2. Apply migrations
             try:
@@ -766,6 +773,7 @@ class ConfigManager:
             # Fallback if loader/migration module issues
             with open(global_config_file, encoding="utf-8") as f:  # P1-3
                 config = yaml.safe_load(f) or {}
+            self._last_load_failed = False
             return config
         except yaml.YAMLError as yaml_err:
             if self.verbose:
@@ -823,12 +831,9 @@ class ConfigManager:
         self._save_global_config(default_config)
         return default_config
 
-    def _global_config_file_mtime(self) -> "int | None":
-        """mtime of the live global config file, or None when it does not exist yet."""
-        try:
-            return self.global_config_path.stat().st_mtime_ns
-        except OSError:
-            return None
+    def _global_config_file_mtime(self) -> "tuple[int, int] | None":
+        """(mtime, size) of the live global config file, or None when it does not exist yet."""
+        return file_stamp(self.global_config_path)
 
     def refresh_global_config(self) -> dict:
         """Drop the cached snapshot so the next read re-reads config.yaml.
@@ -950,6 +955,7 @@ class ConfigManager:
         :meth:`_save_global_config`, but the load must still be visible and recoverable
         rather than pretending the user simply has no configuration.
         """
+        self._last_load_failed = True
         logger.error(
             "FAILED to load %s (%s). An unreadable config is a DATA-LOSS risk: the "
             "process would otherwise run as if you had no settings at all.",
@@ -1064,6 +1070,34 @@ class ConfigManager:
             _incidents.record(_incidents.WIPE_REFUSED, path=str(global_config_file))
             return
 
+        # A NON-empty snapshot can be just as destructive: after a failed load it is
+        # {} plus the one key a caller set, or a stale last-known-good cache. While the
+        # last load failed, write only onto a fresh, successful re-read of the file —
+        # never over a populated file we could not read.
+        if getattr(self, "_last_load_failed", False) and self._on_disk_config_is_populated(
+            global_config_file
+        ):
+            fresh: dict[str, Any] | None = None
+            try:
+                with open(global_config_file, encoding="utf-8") as f:
+                    yaml.safe_load(f)
+                fresh = self._load_global_config(validate=False)
+            except Exception:  # noqa: BLE001 — still unreadable: refuse below
+                fresh = None
+            if not isinstance(fresh, dict) or self._last_load_failed:
+                logger.error(
+                    "REFUSED to save %s: the last load of it FAILED, so the in-memory "
+                    "config is a partial or stale snapshot, and the file on disk is "
+                    "populated. Disk left untouched; fix the file, then retry.",
+                    global_config_file,
+                )
+                _incidents.record(_incidents.WIPE_REFUSED, path=str(global_config_file))
+                return
+            merged = self._merge_onto(fresh, config)
+            config.clear()
+            config.update(merged)  # keep the caller's dict identity
+
+
         # The conflict check and the write share the cross-process config lock, so no
         # other writer can land between the check and the replace.
         with file_lock(global_config_file):
@@ -1093,8 +1127,8 @@ class ConfigManager:
         try:
             import pickle
 
-            source_mtime = global_config_file.stat().st_mtime
-            payload = {"_mtime": source_mtime, "_config": config}
+            source_stamp = file_stamp(global_config_file)
+            payload = {"_mtime": source_stamp, "_config": config}
             cache_file = self.global_config_dir / ".config_cache.pkl"
             tmp = cache_file.with_suffix(".tmp")
             with open(tmp, "wb") as _f:
@@ -1298,7 +1332,7 @@ class ConfigManager:
             atomic_write_text(prompt_file, _DEFAULT_AI_PROMPT.strip())
             personality = prompt_file.read_text(encoding="utf-8")
 
-        root = self._app_root
+        root = self._app_root or paths.project_root()
         if root is None:
             return personality
         navig_md = root / "NAVIG.md"
@@ -1616,6 +1650,20 @@ _config_manager_force_new: bool = False
 _config_manager_lock = threading.Lock()
 
 
+def _global_base_moved(cm: ConfigManager | None) -> bool:
+    """True when a cached manager built on the GLOBAL dir no longer matches it.
+
+    ``global_config_dir`` is live, but ``_resolve_paths()`` froze ``hosts_dir`` /
+    ``apps_dir`` / ``cache_dir`` from ``base_dir``. When ``NAVIG_CONFIG_DIR`` moves
+    after the singleton was built, reads (live) and writes (frozen) would land in
+    different trees, so the cached instance must be rebuilt. An explicit config dir
+    or an app-local ``.navig`` is not tied to ``NAVIG_CONFIG_DIR`` and never moves.
+    """
+    if cm is None or cm._explicit_config_dir or cm._app_root:
+        return False
+    return Path(cm.base_dir) != paths.config_dir()
+
+
 def get_config_manager(
     config_dir: Path | None = None, verbose: bool = False, force_new: bool = False
 ) -> ConfigManager:
@@ -1644,14 +1692,20 @@ def get_config_manager(
 
     # Check if we need a new instance
     needs_new = (
-        force_new or _config_manager_instance is None or config_dir != _config_manager_config_dir
+        force_new
+        or _config_manager_instance is None
+        or config_dir != _config_manager_config_dir
+        or _global_base_moved(_config_manager_instance)
     )
 
     if needs_new:
         with _config_manager_lock:
             # Re-evaluate under lock (double-checked locking)
             needs_new = (
-                force_new or _config_manager_instance is None or config_dir != _config_manager_config_dir
+                force_new
+                or _config_manager_instance is None
+                or config_dir != _config_manager_config_dir
+                or _global_base_moved(_config_manager_instance)
             )
             if needs_new:
                 _config_manager_instance = ConfigManager(config_dir=config_dir, verbose=verbose)

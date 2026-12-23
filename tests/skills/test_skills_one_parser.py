@@ -67,6 +67,31 @@ def test_skill_list_flags_a_fenced_skill_and_not_a_correct_one(tmp_path: Path) -
     assert flagged["fenced-cli"] and flagged["plain"] is None, flagged
 
 
+def test_skill_list_flag_detail_names_a_lintable_directory(tmp_path: Path, monkeypatch) -> None:
+    """The detail printed `demo/fenced-cli` (category + frontmatter name) — a path that
+    does not exist, so `navig skill lint <it>` failed. It must name the skill's directory."""
+    from navig.commands import skills as skills_mod
+
+    skills_dir = tmp_path / "skills"
+    _write(skills_dir / "demo" / "fenced" / "SKILL.md", f"{FENCE}skill\n{FRONTMATTER}{FENCE}\n")
+    dims: list[str] = []
+    monkeypatch.setattr(skills_mod.ch, "dim", lambda msg, *a, **k: dims.append(str(msg)))
+    list_skills_cmd({"skills_dir": str(skills_dir)})
+    flagged = [d for d in dims if d.lstrip().startswith("!")]
+    assert flagged, dims
+    target = flagged[0].lstrip()[2:].split(": ", 1)[0]
+    assert Path(target) == skills_dir / "demo" / "fenced"
+    assert Path(target).is_dir()
+
+
+def test_read_frontmatter_treats_malformed_utf8_as_unreadable(tmp_path: Path) -> None:
+    """A UnicodeDecodeError is not an OSError; it escaped and aborted `skill list`."""
+    p = tmp_path / "broken" / "SKILL.md"
+    p.parent.mkdir(parents=True)
+    p.write_bytes(b"---\nname: broken\ndescription: \xff\xfe bad\n---\n")
+    assert read_frontmatter(p) == {}
+
+
 def test_read_frontmatter_rejects_a_non_mapping_instead_of_passing_it_through(tmp_path: Path) -> None:
     """The private copy returned `safe_load(...) or {}`, so a YAML LIST came back as a list
     and `.get()` crashed. The shared parser returns {} for anything that is not a mapping."""
@@ -102,6 +127,16 @@ def test_skill_lint_catches_both_pseudo_key_spellings(tmp_path: Path, spelling: 
     assert result.exit_code == 1, result.output
     fails = {c["check"]: c["detail"] for c in json.loads(result.output)["fails"]}
     assert "pseudo-keys" in fails.get("frontmatter", ""), fails
+
+
+@pytest.mark.parametrize("label", ["**CLI**: npm run build", "**Version**: 1.0"])
+def test_skill_lint_only_warns_on_one_ordinary_bold_label(tmp_path: Path, label: str) -> None:
+    """One bold label in a plain-Markdown body is not a pseudo-frontmatter block: it must
+    take the no-frontmatter WARN, not fail lint."""
+    p = _write(tmp_path / "plain" / "SKILL.md", f"# Plain\n\nDoes a thing.\n\n{label}\n")
+    result = CliRunner().invoke(skills_app, ["lint", str(p), "--json"], obj={})
+    report = json.loads(result.output)
+    assert not any(c["check"] == "frontmatter" for c in report["fails"]), report
 
 
 def test_skill_lint_still_passes_a_correct_skill(tmp_path: Path) -> None:

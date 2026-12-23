@@ -252,6 +252,26 @@ def hosted_link(token: str, port: int, host: str = "127.0.0.1") -> str:
     return f"{HOSTED_APP_URL}#" + urlencode({"server": f"http://{dial}:{port}", "token": token})
 
 
+def hosted_link_label(host: str) -> str:
+    """Where the :func:`hosted_link` for *host* actually works.
+
+    A loopback bind, and a wildcard bind (which the link renders as loopback), make the
+    link dial 127.0.0.1 — opened on a phone, that is the phone itself. Only a concrete
+    non-loopback address is a same-network link.
+    """
+    import ipaddress
+
+    h = host.strip().strip("[]").lower()
+    if h in ("", "0.0.0.0", "::", "localhost"):
+        return "This machine only"
+    try:
+        if ipaddress.ip_address(h).is_loopback:
+            return "This machine only"
+    except ValueError:
+        pass  # a hostname: dialled as given
+    return "Same network only"
+
+
 def build_env(token: str, password: str, port: int, host: str) -> dict[str, str]:
     """The environment `bun run server:prod` needs, as a plain dict.
 
@@ -336,15 +356,6 @@ def serve(
     else:
         chosen = stored["password"]
 
-    if not save_credentials(token, chosen):
-        # Not fatal — the server can still run — but the operator has to know that the
-        # next start will mint different credentials and invalidate their bookmarks.
-        ch.warning(
-            "Could not store the credentials in the vault.",
-            "This session will work, but the next start will generate new ones. "
-            "Check `navig doctor` — it reports whether the vault can be opened.",
-        )
-
     env = build_env(token, chosen, port, host)
 
     if host not in ("127.0.0.1", "localhost", "::1"):
@@ -366,6 +377,18 @@ def serve(
         if fresh_password:
             ch.warning("A password would be generated and stored. Nothing was started.")
         return
+
+    # Persist only once the server will actually start: a --print-env dry run that stored
+    # a generated password it never shows would leave the next real start treating it as
+    # pre-existing — and the operator with a password they were never told.
+    if not save_credentials(token, chosen):
+        # Not fatal — the server can still run — but the operator has to know that the
+        # next start will mint different credentials and invalidate their bookmarks.
+        ch.warning(
+            "Could not store the credentials in the vault.",
+            "This session will work, but the next start will generate new ones. "
+            "Check `navig doctor` — it reports whether the vault can be opened.",
+        )
 
     secrets_to_log = _output_is_a_log()
     if fresh_password and secrets_to_log:
@@ -392,7 +415,7 @@ def serve(
     # The link carries this server's token — anyone holding it has this machine. It is
     # printed to the operator's own terminal only (like the password above), never logged.
     if not secrets_to_log:
-        ch.dim(f"Same network only: {hosted_link(token, port, host)}")
+        ch.dim(f"{hosted_link_label(host)}: {hosted_link(token, port, host)}")
         ch.dim("Stop it with Ctrl-C.")
 
     run_env = {**os.environ, **env}
@@ -455,8 +478,10 @@ def open_cmd(
         open_url = launch.launch_url(code, port or None)
         outcome = "Opened NAVIG OS" + (" (kiosk)" if kiosk else "")
     except launch.LaunchError as exc:
-        if not probe(server_port).get("reachable"):
-            # The launch reason is about a socket; what actually blocked the operator is that
+        if not probe(server_port).get("navig_os"):
+            # Nothing answered, or something that is not NAVIG OS did (another service on
+            # the port): opening its /login would report a success that is not one. The
+            # launch reason is about a socket; what actually blocked the operator is that
             # the server itself is not answering — observed 2026-10-21: Windows printed
             # "Launch codes need a unix socket" while the real fact was "your web server is
             # down". Lead with the actionable one, keep the launch reason so nothing hides.
@@ -466,7 +491,7 @@ def open_cmd(
                 f"start it with: navig os serve   (no launch code: {exc})",
             )
             raise typer.Exit(1) from exc
-        # The server answered: the app is reachable, only the passwordless shortcut is not.
+        # NAVIG OS answered: the app is reachable, only the passwordless shortcut is not.
         open_url = f"http://127.0.0.1:{server_port}/login"
         outcome = "Opened the NAVIG OS login"
 
@@ -503,12 +528,26 @@ def open_cmd(
 # status
 # ---------------------------------------------------------------------------
 
+_OS_HEALTH_STATUSES = frozenset({"ok", "degraded", "unhealthy"})
+
+
+def _is_os_health(body: object) -> bool:
+    """Is this the body NAVIG OS's /health returns — ``{status, checks: [...]}``?"""
+    return (
+        isinstance(body, dict)
+        and body.get("status") in _OS_HEALTH_STATUSES
+        and isinstance(body.get("checks"), list)
+    )
+
+
 def probe(port: int, timeout: float = 2.0) -> dict[str, object]:
     """Ask the server's unauthenticated /health endpoint whether it is up.
 
-    Returns a dict with ``reachable`` and, when it answered, ``status``. A timeout and a
-    refused connection are reported as themselves rather than collapsed into "down": one
-    means nothing is listening, the other that something is and did not answer.
+    Returns a dict with ``reachable``, ``navig_os`` (the answer has NAVIG OS's health
+    shape, so it is not some other service on the port) and, when it answered, ``status``.
+    A timeout and a refused connection are reported as themselves rather than collapsed
+    into "down": one means nothing is listening, the other that something is and did not
+    answer.
     """
     import json
     import urllib.error
@@ -518,16 +557,26 @@ def probe(port: int, timeout: float = 2.0) -> dict[str, object]:
     try:
         with urllib.request.urlopen(url, timeout=timeout) as res:  # noqa: S310 — loopback, fixed scheme
             body = json.loads(res.read().decode("utf-8") or "{}")
-            return {"reachable": True, "status": str(body.get("status") or "unknown")}
+            status = str(body.get("status") or "unknown") if isinstance(body, dict) else "unknown"
+            return {"reachable": True, "navig_os": _is_os_health(body), "status": status}
     except urllib.error.HTTPError as exc:
-        # 503 is the server saying it is unhealthy — it IS reachable.
-        return {"reachable": True, "status": f"unhealthy (HTTP {exc.code})"}
+        # 503 is the server saying it is unhealthy — it IS reachable. Only a 503 carrying
+        # the health body is NAVIG OS; a 404 is whatever else holds the port.
+        try:
+            body = json.loads(exc.read().decode("utf-8") or "{}")
+        except (OSError, ValueError, AttributeError):
+            body = None
+        return {
+            "reachable": True,
+            "navig_os": exc.code == 503 and _is_os_health(body),
+            "status": f"unhealthy (HTTP {exc.code})",
+        }
     except TimeoutError:
         return {"reachable": False, "error": "timed out"}
     except OSError as exc:
         return {"reachable": False, "error": str(exc)}
     except ValueError as exc:
-        return {"reachable": True, "status": f"unreadable response ({exc})"}
+        return {"reachable": True, "navig_os": False, "status": f"unreadable response ({exc})"}
 
 
 @app.command("status")
@@ -587,12 +636,29 @@ class DaemonUnavailable(RuntimeError):
     """The NAVIG daemon did not answer on loopback."""
 
 
+def _configured_deck_key() -> str:
+    """``deck.api_key`` from config, or ``""``. Never mints one (see navig/cloud/deck_key.py)."""
+    try:
+        from navig.config import get_config_manager
+
+        gc = get_config_manager().global_config or {}
+        deck = gc.get("deck", {}) if isinstance(gc, dict) else {}
+        return str((deck or {}).get("api_key", "") or "").strip()
+    except Exception:  # noqa: BLE001 — no key means the plain loopback call
+        return ""
+
+
 def _http(method: str, url: str, body: dict | None, timeout: float = 10.0) -> tuple[int, dict]:
     """One loopback HTTP call: (status, JSON body). Raises DaemonUnavailable if nothing answers."""
     import requests
 
+    # With deck.dev_mode on, the daemon skips the loopback bypass for a request without
+    # X-Telegram-User — so a credential-less call got 401 from a healthy daemon. Present
+    # the configured deck key when there is one (read only — never minted here).
+    key = _configured_deck_key()
+    headers = {"Authorization": f"Bearer {key}"} if key else None
     try:
-        res = requests.request(method, url, json=body, timeout=timeout)
+        res = requests.request(method, url, json=body, timeout=timeout, headers=headers)
     except requests.RequestException as exc:
         raise DaemonUnavailable(str(exc)) from exc
     try:
@@ -602,20 +668,31 @@ def _http(method: str, url: str, body: dict | None, timeout: float = 10.0) -> tu
     return res.status_code, data if isinstance(data, dict) else {"data": data}
 
 
-def _daemon(path: str, method: str = "GET", body: dict | None = None) -> tuple[int, dict]:
+def _daemon(
+    path: str, method: str = "GET", body: dict | None = None, as_json: bool = False,
+) -> tuple[int, dict]:
     """Call a daemon route as a local caller (no credential: the loopback path), or exit
     clearly when NAVIG is not running.
 
     Shaped for tests/quality/test_gateway_routes_called_exist.py (``path`` + ``method``
     parameters, URL built from ``gateway_base_url``): every caller passes the literal route
     and its verb, so a typo in either fails the build instead of 404ing at runtime.
+    With ``as_json`` the "not running" failure is one JSON error document, so a ``--json``
+    caller never gets prose on stdout.
     """
     from navig.gateway_client import gateway_base_url
 
     try:
         return _http(method, f"{gateway_base_url()}{path}", body)
     except DaemonUnavailable:
-        ch.error("NAVIG is not running on this computer.", "Start it with: navig start")
+        if as_json:
+            ch.emit_json({
+                "ok": False,
+                "error": "daemon_unavailable",
+                "message": "NAVIG is not running on this computer. Start it with: navig start",
+            })
+        else:
+            ch.error("NAVIG is not running on this computer.", "Start it with: navig start")
         raise typer.Exit(1) from None
 
 
@@ -647,7 +724,7 @@ def pair(
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Pair a phone or browser to use NAVIG OS here, through your own relay."""
-    status_code, data = _daemon("/api/deck/os/pair", method="POST")
+    status_code, data = _daemon("/api/deck/os/pair", method="POST", as_json=as_json)
     if status_code != 200:
         message = str(data.get("message") or data.get("error") or f"HTTP {status_code}")
         if as_json:
@@ -693,7 +770,10 @@ def link(
     link: to change it, revoke the device and link it again.
     """
     status_code, data = _daemon(
-        "/api/deck/os/link", method="POST", body={"scope": scope.strip()} if scope.strip() else None
+        "/api/deck/os/link",
+        method="POST",
+        body={"scope": scope.strip()} if scope.strip() else None,
+        as_json=as_json,
     )
     if status_code != 200:
         _fail(as_json, data, status_code, "Could not make a link.")
@@ -766,7 +846,10 @@ def devices(
     """List paired devices."""
     if ctx.invoked_subcommand is not None:
         return
-    _, data = _daemon("/api/deck/os/devices", method="GET")
+    status_code, data = _daemon("/api/deck/os/devices", method="GET", as_json=as_json)
+    if status_code != 200:
+        # A 401 or a 500 is not "no devices": never report an empty list for a failed read.
+        _fail(as_json, data, status_code, "Could not list the paired devices.")
     rows = data.get("devices") or []
     if as_json:
         ch.emit_json({"devices": rows})
@@ -807,7 +890,9 @@ def devices_revoke(
     """Remove a device now. Its live session ends; it must pair again to come back."""
     from urllib.parse import quote
 
-    status_code, data = _daemon(f"/api/deck/os/devices/{quote(device_id, safe='')}", method="DELETE")
+    status_code, data = _daemon(
+        f"/api/deck/os/devices/{quote(device_id, safe='')}", method="DELETE", as_json=as_json,
+    )
     if status_code == 404:
         if as_json:
             ch.emit_json({"ok": False, "error": "not_found"})
@@ -848,7 +933,7 @@ def account(
     """Show which navig.run account this computer is linked to."""
     if ctx.invoked_subcommand is not None:
         return
-    status_code, data = _daemon("/api/deck/os/account", method="GET")
+    status_code, data = _daemon("/api/deck/os/account", method="GET", as_json=as_json)
     if status_code != 200:
         _fail(as_json, data, status_code, "Could not read the account link.")
     if as_json:
@@ -872,7 +957,9 @@ def account_link(
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Link this computer to a navig.run email; nothing is linked until you click the emailed link."""
-    status_code, data = _daemon("/api/deck/os/account", method="POST", body={"email": email})
+    status_code, data = _daemon(
+        "/api/deck/os/account", method="POST", body={"email": email}, as_json=as_json,
+    )
     if status_code != 200:
         _fail(as_json, data, status_code, "Could not link this computer.")
     if as_json:
@@ -887,7 +974,7 @@ def account_unlink(
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Unlink this computer. Paired devices keep working; new ones need a QR code again."""
-    status_code, data = _daemon("/api/deck/os/account", method="DELETE")
+    status_code, data = _daemon("/api/deck/os/account", method="DELETE", as_json=as_json)
     if status_code != 200:
         _fail(as_json, data, status_code, "Could not unlink this computer.")
     if as_json:
@@ -910,7 +997,9 @@ def requests_list(
     """List devices waiting for your approval."""
     if ctx.invoked_subcommand is not None:
         return
-    _, data = _daemon("/api/deck/os/requests", method="GET")
+    status_code, data = _daemon("/api/deck/os/requests", method="GET", as_json=as_json)
+    if status_code != 200:
+        _fail(as_json, data, status_code, "Could not list the waiting requests.")
     rows = data.get("requests") or []
     if as_json:
         ch.emit_json({"requests": rows})
@@ -935,9 +1024,9 @@ def _decide(request_id: str, approve: bool, as_json: bool) -> None:
 
     rid = quote(request_id, safe="")
     if approve:
-        status_code, data = _daemon(f"/api/deck/os/requests/{rid}/approve", method="POST")
+        status_code, data = _daemon(f"/api/deck/os/requests/{rid}/approve", method="POST", as_json=as_json)
     else:
-        status_code, data = _daemon(f"/api/deck/os/requests/{rid}/deny", method="POST")
+        status_code, data = _daemon(f"/api/deck/os/requests/{rid}/deny", method="POST", as_json=as_json)
     if status_code != 200:
         _fail(as_json, data, status_code, "That request could not be answered.")
     if as_json:

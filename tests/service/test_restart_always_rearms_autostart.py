@@ -31,7 +31,11 @@ from __future__ import annotations
 
 import ast
 import inspect
+import os
 from pathlib import Path
+
+import pytest
+import typer
 
 from navig.commands import service as service_cmd
 
@@ -67,14 +71,21 @@ def _rearm_lines(tree: ast.AST) -> list[int]:
     return sorted(out)
 
 
+# Helpers that ALWAYS raise typer.Exit -- a call to one is an exit path too.
+ALWAYS_EXITS = ("_report_elevated_and_exit",)
+
+
 def _exit_lines(tree: ast.AST) -> list[int]:
-    """Lines of `raise typer.Exit(...)` -- the ways this function abandons ship."""
+    """Lines of `raise typer.Exit(...)`, and calls to helpers that always raise it --
+    the ways this function abandons ship."""
     out = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
             func = node.exc.func
             if getattr(func, "attr", None) == "Exit" or getattr(func, "id", None) == "Exit":
                 out.append(node.lineno)
+    for name in ALWAYS_EXITS:
+        out += _call_lines(tree, name)
     return sorted(out)
 
 
@@ -137,6 +148,48 @@ def test_the_final_rearm_is_not_conditional_on_a_successful_start() -> None:
         )
 
 
+def test_a_slow_start_still_leaves_autostart_armed(monkeypatch, tmp_path) -> None:
+    """The slow-start path, exercised at runtime rather than by shape.
+
+    The two AST checks above are lexical: the re-arm on the stop-failure branch sits
+    between the disable and every raise, so deleting the unconditional re-arm leaves
+    them green. Drive `service_restart` through a launch that never observes the
+    daemon and record what actually ran.
+    """
+    import types
+
+    import pytest
+    import typer
+
+    from navig.daemon import restart_cause, service_manager
+    from navig.daemon.supervisor import NavigDaemon
+
+    calls: list[str] = []
+    monkeypatch.setattr(service_cmd, "os", types.SimpleNamespace(**{**vars(service_cmd.os), "name": "nt"}))
+    monkeypatch.setattr(service_cmd, "_enforce_start_preconditions", lambda force: None)
+    monkeypatch.setattr(service_manager, "managed_systemd_unit", lambda: None)
+    monkeypatch.setattr(service_manager, "task_scheduler_disable", lambda: calls.append("disable") or (True, ""))
+    monkeypatch.setattr(service_manager, "clear_watchdog_deadline", lambda: None)
+    monkeypatch.setattr(service_manager, "clear_stop_flag", lambda: None)
+    monkeypatch.setattr(service_manager, "daemon_dir", lambda: tmp_path)
+    monkeypatch.setattr(restart_cause, "record", lambda *a, **k: None)
+    monkeypatch.setattr(NavigDaemon, "is_running", staticmethod(lambda: False))
+    monkeypatch.setattr(NavigDaemon, "_kill_orphan_daemons", staticmethod(lambda: []))
+    monkeypatch.setattr(service_cmd, "_autostart_enable_guarded", lambda: calls.append("enable") or True)
+    monkeypatch.setattr(service_cmd, "_ensure_autostart_enabled", lambda: calls.append("enable"))
+    monkeypatch.setattr(service_cmd, "_launch_daemon", lambda daemon: (calls.append("launch") or (False, "timeout")))
+
+    with pytest.raises(typer.Exit):
+        service_cmd.service_restart(admin=False, force=False)
+
+    assert "disable" in calls, f"the restart never disabled the task: {calls}"
+    after = calls[calls.index("disable") + 1 :]
+    assert "enable" in after, (
+        f"a restart whose daemon was not observed in the poll window left autostart "
+        f"DISABLED: {calls}"
+    )
+
+
 def test_service_stop_still_leaves_it_disabled() -> None:
     """The deliberate case must NOT be 'fixed'.
 
@@ -157,3 +210,34 @@ def test_the_guard_reads_the_file_it_thinks_it_reads() -> None:
     source = inspect.getsource(service_cmd.service_restart)
     assert len(source.splitlines()) > 20, "service_restart source looks truncated"
     assert Path(service_cmd.__file__).name == "service.py"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="the scheduled-task re-arm is Windows-only")
+def test_a_cancelled_elevated_retry_still_rearms_autostart(monkeypatch) -> None:
+    """Stop fails, the operator accepts "Retry as Administrator?", UAC is cancelled:
+    _report_elevated_and_exit raises Exit(1) -- and used to do so before any re-arm,
+    leaving the task disabled behind a running daemon."""
+    from navig.daemon import restart_cause, service_manager
+    from navig.daemon.supervisor import NavigDaemon
+
+    calls: list[str] = []
+    monkeypatch.setattr(service_cmd, "_enforce_start_preconditions", lambda force: None)
+    monkeypatch.setattr(service_manager, "task_scheduler_disable", lambda: calls.append("off"))
+    monkeypatch.setattr(restart_cause, "record", lambda *a, **k: None)
+    monkeypatch.setattr(NavigDaemon, "is_running", staticmethod(lambda: True))
+    monkeypatch.setattr(NavigDaemon, "stop_running_daemon", staticmethod(lambda *a, **k: False))
+    monkeypatch.setattr(service_cmd, "_stop_failure_message", lambda: "access denied")
+    monkeypatch.setattr(service_cmd, "_is_elevated", lambda: False)
+    monkeypatch.setattr(service_cmd, "_stdin_is_tty", lambda: True)
+    monkeypatch.setattr(service_cmd.typer, "confirm", lambda *a, **k: True)
+    monkeypatch.setattr(service_cmd, "_relaunch_elevated", lambda args: None)
+    monkeypatch.setattr(
+        service_cmd, "_autostart_enable_guarded", lambda: calls.append("on") or True
+    )
+
+    with pytest.raises(typer.Exit) as exc:
+        service_cmd.service_restart(admin=False, force=False)
+
+    assert exc.value.exit_code == 1
+    assert calls[0] == "off"
+    assert "on" in calls, "the cancelled elevated retry left the scheduled task DISABLED"

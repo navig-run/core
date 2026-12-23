@@ -610,6 +610,7 @@ def ask_ai_with_context(
     model: str | None = None,
     effort: str | None = None,
     timeout: float | None = None,
+    mode: str | None = None,
 ) -> str:
     """
     Simple function to ask AI with context - used by gateway server.
@@ -618,9 +619,10 @@ def ask_ai_with_context(
         prompt: User message/question
         system_prompt: System instructions
         history: Previous conversation messages
-        model: Model to use (optional)
+        model: Model to use (optional) — a real model spec; it bypasses the router
         effort: Reasoning depth (low/medium/high/max/ultra). None = auto.
         timeout: HTTP timeout in seconds. None = the llm_generate default.
+        mode: Router mode hint (e.g. "summarize", "small_talk"). None = auto-detect.
 
     Returns:
         AI response text
@@ -636,4 +638,4 @@ def ask_ai_with_context(
     messages.append({"role": "user", "content": prompt})
 
     extra: dict[str, float] = {} if timeout is None else {"timeout": timeout}
-    return llm_generate(messages=messages, model_override=model, effort=effort, **extra)
+    return llm_generate(messages=messages, mode=mode, model_override=model, effort=effort, **extra)

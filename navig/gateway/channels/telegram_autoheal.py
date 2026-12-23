@@ -902,11 +902,11 @@ class AutoHealMixin:
     async def _send_progress_message(self, chat_id: int, text: str) -> int | None:
         """Send a message and return its message_id for later editing."""
         try:
+            # TelegramChannel._api_call is (method, data=None): the payload is ONE
+            # dict. Keyword fields raised a TypeError that the except below swallowed.
             result = await self._api_call(
                 "sendMessage",
-                chat_id=chat_id,
-                text=text,
-                parse_mode="HTML",
+                {"chat_id": chat_id, "text": text, "parse_mode": "HTML"},
             )
             if isinstance(result, dict):
                 return result.get("message_id")
@@ -918,14 +918,18 @@ class AutoHealMixin:
         """Edit an existing message or send a new one as fallback."""
         if message_id:
             try:
-                await self._api_call(
+                edited = await self._api_call(
                     "editMessageText",
-                    chat_id=chat_id,
-                    message_id=message_id,
-                    text=text,
-                    parse_mode="HTML",
+                    {
+                        "chat_id": chat_id,
+                        "message_id": message_id,
+                        "text": text,
+                        "parse_mode": "HTML",
+                    },
                 )
-                return
+                # _api_call reports a rejection by returning None, not raising.
+                if edited is not None:
+                    return
             except Exception:
                 pass  # fall back to a new message
         await self.send_message(chat_id, text, parse_mode="HTML")
@@ -933,7 +937,9 @@ class AutoHealMixin:
     async def _answer_callback(self, cb_id: str, text: str) -> None:
         """Answer a callback_query (shows toast notification)."""
         try:
-            await self._api_call("answerCallbackQuery", callback_query_id=cb_id, text=text[:200])
+            await self._api_call(
+                "answerCallbackQuery", {"callback_query_id": cb_id, "text": text[:200]}
+            )
         except Exception:  # noqa: BLE001
             pass  # best-effort; failure is non-critical
 

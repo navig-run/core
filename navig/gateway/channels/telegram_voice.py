@@ -963,7 +963,13 @@ class TelegramVoiceMixin:
             return False, _t("tg.voice.op_download_failed")
 
         stem = os.path.splitext(os.path.basename(src))[0]
-        ext = os.path.splitext(src)[1] or ".mp3"
+        ext = os.path.splitext(src)[1].lower() or ".mp3"
+        if ext not in (".mp3", ".m4a"):
+            # The upload below is sendAudio, whose track format is MP3/M4A — keeping
+            # a .wav/.flac/.ogg/.wma source extension converted the track only to have
+            # the upload refused. ffmpeg picks the encoder from the OUTPUT path, so
+            # naming the destination .mp3 transcodes it here.
+            ext = ".mp3"
         dst = os.path.join(os.path.dirname(src), f"{stem}-{mode}{ext}")
         base_title = str(meta.get("title") or "audio")
         # ffmpeg runs through a BLOCKING subprocess with a 300s ceiling. Called directly
@@ -1159,9 +1165,10 @@ class TelegramVoiceMixin:
                             _t("tg.voice.step_http_failed", status=resp.status),
                         )
                         await update_task_card(self, chat_id, task_view, force=True)
+                    # file_path, never dl_url: the download URL embeds the bot token.
                     logger.warning(
                         "_transcribe_audio_file: download %s -> %s",
-                        dl_url,
+                        file_path,
                         resp.status,
                     )
                     return None
@@ -1204,11 +1211,14 @@ class TelegramVoiceMixin:
         file_path: str,
         title: str = "NAVIG",
         performer: str = "Voice Reply",
-    ) -> None:
+    ) -> bool:
         """Upload a local audio file to Telegram as a voice message.
 
         Falls back to ``sendAudio`` when the user has restricted voice note
         reception (Telegram privacy: Settings → Privacy → Voice Messages).
+        Returns True once delivered; raises on failure. Callers branch on the
+        return (``if sent: return True``), so a bare ``None`` made every
+        successful upload look failed and fall through to the next provider.
         """
         import mimetypes
         import os
@@ -1250,3 +1260,4 @@ class TelegramVoiceMixin:
                     raise RuntimeError(f"sendAudio fallback failed: {desc2}")
             else:
                 raise RuntimeError(f"sendVoice failed: {desc}")
+        return True

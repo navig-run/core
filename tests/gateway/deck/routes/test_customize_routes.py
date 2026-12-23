@@ -81,6 +81,36 @@ async def test_instruction_resolves_like_the_runtime(ws):
     assert data["content"] == "from user"  # user workspace wins, as in _build_agent_context
 
 
+async def test_instruction_reads_the_gateways_custom_storage_workspace(tmp_path, monkeypatch):
+    """A customized gateway.storage_dir is where _build_agent_context reads its fallback
+    instructions — the route must report and edit THAT file, not the config workspace."""
+    import navig.workspace_ownership as wo
+    from navig.gateway.deck.routes.customize import (
+        handle_customize_instruction_get,
+        handle_customize_instructions,
+    )
+
+    user, storage = tmp_path / "user_ws", tmp_path / "custom_storage"
+    user.mkdir()
+    (storage / "workspace").mkdir(parents=True)
+    (storage / "workspace" / "AGENTS.md").write_text("runtime copy", encoding="utf-8")
+    monkeypatch.setattr(wo, "user_workspace_dir", lambda: user)
+    gw = SimpleNamespace(mcp_client_manager=None, storage_dir=storage)
+
+    def _gw_req(**match):
+        req = _req(**match)
+        req.app = {"gateway": gw}
+        return req
+
+    status, data, _ = _data(await handle_customize_instruction_get(_gw_req(name="AGENTS.md")))
+    assert status == 200 and data["exists"] is True
+    assert data["path"] == str(storage / "workspace" / "AGENTS.md")
+    assert data["content"] == "runtime copy"
+    _, listing, _ = _data(await handle_customize_instructions(_gw_req()))
+    agents = next(i for i in listing["items"] if i["name"] == "AGENTS.md")
+    assert agents["exists"] is True
+
+
 @pytest.mark.parametrize("name", ["../config.yaml", "config.yaml", "SOUL.md/../x", ""])
 async def test_instruction_names_outside_the_allowlist_are_refused(ws, name):
     from navig.gateway.deck.routes.customize import (
@@ -129,6 +159,35 @@ async def test_instruction_save_validates(ws, body, status):
 
     resp = await handle_customize_instruction_save(_req(body=body, name="USER.md"))
     assert resp.status == status
+
+
+async def test_concurrent_saves_with_one_version_let_exactly_one_win(ws, monkeypatch):
+    """Two saves carrying the same expected_mtime_ns: the check and the write must be
+    one step, or both pass the check and the later write silently drops the earlier."""
+    import asyncio
+    import time
+
+    import navig.core.yaml_io as yio
+    from navig.gateway.deck.routes.customize import handle_customize_instruction_save
+
+    user, _conf = ws
+    target = user / "USER.md"
+    target.write_text("v0", encoding="utf-8")
+    version = target.stat().st_mtime_ns
+    real_write = yio.atomic_write_text
+
+    def _slow_write(path, text, *a, **k):
+        time.sleep(0.3)  # widen the check→write window so the two saves overlap in it
+        return real_write(path, text, *a, **k)
+
+    monkeypatch.setattr(yio, "atomic_write_text", _slow_write)
+    r1, r2 = await asyncio.gather(
+        handle_customize_instruction_save(
+            _req(body={"content": "A", "expected_mtime_ns": version}, name="USER.md")),
+        handle_customize_instruction_save(
+            _req(body={"content": "B", "expected_mtime_ns": version}, name="USER.md")),
+    )
+    assert sorted([r1.status, r2.status]) == [200, 409]
 
 
 async def test_instruction_save_creates_missing_file_in_user_workspace(ws):
@@ -295,6 +354,25 @@ async def test_tool_block_round_trip_is_canonical(cm, registry):
     await handle_customize_tool_patch(_req(body={"blocked": True}, name="bash_exec"))
     await handle_customize_tool_patch(_req(body={"blocked": True}, name="bash_exec"))
     assert cm.refresh_global_config()["tools"]["blocked_tools"] == ["bash_exec"]  # no dupes
+
+
+def test_mcp_agent_tool_count_excludes_blocked_and_unavailable_tools(cm, registry):
+    """`agent_tools` claims what the agent can CALL — a blocked or check_fn-failing MCP
+    tool is refused at dispatch, so it must not be counted."""
+    import navig.agent.agent_tool_registry as atr
+    from navig.gateway.deck.routes.customize import _agent_tool_counts
+
+    registry._entries["mcp__fs__write"] = atr.AgentToolEntry(  # noqa: SLF001
+        name="mcp__fs__write", schema={}, tool_ref=SimpleNamespace(), toolset="mcp:fs",
+        origin="external",
+    )
+    registry._entries["mcp__fs__gone"] = atr.AgentToolEntry(  # noqa: SLF001
+        name="mcp__fs__gone", schema={}, tool_ref=SimpleNamespace(), toolset="mcp:fs",
+        origin="external", check_fn=lambda: False,
+    )
+    assert _agent_tool_counts() == {"fs": 2}
+    cm.set_global("tools.blocked_tools", ["mcp__fs__write"])
+    assert _agent_tool_counts() == {"fs": 1}
 
 
 async def test_tool_patch_validates(cm, registry):

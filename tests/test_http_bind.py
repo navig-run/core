@@ -70,3 +70,13 @@ def test_host_is_passed_through(fake):
 
     bind_http_server(object(), None, host="0.0.0.0", server_cls=Recorder)
     assert captured["host"] == "0.0.0.0"
+
+
+@pytest.mark.parametrize("bad", [-1, 65536])
+def test_an_out_of_range_explicit_port_is_a_clear_bind_error(bad):
+    """socket.bind raises OverflowError (not OSError) for these, which escaped as a
+    traceback past every `PortBindError` handler."""
+    from http.server import BaseHTTPRequestHandler
+
+    with pytest.raises(PortBindError, match="0-65535"):
+        bind_http_server(BaseHTTPRequestHandler, bad)

@@ -35,6 +35,9 @@ from navig.mcp.validation import summarise, validate_arguments
 
 logger = logging.getLogger(__name__)
 
+# Ordering of the MCP safety levels, used when an argument escalates a tool's level.
+_SAFETY_RANK = {"safe": 0, "moderate": 1, "dangerous": 2}
+
 
 @dataclass(frozen=True)
 class TransportContext:
@@ -368,7 +371,7 @@ class MCPProtocolHandler:
           advertised while ``prompts/list`` always returned an empty list, which shows up
           in clients as a permanently empty Prompts panel.
         * ``protocolVersion`` should echo the client's revision when we implement it, and
-          fall back to our known-good one otherwise.
+          counteroffer our latest supported one otherwise.
         """
         # Who is calling (e.g. "claude-code") — tools that act visibly for the user, like
         # the Dock's browser overlay, name the agent instead of a generic "an agent".
@@ -378,7 +381,14 @@ class MCPProtocolHandler:
 
         known = {"2024-11-05", "2025-03-26", "2025-06-18"}
         requested = (params or {}).get("protocolVersion") if isinstance(params, dict) else None
-        protocol = requested if requested in known else "2024-11-05"
+        if requested in known:
+            protocol = requested
+        elif isinstance(requested, str) and requested:
+            # MCP lifecycle: answer an unsupported revision with our LATEST supported one,
+            # so a client that accepts the counteroffer keeps the newest behaviour.
+            protocol = max(known)
+        else:
+            protocol = "2024-11-05"  # no revision named at all: the oldest, safest one
 
         capabilities: dict[str, Any] = {"tools": {}, "resources": {}}
         if getattr(self, "prompts", None):
@@ -402,6 +412,17 @@ class MCPProtocolHandler:
         operator naming the tool. It is best-effort: any failure (a broken plugin, a
         read-only home) falls back to the static text, never to a failed ``initialize``.
         """
+        only = getattr(self, "_only", None)
+        if only:
+            # A narrow `--only` server: never recommend a tool it does not register, or the
+            # model's first call is an unknown-tool failure.
+            return (
+                f"This NAVIG server serves only the {', '.join(only)} tool bundle(s) "
+                f"({len(getattr(self, 'tools', {}))} tools); see tools/list for what each does. "
+                "Tools whose names end in _act, _write, _delete, _exec, _install or _apply "
+                "change state and are gated by NAVIG's approval layer; prefer the read-only "
+                "tools while exploring."
+            )
         if getattr(self, "_profile", "full") == "default":
             from navig.mcp.routing import COMPACT_TOOL_NAMES
 
@@ -656,6 +677,17 @@ class MCPProtocolHandler:
 
             original, safety = run_cli_gate(arguments)
             route = {"original": original}
+        if (
+            original == "desktop_snapshot"
+            and isinstance(arguments, dict)
+            and bool(arguments.get("use_vision", False))
+        ):
+            # use_vision makes the snapshot capture the whole screen through the same
+            # path as desktop_screenshot, so it is gated at least as strictly. The
+            # truthiness test mirrors the handler's own `bool(args.get("use_vision"))`.
+            shot = getattr(self, "_tool_safety", {}).get("desktop_screenshot", "dangerous")
+            if _SAFETY_RANK.get(shot, 2) > _SAFETY_RANK.get(safety, 0):
+                safety = shot
         if safety == "safe":
             return
         transport = getattr(self, "_transport", TransportContext())

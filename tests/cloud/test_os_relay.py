@@ -174,6 +174,40 @@ class TestHandshake:
         await settle(lambda: edge.closes())
         assert edge.closes()[0]["code"] == 4401
 
+    async def test_a_revoke_racing_the_lookup_is_not_missed(self, fake_os, store) -> None:
+        """The revoke commits after the token lookup, before the session has its id.
+
+        `kill_device` cannot find the session then, so the relay itself must notice —
+        a stale row must never open an authorised OS session.
+        """
+        device_id, token = store.add_device(name="lost")
+
+        class _RacingStore:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def device_for_token(self, tok):
+                row = store.device_for_token(tok)
+                self.calls += 1
+                if self.calls == 1:
+                    store.revoke(device_id)  # lands right after our read returned
+                return row
+
+            def __getattr__(self, name):
+                return getattr(store, name)
+
+        edge = Edge()
+        racing = _RacingStore()
+        relay = OsRelay(
+            send_control=edge.send_control, send_data=edge.send_data, store_fn=lambda: racing,
+            descriptor_fn=lambda: {"ws_url": fake_os.url, "token": OS_TOKEN},
+        )
+        await open_session(relay, token)
+        await settle(lambda: edge.closes())
+        assert edge.closes()[0]["code"] == 4401
+        assert not any(c.get("t") == "os_ok" for c in edge.control)
+        assert fake_os.handshakes == []
+
     async def test_no_os_server_running_says_so(self, store) -> None:
         _, token = store.add_device(name="phone")
         edge = Edge()

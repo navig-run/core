@@ -349,9 +349,15 @@ class CachedEmbeddingProvider(EmbeddingProvider):
                 with open(cache_file, encoding='utf-8') as f:
                     self._cache = OrderedDict(json.load(f))
                 # Trim a previously-unbounded cache file down to the cap (keep most-recent).
+                trimmed = False
                 while len(self._cache) > self._MAX_ENTRIES:
                     self._cache.popitem(last=False)
+                    trimmed = True
                 _debug_log(f"Loaded {len(self._cache)} cached embeddings")
+                if trimmed:
+                    # Persist the trim now: a hit-only process never reaches
+                    # _maybe_save, so the oversized file would stay on disk forever.
+                    self._save_cache()
             except Exception as e:
                 _debug_log(f"Failed to load embedding cache: {e}")
                 self._cache = OrderedDict()

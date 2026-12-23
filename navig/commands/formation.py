@@ -343,14 +343,17 @@ def formation_sync(
     file is not rewritten, so repeated syncs are byte-stable.
     """
     from navig.formations.loader import get_active_formation  # noqa: PLC0415
-    from navig.platform.paths import invocation_cwd  # noqa: PLC0415
 
-    formation = get_active_formation(workspace_dir=_workspace_root())
+    # ONE root for both: the profile is read from the nearest ancestor that holds it, so
+    # the agents must land beside it — the `.claude/agents` junction points at THAT
+    # `.navig/agents`, not at one under whichever subdirectory the command ran from.
+    root = _workspace_root()
+    formation = get_active_formation(workspace_dir=root)
     if formation is None:
         ch.error("No active formation.", "Initialize one: navig formation init <formation-id>")
         raise typer.Exit(1)
 
-    out_dir = invocation_cwd() / ".navig" / "agents"
+    out_dir = root / ".navig" / "agents"
     written: list[str] = []
     unchanged: list[str] = []
     missing: list[str] = []
@@ -388,23 +391,46 @@ def formation_sync(
             fh.write(text)
         written.append(rel)
 
+    # Reconcile: an agent that left the roster (or a switched profile) must not linger in
+    # `.claude/agents`. Only files carrying THIS command's generated marker are removed —
+    # a hand-written agent or one rendered by another generator is never touched.
+    removed: list[str] = []
+    roster = set(formation.agents)
+    if out_dir.is_dir():
+        for stale in sorted(out_dir.glob("*.md")):
+            if stale.stem in roster or not stale.is_file():
+                continue
+            try:
+                body = stale.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            if "by navig formation sync" not in body:
+                continue
+            if not dry_run:
+                stale.unlink()
+            removed.append(str(stale))
+
     if json_output:
         print(json_module.dumps({
             "formation": formation.id,
             "written": written,
             "unchanged": unchanged,
             "missing": missing,
+            "removed": removed,
             "dry_run": dry_run,
         }, indent=2))
         return
     if missing:
         ch.warning(f"{len(missing)} agent(s) failed to load: {', '.join(missing)}")
     if dry_run:
-        ch.info(f"Dry run — {len(written)} file(s) would change.", f"output: {out_dir}")
+        ch.info(
+            f"Dry run — {len(written)} file(s) would change, {len(removed)} would be removed.",
+            f"output: {out_dir}",
+        )
         return
     ch.success(
         f"Synced {formation.id}",
-        f"{len(written)} written · {len(unchanged)} unchanged → {out_dir}",
+        f"{len(written)} written · {len(unchanged)} unchanged · {len(removed)} removed → {out_dir}",
     )
     ch.dim("Claude Code reads them through the .claude/agents junction (navig wire).")
 

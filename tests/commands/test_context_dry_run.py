@@ -152,3 +152,27 @@ def test_the_shared_helper_is_the_one_used() -> None:
     assert is_dry_run({"dry_run": True}) is True
     assert is_dry_run({}, True) is True
     assert is_dry_run(None) is False
+
+
+# ── init ────────────────────────────────────────────────────────────────────────
+
+
+def test_dry_run_init_creates_nothing(tmp_path, monkeypatch, capsys) -> None:
+    """`navig --dry-run context init` used to mkdir .navig/ and write config.yaml."""
+    monkeypatch.setenv("NAVIG_CONFIG_DIR", str(tmp_path / "cfg"))
+    proj = tmp_path / "fresh-init"
+    proj.mkdir()
+    monkeypatch.chdir(proj)
+
+    from unittest.mock import MagicMock, patch
+
+    from navig.commands.context import init_context
+
+    cm = MagicMock()
+    cm.get_active_host.return_value = "web1"
+    with patch("navig.commands.context.get_config_manager", return_value=cm):
+        init_context({"dry_run": True})
+
+    assert not (proj / ".navig").exists(), "dry run must not create the directory"
+    cm.set_local_config.assert_not_called()
+    assert "DRY RUN" in capsys.readouterr().out

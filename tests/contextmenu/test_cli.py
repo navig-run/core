@@ -158,3 +158,35 @@ def test_import_rejects_a_foreign_document(tmp_path):
     target.write_text(json.dumps({"kind": "something-else", "version": 1}), encoding="utf-8")
     result = invoke("import", str(target))
     assert result.exit_code != 0
+
+
+@pytest.mark.parametrize("command", ["hide", "unhide"])
+@pytest.mark.parametrize("edits", [[], ["an edit"]])
+def test_a_refused_tool_change_keeps_the_preference(monkeypatch, tmp_path, command, edits):
+    """Without --yes nothing changes, tools.json included."""
+    from types import SimpleNamespace
+
+    from navig.contextmenu import toolkit
+    from navig.contextmenu.store import Store
+
+    monkeypatch.setenv("NAVIG_CONTEXTMENU_DIR", str(tmp_path / "cm"))
+    monkeypatch.setattr(cli, "_resolve_or_none", lambda _s: None)
+    tool = SimpleNamespace(id="vendor", label="Vendor", contexts=("files",))
+    monkeypatch.setattr(cli, "_catalog_tool", lambda _s: tool)
+    monkeypatch.setattr(toolkit, "catalog_edit", lambda *_a, **_k: list(edits))
+    before = Store().load_tool_overrides()
+    result = invoke(command, "vendor")
+    assert result.exit_code != 0
+    assert Store().load_tool_overrides() == before
+
+
+@pytest.mark.parametrize(
+    "command, expected",
+    [
+        ('devenv.exe "%1"', 'devenv.exe "C:/My Projects/demo"'),
+        ("devenv.exe %1", 'devenv.exe "C:/My Projects/demo"'),
+        ('tool.exe --dir="%V/sub"', 'tool.exe --dir="C:/My Projects/demo/sub"'),
+    ],
+)
+def test_a_reused_command_quotes_the_target_exactly_once(command, expected):
+    assert cli._substitute_target(command, "C:/My Projects/demo") == expected

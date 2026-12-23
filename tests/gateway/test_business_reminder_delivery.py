@@ -108,3 +108,16 @@ def test_the_runtime_v3_migration_adds_the_columns(tmp_path: Path) -> None:
     assert store.get_schema_version() == RuntimeStore.SCHEMA_VERSION
     rid = store.create_reminder(1, 2, "x", datetime.now(timezone.utc), bcid="B")
     assert store.get_reminder(rid)["bcid"] == "B"
+
+
+async def test_with_the_shared_list_off_it_goes_to_the_dm(tmp_path: Path, monkeypatch) -> None:
+    """`telegram.business.shared_todo: false` must stop pending pings posting into the chat,
+    not only the command that creates them."""
+    monkeypatch.setattr("navig.telegram.biz_todo._enabled", lambda: False)
+    store = RuntimeStore(tmp_path / "runtime.db")
+    row = _due_row(store)
+    ch = _Channel()
+    await TelegramChannel._deliver_one_reminder(ch, store, row)
+    assert [d for m, d in ch.api if "business_connection_id" in d] == []
+    assert [chat for chat, _ in ch.dm] == [7]
+    assert store.get_reminder(row["id"])["completed"] == 1

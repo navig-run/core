@@ -110,12 +110,18 @@ def record(
                 "channel": channel,
                 "user_id": user_id,
                 "tool_name": tool_name,
-                "parameters": parameters or {},
+                "parameters": _normalize(parameters),
                 "asked_at": time.time(),
             }
             _save(data)
     except Exception:  # noqa: BLE001 — bookkeeping must never break an approval
         pass
+
+
+def _normalize(parameters: dict[str, Any] | None) -> dict[str, Any]:
+    from navig.tools.approval import normalize_grant_parameters
+
+    return normalize_grant_parameters(parameters)
 
 
 def take(request_id: str) -> dict[str, Any] | None:
@@ -331,9 +337,20 @@ async def _default_run_turn(entry: dict[str, Any]) -> str:
         history = ConversationHistory(
             user_id=session_key, persist=not session_key.endswith(INCOGNITO_SUFFIX)
         )
-    agent = ConversationalAgent(history=history)
-    return await agent.run_agentic(
-        f"The approval you were waiting for has been granted: {tool} is now authorised. "
-        "Carry out that action and report the result.",
-        session_key=session_key,
+    # The prose tells the model; the grant tells the gate. Without it the re-entered
+    # call goes back through `gate_agent_tool_call` and pages the operator again.
+    # Single-use, and only for the same tool with the same parameters that were asked.
+    from navig.tools.approval import ResumeGrant, resume_grant
+
+    raw = str(entry.get("tool_name") or "")
+    grant = ResumeGrant(
+        tool_name=raw[len("tool "):] if raw.startswith("tool ") else raw,
+        parameters=_normalize(entry.get("parameters")),
     )
+    agent = ConversationalAgent(history=history)
+    with resume_grant(grant):
+        return await agent.run_agentic(
+            f"The approval you were waiting for has been granted: {tool} is now authorised. "
+            "Carry out that action and report the result.",
+            session_key=session_key,
+        )

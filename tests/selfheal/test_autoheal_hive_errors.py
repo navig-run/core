@@ -137,7 +137,10 @@ def test_submit_heal_pr_raises_not_wired_without_touching_github(monkeypatch):
     def explode(*_a, **_k):  # any GitHub call is a failure of this test
         raise AssertionError("submit_heal_pr must not reach the network")
 
+    # heal_pr_submitter binds `_github_request` by name at import, so its own symbol is
+    # the one submit_heal_pr would call — patch both, or the guard protects nothing.
     monkeypatch.setattr("navig.selfheal.git_manager._github_request", explode)
+    monkeypatch.setattr("navig.selfheal.heal_pr_submitter._github_request", explode)
     with pytest.raises(HealPRNotWiredError):
         HealPRSubmitter().submit_heal_pr(
             failure_class="UNKNOWN", original_cmd="run x", stderr="boom",

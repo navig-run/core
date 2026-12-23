@@ -403,6 +403,45 @@ class TestWorktreeManagerRemove:
                                 await mgr.remove("w", force=True)
         mock_rmtree.assert_called_once()
 
+    async def test_remove_without_force_respects_a_git_worktree_lock(self, tmp_path, monkeypatch):
+        """Real git: a clean tree protected by `git worktree lock` must survive
+        remove(force=False) — no rmtree fallback, no branch deletion, still tracked."""
+        import shutil as _shutil
+
+        if _shutil.which("git") is None:
+            pytest.skip("git not installed")
+        import os
+
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        repo = tmp_path / "repo"
+        repo.mkdir()
+
+        def git(*args: str) -> None:
+            subprocess.run(
+                ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                cwd=repo, check=True, capture_output=True,
+            )
+
+        git("init", "-q")
+        (repo / "f.txt").write_text("x", encoding="utf-8")
+        git("add", "f.txt")
+        git("commit", "-q", "-m", "init")
+
+        mgr = WorktreeManager(repo_root=repo)
+        wt = await mgr.create("w")
+        git("worktree", "lock", str(wt.path), "--reason", "keep")
+
+        with patch("navig.agent.worktree.WINDOWS_RETRY_DELAY", 0):
+            with pytest.raises(RuntimeError, match="locked"):
+                await mgr.remove("w", force=False)
+        assert wt.path.is_dir(), "the locked worktree was deleted anyway"
+        assert mgr.get_worktree("w") is not None
+        branches = subprocess.run(
+            ["git", "branch", "--list", wt.branch], cwd=repo, capture_output=True, text=True
+        ).stdout
+        assert wt.branch in branches
+
 
 # ─────────────────────────────────────────────────────────────
 # WorktreeManager.cleanup_all()

@@ -576,6 +576,22 @@ def test_heartbeat_auth_verdict_reroutes_the_next_turn_up_front(env):
     assert mf.preemptive_target("big_tasks", "anthropic", "claude-opus-4-8") == NEMO
 
 
+def test_a_401_on_one_of_several_accounts_does_not_skip_the_siblings(env, monkeypatch):
+    # The persisted verdict is keyed provider:model, not per account: a 401 seen
+    # on ONE login must not route every chat away while a sibling still works.
+    conns = [{"id": "claude-a"}, {"id": "claude-b"}]
+    monkeypatch.setattr("navig.providers.inference.list_provider_connections",
+                        lambda p: conns if p == "anthropic" else [])
+    mh.record("anthropic", "claude-opus-4-8", "auth", "401", source="probe")
+    mh.record("nvidia", "nvidia/nemotron-3.5-lightning-30b-a3b", "live", "ok")
+    assert mf.preemptive_target("big_tasks", "anthropic", "claude-opus-4-8") is None
+
+    # One account: the verdict is about the only login there is.
+    monkeypatch.setattr("navig.providers.inference.list_provider_connections",
+                        lambda p: conns[:1] if p == "anthropic" else [])
+    assert mf.preemptive_target("big_tasks", "anthropic", "claude-opus-4-8") == NEMO
+
+
 def test_preemptive_switch_reports_the_real_reason(env, monkeypatch):
     monkeypatch.setattr("navig.providers.inference.reconnect_hint",
                         lambda p: "navig connect login claude-max")

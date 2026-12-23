@@ -344,11 +344,19 @@ class OsRelay:
             return
 
         store = self._store_fn()
-        device = await asyncio.to_thread(store.device_for_token, str(handshake.get("token") or ""))
+        device_token = str(handshake.get("token") or "")
+        device = await asyncio.to_thread(store.device_for_token, device_token)
         if device is None:
             s.close_code, s.close_reason = CLOSE_DEVICE, "device not recognised: pair it again"
             return
         s.device_id = device["id"]
+        # A revoke that committed after the lookup above but before `device_id` was set
+        # found no session to end (`kill_device` matches by id). Look again now that the
+        # id is set: a revoke from here on is either seen by this read or ends the session.
+        again = await asyncio.to_thread(store.device_for_token, device_token)
+        if again is None or again.get("id") != s.device_id:
+            s.close_code, s.close_reason = CLOSE_DEVICE, "this device was removed"
+            return
 
         target = await asyncio.to_thread(self._descriptor_fn)
         if target is None:

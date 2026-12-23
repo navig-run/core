@@ -412,6 +412,8 @@ The broker is intentionally minimal — what's stored there cannot compromise yo
 - **`/register`, `/heartbeat`, `/bind-telegram`, `/unregister`** — require `Authorization: Bearer <api_key>`. Broker compares `sha256(key)` against stored hashes.
 - **`/resolve`** — no auth. The key IS the secret in the api_key path; the tunnel URL alone is useless without the api_key Bearer (or a valid initData from your bot's Mini App).
 - **Daemon endpoints** (`/api/deck/*`, `/api/events`, `/mesh/*`, `/runtime/*`) — Bearer api_key OR HMAC-validated Telegram initData (validated locally by the daemon using its own bot token).
+  A browser `EventSource` cannot send a header, so `/api/events` also takes the key as `?key=` and initData as `?init_data=`.
+- **"Local" is the socket, not a header.** The daemon skips the credential only for a loopback connection on which every forwarding header (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `CF-Connecting-IP`, `True-Client-IP`) also names a loopback address. A reverse proxy in front of the daemon must therefore set `X-Real-IP` or `X-Forwarded-For` to the real client, as the nginx example above does; a proxy that forwards with no such header makes every visitor look local.
 
 ### Rate limiting
 

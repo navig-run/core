@@ -92,8 +92,49 @@ async def test_timeout_is_enforced_and_releases_the_semaphore(tmp_path):
     assert mission.status == MissionStatus.TIMED_OUT
     assert len(store.list_receipts()) == 1
     assert mission.mission_id not in ex.active
-    # The slot was returned — a later run still proceeds (pre-fix it was held forever).
+    # The slot comes back once the worker thread really returns (pre-fix it was held
+    # forever; releasing it AT the timeout would let a hung card exceed the bound).
+    for _ in range(200):
+        if ex._sem._value >= 1:
+            break
+        await asyncio.sleep(0.01)
     assert ex._sem._value >= 1
+
+
+async def test_a_timed_out_worker_keeps_its_slot_until_it_returns(tmp_path):
+    """wait_for cannot stop a blocking thread. If its slot is released at the timeout,
+    the next card starts beside the still-running one and max_concurrency is fiction."""
+    store = RuntimeStore(store_dir=tmp_path)
+    ex = MissionExecutor(gateway=SimpleNamespace(), store=store, max_concurrency=1)
+    ex.default_timeout = 0.05
+
+    release = threading.Event()
+    first_running = threading.Event()
+    overlap: list[bool] = []
+
+    def _hang():
+        first_running.set()
+        release.wait(5)
+        first_running.clear()
+        return {"late": True}
+
+    def _second():
+        overlap.append(first_running.is_set())
+        return {"agent_status": "done"}
+
+    try:
+        with pytest.raises(asyncio.TimeoutError):
+            await ex.run_tracked(title="hung card", capability="board_card", fn=_hang)
+        second = asyncio.create_task(
+            ex.run_tracked(title="next card", capability="board_card", fn=_second)
+        )
+        await asyncio.sleep(0.2)
+        assert not second.done(), "the second card started while the first still ran"
+        assert overlap == []
+    finally:
+        release.set()
+    assert await asyncio.wait_for(second, timeout=5) == {"agent_status": "done"}
+    assert overlap == [False]
 
 
 async def test_successful_run_is_unaffected(tmp_path):
@@ -145,3 +186,20 @@ async def test_ok_false_marks_failed_without_raising(tmp_path):
     (mission,) = store.list_missions()
     assert mission.status == MissionStatus.FAILED
     assert "run reported failure" in (mission.error or "")
+
+
+async def test_runner_raising_timeouterror_reports_failed_not_timed_out(tmp_path):
+    """3.11+: asyncio.TimeoutError IS TimeoutError — a runner's own timeout must be FAILED
+    with its error, not the deadline's TIMED_OUT."""
+    ex, store = _executor(tmp_path)
+
+    def _raises():
+        raise TimeoutError("socket read timed out")
+
+    with pytest.raises(TimeoutError):
+        await ex.run_tracked(title="card", capability="board_card", fn=_raises)
+
+    (mission,) = store.list_missions()
+    assert mission.status == MissionStatus.FAILED
+    assert "socket read timed out" in (mission.error or "")
+    assert len(store.list_receipts()) == 1

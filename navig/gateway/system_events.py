@@ -116,6 +116,13 @@ class SystemEventQueue:
         # Set when the queue file exists but could not be read/parsed;
         # `_save_events` refuses while it stands so pending events survive.
         self._load_failed = False
+        # True once a processor has run against this queue file. It is persisted, so
+        # a backlog written AFTER that point is recovery data (a crash after emit(),
+        # a handler cancelled at shutdown) and is replayed, not discarded as stale.
+        self._processor_ran = False
+        # Ids of the pending events read from disk: the only ones a replay queues —
+        # events emitted earlier in THIS process are already in the live queue.
+        self._loaded_ids: list[str] = []
 
         # Load persisted events
         self._load_events()
@@ -163,8 +170,10 @@ class SystemEventQueue:
                 logger.error("Failed to load a pending event: %s", e)
                 return
             self._pending[event.id] = event
+            self._loaded_ids.append(event.id)
 
         self._event_counter = data.get("counter", 0)
+        self._processor_ran = bool(data.get("processor_ran", False))
         if data:
             logger.info("Loaded %s pending events", len(self._pending))
 
@@ -194,6 +203,7 @@ class SystemEventQueue:
         data = {
             "counter": self._event_counter,
             "pending": [e.to_dict() for e in self._pending.values()],
+            "processor_ran": self._processor_ran,
         }
 
         _events_file = self._get_events_path()
@@ -214,7 +224,7 @@ class SystemEventQueue:
         self._event_counter += 1
         return f"evt_{self._event_counter}_{datetime.now().strftime('%Y%m%d%H%M%S')}"
 
-    async def start(self, *, replay_pending: bool = True) -> None:
+    async def start(self, *, replay_pending: bool | None = True) -> None:
         """Start event processor.
 
         Args:
@@ -223,16 +233,25 @@ class SystemEventQueue:
                 never running when they were emitted) — they are moved to
                 history as discarded instead of bursting every live subscriber
                 (SSE clients, the cloud uplink, the event bridge) at boot.
+                Pass None to decide from the queue file: replay when a processor
+                had already run against it (the backlog is recovery data),
+                discard when it predates the processor ever running.
         """
         if self._running:
             return
 
+        if replay_pending is None:
+            replay_pending = self._processor_ran
         self._running = True
+        self._processor_ran = True
 
         if replay_pending:
-            # Queue pending events for processing
+            # Queue the events persisted by earlier runs; ones emitted earlier in
+            # this process are already queued, and queueing them again would
+            # dispatch them twice.
+            loaded = set(self._loaded_ids)
             for event in sorted(
-                self._pending.values(),
+                (e for e in self._pending.values() if e.id in loaded),
                 key=lambda e: (e.priority.value, e.timestamp),
                 reverse=True,  # Higher priority first
             ):

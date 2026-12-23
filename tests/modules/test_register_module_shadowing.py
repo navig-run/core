@@ -18,6 +18,8 @@ bisecting before the mechanism was found.
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import logging
 
 import pytest
@@ -30,8 +32,8 @@ from navig.modules.registry import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _restore_external_defs():
+@contextlib.contextmanager
+def _isolated_registry():
     """`_EXTERNAL_DEFS` is module-scope and survives rediscovery — never leak from here.
 
     This module is the one that documents that hazard; leaving a hijacked `contacts` def
@@ -42,15 +44,28 @@ def _restore_external_defs():
     triggered it — `discover()` does — restoring an earlier, plugin-less list would
     leave the flag set and the plugins' defs gone for every later test in the worker.
     Loading first makes the snapshot already contain them, so the restore is complete.
+
+    Restoring the `_REGISTRY` reference alone is not enough: `register_module` writes
+    through into a live singleton's `_defs`, so the shared instance is detached for the
+    test's duration and a throwaway one is built on demand instead.
     """
     import navig.modules.registry as reg
 
     reg._load_entry_point_plugins_once()
     saved = list(reg._EXTERNAL_DEFS)
     saved_registry = reg._REGISTRY
-    yield
-    reg._EXTERNAL_DEFS[:] = saved
-    reg._REGISTRY = saved_registry
+    reg._REGISTRY = None
+    try:
+        yield
+    finally:
+        reg._EXTERNAL_DEFS[:] = saved
+        reg._REGISTRY = saved_registry
+
+
+@pytest.fixture(autouse=True)
+def _restore_external_defs():
+    with _isolated_registry():
+        yield
 
 
 def _shadow(module_id: str, **extra) -> ModuleDef:
@@ -159,3 +174,36 @@ def test_the_real_plugin_set_is_silent():
             pytest.skip("navig-blackbox is not importable; the plugin baseline needs it")
         pytest.fail("navig-blackbox is importable but no builtin collision was examined")
     assert not offenders, "installed plugins drop builtin fields: " + "; ".join(offenders)
+
+
+def test_isolation_leaves_a_live_shared_registry_untouched():
+    """A shadow registered under the fixture must not write through into the singleton."""
+    import navig.modules.registry as reg
+
+    shared = reg.ModuleRegistry()
+    shared._defs["contacts"] = _builtin("contacts")
+    before = dict(shared._defs)
+    outer = reg._REGISTRY
+    reg._REGISTRY = shared
+    try:
+        with _isolated_registry():
+            register_module(_shadow("contacts"))
+            register_module(_shadow("a-module-no-builtin-uses"))
+        assert reg._REGISTRY is shared
+        assert shared._defs == before, "the shared registry kept a hijacked def"
+    finally:
+        reg._REGISTRY = outer
+
+
+def test_explicit_false_values_are_not_reported_as_dropped(caplog):
+    """`hidden=False` / `default_enabled=False` over a truthy builtin are deliberate
+    override VALUES; reporting them as "dropped" made every such boot noisy."""
+    builtin = _builtin("contacts")
+    assert builtin.hidden and builtin.default_enabled
+    override = dataclasses.replace(builtin, hidden=False, default_enabled=False)
+
+    with caplog.at_level(logging.WARNING, logger="navig.modules.registry"):
+        register_module(override)
+
+    dropped = [r.getMessage() for r in caplog.records if "drops" in r.getMessage()]
+    assert not dropped, f"explicit false values reported as dropped: {dropped}"

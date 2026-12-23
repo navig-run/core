@@ -156,6 +156,20 @@ class TestRedactDict:
     def test_empty_dict(self):
         assert redact_dict({}) == {}
 
+    def test_mapping_under_a_sensitive_key_is_still_walked(self):
+        # `auth` is itself a sensitive key; its mapping used to be returned as-is,
+        # so gateway.auth.token went out in plaintext.
+        result = redact_dict({"gateway": {"auth": {"token": "tok_live", "mode": "bearer"}}})
+        assert result["gateway"]["auth"]["token"] == "***REDACTED***"
+        assert result["gateway"]["auth"]["mode"] == "bearer"
+
+    def test_list_under_a_sensitive_key_is_redacted_per_item(self):
+        result = redact_dict({"api_keys": ["k-one", "k-two"]})
+        assert result["api_keys"] == ["***REDACTED***", "***REDACTED***"]
+
+    def test_non_string_keys_do_not_crash(self):
+        assert redact_dict({1: "one", "token": "t"}) == {1: "one", "token": "***REDACTED***"}
+
 
 # ---------------------------------------------------------------------------
 # _mask_token

@@ -16,6 +16,7 @@ secrets — it resolves a ``secret_ref`` transiently via an injected resolver.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Awaitable, Callable
 from urllib.parse import urlparse
 
@@ -31,6 +32,13 @@ logger = logging.getLogger(__name__)
 
 SecretResolver = Callable[[str | None], "str | None | Awaitable[str | None]"]
 
+# ``error_code`` when every candidate model is retired: the credential was never judged,
+# so it is not a bad key, but nothing is known to answer — `connect` drops INFERENCE.
+MODELS_RETIRED = "models_retired"
+
+# Any 500-599 status as its own token: `(status=520)`, `HTTP 501`, `'504 Gateway Time-out'`.
+_SERVER_STATUS = re.compile(r"\b5\d\d\b")
+
 
 def parse_test_connection_error(msg: str) -> tuple[str, str]:
     """Map a raw client error to (health_state, friendly message). Ported from
@@ -39,6 +47,11 @@ def parse_test_connection_error(msg: str) -> tuple[str, str]:
     if any(s in low for s in ("econnrefused", "enotfound", "fetch failed",
                               "cannot connect", "connection refused", "timed out", "timeout")):
         return HealthState.UNREACHABLE.value, "Cannot reach the API endpoint. Check the URL / that the server is running."
+    # The STATUS decides before any body keyword: a 503 whose body mentions an
+    # "authentication service" is still the provider failing, and an unlisted 5xx
+    # (501, 520, `Gateway Time-out`) must not fall through to INVALID.
+    if _SERVER_STATUS.search(low):
+        return HealthState.DEGRADED.value, "Provider is temporarily unavailable. Try again shortly."
     if any(s in low for s in ("401", "unauthorized", "authentication", "invalid api key", "invalid_api_key")):
         return HealthState.INVALID.value, "Invalid API key."
     if "403" in low:
@@ -239,7 +252,7 @@ class NativeDriver(ProviderDriver):
         if gone and len(gone) == len(candidates):
             # Every id we know is retired: the credential was never judged.
             return ValidationResult(
-                ok=False, health=HealthState.DEGRADED.value, error_code="validation_error",
+                ok=False, health=HealthState.DEGRADED.value, error_code=MODELS_RETIRED,
                 error_message=(
                     "Every known model id is retired (" + ", ".join(gone) + "). "
                     "Update navig/providers/registry.py; the credential was not judged."
@@ -365,8 +378,13 @@ class NativeDriver(ProviderDriver):
             token = await self._oauth_access_token(secret_ref)
             if not token:
                 return []
-            headers["Authorization"] = f"Bearer {token}"
-            headers["anthropic-version"] = "2023-06-01"
+            # The full official-CLI presentation (OAuth beta, CLI user-agent,
+            # x-app), as the completion client sends it — a bare bearer is rejected.
+            from navig.providers.anthropic_oauth import build_oauth_headers
+
+            oauth_headers = build_oauth_headers(token)
+            oauth_headers.pop("Content-Type", None)  # a GET has no body
+            headers.update(oauth_headers)
         else:
             api_key = await self._secret(secret_ref)
             if api_key:
