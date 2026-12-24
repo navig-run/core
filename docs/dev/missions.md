@@ -10,7 +10,7 @@ with no consumer is an inventory, not a scheduler. `missions/claimer.py` is the 
 node → brain   GET  /runtime/missions?node_id=<self>&status=queued
 node → brain   POST /runtime/missions/{id}/advance  {"action": "start"}     ← the claim
 node           run the mission
-node → brain   POST /runtime/missions/{id}/complete {"succeeded", "result"|"error"}
+node → brain   POST /runtime/missions/{id}/complete {"outcome", "output"|"error"}
                                                            ← signs an ExecutionReceipt
 ```
 
@@ -55,9 +55,11 @@ CLI for free.
 
 ## What this does not do yet
 
-- **No lease renewal.** A claimed mission has no lease, so a worker that dies mid-run leaves it
-  `running` for ever. `Mission.timeout_secs` and the store's `timeout` action are the existing
-  hooks for a reaper; nothing runs one.
+- **No background reaper.** A claim carries a lease (`DEFAULT_CLAIM_SECS`, or the mission's
+  `timeout_secs`, extended by `POST /runtime/missions/{id}/advance {"action": "renew"}`), and the
+  next claim attempt or a process restart times an expired one out. Nothing sweeps the queue on
+  its own, so a mission whose lease expired while no other worker was polling stays `running`
+  until a claim attempt or recovery touches it.
 - **No streaming.** The executor's SSE `mission_state` emission is not wired into this path.
 - **One mission per poll.** Deliberate for the first slice: concurrency is a decision that needs
   its own fencing design, not a loop variable.
@@ -71,10 +73,30 @@ mission reports success while `output` is dropped and the receipt's `result_dige
 Measured against the live gateway on 2026-10-28: a mission came back `succeeded` with
 `result: null`. `test_http_complete_speaks_the_route_contract_not_the_store_spelling` pins it.
 
-**Node identity is asserted, not proven.** `--node-id` is whatever the caller says, and the bearer
-token is installation-wide, so a worker can claim a mission addressed to *another* node and its
-result is then attributed to that host. Measured: a mission addressed to `outpost` was claimed from
-the workstation and reported the workstation's readiness. The probe is honest about the machine it
-ran on — the *attribution* is the lie. Until per-node credentials exist, run a worker only on the
-machine it claims for, and treat the token as the fleet credential it is. A later increment:
-bind `node_id` to the authenticated principal, or mint one token per node.
+**A node credential pins both sides of the queue.** The token used to be the installation-wide
+bearer, so `--node-id` was whatever the caller said: a mission addressed to `outpost` was claimed
+from the workstation and its result was attributed to `outpost` while describing the workstation.
+The probe was honest about the machine it ran on — the *attribution* was the lie.
+
+The runtime mission routes also accept a per-node token from `gateway.auth.node_tokens`, a mapping
+of `node_id → token`:
+
+```bash
+navig config set gateway.auth.node_tokens.outpost <token>   # one per worker node
+navig missions work --url http://brain:8789 --token <token> --loop --interval 30
+```
+
+The configured node id is pinned to the credential, not to the request or CLI flag:
+
+- `GET /runtime/missions` always filters to the credential's node; asking for another `node_id` is
+  a `403`.
+- `GET /runtime/missions/{id}`, `complete`, and `advance` (`start`, `renew`) refuse a mission
+  addressed to a different node with a `403`.
+- `start` records the credential's node id as the claimant, whatever `claimant` the body carries.
+- Any other `advance` action is refused with a `403` — a node may only start or renew its own
+  claim, never succeed, fail, cancel or timeout.
+- Mission creation, the node registry and receipts stay operator-token only: a node credential
+  is useless anywhere outside the runtime mission routes and is a `401` everywhere else.
+
+The operator token keeps its full authority. Without per-node tokens configured, behaviour is
+exactly what it was.

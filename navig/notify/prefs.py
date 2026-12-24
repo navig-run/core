@@ -108,6 +108,12 @@ def get_settings() -> dict[str, Any]:
         "briefing_times": [t for t in (raw.get("briefing_times", "") or "").split(",") if t.strip()],
         "briefing_channels": [c for c in (raw.get("briefing_channels", "") or "").split(",") if c.strip()],
         "sms_webhook_url": raw.get("sms_webhook_url", "") or "",
+        # "" = automatic: the user profile's zone, else the host's (navig.notify.clock).
+        "timezone": raw.get("timezone", "") or "",
+        # When the held "digest" notifications of the day are sent, operator time.
+        "digest_time": raw.get("digest_time", "") or "08:30",
+        # A separate message when an incident clears (its own card always says so).
+        "recovery_notices": coerce_bool(raw.get("recovery_notices", "1"), default=True),
         "pushover_emergency": raw.get("pushover_emergency", "high") or "high",
         "pushover_sound": raw.get("pushover_sound", "") or "",
         # "" = calls off (an install must opt in — they cost money).
@@ -125,6 +131,7 @@ def set_setting(key: str, value: Any) -> None:
         "master_enabled", "quiet_hours_enabled", "quiet_hours_start", "quiet_hours_end",
         "briefing_enabled", "briefing_times", "briefing_channels",
         "sms_webhook_url", "sms_webhook_base",
+        "timezone", "digest_time", "recovery_notices",
         "pushover_emergency", "pushover_sound", "pushover_escalate_min",
         # Voice escalation: when an unacknowledged emergency is telephoned, and
         # which Twilio number it comes from (discovered once, then cached).
@@ -133,6 +140,7 @@ def set_setting(key: str, value: Any) -> None:
     allowed |= {f"target_{ch}" for ch in CHANNEL_KEYS}
     if key not in allowed:
         raise ValueError(f"unknown setting: {key}")
+    value = _checked(key, value)
     if isinstance(value, bool):
         value = "1" if value else "0"
     elif isinstance(value, (list, tuple)):
@@ -146,6 +154,32 @@ def set_setting(key: str, value: Any) -> None:
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, value),
         )
+
+
+def _checked(key: str, value: Any) -> Any:
+    """Refuse a value that would silently disable the thing it configures."""
+    if key == "timezone" and str(value or "").strip():
+        from navig.notify import clock
+
+        clock.parse_zone(str(value))
+        return str(value).strip()
+    if key == "timezone":
+        return ""
+    if key == "digest_time":
+        import re
+
+        if not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", str(value or "").strip()):
+            raise ValueError("Use a time like 08:30.")
+        return str(value).strip()
+    if key in ("quiet_hours_start", "quiet_hours_end"):
+        try:
+            hour = int(value)
+        except (TypeError, ValueError):
+            hour = -1
+        if not 0 <= hour <= 23:
+            raise ValueError("Quiet hours start and end are hours from 0 to 23.")
+        return hour
+    return value
 
 
 def get_target(channel: str) -> str:

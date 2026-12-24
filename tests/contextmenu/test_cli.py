@@ -27,12 +27,17 @@ def _isolated_store(tmp_path, monkeypatch):
 @pytest.fixture
 def fake_audit(backend, monkeypatch):
     """Point the CLI at the in-memory inventory instead of the live registry."""
+    from navig.contextmenu import transaction
+
     cached = audit(backend)
 
     def _audit():
         return cached
 
     monkeypatch.setattr(cli, "audit_context_menus", _audit)
+    # `plan` builds through the transaction engine's own default backend; without this
+    # it reads the real registry on Windows and an empty backend everywhere else.
+    monkeypatch.setattr(transaction, "default_backend", lambda: backend)
     return cached
 
 

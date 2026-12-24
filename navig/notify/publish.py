@@ -35,6 +35,8 @@ import re
 import threading
 from typing import Any, Callable
 
+from navig.telegram import send_receipts
+
 logger = logging.getLogger("navig.notify")
 
 #: What a producer's Telegram sender returns: True / a truthy message id when the
@@ -80,6 +82,17 @@ def _plan(type_key: str) -> tuple[bool, list[str]]:
     return True, channels
 
 
+def _gate(type_key, title, body, priority, channels, data):
+    """The per-type policy (pause, only changes, digest…). Quiet hours stay out of it:
+    these producers send at the time the operator scheduled."""
+    from navig.notify import policy, prefs
+
+    return policy.gate(
+        type_key, title, body, priority=priority, settings=prefs.get_settings(),
+        channels=channels, data=data, quiet=False,
+    )
+
+
 def _record(type_key, title, body, *, priority, data, alert, source, dedupe=None) -> dict[str, Any]:
     from navig.notify import feed
 
@@ -99,6 +112,7 @@ def _send_telegram(sender: TelegramSender | None) -> tuple[bool, str]:
     try:
         out = sender()
     except Exception as exc:  # noqa: BLE001
+        send_receipts.note_failure(exc)
         logger.warning("notify.publish: telegram send failed: %s", exc)
         return False, str(exc)
     return bool(out), ("sent" if out else "not delivered")
@@ -147,8 +161,10 @@ def _run_coro_blocking(coro) -> Any:
     return box.get("value", [])
 
 
-def _finish(item: dict[str, Any], results: list[dict[str, Any]]) -> None:
-    from navig.notify import feed, health
+def _finish(
+    item: dict[str, Any], results: list[dict[str, Any]], decision: Any = None, got: Any = None
+) -> dict[str, Any]:
+    from navig.notify import feed, health, policy, telegram_routes
 
     # A channel that is not set up was never tried: it leaves the results (the
     # caller's report), channel health and the "delivered" note, and is named on
@@ -160,16 +176,27 @@ def _finish(item: dict[str, Any], results: list[dict[str, Any]]) -> None:
             health.record(r["channel"], r["ok"], r.get("detail", ""))
         except Exception:  # noqa: BLE001
             pass
+    telegram: dict[str, Any] = {}
+    if decision is not None:
+        kind = str(item.get("type") or "")
+        telegram = policy.telegram_record(
+            decision, results, got, silent=telegram_routes.is_silent(kind)
+        )
+        if telegram["outcome"] == "accepted" and kind:
+            policy.note_sent(kind, item.get("title") or "", item.get("body") or "", item.get("data"))
     if item.get("id"):
         try:
             patch: dict[str, Any] = {
                 "delivered": [{"channel": r["channel"], "ok": bool(r["ok"])} for r in results]
             }
+            if telegram:
+                patch["_tg"] = telegram
             if not_set_up:
                 patch["not_set_up"] = not_set_up
             feed.update_data(item["id"], patch)
         except Exception:  # noqa: BLE001
             logger.debug("feed delivery note failed", exc_info=True)
+    return telegram
 
 
 def _payload(data, media, links, actions) -> dict[str, Any]:
@@ -210,13 +237,17 @@ def publish_sync(
                        dedupe=dedupe)
         return {"type": type_key, "feed_id": item.get("id"), "channels": [], "skipped": "master_off"}
 
+    decision = _gate(type_key, title, body, priority, channels, record_data)
+    channels = decision.channels
     item = _record(type_key, title, body, priority=priority, data=record_data,
                    alert="deck" in channels, source=source, dedupe=dedupe)
+    got = send_receipts.Receipts()
     results: list[dict[str, Any]] = []
     if "deck" in channels:
         results.append({"channel": "deck", "ok": bool(item), "detail": item.get("id", "")})
     if "telegram" in channels:
-        ok, detail = _send_telegram(telegram)
+        with send_receipts.collect(got):
+            ok, detail = _send_telegram(telegram)
         results.append({"channel": "telegram", "ok": ok, "detail": detail})
     others = [c for c in channels if c not in ("deck", "telegram")]
     if others:
@@ -226,9 +257,9 @@ def publish_sync(
             ))
         except Exception as exc:  # noqa: BLE001
             logger.warning("notify.publish: other channels failed: %s", exc)
-    _finish(item, results)
+    outcome = _finish(item, results, decision, got)
     _announce_from_sync(item, alert="deck" in channels)
-    return {"type": type_key, "feed_id": item.get("id"), "channels": results}
+    return {"type": type_key, "feed_id": item.get("id"), "channels": results, "telegram": outcome}
 
 
 async def publish(
@@ -264,6 +295,9 @@ async def publish(
         await _announce(item, alert=False)
         return {"type": type_key, "feed_id": item.get("id"), "channels": [], "skipped": "master_off"}
 
+    decision = _gate(type_key, title, body, priority, channels, record_data)
+    channels = decision.channels
+    got = send_receipts.Receipts()
     alert = "deck" in channels
     item = _record(type_key, title, body, priority=priority, data=record_data, alert=alert,
                    source=source, dedupe=dedupe)
@@ -273,22 +307,23 @@ async def publish(
         results.append({"channel": "deck", "ok": bool(item), "detail": item.get("id", "")})
     deferred = "telegram" in channels and defer_telegram
     if "telegram" in channels and not defer_telegram:
-        if telegram_async is not None:
-            try:
-                out = await telegram_async()
-                ok, detail = bool(out), ("sent" if out else "not delivered")
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("notify.publish: telegram send failed: %s", exc)
-                ok, detail = False, str(exc)
-        else:
-            ok, detail = await asyncio.to_thread(_send_telegram, telegram)
+        with send_receipts.collect(got):
+            if telegram_async is not None:
+                try:
+                    out = await telegram_async()
+                    ok, detail = bool(out), ("sent" if out else "not delivered")
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("notify.publish: telegram send failed: %s", exc)
+                    ok, detail = False, str(exc)
+            else:
+                ok, detail = await asyncio.to_thread(_send_telegram, telegram)
         results.append({"channel": "telegram", "ok": ok, "detail": detail})
     others = [c for c in channels if c not in ("deck", "telegram")]
     if others:
         results.extend(await _send_others(type_key, title, body, priority, others, record_data))
-    _finish(item, results)
+    outcome = _finish(item, results, None if deferred else decision, got)
     return {"type": type_key, "feed_id": item.get("id"), "channels": results,
-            "telegram_deferred": deferred}
+            "telegram_deferred": deferred, "telegram": outcome}
 
 
 async def record_reply(
@@ -319,7 +354,13 @@ def telegram_wanted(type_key: str) -> bool:
     """Would a message of *type_key* go to Telegram right now? For a producer that
     must decide BEFORE building an expensive Telegram payload (a video upload)."""
     master_on, channels = _plan(type_key)
-    return master_on and "telegram" in channels
+    if not master_on or "telegram" not in channels:
+        return False
+    from navig.notify import policy
+
+    # A paused source must not pay for a payload nobody will get. The other rules need
+    # the finished message, so they are applied when it is published.
+    return policy.get(type_key)["paused_until"] is None
 
 
 async def _announce(item: dict[str, Any], *, alert: bool) -> None:

@@ -22,6 +22,8 @@ import pytest
 
 from tests.fixtures.module_eviction import evicted_modules, matches
 
+pytestmark = [pytest.mark.xdist_group("whole_tree_ast_2"), pytest.mark.timeout(300)]
+
 # Import packages of first-party plugins that do NOT live under plugins/ (private homes and
 # app-shipped packages), plus the floor used where plugins/ is absent (the public core
 # mirror). Everything under plugins/navig-*/ is DERIVED below, so a new plugin is blocked

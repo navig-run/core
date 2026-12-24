@@ -74,14 +74,14 @@ async def test_channel_test_reaches_telegram_even_when_no_type_routes_there(noti
 
 async def test_channel_test_bypasses_quiet_hours_but_not_the_master_switch(notify, monkeypatch):
     import navig.messaging.notify_operator as no
-    from navig.notify import router as router_mod
+    from navig.notify import clock as notify_clock
 
     prefs, router = notify
     monkeypatch.setattr(no, "notify_operator", lambda text, **kw: True)
     prefs.set_setting("quiet_hours_enabled", True)
     prefs.set_setting("quiet_hours_start", 0)
     prefs.set_setting("quiet_hours_end", 0)  # start == end → never quiet; force it below
-    monkeypatch.setattr(router_mod, "_in_quiet_hours", lambda *a: True)
+    monkeypatch.setattr(notify_clock, "quiet_active", lambda *a: True)
 
     res = await router.send_test("telegram")
     assert res["channels"][0]["ok"] is True

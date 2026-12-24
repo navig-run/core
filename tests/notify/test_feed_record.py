@@ -124,6 +124,26 @@ async def test_a_duplicate_is_one_row(notify, monkeypatch):
     assert len(feed.list_items()) == 1
 
 
+async def test_a_held_copy_does_not_swallow_the_one_sent_after_resuming(notify, monkeypatch):
+    from navig.notify import policy
+
+    prefs, feed, router = notify
+    calls = _no_telegram(monkeypatch, outcome=(True, "sent"))
+    policy.set_policy("reminder", {"paused_until": -1, "pause_scope": "all"})
+    await router.dispatch("reminder", "Same", "words")
+    again = await router.dispatch("reminder", "Same", "words")
+    assert again["skipped"] == "duplicate" and len(feed.list_items()) == 1
+    assert again["telegram"]["rule"] == "paused"
+    assert any(s["result"] == "held" for s in again["telegram"]["steps"])
+    assert calls == []
+
+    policy.set_policy("reminder", None)
+    resumed = await router.dispatch("reminder", "Same", "words")
+    assert "skipped" not in resumed
+    assert resumed["telegram"]["outcome"] == "accepted" and len(calls) == 1
+    assert (await router.dispatch("reminder", "Same", "words"))["telegram"]["rule"] == "duplicate"
+
+
 async def test_media_links_and_actions_ride_on_the_row(notify, monkeypatch):
     prefs, feed, router = notify
     _no_telegram(monkeypatch, outcome=(True, "sent"))

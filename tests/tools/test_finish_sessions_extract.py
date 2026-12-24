@@ -53,6 +53,7 @@ def test_transcript_files_are_top_level_and_config_dir_aware(fs, tmp_path: Path,
         .write_text("{}", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(cfg))
     monkeypatch.setenv("USERPROFILE", str(home))  # Path.home() on Windows
+    monkeypatch.setenv("HOME", str(home))  # Path.home() on POSIX
 
     files = [p.name for p in fs.transcript_files()]
     assert "aaaaaaaa-0000-0000-0000-000000000000.jsonl" in files

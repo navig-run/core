@@ -26,9 +26,14 @@ DEEP = "/".join(["a[b"] * 1500)
 
 
 def test_the_original_crash_is_real_in_click():
-    """Guard against a vacuous pass: Click's own expansion must still blow up on this."""
-    from click.utils import _expand_args
+    """Guard against a vacuous pass: Click's own expansion must still blow up on this.
 
+    Resolve click through Typer (click_compat): a fresh install resolves Typer 0.27,
+    which vendors click as typer._click and installs no separate `click` package.
+    """
+    from navig.core.click_compat import click_submodule
+
+    _expand_args = click_submodule("utils")._expand_args
     with pytest.raises(RecursionError):
         _expand_args([DEEP])
 

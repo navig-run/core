@@ -12,6 +12,13 @@
                                                   set its sound, or send a test there
     POST /api/deck/notify/pushover              → validate + save Pushover keys, or test
 
+    GET  /api/deck/notify/sources               → one row per type: state, volume, last outcome, policy
+    POST /api/deck/notify/policy                → pause / digest / cooldown … for one type
+    GET  /api/deck/notify/explain/{feed_id}     → why one message was (not) sent
+    POST /api/deck/notify/preview               → a sample of one type; never sends
+    GET  /api/deck/notify/incidents             → host incidents, open ones first
+    POST /api/deck/notify/incidents/{id}        → acknowledge | snooze | unsnooze
+
 Same {ok, data} envelope as the other deck routes.
 """
 
@@ -287,9 +294,13 @@ async def handle_notify_prefs_get(request: "web.Request") -> "web.Response":
     try:
         st = _channel_status()
         channels = [{**c, "configured": st.get(c["key"], False)} for c in CHANNELS]
-        from navig.notify import signals
+        from navig.notify import clock, policy, signals, sources
 
+        settings = prefs.get_settings()
         return _ok({
+            "capabilities": list(sources.CAPABILITIES),
+            "policies": policy.all_set(),
+            "quiet": clock.quiet_state(settings),
             "matrix": prefs.get_matrix(),
             # Static taxonomy + one dynamic row per signal source (mutable per source).
             # Every row carries its glyph (a Signals row keeps its preset's), so the
@@ -299,9 +310,9 @@ async def handle_notify_prefs_get(request: "web.Request") -> "web.Response":
                 for t in [*NOTIFICATION_TYPES, *signals.dynamic_types()]
             ],
             "channels": channels,
-            "settings": prefs.get_settings(),
+            "settings": settings,
             "telegram_routes": telegram_routes.all_routes(),
-            # The noise report ("how much is NAVIG sending?") and the per-channel
+            # The noise report ("how much is NAVIG recording, and what reached Telegram?") and the per-channel
             # delivery health ("did the last one actually go out?").
             "noise": feed.stats(days=7),
             "health": health.snapshot(),
@@ -327,6 +338,102 @@ async def handle_notify_prefs_post(request: "web.Request") -> "web.Response":
         return _err(str(exc), 400)
     except Exception as exc:
         logger.exception("notify prefs post failed")
+        return _err(str(exc), 500)
+
+
+# ── Sources: policy, explanation, preview, incidents ─────────────────────────
+
+async def handle_notify_sources(request: "web.Request") -> "web.Response":
+    import asyncio
+
+    try:
+        from navig.notify import sources
+
+        return _ok(await asyncio.to_thread(sources.all_sources))
+    except Exception as exc:
+        logger.exception("notify sources failed")
+        return _err(str(exc), 500)
+
+
+async def handle_notify_policy(request: "web.Request") -> "web.Response":
+    """Body ``{type, patch}`` or ``{type, reset: true}``. Answers with what is stored now."""
+    body = await _body(request)
+    type_key = str(body.get("type") or "")
+    reset = coerce_bool(body.get("reset"), default=False)
+    patch = None if reset else body.get("patch")
+    if not reset and not isinstance(patch, dict):
+        return _err("expected {type, patch} or {type, reset: true}", 400)
+    try:
+        from navig.notify import policy, sources
+
+        stored = policy.set_policy(type_key, patch)
+        return _ok({"type": type_key, "policy": stored, "source": sources.one(type_key)})
+    except ValueError as exc:
+        return _err(str(exc), 400)
+    except Exception as exc:
+        logger.exception("notify policy failed")
+        return _err(str(exc), 500)
+
+
+async def handle_notify_explain(request: "web.Request") -> "web.Response":
+    try:
+        from navig.notify import sources
+
+        out = sources.explain(request.match_info["feed_id"])
+        return _ok(out) if out is not None else _err("no such feed item", 404)
+    except Exception as exc:
+        logger.exception("notify explain failed")
+        return _err(str(exc), 500)
+
+
+async def handle_notify_preview(request: "web.Request") -> "web.Response":
+    body = await _body(request)
+    try:
+        from navig.notify import sources
+
+        return _ok(sources.preview(str(body.get("type") or "")))
+    except ValueError as exc:
+        return _err(str(exc), 400)
+    except Exception as exc:
+        logger.exception("notify preview failed")
+        return _err(str(exc), 500)
+
+
+async def handle_notify_incidents(request: "web.Request") -> "web.Response":
+    try:
+        from navig.notify import incidents
+
+        return _ok({"incidents": incidents.recent()})
+    except Exception as exc:
+        logger.exception("notify incidents failed")
+        return _err(str(exc), 500)
+
+
+async def handle_notify_incident_action(request: "web.Request") -> "web.Response":
+    """Body ``{action: acknowledge | snooze | unsnooze, minutes?}``. Neither repairs anything."""
+    body = await _body(request)
+    ident = request.match_info["id"]
+    action = str(body.get("action") or "")
+    try:
+        from navig.notify import incidents
+
+        if incidents.get(ident) is None:
+            return _err("no such incident", 404)
+        if action == "acknowledge":
+            inc = incidents.acknowledge(ident)
+        elif action == "snooze":
+            inc = incidents.snooze(ident, minutes=int(body.get("minutes") or 60))
+        elif action == "unsnooze":
+            inc = incidents.snooze(ident, minutes=0)
+        else:
+            return _err("expected action acknowledge|snooze|unsnooze", 400)
+        # The Telegram card shows the same thing as the page the press came from.
+        await incidents.refresh_card(ident)
+        return _ok({**(inc or {}), "headline": incidents.headline(inc or {})})
+    except (ValueError, TypeError) as exc:
+        return _err(str(exc), 400)
+    except Exception as exc:
+        logger.exception("notify incident action failed")
         return _err(str(exc), 500)
 
 
@@ -393,7 +500,7 @@ async def handle_notify_telegram_route(request: "web.Request") -> "web.Response"
             raw = str(body.get("chat") or "").strip()
             if raw:
                 chat = await asyncio.to_thread(telegram_routes.resolve_chat, raw)
-                telegram_routes.set_route(type_key, chat.chat_id, chat.title)
+                telegram_routes.set_route(type_key, chat.chat_id, chat.title, chat.thread_id)
             else:
                 telegram_routes.set_route(type_key, None)
         if "silent" in body:
@@ -575,6 +682,7 @@ _MONITORS = [
     {"key": "webcam",           "label": "Webcam (privacy)",   "desc": "Alert when an app starts using your camera."},
     {"key": "pushover_escalation", "label": "Pushover → SMS escalation", "desc": "Text you when a Pushover emergency is still unacknowledged after 15 minutes. Idle unless one is pending."},
     {"key": "lens_updates",     "label": "Lens updates",       "desc": "Once a day, check each Lens installed from a link for a new version and hold it for your review — nothing changes until you approve."},
+    {"key": "release_updates",  "label": "NAVIG updates",      "desc": "Once a day, check whether a newer NAVIG release (or wheelhouse build) exists for this install, and whether watched hosts have security updates, an old pending reboot or unpinned container images — nothing is applied."},
     {"key": "browser_reaper",   "label": "Browser cleanup",    "desc": "Close automation browsers nobody is using any more. Named profiles and any browser with a visible window are never touched."},
     {"key": "breach",           "label": "Breach check",       "desc": "Scan your vault emails against leak dumps (CyberAIGen). Off until you connect a token; alerts carry masked passwords only."},
     {"key": "recall_ingest",    "label": "Recall reading",     "desc": "Every 5 minutes, read new Claude Code, Codex and shared-chat conversations into Recall so they are searchable. Needs recall reading on (navig recall enable); nothing leaves this machine."},
@@ -586,7 +694,7 @@ _MONITOR_KEYS = {m["key"] for m in _MONITORS}
 # Monitors shown ON when the operator has never toggled them. Mirrors
 # NavigGateway.MONITORS_DEFAULT_ON (kept in sync by test_monitor_defaults_agree) so the
 # card and the gateway never disagree about a monitor's default state.
-_DEFAULT_ON = frozenset({"config_incidents", "pushover_escalation", "lens_updates", "creative_scan"})
+_DEFAULT_ON = frozenset({"config_incidents", "pushover_escalation", "lens_updates", "release_updates", "creative_scan"})
 
 
 def _truthy(v: object) -> bool:

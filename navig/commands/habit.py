@@ -1047,20 +1047,35 @@ def habit_spark(
         ch.error("No Telegram chat id.", "Set telegram.allowed_users or pass --chat-id.")
         raise typer.Exit(1)
 
+    from navig.notify.publish import publish_sync
     from navig.telegram.api import _api_call, _load_telegram_token
 
-    try:
+    box: dict[str, Any] = {}
+
+    def _send_line() -> bool:
         # No parse_mode key at all: Telegram rejects an explicit null with a 400,
         # and a spark is plain text by design — the owner writes these lines, and
         # an apostrophe or a stray < must never cost him the message.
-        _api_call(
-            _load_telegram_token(),
-            "sendMessage",
-            {"chat_id": int(target), "text": f"💬 {line}"},
-        )
-    except Exception as exc:  # noqa: BLE001
-        ch.error("Could not send the spark.", str(exc))
-        raise typer.Exit(1) from exc
+        try:
+            _api_call(
+                _load_telegram_token(),
+                "sendMessage",
+                {"chat_id": int(target), "text": f"💬 {line}"},
+            )
+        except Exception as exc:
+            box["error"] = exc
+            raise
+        box["sent"] = True
+        return True
+
+    # A nudge like the greetings, so it follows the same switch ("Greetings & nudges").
+    publish_sync("companion", line, telegram=_send_line, data={"card": "spark"})
+    if box.get("error") is not None:
+        ch.error("Could not send the spark.", str(box["error"]))
+        raise typer.Exit(1) from box["error"]
+    if not box.get("sent"):
+        ch.info("Filed in NAVIG OS only: Telegram is off or paused for greetings and nudges.")
+        return
 
     habit_tracker.remember_spark(int(target), sparks.key_of(line))
     ch.success(f"Sent ({escape(chosen or 'ambient')}).")

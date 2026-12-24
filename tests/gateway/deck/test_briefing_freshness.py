@@ -268,18 +268,23 @@ def test_finance_section_uses_the_snapshot_currency(monkeypatch):
     assert "$" not in text
 
 
-def test_a_utc_instant_is_not_read_as_local_time():
+def test_a_utc_instant_is_not_read_as_local_time(monkeypatch):
     """`generated_at` is UTC now; reading it as local made an hour of drift.
 
     The wrong comparison is invisible while the drift is smaller than _MAX_AGE and
     turns into a rebuild loop for a briefing built just after local midnight.
+
+    Freeze at midday: with the real clock this test ran at 00:05 local, computed
+    "20 minutes ago" as 23:45 of the previous day, and correctly saw the day rule fire
+    on a UTC CI runner (measured: the hosted Linux leg failed at 00:10 UTC on 2026-12-24).
     """
-    # 23:40 UTC yesterday == 00:40 local in Paris — still "today" for the operator.
-    late = (datetime.now(timezone.utc) - timedelta(minutes=20)).isoformat()
+    now = _freeze(monkeypatch, _NOON)
+    # A UTC instant 20 minutes before local midday is still today in the operator's calendar.
+    late = (now.astimezone(timezone.utc) - timedelta(minutes=20)).isoformat()
     assert br._is_stale({"generated_at": late}) is False
 
-    # And an genuinely old UTC instant is stale, not "future" by the hour offset.
-    old = (datetime.now(timezone.utc) - timedelta(hours=br._MAX_AGE.total_seconds() / 3600 + 1)).isoformat()
+    # And a genuinely old UTC instant is stale, not "future" by the hour offset.
+    old = (now.astimezone(timezone.utc) - br._MAX_AGE - timedelta(hours=1)).isoformat()
     assert br._is_stale({"generated_at": old}) is True
 
 

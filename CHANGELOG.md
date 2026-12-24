@@ -9,7 +9,115 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- Do NOT add entries here by hand: drop a fragment in changelog.d/<slug>.<kind>.md (see changelog.d/README.md) -->
 <!-- and fold them in with `npm run changelog:assemble`. Direct edits of this block collide on every rebase. -->
 <!-- This file merges by UNION (.gitattributes): two branches inserting at the same line keep both entries on rebase. -->
-<!-- Run: git log v3.36.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+<!-- Run: git log v3.37.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+
+## [3.37.0] — 2026-12-24
+
+### Added
+- **The Mini App has the last four per-source notification controls**: a minimum time between
+  messages, the lowest priority to send, a pause for every channel, and reset to default.
+- **NAVIG OS reads saved web sources beside the browser.** With `web.read.adaptive` on, the
+  pages an agent reads through `navig_web_fetch` keep their evidence in the session. A turn
+  offers "Read saved source": title, site, retrieval time, completeness and the passage, with
+  no request to the site and no webview. "Open live" loads the page in the existing in-app
+  browser next to it, and one action returns to the list. Turn it off in Settings → App →
+  Saved web sources.
+- **`navig_web_fetch` takes an optional `question`** and returns `read_status`, `read_reason`
+  and `evidence` when adaptive reading is on. With it off, the result is unchanged.
+- **Every kind of Telegram message can be paused, collected into a daily digest, sent only when it
+  changed, or rate-limited**, from NAVIG OS and the Mini App alike. "Why did I get this?" on a Feed
+  row shows the rules that decided it, each source shows what Telegram did with its messages, and a
+  route can point at one topic of a forum group.
+- **`navig notify incident`** reports what is failing on a host and keeps one card up to date, and
+  **`navig notify preview`** shows what each notification looks like without sending anything.
+- **Release slots: every update on a systemd-supervised runtime is staged, health-gated and
+  rolled back by itself.** `navig update run` builds the new core **and every installed
+  plugin** into a fresh venv under `~/.navig/runtime/releases/<id>/`, smoke-tests it
+  (version, daemon import, no dist lost, `navig>=` floors), swaps `runtime/venv` to it in one
+  atomic rename, restarts the unit and keeps it only once `/health` reports the new release
+  for a settled window with no crash loop — otherwise it swaps back, re-verifies the previous
+  release and records an `update_rolled_back` incident. It runs as its own transient unit, so
+  a dropped SSH session cannot interrupt it. Local patches in site-packages are detected and
+  never dropped silently (`update.hooks.post_stage` / `post_swap` re-apply them).
+- **Wheelhouse channel for builds of `main`.** `navig update build --host <h>` builds the core
+  plus that host's plugins from a clean detached `origin/main` into a hashed manifest;
+  `navig update push --host <h>` uploads it (visible only after every hash checks out there)
+  and refuses a build that does not contain the commit the host already runs.
+  `--channel wheelhouse` compares builds by commit, not by version string.
+- **Updates are noticed and visible.** A default-on `release_updates` monitor sends one
+  `update_available` notice per new release or build (it never applies anything) and one when
+  a watched host gets security updates, a reboot pending for over a week, or unpinned
+  container images. New read-only views: `navig update system` (OS packages, security,
+  reboot-required, unpinned images per host), `navig plugin outdated`, and slot state in
+  `navig update status`; `navig update prune` frees old slots and the `venv.pre-*` copies
+  hand updates left behind.
+
+### Changed
+- **The opt-in web reader gives up on a stuck page after 0.5 s instead of 4 s** when it may use a
+  browser. On 16 real sites the slowest reads went from 7.9 s to 4.4 s. It is still off by default.
+- **A failing host is one message, not hundreds.** Repeated health reports update one card; a new
+  failing check, a higher priority or a recurrence after recovery alerts again, and recovery is one
+  message. The card's Resolve button is now Acknowledge (seen, not fixed) with Snooze 1h beside it;
+  buttons on older messages still work.
+- **The noise report counts recorded events**, and separates what Telegram accepted, refused, never
+  answered for, or was never sent.
+
+### Fixed
+- **"Send briefing now" and the test buttons say what really happened.** The Mini App claimed
+  "Briefing sent" even when nothing went out. Both apps now name the channels it reached, and say so
+  when it was paused, held for quiet hours, a repeat of a message that just went out, or had no channel.
+- **A message held by a pause no longer blocks the next one.** Resuming and sending the same message
+  within five minutes was dropped as a repeat, although the first copy had never gone out.
+- **A release build of NAVIG OS no longer launches a separate Chrome when a page is opened in
+  the in-app browser.** The view asked the worker for a browser the pane cannot share there;
+  it now checks first.
+- **NAVIG OS no longer writes the address to its log when it opens the system browser.**
+- **Quiet hours, briefings and the digest follow your timezone, not the server's**, including
+  across daylight-saving changes.
+- **The weigh-in, the weekly check-in, habit sparks, task notices and task approvals follow the
+  notification switches.** They were sent straight to Telegram and ignored mute and pause.
+- **A scheduled job that recovers no longer arrives as an alarm**, and a failed one says when it was
+  tried, when it runs again and why, without a traceback.
+- **A release slot keeps the third-party versions you run.** A slot is a fresh venv, so its
+  resolve took the newest release of everything: the first one on a live host would have moved
+  52 packages, majors included, inside a small NAVIG update. The live versions are now
+  preferences — a package moves only when the new release requires it, the update names each
+  one that did, and `navig update run --upgrade-deps` takes the newest on purpose. The exact
+  set is recorded in the slot's `navig-release.lock.txt`.
+- **An unattended update never asks to publish.** The "redeploy the deck / Lighthouse now?"
+  prompts default to yes; they now appear only for a person at a terminal.
+- **`navig update run` no longer reports a unit it just restarted** (`update.rearm_units`) as
+  still running the previous release, and `navig update push` says so when the host cannot
+  report the commit it runs, instead of skipping the "never older" check silently.
+- **`navig update run` no longer reports success when it could not update.** A source that
+  did not answer (PyPI down) or an unreachable node was a skip that counted as success
+  ("All nodes updated ✓"); both now fail the run with the source's own reason, and
+  `navig update check` exits 1.
+- **Remote nodes were always "up to date".** The checker read `version` from
+  `navig version --json`, which only said `navig_version`, so every remote node was
+  "unknown" and never behind; it also called `navig` off a non-login SSH `PATH` where the
+  installer layout has none. It now asks `~/.navig/runtime/venv/bin/navig` first, and
+  `version --json` reports `version`, `release` and `commit`.
+- **The remote install could never fail.** It merged stderr into stdout and then looked for
+  "error" in stderr, and fell back to whatever `pip` was on `PATH`. It now delegates to the
+  node's own `navig update run --json` with a long timeout and reads its verdict.
+- **Verify and rollback were not real.** Verify recorded whatever version it read back
+  in-process; it now asks a fresh interpreter and fails unless it is the target. Rollback
+  reinstalled `navig==<old>` from PyPI (impossible for a build of `main`, and with a `uv`
+  lookup that missed `~/.navig/runtime/uv`); in-place installs now restore a pre-update
+  `uv pip freeze` snapshot (`--skip-backup` skips it — it was accepted and ignored).
+- **`navig upgrade --check` checks the update source** instead of printing the local
+  version, and `navig upgrade` on a slot runtime delegates to `navig update run`.
+
+### Security
+- **A web page can no longer redirect the agent's interactive browser to a private address.** Every
+  browser the agent launches, stealth included, now goes through the local proxy that
+  `browser_fetch` already uses, until its session closes. It stops using a browser proxy set for the
+  whole system. When the agent attaches to the browser pane in a NAVIG OS dev build, every request
+  is checked instead, redirect hops, cross-site frames and popups included; if that check cannot be
+  installed, the agent does not get the pane. With `net.ssrf.allow_private_network` on, neither applies.
+- **A private message is no longer re-sent to another chat when its own chat refuses it.** Mail,
+  codes, health and journal messages stay in the Feed, and your DM says one was withheld.
 
 ## [3.36.0] — 2026-12-23
 

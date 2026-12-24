@@ -243,7 +243,7 @@ class TestRunRollback:
         def _fail_install(_channel):
             raise RuntimeError("pip exploded")
 
-        def _track_rollback(target, old_v):
+        def _track_rollback(target, old_v, snapshot=None):
             rollback_called.append(old_v)
 
         with (

@@ -27,6 +27,10 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
+pytestmark = [pytest.mark.xdist_group("whole_tree_ast_2"), pytest.mark.timeout(300)]
+
 # Locate sources by path, never import them (fast; usable as a pre-push gate even when the
 # tree does not import cleanly). core/tests/quality/<this> -> parents[2] == core.
 _CORE_ROOT = Path(__file__).resolve().parents[2] / "navig"

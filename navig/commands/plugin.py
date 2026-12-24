@@ -403,6 +403,65 @@ def _plugin_remove(
     ch.success(f"Removed plugin '{p.id}'")
 
 
+# ── outdated ──────────────────────────────────────────────────────────────────
+
+
+@plugin_app.command("outdated")
+def _plugin_outdated(
+    channel: str | None = typer.Option(
+        None, "--channel", help="stable (PyPI) · wheelhouse (default: update.channel)."
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Output JSON."),
+):
+    """Show installed NAVIG plugins that are behind their update channel (read-only).
+
+    Plugins move with the core: the next ``navig update run`` installs the release set —
+    core plus every installed plugin — together.
+    """
+    import json as _json
+
+    from navig.config import get_config_manager
+    from navig.console_helper import Table
+    from navig.update.plugins import outdated
+    from navig.update.sources import engine_inputs, source_manifest
+
+    source, resolved, _cfg = engine_inputs(get_config_manager(), channel)
+    try:
+        manifest = source_manifest(source)
+    except Exception as exc:  # noqa: BLE001 — say why, do not pretend everything is current
+        ch.error(f"update channel '{resolved}' did not answer: {exc}")
+        raise typer.Exit(1) from exc
+    rows = outdated(resolved, manifest)
+    if json_out:
+        typer.echo(_json.dumps([r.to_dict() for r in rows], indent=2))
+        raise typer.Exit(1 if any(r.status == "error" for r in rows) else 0)
+    if not rows:
+        ch.info("No NAVIG plugins installed.")
+        return
+    glyph = {
+        "current": "[green]● current[/green]",
+        "outdated": "[yellow]▲ outdated[/yellow]",
+        "local": "[cyan]◆ local[/cyan]",
+        "unpublished": "[dim]○ unpublished[/dim]",
+        "error": "[red]✗ error[/red]",
+        "unknown": "[dim]○ —[/dim]",
+    }
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("Plugin", no_wrap=True)
+    table.add_column("Installed", no_wrap=True)
+    table.add_column("Latest", no_wrap=True)
+    table.add_column("Status", no_wrap=True)
+    table.add_column("Detail")
+    for r in rows:
+        table.add_row(r.name, r.current, r.latest or "—", glyph.get(r.status, r.status), r.detail)
+    ch.console.print(table)
+    n = sum(r.status == "outdated" for r in rows)
+    if n:
+        ch.dim(f"{n} behind {resolved} — next step: navig update run (core + plugins, health-gated)")
+    if any(r.status == "error" for r in rows):
+        raise typer.Exit(1)
+
+
 # ── inspect ───────────────────────────────────────────────────────────────────
 
 

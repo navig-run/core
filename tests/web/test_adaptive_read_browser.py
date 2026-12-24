@@ -6,6 +6,8 @@ Skipped (visibly) when Playwright or its Chromium is not installed; nothing here
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import socket
 from ipaddress import IPv4Network
 
 import psutil
@@ -79,6 +81,80 @@ def test_the_legacy_browser_fetch_does_not_follow_a_denied_redirect(pair):
     except RuntimeError:
         pass  # Chromium may report the refused hop as a failed navigation
     assert canary.log == []
+
+
+def _agent_session(monkeypatch, policy, *urls, attach=None):
+    """Drive the agent's own long-lived browser; return the first page's html and the proxy url."""
+    from navig.agent.tools import browser_session as bs
+
+    monkeypatch.setattr(ssrf, "policy_from_config", lambda: policy)
+    if attach:
+        monkeypatch.setitem(bs._DESKTOP_ENDPOINTS, "egress-test", attach)
+
+    async def go():
+        session = await bs.get_or_open("egress-test")
+        page = session.controller.page
+        await page.goto(urls[0], wait_until="load")
+        await asyncio.sleep(1)  # let the page's own requests go out
+        html = await page.content()
+        for url in urls[1:]:
+            with contextlib.suppress(Exception):  # a refused hop may fail the navigation
+                await page.goto(url, wait_until="load")
+        return html, session.egress and session.egress.url
+
+    try:
+        return bs.run_on_browser_loop(go())
+    finally:
+        bs.close_session("egress-test")
+
+
+def test_the_agent_browser_does_not_reach_a_denied_address(pair, monkeypatch):
+    site, canary = pair
+    html, proxy = _agent_session(
+        monkeypatch, SsrfPolicy(), site.url("/shell"), site.url("/hop/nav"))
+    assert "512" in html and canary.log == []
+    port = int(proxy.rsplit(":", 1)[1])
+    with pytest.raises(OSError):  # the proxy closed with the session
+        socket.create_connection(("127.0.0.1", port), timeout=1).close()
+
+
+def test_the_agent_browser_uses_no_proxy_when_private_addresses_are_allowed(pair, monkeypatch):
+    site, canary = pair
+    html, proxy = _agent_session(monkeypatch, SsrfPolicy(True), site.url("/shell"))
+    assert "512" in html and proxy is None
+    assert {"/img", "/frame", "/fetch", "/direct"} <= set(canary.log)
+
+
+@pytest.fixture
+def running_browser():
+    """A browser the agent did not launch, as the NAVIG OS pane is in a dev build."""
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    with playwright.sync_playwright() as p:
+        browser = p.chromium.launch(
+            args=[f"--remote-debugging-port={port}", "--site-per-process", "--disable-popup-blocking"])
+        yield f"http://127.0.0.1:{port}"
+        assert browser.is_connected(), "closing the agent's session must not close the browser"
+        browser.close()
+
+
+@pytest.mark.parametrize("private", [False, True])
+def test_an_attached_browser_checks_every_redirect_hop(pair, monkeypatch, running_browser, private):
+    site, canary = pair
+    port = site.url("").rsplit(":", 1)[1]
+    far = f"http://localhost:{port}/far"  # another site, so another process
+    site.extra["/far"] = Page("/far", "x", doc('<img src="/hop/nav">'))
+    site.extra["/opener"] = Page("/opener", "x", doc(
+        f'<iframe src="{far}"></iframe><script>window.open("{far}")</script>'))
+    html, proxy = _agent_session(
+        monkeypatch, SsrfPolicy(private), site.url("/shell"), site.url("/opener"),
+        site.url("/hop/nav"), attach=running_browser)
+    assert "512" in html and proxy is None
+    if private:  # the control: the same pages do reach the canary when nothing is refused
+        assert {"/img", "/frame", "/fetch", "/nav"} <= set(canary.log)
+    else:
+        assert canary.log == []
 
 
 def test_the_effective_url_and_screenshot_are_captured(pair):

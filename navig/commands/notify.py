@@ -104,6 +104,19 @@ def send(
             raise typer.Exit(1)
         return
 
+    if (outcome or {}).get("incident"):
+        # Folded into a host incident: an unchanged one is quiet on purpose.
+        said = {
+            "edited": "the open incident was updated",
+            "quiet": "nothing new, so nobody was pinged",
+            "held": "kept for the end of quiet hours",
+            "unknown": "sent, but Telegram never confirmed it",
+        }.get(str(outcome.get("delivery")), "part of an open incident")
+        if not channels:
+            dedupe.release(dedupe_key)
+            ch.info(f"{type_key}: {said}.")
+            return
+
     if not channels:
         # Nothing reached a channel (muted everywhere / quiet hours): give the claim
         # back, or a legitimate later send would be suppressed for the whole window.
@@ -135,6 +148,130 @@ def send(
         if not delivered:
             dedupe.release(dedupe_key)
             raise typer.Exit(1)
+
+
+@notify_app.command("incident")
+def incident(
+    host: str = typer.Argument(..., help="The machine or service group this report is about"),
+    check: list[str] = typer.Option(
+        [], "--check", "-c", help="One failing check, as name name=detail, or name='restarting 12'. Repeat for each"
+    ),
+    ok: bool = typer.Option(False, "--ok", help="Everything is healthy again: closes the incident"),
+    reporter: str = typer.Option("health", "--reporter", help="Which watcher is reporting"),
+    priority: str = typer.Option("normal", "--priority", help="low | normal | high | critical"),
+    json_out: bool = typer.Option(False, "--json", help="Print the incident as JSON"),
+) -> None:
+    """Report what is failing on a host; one card is kept up to date instead of many alerts."""
+    import json  # noqa: PLC0415
+
+    from navig.notify import incidents  # noqa: PLC0415
+
+    checks = []
+    for raw in check:
+        name, _, detail = raw.partition("=")
+        word, _, rest = detail.strip().partition(" ")
+        kind = word if word in ("restarting", "failed") else "check"
+        checks.append(incidents.Check(name.strip(), kind, detail.strip() if kind == "check" else rest))
+    if ok == bool(checks):
+        ch.error("Say what is failing with --check, or that all is well with --ok.")
+        raise typer.Exit(1)
+    try:
+        inc = asyncio.run(
+            incidents.observe(host=host, checks=checks, reporter=reporter, healthy=ok, priority=priority)
+        )
+    except ValueError as exc:
+        ch.error(str(exc))
+        raise typer.Exit(1) from exc
+    if json_out:
+        ch.console.print_json(json.dumps(inc))
+    elif inc["id"] is None:
+        ch.info(f"{host}: healthy, no open incident.")
+    elif inc["delivery"] == "failed":
+        ch.error(f"{incidents.headline(inc)} — recorded, but Telegram did not take it; NAVIG will retry.")
+    else:
+        ch.success(f"{incidents.headline(inc)} ({inc['delivery']})")
+    if inc["delivery"] == "failed":
+        raise typer.Exit(1)
+
+
+@notify_app.command("preview")
+def preview(
+    type_key: str = typer.Argument("", metavar="[TYPE]", help="A type from `navig notify types` (default: all)"),
+    out: str = typer.Option("", "--out", help="Write every sample to one searchable HTML page"),
+    json_out: bool = typer.Option(False, "--json", help="Print the samples as JSON"),
+) -> None:
+    """Show what a notification looks like in Telegram, with made-up text. Never sends."""
+    from navig.notify import sources  # noqa: PLC0415
+
+    listed = sources.all_sources()["sources"]
+    if type_key and type_key not in {s["type"] for s in listed}:
+        ch.error(f"Unknown type: {type_key}", "See them with: navig notify types")
+        raise typer.Exit(1)
+    rows = [
+        {"type": s["type"], "label": s["label"], "category": s["category"], **sources.preview(s["type"])}
+        for s in listed
+        if not type_key or s["type"] == type_key
+    ]
+    if out:
+        from navig.platform.paths import resolve_user_path  # noqa: PLC0415
+
+        target = resolve_user_path(out)
+        target.write_text(_gallery(rows), encoding="utf-8")
+        ch.success(f"{len(rows)} samples written to {target}")
+        return
+    if json_out:
+        import json  # noqa: PLC0415
+
+        ch.console.print_json(json.dumps(rows))
+        return
+    from rich.markup import escape  # noqa: PLC0415
+
+    for r in rows:
+        ch.console.print(f"[bold]{escape(r['label'])}[/bold] [dim]{r['type']}[/dim]")
+        ch.console.print(escape(r["text"]))
+        for buttons in r["buttons"]:
+            ch.console.print("[cyan]" + escape("  ".join(f"[ {b} ]" for b in buttons)) + "[/cyan]")
+        ch.console.print()
+    ch.dim("Samples only. Nothing was sent.")
+
+
+def _gallery(rows: list[dict]) -> str:
+    """One self-contained page: every sample, filtered as you type."""
+    from html import escape  # noqa: PLC0415
+
+    cards = "\n".join(
+        f'<article data-q="{escape((r["label"] + " " + r["type"] + " " + r["category"]).lower())}">'
+        f"<h2>{escape(r['label'])} <code>{escape(r['type'])}</code></h2>"
+        f'<div class="msg">{r["html"]}</div>'
+        + "".join(
+            '<div class="row">' + "".join(f"<span>{escape(b)}</span>" for b in row) + "</div>"
+            for row in r["buttons"]
+        )
+        + "</article>"
+        for r in rows
+    )
+    return f"""<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>NAVIG notification samples</title>
+<style>
+:root {{ color-scheme: light dark }}
+body {{ font: 15px/1.45 system-ui, sans-serif; margin: 0 auto; max-width: 1100px; padding: 16px;
+  background: light-dark(#e9edf1, #0e1621); color: light-dark(#111, #eee) }}
+input {{ width: 100%; box-sizing: border-box; font: inherit; padding: 10px; margin-bottom: 16px }}
+main {{ display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)) }}
+h2 {{ font-size: 12px; font-weight: 500; margin: 0 0 4px }}
+.msg, .row span {{ background: light-dark(#fff, #182533); border-radius: 10px; padding: 8px 12px }}
+.msg {{ white-space: pre-wrap; overflow-wrap: anywhere }}
+.row {{ display: flex; gap: 4px; margin-top: 4px }}
+.row span {{ flex: 1; text-align: center; font-size: 13px }}
+</style>
+<h1>Notification samples</h1>
+<input type="search" aria-label="Filter samples" placeholder="Filter by name, type or category"
+ oninput="for (const a of document.querySelectorAll('article')) a.hidden = !a.dataset.q.includes(this.value.toLowerCase())">
+<main>
+{cards}
+</main></html>
+"""
 
 
 @notify_app.command("types")
@@ -242,14 +379,14 @@ def route_list(
 @route_app.command("set", context_settings={"ignore_unknown_options": True})
 def route_set(
     type_key: str = typer.Argument(..., help="Notification type (see `navig notify types`)"),
-    chat: str = typer.Argument(..., help="Channel/group id (e.g. 4466964318), -100… id, or @username"),
+    chat: str = typer.Argument(..., help="Channel/group id (e.g. 1234567890), -100… id, or @username"),
 ) -> None:
     """Route a type to a chat. The bot must already be in it (an admin, for a channel)."""
     from navig.notify import telegram_routes
 
     try:
         resolved = telegram_routes.resolve_chat(chat)
-        telegram_routes.set_route(type_key, resolved.chat_id, resolved.title)
+        telegram_routes.set_route(type_key, resolved.chat_id, resolved.title, resolved.thread_id)
     except ValueError as exc:
         ch.error(str(exc))
         raise typer.Exit(1) from None

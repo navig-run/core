@@ -90,7 +90,11 @@ class TestVersionInfoToDict:
     def test_keys(self):
         vi = VersionInfo(node_id="n1", current="1.0.0", latest="2.0.0")
         d = vi.to_dict()
-        assert set(d.keys()) == {"node_id", "current", "latest", "install_type", "source_name", "needs_update", "error"}
+        assert set(d.keys()) == {
+            "node_id", "current", "latest", "install_type", "source_name", "needs_update", "error",
+            # build identity (wheelhouse channel) and plugin rows — additive
+            "current_release", "latest_release", "current_commit", "latest_commit", "plugins",
+        }
 
     def test_needs_update_reflected(self):
         vi = VersionInfo(node_id="n1", current="1.0.0", latest="2.0.0")

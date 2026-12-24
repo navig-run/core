@@ -47,6 +47,8 @@ _HTTP_TIMEOUT = 15.0
 _LIGHT_TIMEOUT = 12.0
 _BROWSER_TIMEOUT = 25.0
 _SETTLE = 4.0
+#: A loaded page that still shows nothing after this long goes to the browser, if one is allowed.
+_STUCK = 0.5
 _MAX_BYTES = 4 * 1024 * 1024
 _MAX_REDIRECTS = 5
 _CACHE_MINUTES = 15
@@ -587,7 +589,7 @@ async def _http_get(url: str, policy: SsrfPolicy) -> FetchedPage:
 
 
 async def _run_light(
-    engine: LightEngine, url: str, policy: SsrfPolicy, timeout_s: float
+    engine: LightEngine, url: str, policy: SsrfPolicy, timeout_s: float, stuck_s: float = 0.0
 ) -> LightSnapshot:
     """Run the synchronous engine off the loop; cancelling this kills its process tree."""
     from navig.browser.light_engine import LightRequest  # noqa: PLC0415
@@ -595,7 +597,7 @@ async def _run_light(
     cancel = threading.Event()
     request = LightRequest(
         url=url, timeout_s=timeout_s, settle_s=min(_SETTLE, timeout_s / 2),
-        allow_private=policy.allow_private_network,
+        allow_private=policy.allow_private_network, stuck_s=stuck_s,
     )
     work = asyncio.ensure_future(asyncio.to_thread(engine.read, request, cancel))
     try:
@@ -781,7 +783,10 @@ async def _light_stage(read: _Read, url: str) -> ReadResult | None:
             if not _light_health.allow_request():
                 read.tried(engine.name, "bypassed", started)
                 return None
-            shot = await _run_light(engine, url, read.policy, read.budget.left(_LIGHT_TIMEOUT))
+            shot = await _run_light(
+                engine, url, read.policy, read.budget.left(_LIGHT_TIMEOUT),
+                _STUCK if read.request.allow_browser else 0.0,
+            )
             _light_health.record_success()
     except asyncio.TimeoutError:
         read.tried(engine.name, "queue_timeout", started)

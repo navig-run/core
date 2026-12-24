@@ -1,7 +1,9 @@
 """The memory-heavy whole-tree guards must stay pinned to ONE xdist worker.
 
-Five guards in this directory parse every ``.py`` under ``core/navig`` (some also
-``plugins/`` and ``private/harbor``) and, in the worst case, hold every parsed tree at
+The guards listed below (under ``tests/quality``, ``tests/cli``, ``tests/platform``,
+``tests/config`` and ``tests/plugins``) parse every ``.py``
+under ``core/navig`` (some also ``plugins/`` and ``private/harbor``) and, in the worst
+case, hold every parsed tree at
 once (``test_docstring_crossrefs_resolve`` keeps ~1,900 ASTs in a module fixture).
 Under pytest-xdist's default ``load`` scheduling eight workers can each be inside one
 of them at the same moment; on a shared box that is the shape that kills a worker
@@ -34,7 +36,7 @@ Vacuity floor: the list is non-empty and every listed file exists — a pin over
 module that moved away pins nothing.
 
 The same modules also carry their OWN ``pytest.mark.timeout``. The gate runs pytest with
-``--timeout=30/60/120 --timeout-method=thread``, and the thread method does not fail a
+``--timeout=120/180 --timeout-method=thread``, and the thread method does not fail a
 slow test — it kills the whole worker process. Measured 2026-10-10: on a busy box
 ``test_instance_method_contract`` took 90 s standalone (18 s when this list was written),
 so a push gate's 60 s ceiling killed both xdist workers mid-lane, xdist then crashed on
@@ -51,6 +53,7 @@ from pathlib import Path
 import pytest
 
 HERE = Path(__file__).resolve().parent
+TESTS_ROOT = HERE.parent
 GROUP_PREFIX = "whole_tree_ast_"
 
 # Measured 2026-09-17 (pytest 9.1.1, xdist 3.8.0, 8 workers, 32-CPU box under a second
@@ -58,14 +61,36 @@ GROUP_PREFIX = "whole_tree_ast_"
 # and keeps either every tree, a whole-tree Counter, or the imported package alongside.
 # Value = lane; the seconds are the standalone wall time that balanced the lanes.
 HEAVY_TREE_GUARDS: dict[str, int] = {
-    "test_rich_markup_renders.py": 1,  # 26 s
-    "test_no_unreachable_private_methods.py": 1,  # 19 s
-    "test_dataclass_construction_contract.py": 2,  # 20 s
-    "test_instance_method_contract.py": 2,  # 18 s
-    "test_docstring_crossrefs_resolve.py": 2,  # 16 s, holds ~1,900 ASTs at once
+    "quality/test_rich_markup_renders.py": 1,  # 26 s
+    "quality/test_no_unreachable_private_methods.py": 1,  # 19 s
+    "quality/test_dataclass_construction_contract.py": 2,  # 20 s
+    "quality/test_instance_method_contract.py": 2,  # 18 s
+    "quality/test_docstring_crossrefs_resolve.py": 2,  # 16 s, holds ~1,900 ASTs at once
     # 31.5 s on a loaded box (2026-12-01): its unpinned 30 s ceiling killed workers on
     # main-integration and stalled the run at 99% until the step's 60 min cap.
-    "test_config_booleans_are_coerced.py": 1,
+    "quality/test_config_booleans_are_coerced.py": 1,
+    # Parses 3,235 .py files (core + every navig-* plugin): 18 s idle on 2026-12-23, over
+    # the core profile's 30 s per-test ceiling on the loaded runner, where it was reported
+    # as navig_tests_timeout_soft.TestTimeout on main-integration (run 51328836046).
+    "cli/test_console_helper_api_drift.py": 1,
+    # --- The 2026-12-23 storm on main-integration run 51328836046 (6-worker runner) ---
+    # 27 whole-tree scanners overran the fast profile's 30 s per-test ceiling under load
+    # and were reported as navig_tests_timeout_soft.TestTimeout on a main that was fine.
+    # Every module below was measured idle (py -3.13 -m pytest --durations=0, 2026-12-23);
+    # the comment is the sum of its scan tests. Lanes balanced ~212 s / ~207 s.
+    "platform/test_no_hardcoded_home.py": 1,  # 57 s
+    "config/test_no_json_store_wipe_pattern.py": 1,  # 20 s
+    "quality/test_bool_coercion_canonical.py": 1,  # 15 s
+    "platform/test_log_dir_single_source.py": 1,  # 15 s
+    "quality/test_git_subprocess_encoding.py": 1,  # 11 s
+    "quality/test_dormant_modules.py": 2,  # 33 s
+    "platform/test_asset_paths.py": 2,  # 23 s
+    "platform/test_knowledge_db_single_source.py": 2,  # 20 s
+    "config/test_no_config_wipe_pattern.py": 2,  # 20 s
+    "quality/test_command_exit_honesty.py": 2,  # 18 s
+    "quality/test_git_checkout_detection.py": 2,  # 15 s
+    "quality/test_function_local_stdlib_attrs_exist.py": 2,  # 13 s
+    "plugins/test_core_standalone.py": 2,  # 11 s
 }
 
 
@@ -126,15 +151,15 @@ def _module_level_xdist_groups(path: Path) -> list[str]:
 
 def test_list_is_not_vacuous() -> None:
     assert HEAVY_TREE_GUARDS, "an empty pin list pins nothing"
-    missing = [n for n in HEAVY_TREE_GUARDS if not (HERE / n).is_file()]
-    assert not missing, f"listed guards that no longer exist here (moved? renamed?): {missing}"
+    missing = [n for n in HEAVY_TREE_GUARDS if not (TESTS_ROOT / n).is_file()]
+    assert not missing, f"listed guards that no longer exist under core/tests (moved? renamed?): {missing}"
     assert set(HEAVY_TREE_GUARDS.values()) == {1, 2}, "both lanes must carry work"
 
 
 @pytest.mark.parametrize("name", sorted(HEAVY_TREE_GUARDS))
 def test_heavy_guard_is_pinned_to_its_lane(name: str) -> None:
     expected = f"{GROUP_PREFIX}{HEAVY_TREE_GUARDS[name]}"
-    groups = _module_level_xdist_groups(HERE / name)
+    groups = _module_level_xdist_groups(TESTS_ROOT / name)
     assert expected in groups, (
         f"{name} is a whole-tree AST guard but carries no module-level "
         f'`pytestmark = pytest.mark.xdist_group("{expected}")` (found: {groups or "none"}); '
@@ -144,7 +169,7 @@ def test_heavy_guard_is_pinned_to_its_lane(name: str) -> None:
 
 @pytest.mark.parametrize("name", sorted(HEAVY_TREE_GUARDS))
 def test_heavy_guard_declares_its_own_timeout(name: str) -> None:
-    seconds = _module_level_timeout(HERE / name)
+    seconds = _module_level_timeout(TESTS_ROOT / name)
     assert seconds is not None and seconds >= MIN_WHOLE_TREE_TIMEOUT_S, (
         f"{name} is a whole-tree AST guard but declares "
         f"{'no' if seconds is None else f'only a {seconds:g} s'} module-level "

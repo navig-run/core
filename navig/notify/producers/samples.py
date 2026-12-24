@@ -37,6 +37,8 @@ _SAMPLES: dict[str, tuple[str, str, str, str]] = {
     # The type the update check and the agent-proposal path really dispatch.
     "lens_updates": ("lens_review", "[Test] Lens update to review",
                      "A sample Lens update waiting for your approval.", "normal"),
+    "release_updates": ("update_available", "[Test] NAVIG update available",
+                        "A sample notice that a newer NAVIG release is ready for `navig update run`.", "normal"),
     "pushover_escalation": ("security_alert", "[Test] Pushover emergency",
                             "A sample emergency — leave it unacknowledged to see the SMS escalation.",
                             "critical"),

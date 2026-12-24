@@ -7,6 +7,7 @@ two sparks a day. `habit checkin` already had the gate; spark now matches it.
 
 from __future__ import annotations
 
+import pytest
 from typer.testing import CliRunner
 
 from navig.commands import habit as H
@@ -44,3 +45,22 @@ def test_spark_send_goes_out_while_habits_is_on(monkeypatch, tmp_path):
     result = CliRunner().invoke(H.habit_app, ["spark", "--send", "--chat-id", "5"])
     assert result.exit_code == 0, result.output
     assert len(sent) == 1 and sent[0]["chat_id"] == 5
+
+
+@pytest.mark.parametrize("how", ["cell", "pause", "master"])
+def test_spark_is_filed_and_never_sent_while_nudges_are_silenced(monkeypatch, tmp_path, how):
+    from navig.notify import feed, policy, prefs
+
+    monkeypatch.setenv("NAVIG_DATA_DIR", str(tmp_path / "data"))
+    sent = _stub_spark(monkeypatch, tmp_path)
+    monkeypatch.setattr(tx, "is_enabled", lambda e: True)
+    if how == "cell":
+        prefs.set_cell("companion", "telegram", False)
+    elif how == "master":
+        prefs.set_setting("master_enabled", False)
+    else:
+        policy.set_policy("companion", {"paused_until": -1})
+    result = CliRunner().invoke(H.habit_app, ["spark", "--send", "--chat-id", "5"])
+    assert result.exit_code == 0, result.output
+    assert sent == []
+    assert len(feed.list_items(limit=5, type_key="companion")) == 1

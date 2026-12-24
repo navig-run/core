@@ -55,6 +55,11 @@ def test_resolve_telegram_token_uses_vault_provider_scan(monkeypatch):
             return None
 
     monkeypatch.setattr("navig.vault.get_vault", lambda: _Vault())
+    # The first resolver reads the real session vault (`navig.vault.core.get_vault`);
+    # stub it and the .env fallback so an earlier test's write to the worker's shared
+    # config dir cannot answer before this fake provider scan runs.
+    monkeypatch.setattr(mod, "_resolve_telegram_token_from_vault", lambda: "")
+    monkeypatch.setattr(mod, "_resolve_telegram_token_from_env_file", lambda: "")
 
     assert mod.resolve_telegram_bot_token({}) == "vault-token"
 

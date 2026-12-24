@@ -33,14 +33,36 @@ def test_upgrade_check_takes_git_branch_when_source_is_tracked(monkeypatch, caps
     assert "the latest release" not in out
 
 
+class _Source:
+    label = "PyPI"
+
+    def __init__(self, latest):
+        self._latest = latest
+
+    def latest_version(self):
+        return self._latest
+
+
 def test_upgrade_check_takes_release_branch_for_a_wheel(monkeypatch, capsys):
+    from navig import __version__
+
     monkeypatch.setattr("navig.commands.update._is_navig_git_checkout", lambda _s: False)
-
+    # --check asks the update source now (it used to print the local version only); stub
+    # it so the test stays hermetic and covers both answers.
+    monkeypatch.setattr(
+        "navig.update.sources.engine_inputs", lambda cm, ch=None: (_Source(__version__), "stable", {})
+    )
     run_upgrade(check=True)
-
     out = capsys.readouterr().out
-    assert "the latest release" in out
+    assert "is the latest" in out
     assert "commits" not in out
+
+    monkeypatch.setattr(
+        "navig.update.sources.engine_inputs", lambda cm, ch=None: (_Source("999.0.0"), "stable", {})
+    )
+    run_upgrade(check=True)
+    out = capsys.readouterr().out
+    assert "999.0.0" in out and "available" in out
 
 
 # ── installer installs: uv lives beside the venv, and the venv has no pip ─────

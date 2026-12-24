@@ -3609,7 +3609,7 @@ class NavigGateway:
     #: Toggleable opt-in producers surfaced in the deck "Monitors" card.
     MONITOR_KEYS = ("webcam", "resources", "self_errors", "connectivity", "config_incidents",
                     "browser_reaper", "pushover_escalation", "host_checks", "breach",
-                    "site_probes", "lens_updates", "recall_ingest", "creative_scan")
+                    "site_probes", "lens_updates", "release_updates", "recall_ingest", "creative_scan")
 
     #: Monitors that default ON (started at boot unless explicitly disabled). The rest are
     #: opt-in. config_incidents is the one exception because a MISSED config-rescue event —
@@ -3621,11 +3621,13 @@ class NavigGateway:
     #: pending, and an unacknowledged emergency that never escalates is a silent miss.
     #: lens_updates is ON because an update nobody hears about is a fix nobody applies; it
     #: is idle unless a Lens was installed from a link, and it only STAGES — never applies.
+    #: release_updates is ON for the same reason about NAVIG itself: one check a day,
+    #: one notice per new release (or wheelhouse build), and it never applies anything.
     #: creative_scan is ON for the same shape of reason: it is idle unless Creative Agent
     #: Mode is on (Standard skips without reading history) and it only PROPOSES — nothing
     #: is built, published or notified without the operator.
     MONITORS_DEFAULT_ON = frozenset(
-        {"config_incidents", "pushover_escalation", "lens_updates", "creative_scan"}
+        {"config_incidents", "pushover_escalation", "lens_updates", "release_updates", "creative_scan"}
     )
 
     def _init_notify_monitors(self) -> None:
@@ -3734,6 +3736,10 @@ class NavigGateway:
             from navig.notify.monitors.lens_updates import run_lens_update_monitor
 
             self._spawn_monitor_task(name, run_lens_update_monitor())
+        elif name == "release_updates":
+            from navig.notify.monitors.release_updates import run_release_update_monitor
+
+            self._spawn_monitor_task(name, run_release_update_monitor())
         elif name == "recall_ingest":
             from navig.notify.monitors.recall_ingest import run_recall_ingest
 

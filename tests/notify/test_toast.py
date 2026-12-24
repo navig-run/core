@@ -159,12 +159,12 @@ async def test_router_delivers_to_toast_and_a_toast_failure_does_not_block_deck(
 
 
 async def test_quiet_hours_mute_the_toast_but_keep_the_deck(monkeypatch):
-    from navig.notify import feed, health, prefs
+    from navig.notify import clock, feed, health, prefs
     from navig.notify import router as router_mod
 
     monkeypatch.setattr(prefs, "get_settings", lambda: {
         "master_enabled": True, "quiet_hours_enabled": True, "quiet_hours_start": 0, "quiet_hours_end": 24})
-    monkeypatch.setattr(router_mod, "_in_quiet_hours", lambda *a: True)
+    monkeypatch.setattr(clock, "quiet_active", lambda *a: True)
     monkeypatch.setattr(prefs, "enabled_channels", lambda t: ["deck", "toast"])
     monkeypatch.setattr(feed, "append", lambda *a, **k: {"id": "n1"})
     monkeypatch.setattr(health, "record", lambda *a, **k: None)

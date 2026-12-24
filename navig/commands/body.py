@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from pathlib import Path
-from typing import NoReturn
+from typing import Any, NoReturn
 
 import typer
 
@@ -548,6 +548,7 @@ def body_checkin(
         return
 
     send_to = int(target or 0)  # resolved (and non-zero) above for every --send
+    from navig.notify.publish import publish_sync, split_title
     from navig.telegram.api import _api_call, _load_telegram_token
 
     # Claimed BEFORE the send, after every slow import: a run the scheduler kills
@@ -557,18 +558,55 @@ def body_checkin(
     if not weekly:
         bm.mark_weigh_asked(send_to, when)
 
-    try:
-        result = _api_call(
-            _load_telegram_token(),
-            "sendMessage",
-            {
-                "chat_id": send_to,
-                "text": text,
-                "parse_mode": "HTML",
-                "reply_markup": markup,
-            },
-        )
-    except Exception as exc:  # noqa: BLE001
+    box: dict[str, Any] = {}
+
+    def _send_card() -> bool:
+        try:
+            box["result"] = _api_call(
+                _load_telegram_token(),
+                "sendMessage",
+                {
+                    "chat_id": send_to,
+                    "text": text,
+                    "parse_mode": "HTML",
+                    "reply_markup": markup,
+                },
+            )
+        except Exception as exc:
+            box["error"] = exc
+            raise
+        return True
+
+    # Recorded in the Feed first; Telegram only while this type is on, not paused and
+    # the master switch is on (NAVIG OS → Settings → Notifications).
+    type_key = "weekly_checkin" if weekly else "weigh_in"
+    title, body = split_title(text)
+    outcome = publish_sync(
+        type_key,
+        title or ("Weekly check-in" if weekly else "Weigh-in"),
+        body,
+        telegram=_send_card,
+        links=[{"label": "Open Health", "app": "health"}],
+        data={"day": when},
+    )
+    exc = box.get("error")
+    if exc is None and "result" not in box:
+        if as_json:
+            ch.emit_json(
+                {
+                    "ok": True,
+                    "sent": False,
+                    "skipped": "telegram_off",
+                    "type": type_key,
+                    "feed_id": outcome.get("feed_id"),
+                    "date": when,
+                }
+            )
+            return
+        ch.info("Filed in NAVIG OS only: Telegram is off or paused for this message.")
+        ch.dim("  Change it in NAVIG OS, Settings, Notifications.")
+        return
+    if exc is not None:
         if not weekly:
             try:
                 bm.unmark_weigh_asked(send_to, when)
@@ -580,7 +618,7 @@ def body_checkin(
             ch.error("Could not send the check-in.", str(exc))
         raise typer.Exit(1) from exc
 
-    message_id = (result.get("result") or {}).get("message_id")
+    message_id = ((box["result"] or {}).get("result") or {}).get("message_id")
 
     # Sent from HERE, answered by the GATEWAY — a different process whose active
     # space is very likely something else. Record which metrics.csv this chat's

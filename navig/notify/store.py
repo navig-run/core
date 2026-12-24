@@ -89,6 +89,40 @@ CREATE TABLE IF NOT EXISTS alert_state (
   event_type TEXT,
   PRIMARY KEY (host, metric)
 );
+
+-- One row per episode of trouble on a host (navig.notify.incidents). `ikey` is the
+-- stable identity (space/host/reporter, never a counter or a sentence); the partial
+-- unique index is what makes two workers agree on ONE open incident. `checks` is the
+-- JSON state of every child check, `log` a bounded history of what changed.
+CREATE TABLE IF NOT EXISTS notify_incidents (
+  id TEXT PRIMARY KEY,
+  ikey TEXT NOT NULL,
+  host TEXT NOT NULL,
+  reporter TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL,
+  priority TEXT NOT NULL DEFAULT 'normal',
+  checks TEXT NOT NULL DEFAULT '{}',
+  log TEXT NOT NULL DEFAULT '[]',
+  reports INTEGER NOT NULL DEFAULT 0,
+  opened_at REAL NOT NULL,
+  last_seen_at REAL NOT NULL,
+  recovered_at REAL,
+  acknowledged_at REAL,
+  snoozed_until REAL,
+  announced INTEGER NOT NULL DEFAULT 0,
+  push TEXT NOT NULL DEFAULT '',
+  push_state TEXT NOT NULL DEFAULT '',
+  push_at REAL NOT NULL DEFAULT 0,
+  edited_at REAL NOT NULL DEFAULT 0,
+  shown TEXT NOT NULL DEFAULT '',
+  chat_id INTEGER,
+  thread_id INTEGER,
+  message_id INTEGER,
+  feed_id TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_incident_open ON notify_incidents(ikey)
+  WHERE state = 'firing';
+CREATE INDEX IF NOT EXISTS idx_incident_seen ON notify_incidents(last_seen_at DESC);
 """
 
 # Settings seeded once on first init (user edits persist via INSERT OR IGNORE).

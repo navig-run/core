@@ -1804,6 +1804,8 @@ navig notes share push
 navig notes share status
 navig notes show
 navig notes status
+navig notify incident
+navig notify preview
 navig notify pushover call
 navig notify pushover emergency
 navig notify pushover escalate
@@ -2088,6 +2090,7 @@ navig plugin marketplace list
 navig plugin marketplace refresh
 navig plugin marketplace remove
 navig plugin new
+navig plugin outdated
 navig plugin show
 navig portable create
 navig portable validate
@@ -2695,13 +2698,17 @@ navig unpack screenshot
 navig unpack ue
 navig unpack versions
 navig update
+navig update build
 navig update check
 navig update history
 navig update nodes
+navig update prune
+navig update push
 navig update rollback
 navig update run
 navig update source
 navig update status
+navig update system
 navig upgrade
 navig user set
 navig user show

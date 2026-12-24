@@ -76,6 +76,7 @@ def run_on_browser_loop(coro: Awaitable[T], timeout: float = DEFAULT_CALL_TIMEOU
 class BrowserSession:
     controller: Any  # BrowserController | StealthController
     ref_map: dict[int, dict] = field(default_factory=dict)
+    egress: Any = None  # EgressProxy the browser was launched through; closed with it
     created_at: float = field(default_factory=time.monotonic)
     last_used: float = field(default_factory=time.monotonic)
 
@@ -125,8 +126,12 @@ async def _guard_controller(ctrl: Any) -> None:
     different path and are untouched; local/LAN targets are reachable only with
     ``net.ssrf.allow_private_network``.
 
-    Best-effort: if route interception is unavailable we log and continue — the per-navigate
-    ``check_url`` on the entry URL (in ``browser_tools``) is still a backstop.
+    Playwright calls the guard for the FIRST request of a redirect chain only, so a launched
+    browser also goes through an ``EgressProxy`` (see :func:`_open_egress`). An attached desktop
+    pane is already running and cannot be given one: see :func:`_guard_attached`.
+
+    Best-effort: if route interception is unavailable we log and continue — the proxy and the
+    per-navigate ``check_url`` on the entry URL (in ``browser_tools``) still apply.
     """
     try:
         from navig.browser.ssrf_guard import install_ssrf_route_guard
@@ -139,12 +144,52 @@ async def _guard_controller(ctrl: Any) -> None:
         logger.warning("[browser] could not install SSRF route guard: %s", exc)
 
 
-async def _open_controller(stealth: bool, cdp_url: str | None = None) -> Any:
+async def _guard_attached(ctrl: Any) -> None:
+    """Check every request, redirect hops included, of a running browser the agent attached to.
+
+    The counterpart of the egress proxy, so it has the same rule: if it cannot be installed, the
+    error propagates and the agent does not get the browser.
+    """
+    from navig.net.ssrf import policy_from_config
+
+    policy = policy_from_config()
+    if policy.allow_private_network:
+        return
+    from navig.browser.ssrf_guard import install_browser_fetch_guard
+
+    await install_browser_fetch_guard(ctrl._browser, policy)
+
+
+async def _open_egress() -> Any:
+    """Start the loopback proxy that checks every connection a launched browser makes.
+
+    ``None`` when ``net.ssrf.allow_private_network`` is on: there is nothing to enforce then.
+    Any other failure propagates, so a browser is never launched without the check.
+    """
+    from navig.net.ssrf import policy_from_config
+
+    policy = policy_from_config()
+    if policy.allow_private_network:
+        return None
+    from navig.browser.egress import EgressProxy
+
+    return await EgressProxy(policy).__aenter__()
+
+
+async def _close_egress(egress: Any) -> None:
+    if egress is not None:
+        await egress.__aexit__(None, None, None)
+
+
+async def _open_controller(
+    stealth: bool, cdp_url: str | None = None, proxy: str | None = None
+) -> Any:
     """Open a controller for a session.
 
     * ``cdp_url`` set  → ATTACH to that running browser via CDPBridge (the visible
       desktop pane); does not launch a new process.
-    * otherwise        → launch a fresh headless BrowserController (or stealth).
+    * otherwise        → launch a fresh headless BrowserController (or stealth),
+      with all its traffic going through ``proxy`` when given.
     Raises RuntimeError if navig.browser/Playwright is absent.
     """
     try:
@@ -163,6 +208,11 @@ async def _open_controller(stealth: bool, cdp_url: str | None = None) -> Any:
 
         ctrl = CDPBridge(debug_port=port)
         await ctrl.start()  # attaches to the existing browser — no new window
+        try:
+            await _guard_attached(ctrl)
+        except BaseException:
+            await ctrl.stop()  # disconnects; the user's pane keeps running
+            raise
         await _guard_controller(ctrl)
         return ctrl
 
@@ -188,11 +238,12 @@ async def _open_controller(stealth: bool, cdp_url: str | None = None) -> Any:
             ctrl = StealthController(StealthConfig(
                 window_position=(-2400, -2400),
                 mute_audio=True,
+                proxy=proxy,
             ))
         except Exception:  # noqa: BLE001 - stealth optional; fall back to Tier-1
-            ctrl = BrowserController(BrowserConfig(headless=True, timeout_ms=30_000))
+            ctrl = BrowserController(BrowserConfig(headless=True, timeout_ms=30_000, proxy=proxy))
     else:
-        ctrl = BrowserController(BrowserConfig(headless=True, timeout_ms=30_000))
+        ctrl = BrowserController(BrowserConfig(headless=True, timeout_ms=30_000, proxy=proxy))
     await ctrl.start()
     await _guard_controller(ctrl)
     return ctrl
@@ -277,16 +328,25 @@ async def get_or_open(
             sess.last_used = time.monotonic()
             return sess
 
-        _SESSIONS.pop(key, None)  # stale/closed → drop
+        await _close(key)  # stale/closed → drop, with its proxy
         if len(_SESSIONS) >= MAX_SESSIONS:
             oldest = min(_SESSIONS.items(), key=lambda kv: kv[1].last_used)[0]
             await _close(oldest)
 
         cdp_url = _DESKTOP_ENDPOINTS.get(key)
-        ctrl = await _open_controller(stealth, cdp_url=cdp_url)
-        if state_dir and not cdp_url:
-            await restore_state(ctrl, state_dir)
-        sess = BrowserSession(controller=ctrl)
+        if cdp_url:
+            egress = None
+            ctrl = await _open_controller(stealth, cdp_url=cdp_url)
+        else:
+            egress = await _open_egress()
+            try:
+                ctrl = await _open_controller(stealth, proxy=egress.url if egress else None)
+            except BaseException:
+                await _close_egress(egress)
+                raise
+            if state_dir:
+                await restore_state(ctrl, state_dir)
+        sess = BrowserSession(controller=ctrl, egress=egress)
         _SESSIONS[key] = sess
         logger.info(
             "[browser] opened session %r via %s (total=%d)",
@@ -303,6 +363,8 @@ async def _close(key: str) -> bool:
         await sess.controller.stop()
     except Exception as exc:  # noqa: BLE001 - teardown is best-effort
         logger.debug("[browser] error closing %r: %s", key, exc)
+    finally:
+        await _close_egress(sess.egress)
     logger.info("[browser] closed session %r (remaining=%d)", key, len(_SESSIONS))
     return True
 

@@ -17,6 +17,8 @@ import sys
 import types
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 
 # ---------------------------------------------------------------------------
 # Minimal playwright stub so browser/controller.py imports cleanly
@@ -45,7 +47,7 @@ def _stub_playwright():
     except ImportError:
         pass  # not installed — the stub below is the whole point
     else:
-        return  # real playwright is present; never shadow it
+        return False  # real playwright is present; never shadow it
 
     pw = types.ModuleType("playwright")
     pw_async = types.ModuleType("playwright.async_api")
@@ -55,9 +57,24 @@ def _stub_playwright():
     pw.async_api = pw_async
     sys.modules["playwright"] = pw
     sys.modules["playwright.async_api"] = pw_async
+    return True
 
 
-_stub_playwright()
+@pytest.fixture(autouse=True, scope="module")
+def _playwright_stub():
+    """Install the stub for this module only, and remove it afterwards.
+
+    A stub placed in sys.modules at import time stayed there for the whole worker:
+    every later test that needed the real package (the webflow headless suite) got
+    the MagicMock instead of skipping on a missing playwright.
+    """
+    installed = _stub_playwright()
+    try:
+        yield
+    finally:
+        if installed:
+            sys.modules.pop("playwright.async_api", None)
+            sys.modules.pop("playwright", None)
 
 
 # ---------------------------------------------------------------------------

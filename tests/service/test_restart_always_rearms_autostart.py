@@ -166,6 +166,9 @@ def test_a_slow_start_still_leaves_autostart_armed(monkeypatch, tmp_path) -> Non
 
     calls: list[str] = []
     monkeypatch.setattr(service_cmd, "os", types.SimpleNamespace(**{**vars(service_cmd.os), "name": "nt"}))
+    # `service_restart` gates the Windows-only task-scheduler steps on sys.platform,
+    # not os.name; os.name alone left them untaken on a POSIX host.
+    monkeypatch.setattr(service_cmd.sys, "platform", "win32")
     monkeypatch.setattr(service_cmd, "_enforce_start_preconditions", lambda force: None)
     monkeypatch.setattr(service_manager, "managed_systemd_unit", lambda: None)
     monkeypatch.setattr(service_manager, "task_scheduler_disable", lambda: calls.append("disable") or (True, ""))

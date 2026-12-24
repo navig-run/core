@@ -241,7 +241,7 @@ async def test_recovery_announces_the_all_clear_once_with_tidy_status(env):
     recovery = env.rec.alerts[1]
     assert recovery.data["tidy"] == "status"
     assert recovery.priority == "normal"
-    assert recovery.title.startswith("Host up")
+    assert recovery.title.startswith("✅ Host up")
     assert _alert_states()[("nas", "host")]["state"] == "cleared"
 
     # A second all-clear (a flapping check) does not repeat it.
@@ -478,3 +478,43 @@ def test_a_failing_prune_never_breaks_the_save(env, monkeypatch):
     assert ("nas", "disk") in store.load_alert_states(), (
         "retention is best-effort: the latch write must survive a prune failure"
     )
+
+
+# ── what a cron alert says ───────────────────────────────────────────────────
+
+
+async def test_a_cron_failure_says_why_and_when_without_a_traceback(env):
+    error = (
+        "Traceback (most recent call last):\n"
+        '  File "/home/someone/job.py", line 3, in <module>\n'
+        "ModuleNotFoundError: No module named 'example' in /home/someone/app/job.py"
+    )
+    await env.queue.emit(
+        "cron_job_failed",
+        {"job_id": "j1", "job_name": "backup", "error": error,
+         "next_run": "2026-12-01T14:05:00", "retrying": True},
+    )
+    await _drain(env.queue)
+    alert = env.rec.alerts[0]
+    assert alert.title == "Scheduled job failed: backup"
+    assert "No module named 'example'" in alert.body and "Retrying at" in alert.body
+    assert "Traceback" not in alert.body and "/home/" not in alert.body
+    assert alert.data["alert_key"].startswith("alert:")
+
+
+async def test_a_cron_recovery_is_good_news_with_nothing_to_acknowledge(env):
+    from navig.notify import acks
+    from navig.notify.router import _alert_resolution
+
+    await env.queue.emit("cron_job_failed", {"job_id": "j1", "job_name": "backup", "error": "x"})
+    await _drain(env.queue)
+    key = env.rec.alerts[0].data["alert_key"]
+    acks.acknowledge(key)
+    store.save_alert_state("", "cron:j1", "firing", since=time.time() - 7200, event_type="cron_job_failed")
+    await env.queue.emit("cron_job_complete", {"job_id": "j1", "job_name": "backup", "duration": 95})
+    await _drain(env.queue)
+    good = env.rec.alerts[1]
+    assert good.title == "✅ Scheduled job works again: backup"
+    assert "Was failing for 2 h" in good.body and "last run took 1 min" in good.body
+    assert _alert_resolution("system_alert", good.title, good.body, good.data) == ("", False)
+    assert not acks.acknowledged(key), "a job that breaks again is news again"

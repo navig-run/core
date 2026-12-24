@@ -27,8 +27,8 @@ A sale must never vanish because of that, so :func:`deliver`:
    hour per chat), so the broken route is visible, not just survivable.
 
 Chat resolution (:func:`resolve_chat`) accepts what a person actually has in
-hand: the id the Telegram app shows for a channel (``4466964318``), the Bot API
-form (``-1004466964318``), or ``@username`` — and checks the bot can post there
+hand: the id the Telegram app shows for a channel (``1234567890``), the Bot API
+form (``-1001234567890``), or ``@username`` — and checks the bot can post there
 *before* the route is saved, so a typo fails at setup instead of at the first
 sale.
 """
@@ -100,6 +100,8 @@ def _check_type(type_key: str) -> None:
 class Route:
     chat_id: int
     title: str = ""
+    #: A forum topic inside the chat (``message_thread_id``).
+    thread_id: int | None = None
 
     def label(self) -> str:
         return self.title or str(self.chat_id)
@@ -111,20 +113,30 @@ def get_route(type_key: str) -> Route | None:
         return None
     try:
         data = json.loads(raw)
-        return Route(chat_id=int(data["chat_id"]), title=str(data.get("title") or ""))
+        thread = data.get("thread_id")
+        return Route(
+            chat_id=int(data["chat_id"]),
+            title=str(data.get("title") or ""),
+            thread_id=int(thread) if thread else None,
+        )
     except (ValueError, KeyError, TypeError):
         # A corrupt row must not cost the delivery: treat it as "no route" (the DM).
         logger.warning("telegram route for %r is unreadable (%r) — using the DM", type_key, raw)
         return None
 
 
-def set_route(type_key: str, chat_id: int | None, title: str = "") -> None:
+def set_route(
+    type_key: str, chat_id: int | None, title: str = "", thread_id: int | None = None
+) -> None:
     """Route *type_key* to *chat_id*; ``None`` clears it (back to the DM)."""
     _check_type(type_key)
     if chat_id is None:
         _put(_ROUTE_PREFIX + type_key, None)
         return
-    _put(_ROUTE_PREFIX + type_key, json.dumps({"chat_id": int(chat_id), "title": title}))
+    row: dict[str, Any] = {"chat_id": int(chat_id), "title": title}
+    if thread_id:
+        row["thread_id"] = int(thread_id)
+    _put(_ROUTE_PREFIX + type_key, json.dumps(row))
 
 
 def silent_default(type_key: str) -> bool:
@@ -154,6 +166,7 @@ def route_info(type_key: str) -> dict[str, Any]:
     return {
         "chat_id": r.chat_id if r else None,
         "title": r.title if r else "",
+        "thread_id": r.thread_id if r else None,
         "silent": is_silent(type_key),
         "silent_default": silent_default(type_key),
     }
@@ -241,6 +254,7 @@ def send(
     silent: bool = False,
     parse_mode: str = "HTML",
     keyboard: list[list[dict]] | None = None,
+    thread_id: int | None = None,
 ) -> SendOutcome:
     """One ``sendMessage``. Never raises — the outcome carries the error."""
     from navig.messaging.notify_operator import truncate_for_telegram
@@ -251,6 +265,8 @@ def send(
     }
     if parse_mode:
         payload["parse_mode"] = parse_mode
+    if thread_id:
+        payload["message_thread_id"] = thread_id
     if silent:
         payload["disable_notification"] = True
     if keyboard:
@@ -258,6 +274,9 @@ def send(
     try:
         data = _call("sendMessage", payload)
     except Exception as exc:  # noqa: BLE001 — network/token problems are an outcome, not a crash
+        from navig.telegram import send_receipts
+
+        send_receipts.note_failure(exc)
         return SendOutcome(False, str(exc))
     if data.get("ok"):
         try:
@@ -281,6 +300,7 @@ class ResolvedChat:
     chat_id: int
     title: str
     kind: str  # channel | supergroup | group | private
+    thread_id: int | None = None
 
 
 def resolve_chat(raw: str) -> ResolvedChat:
@@ -288,14 +308,14 @@ def resolve_chat(raw: str) -> ResolvedChat:
 
     Raises ``ValueError`` with a message fit to show a person.
     """
-    text = (raw or "").strip()
+    text, thread_id = _split_topic((raw or "").strip())
     if text.startswith("https://t.me/") or text.startswith("t.me/"):
         tail = text.split("t.me/", 1)[1].strip("/")
         if tail.startswith("+") or tail.startswith("joinchat/"):
             # A private invite link carries no chat id, and a bot cannot join by link.
             raise ValueError(
                 "An invite link doesn't identify the chat for a bot. Add the bot to the "
-                "channel as an admin, then paste the channel id (e.g. 4466964318)."
+                "channel as an admin, then paste the channel id (e.g. 1234567890)."
             )
         text = "@" + tail
     if not text:
@@ -313,7 +333,7 @@ def resolve_chat(raw: str) -> ResolvedChat:
             # The Telegram apps show a channel's id without the Bot API "-100" prefix.
             candidates = [int(f"-100{n}"), int(f"-{n}"), int(n)]
     else:
-        raise ValueError("A chat id is a number (e.g. 4466964318) or an @username.")
+        raise ValueError("A chat id is a number (e.g. 1234567890) or an @username.")
 
     last_error = "chat not found"
     for cand in candidates:
@@ -329,6 +349,7 @@ def resolve_chat(raw: str) -> ResolvedChat:
             chat_id=int(chat["id"]),
             title=str(chat.get("title") or chat.get("username") or chat.get("first_name") or ""),
             kind=str(chat.get("type") or ""),
+            thread_id=thread_id,
         )
         _check_can_post(resolved)
         return resolved
@@ -336,6 +357,17 @@ def resolve_chat(raw: str) -> ResolvedChat:
         f"The bot can't see that chat ({last_error}). Add the bot to it first — "
         "as an admin with 'Post messages' for a channel."
     )
+
+
+def _split_topic(text: str) -> tuple[str, int | None]:
+    """``t.me/c/<chat>/<topic>`` (what "Copy link" gives for a topic) or ``<chat>/<topic>``."""
+    import re
+
+    m = re.fullmatch(r"(?:https://)?t\.me/c/(\d+)/(\d+)(?:/\d+)?/?", text)
+    if m:
+        return f"-100{m[1]}", int(m[2])
+    m = re.fullmatch(r"(-?\d+|@\w+)/(\d+)", text)
+    return (m[1], int(m[2])) if m else (text, None)
 
 
 def _check_can_post(chat: ResolvedChat) -> None:
@@ -360,18 +392,37 @@ def _check_can_post(chat: ResolvedChat) -> None:
 # ── delivery ─────────────────────────────────────────────────────────────────
 
 
-def _record_route_failure(type_key: str, route: Route, error: str) -> None:
+def is_sensitive(type_key: str) -> bool:
+    """Mail, codes, messages, health and journal text: only ever for the chat the operator
+    chose. When that chat refuses, the words go nowhere else."""
+    from navig.notify.types import SENSITIVE_TYPES
+
+    return type_key in SENSITIVE_TYPES
+
+
+def _type_label(type_key: str) -> str:
+    from navig.notify.types import NOTIFICATION_TYPES
+
+    return next((t["label"] for t in NOTIFICATION_TYPES if t["key"] == type_key), type_key)
+
+
+def _record_route_failure(
+    type_key: str, route: Route, error: str, *, withheld: bool = False
+) -> bool:
+    """Log and file the failure. True when it was filed now (not within the last hour)."""
+    where = "kept in the Feed only" if withheld else "delivered to the DM instead"
     logger.warning(
-        "telegram route for %r → %s (%s) failed: %s — delivered to the DM instead",
+        "telegram route for %r → %s (%s) failed: %s — %s",
         type_key,
         route.label(),
         route.chat_id,
         error,
+        where,
     )
     now = time.monotonic()
     last = _last_failure_note.get(route.chat_id)
     if last is not None and now - last < _FAILURE_NOTE_EVERY_SEC:
-        return
+        return False
     _last_failure_note[route.chat_id] = now
     try:
         from navig.notify import feed
@@ -379,7 +430,12 @@ def _record_route_failure(type_key: str, route: Route, error: str) -> None:
         feed.append(
             "system_alert",
             f"Telegram chat “{route.label()}” isn't accepting notifications",
-            f"{type_key} notifications are going to your DM instead. Telegram said: {error}. "
+            (
+                f"{type_key} notifications are private, so they stay in the Feed until it does. "
+                if withheld
+                else f"{type_key} notifications are going to your DM instead. "
+            )
+            + f"Telegram said: {error}. "
             "Check the bot is still an admin there, or change the chat in "
             "Notifications → Telegram chats.",
             priority="high",
@@ -387,6 +443,7 @@ def _record_route_failure(type_key: str, route: Route, error: str) -> None:
         )
     except Exception:  # noqa: BLE001 — recording the failure must not cost the delivery
         logger.debug("route-failure feed note failed", exc_info=True)
+    return True
 
 
 def _dm(
@@ -468,7 +525,8 @@ def deliver(
         )
         return True, "duplicate collapsed"
 
-    if card is not None:
+    # The card transport has no topic support; a topic route takes the classic body.
+    if card is not None and not (route is not None and route.thread_id):
         from navig.messaging import notify_operator as no
 
         target = route.chat_id if route is not None else fallback_chat_id
@@ -494,18 +552,35 @@ def deliver(
             dedupe.release(collapse)
         return ok, ("sent" if ok else "telegram not configured")
 
-    out = send(route.chat_id, text, silent=silent, keyboard=keyboard)
+    out = send(route.chat_id, text, silent=silent, keyboard=keyboard, **_topic(route))
     if not out.ok and out.migrate_to:
         # A group upgraded to a supergroup gets a new id. Follow it, keep the route.
         logger.info(
             "telegram route for %r migrated %s → %s", type_key, route.chat_id, out.migrate_to
         )
-        route = Route(chat_id=out.migrate_to, title=route.title)
-        set_route(type_key, route.chat_id, route.title)
-        out = send(route.chat_id, text, silent=silent, keyboard=keyboard)
+        route = Route(chat_id=out.migrate_to, title=route.title, thread_id=route.thread_id)
+        set_route(type_key, route.chat_id, route.title, route.thread_id)
+        out = send(route.chat_id, text, silent=silent, keyboard=keyboard, **_topic(route))
     if out.ok:
         return True, f"sent to {route.label()}"
 
+    if is_sensitive(type_key):
+        # No content, no buttons: only that something is waiting, and where to read it.
+        first = _record_route_failure(type_key, route, out.error, withheld=True)
+        if first:
+            from navig.core import i18n
+
+            _dm(
+                i18n.t("tg.route.withheld", label=escape(_type_label(type_key)), chat=escape(route.label())),
+                None,
+                silent=False,
+            )
+        dedupe.release(collapse)
+        return False, f"{route.label()} refused it ({out.error}); private content was not sent elsewhere"
+
+    from navig.telegram import send_receipts
+
+    send_receipts.note_fallback()
     _record_route_failure(type_key, route, out.error)
     note = (
         f"\n\n<i>⚠️ Meant for “{escape(route.label())}”, but Telegram refused it "
@@ -521,6 +596,10 @@ def deliver(
             )
     dedupe.release(collapse)
     return False, f"{route.label()}: {out.error}; the DM fallback failed too"
+
+
+def _topic(route: Route) -> dict[str, int]:
+    return {"thread_id": route.thread_id} if route.thread_id else {}
 
 
 def default_chat_id() -> str | None:

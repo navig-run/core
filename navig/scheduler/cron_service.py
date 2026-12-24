@@ -1507,6 +1507,7 @@ class CronService:
                 return
 
             try:
+                failure = ""
                 # Run the command
                 output = await asyncio.wait_for(
                     self._execute_job_command(job), timeout=job.timeout_seconds
@@ -1534,6 +1535,7 @@ class CronService:
             except asyncio.TimeoutError:
                 job.last_status = JobStatus.FAILED
                 job.last_output = "Job timed out"
+                failure = f"Timed out after {job.timeout_seconds} s"
                 job.retry_count += 1
 
                 logger.error("Cron job timed out: %s", job.name)
@@ -1547,20 +1549,8 @@ class CronService:
                 job.last_output = e.record_output() if isinstance(e, JobCommandError) else str(e)
                 job.retry_count += 1
 
+                failure = str(e) or type(e).__name__
                 logger.error("Cron job failed: %s - %s", job.name, e)
-
-                # Emit failure event (detached instances have no gateway)
-                if self.gateway is not None and self.gateway.event_queue:
-                    from navig.gateway.system_events import EventTypes
-
-                    await self.gateway.event_queue.emit(
-                        EventTypes.CRON_JOB_FAILED,
-                        {
-                            "job_id": job.id,
-                            "job_name": job.name,
-                            "error": str(e),
-                        },
-                    )
 
             # An external edit that landed mid-run (disable, reschedule, new command)
             # applies now — before next_run is computed from the schedule and saved.
@@ -1570,6 +1560,7 @@ class CronService:
             job.next_run = CronParser.calculate_next(job.schedule)
 
             # Handle retries
+            retrying = False
             if (
                 job.last_status == JobStatus.FAILED
                 and self.config.retry_failed
@@ -1580,6 +1571,7 @@ class CronService:
             ):
                 # Schedule retry sooner
                 job.next_run = datetime.now() + timedelta(minutes=5)
+                retrying = True
                 logger.info("Job %s will retry in 5 minutes", job.name)
             elif job.last_status == JobStatus.FAILED:
                 # This failure episode is over — the retry budget is spent (or retries
@@ -1590,6 +1582,23 @@ class CronService:
                 # never retried until a run happens to succeed. next_run keeps the
                 # normal schedule set above, so there is no rapid-retry loop.
                 job.retry_count = 0
+
+            # Emitted once the next attempt is known, for a timeout as for any other
+            # failure (a job that hung used to fail without a word). Detached instances
+            # have no gateway.
+            if failure and self.gateway is not None and self.gateway.event_queue:
+                from navig.gateway.system_events import EventTypes
+
+                await self.gateway.event_queue.emit(
+                    EventTypes.CRON_JOB_FAILED,
+                    {
+                        "job_id": job.id,
+                        "job_name": job.name,
+                        "error": failure,
+                        "next_run": job.next_run.isoformat() if job.next_run and job.enabled else None,
+                        "retrying": retrying,
+                    },
+                )
 
             self._log_run(job, trigger, start_time, (datetime.now() - start_time).total_seconds())
             self._save_jobs()

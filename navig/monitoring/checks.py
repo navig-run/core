@@ -63,6 +63,7 @@ import asyncio
 import logging
 import platform
 import re
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -78,9 +79,15 @@ logger = logging.getLogger(__name__)
 Source = Literal["ssh", "local", "http"]
 
 #: Every check name :func:`collect` accepts.
-VALID_CHECKS: tuple[str, ...] = ("resources", "disk", "services", "network", "http", "cert")
+VALID_CHECKS: tuple[str, ...] = (
+    "resources", "disk", "services", "network", "http", "cert", "packages", "containers",
+)
 #: The four host checks — everything else is a URL check (``http`` / ``cert``).
 HOST_CHECKS: tuple[str, ...] = ("resources", "disk", "services", "network")
+#: Update visibility (read-only, Linux): pending OS packages and unpinned container
+#: images. Host checks too, but never part of DEFAULT_CHECKS — "is the host healthy"
+#: should not run apt.
+UPDATE_CHECKS: tuple[str, ...] = ("packages", "containers")
 #: Sensible default when a caller wants "the host is healthy".
 DEFAULT_CHECKS: tuple[str, ...] = HOST_CHECKS
 
@@ -602,6 +609,9 @@ def _local_resource_metrics() -> dict[str, Any]:
 
 
 def _local_check(check: str, host: str, ts: float) -> list[Sample]:
+    if check in UPDATE_CHECKS:
+        return _update_check(check, _local_shell, host, ts, "local")
+
     from navig.commands import monitor  # noqa: PLC0415
 
     if check == "resources":
@@ -641,6 +651,135 @@ def _local_check(check: str, host: str, ts: float) -> list[Sample]:
     raise ValueError(f"unknown check: {check!r}")
 
 
+# ── Update visibility: OS packages + container images (read-only) ──────────────
+
+#: One SSH round trip. ``apt list --upgradable`` reads the local package lists only (the
+#: refresh is unattended-upgrades' job), so this never touches the network or locks dpkg.
+PACKAGES_COMMAND = (
+    "echo '===PM==='; for pm in apt dnf yum; do command -v $pm >/dev/null 2>&1 && { echo $pm; break; }; done; "
+    "echo '===APT==='; command -v apt >/dev/null 2>&1 && apt list --upgradable 2>/dev/null | tail -n +2; "
+    "echo '===DNF==='; command -v dnf >/dev/null 2>&1 && dnf -q -C check-update 2>/dev/null | grep -c '^[A-Za-z0-9]'; "
+    "echo '===REBOOT==='; if [ -f /var/run/reboot-required ]; then stat -c %Y /var/run/reboot-required; else echo none; fi; "
+    "echo '===NOW==='; date +%s"
+)
+
+CONTAINERS_COMMAND = (
+    "command -v docker >/dev/null 2>&1 || { echo NODOCKER; exit 0; }; "
+    "docker ps --format '{{.Names}}\t{{.Image}}' 2>&1"
+)
+
+_IMAGE_ID = re.compile(r"^(sha256:)?[0-9a-f]{12,64}$")
+
+
+def parse_packages(stdout: str) -> dict[str, Any]:
+    """``{manager, upgradable, security, reboot_required, reboot_age_days, packages}``."""
+    sec = split_sections(stdout)
+    manager = (_first(sec, "PM", "") or "").strip() or None
+    upgradable = 0
+    security = 0
+    names: list[str] = []
+    if manager == "apt":
+        for line in sec.get("APT", []):
+            if "/" not in line or "upgradable" not in line:
+                continue
+            name, _, rest = line.partition("/")
+            origin = rest.split(" ", 1)[0]
+            upgradable += 1
+            names.append(name)
+            if "-security" in origin:
+                security += 1
+    elif manager in ("dnf", "yum"):
+        upgradable = int(_first(sec, "DNF", "0") or 0) if (_first(sec, "DNF", "0") or "0").isdigit() else 0
+    reboot_raw = (_first(sec, "REBOOT", "none") or "none").strip()
+    now_raw = (_first(sec, "NOW", "0") or "0").strip()
+    reboot = reboot_raw.isdigit()
+    age_days = None
+    if reboot and now_raw.isdigit():
+        age_days = round(max(0, int(now_raw) - int(reboot_raw)) / 86400, 1)
+    return {
+        "manager": manager,
+        "upgradable": upgradable,
+        "security": security,
+        "reboot_required": reboot,
+        "reboot_age_days": age_days,
+        "packages": names,
+    }
+
+
+def image_is_pinned(image: str) -> bool:
+    """``nginx:1.27.3`` / ``repo@sha256:…`` / a bare image id are pinned; ``:latest`` or no tag is not."""
+    if "@sha256:" in image or _IMAGE_ID.match(image):
+        return True
+    last = image.rsplit("/", 1)[-1]
+    if ":" not in last:
+        return False
+    return last.rsplit(":", 1)[1] not in ("latest", "")
+
+
+def parse_containers(stdout: str) -> dict[str, Any] | None:
+    """``{running, unpinned: [{name, image}]}``; None when docker is not installed."""
+    text = (stdout or "").strip()
+    if text == "NODOCKER":
+        return None
+    if "permission denied" in text.lower() or "cannot connect" in text.lower():
+        raise _CheckFailed(f"docker not readable: {text[:160]}")
+    rows = [line.split("\t", 1) for line in text.splitlines() if "\t" in line]
+    unpinned = [{"name": n, "image": i} for n, i in rows if not image_is_pinned(i)]
+    return {"running": len(rows), "unpinned": unpinned}
+
+
+def _package_samples(host: str, data: Mapping[str, Any], ts: float, source: Source) -> list[Sample]:
+    out = [
+        Sample(host, "packages.upgradable", int(data.get("upgradable") or 0), "count", ts, source),
+        Sample(host, "packages.security", int(data.get("security") or 0), "count", ts, source),
+        Sample(host, "packages.reboot_required", 1 if data.get("reboot_required") else 0, "bool", ts, source),
+    ]
+    if data.get("reboot_age_days") is not None:
+        out.append(Sample(host, "packages.reboot_age_days", float(data["reboot_age_days"]), "days", ts, source))
+    if data.get("manager"):
+        out.append(Sample(host, "packages.manager", str(data["manager"]), "name", ts, source))
+    return out
+
+
+def _container_samples(host: str, data: Mapping[str, Any] | None, ts: float, source: Source) -> list[Sample]:
+    if data is None:
+        return [Sample(host, "containers.running", 0, "count", ts, source),
+                Sample(host, "containers.docker", "absent", "state", ts, source)]
+    out = [
+        Sample(host, "containers.running", int(data["running"]), "count", ts, source),
+        Sample(host, "containers.unpinned", len(data["unpinned"]), "count", ts, source),
+    ]
+    out += [Sample(host, f"container.{c['name']}.unpinned_image", c["image"], "image", ts, source)
+            for c in data["unpinned"]]
+    return out
+
+
+def _update_check(check: str, run: Callable[[str], Any], host: str, ts: float, source: Source) -> list[Sample]:
+    if check == "packages":
+        result = run(PACKAGES_COMMAND)
+        if result.returncode != 0 and not (result.stdout or "").strip():
+            raise _CheckFailed(_failure_reason(result))
+        data = parse_packages(result.stdout or "")
+        if data["manager"] is None:
+            raise _CheckFailed("no supported package manager (apt / dnf / yum)")
+        return _package_samples(host, data, ts, source)
+    if check == "containers":
+        result = run(CONTAINERS_COMMAND)
+        return _container_samples(host, parse_containers(result.stdout or ""), ts, source)
+    raise ValueError(f"unknown check: {check!r}")
+
+
+def _local_shell(command: str) -> Any:
+    import subprocess  # noqa: PLC0415
+
+    if not sys.platform.startswith("linux"):
+        raise _CheckFailed("package and container checks run on Linux hosts only")
+    return subprocess.run(
+        ["/bin/sh", "-c", command], capture_output=True, text=True, timeout=60,
+        encoding="utf-8", errors="replace",
+    )
+
+
 # ── SSH collection ─────────────────────────────────────────────────────────────
 
 
@@ -661,6 +800,9 @@ def _failure_reason(result: Any) -> str:
 
 
 def _ssh_check(check: str, run: Callable[[str], Any], host: str, ts: float) -> list[Sample]:
+    if check in UPDATE_CHECKS:
+        return _update_check(check, run, host, ts, "ssh")
+
     if check == "resources":
         result = run(RESOURCES_COMMAND)
         if result.returncode != 0:
@@ -855,7 +997,7 @@ async def collect_with_errors(
     samples: list[Sample] = []
     errors: list[CheckFailure] = []
 
-    host_checks = [name for name in requested if name in HOST_CHECKS]
+    host_checks = [name for name in requested if name in HOST_CHECKS or name in UPDATE_CHECKS]
     want_http = "http" in requested
     want_cert = want_http or "cert" in requested
 

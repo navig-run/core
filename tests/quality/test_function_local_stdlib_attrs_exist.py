@@ -29,6 +29,10 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
+pytestmark = [pytest.mark.xdist_group("whole_tree_ast_2"), pytest.mark.timeout(300)]
+
 CORE = Path(__file__).resolve().parents[2] / "navig"
 STDLIB = set(sys.stdlib_module_names)
 
@@ -42,6 +46,7 @@ _PLATFORM_ONLY = {
     # Windows-only. Without these the guard reported 32 false findings on a Linux host
     # (measured under WSL), so the source-guard step failed on every non-Windows run.
     "windll",  # ctypes — every use sits under a `sys.platform == "win32"` branch
+    "WinDLL",  # ctypes — same, the WinDLL attribute only exists on Windows
     "startfile",  # os — `config edit`'s Windows opener
     "CREATE_NO_WINDOW",  # subprocess creation flags — Windows spawn branches only
     "CREATE_NEW_PROCESS_GROUP",

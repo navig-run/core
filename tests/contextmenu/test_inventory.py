@@ -48,7 +48,10 @@ def test_broken_executable_is_reported_not_hidden(backend):
 def test_shell_delegate_verb_is_not_called_broken(backend):
     """`pintohome` has no command subkey — it is dispatched by the shell."""
     inv = audit(backend)
-    entry = by_label(inv.entries, "Pin to")[0]
+    # By id, not by label: the delegate verb's label is an MUI reference the shell
+    # resolves, and `resolve_indirect_string` only answers on Windows.
+    entry = find_entry(inv.entries, "HKLM|Directory/shell/pintohome")
+    assert entry is not None
     assert entry.command == ""
     assert entry.problems == []
     assert entry.extra["dispatch"] == "CommandStateHandler"

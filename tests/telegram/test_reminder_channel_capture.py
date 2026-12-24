@@ -117,7 +117,7 @@ def test_a_redelivered_post_is_captured_once(env) -> None:
 
 def test_posts_in_any_other_channel_are_not_touched(env) -> None:
     store, _runtime, route = env
-    consumed, ch = _run(_post("dentist friday 9am", chat=-1004466964318))
+    consumed, ch = _run(_post("dentist friday 9am", chat=-1001234567890))
     assert consumed is False and store.list_todos() == [] and ch.calls == []
 
     route["r"] = None  # no reminder channel configured at all

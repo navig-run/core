@@ -264,31 +264,54 @@ def groups() -> list[dict[str, Any]]:
 
 
 def stats(days: int = 7, limit: int = 8) -> dict[str, Any]:
-    """How much NAVIG has been sending: ``{days, total, by_type: [{type, count, first, last}]}``.
+    """What NAVIG recorded, and what became of the Telegram copies.
+
+    ``{metric: "recorded", days, total, telegram, by_type: [{type, count, first, last,
+    telegram}]}``. ``count`` and ``total`` are Feed rows, archived ones included — events,
+    not messages sent. ``telegram`` splits the same rows into accepted | failed |
+    suppressed | unknown | not_routed (:func:`navig.notify.policy.outcome_of`); accepted
+    means Telegram took the message, not that anybody read it. ``by_type`` holds the
+    *limit* loudest types, ``total`` every type.
 
     Ties are broken by which type spoke first, so the order is stable (an index on
     ``type`` would otherwise reorder ties alphabetically).
 
-    Powers the noise report ("do I get too many?"). Every dispatch is recorded
-    here, so it is the honest count of what the daemon produced — not of what was
-    read.
+    Powers the noise report ("do I get too many?").
     """
+    from navig.notify import policy
+
     store.init_db()
     days = max(1, int(days))
     cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
     rows = store.conn().execute(
-        "SELECT type, COUNT(*) AS n, MIN(created_at) AS first, MAX(created_at) AS last "
-        "FROM notify_feed WHERE created_at >= ? GROUP BY type ORDER BY n DESC, MIN(rowid) ASC",
+        "SELECT type, data, created_at FROM notify_feed WHERE created_at >= ? ORDER BY rowid",
         (cutoff,),
-    ).fetchall()
-    by_type = [
-        {"type": r["type"], "count": int(r["n"]), "first": r["first"], "last": r["last"]}
-        for r in rows
-    ]
+    )
+    totals = dict.fromkeys(policy.OUTCOMES, 0)
+    found: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        at = r["created_at"]
+        cur = found.setdefault(
+            r["type"],
+            {"type": r["type"], "count": 0, "first": at, "last": at,
+             "telegram": dict.fromkeys(policy.OUTCOMES, 0)},
+        )
+        try:
+            data = json.loads(r["data"] or "{}")
+        except (ValueError, TypeError):
+            data = {}
+        outcome = policy.outcome_of(data if isinstance(data, dict) else {})[0]
+        cur["count"] += 1
+        cur["first"], cur["last"] = min(cur["first"], at), max(cur["last"], at)
+        cur["telegram"][outcome] += 1
+        totals[outcome] += 1
+    by_type = sorted(found.values(), key=lambda t: -t["count"])  # stable: first to speak wins a tie
     return {
+        "metric": "recorded",
         "days": days,
-        "total": sum(r["count"] for r in by_type),
-        "by_type": by_type[:limit],
+        "total": sum(t["count"] for t in by_type),
+        "telegram": totals,
+        "by_type": by_type[:limit] if limit else by_type,
     }
 
 

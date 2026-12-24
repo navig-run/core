@@ -482,3 +482,31 @@ def test_skip_reason_order_off_wins():
         wc.skip_reason(s, day=MORNING.date(), now=MORNING, last_weighed=None, asked_on=None)[0]
         == "off"
     )
+
+
+# ── the notification switches ───────────────────────────────────────────────
+
+
+def _silence(how: str, type_key: str) -> None:
+    from navig.notify import policy, prefs
+
+    if how == "cell":
+        prefs.set_cell(type_key, "telegram", False)
+    elif how == "master":
+        prefs.set_setting("master_enabled", False)
+    else:
+        policy.set_policy(type_key, {"paused_until": -1})
+
+
+@pytest.mark.parametrize("how", ["cell", "pause", "master"])
+@pytest.mark.parametrize("weekly", [False, True])
+def test_a_silenced_checkin_is_filed_and_never_sent(monkeypatch, space, telegram, how, weekly):
+    """Cron shells out to this command, so it must honour the switches itself."""
+    from navig.notify import feed
+
+    type_key = "weekly_checkin" if weekly else "weigh_in"
+    _silence(how, type_key)
+    out = _payload(_send(space, "--force", *(["--weekly"] if weekly else [])))
+    assert out["sent"] is False and out["skipped"] == "telegram_off"
+    assert _sends(telegram) == []
+    assert len(feed.list_items(limit=5, type_key=type_key)) == 1

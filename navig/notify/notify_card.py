@@ -256,8 +256,9 @@ def keyboard(type_key: str, body: str = "", *, key: str = "") -> list[list[dict[
     button says how much work is waiting, because that is the decision ("open it
     now or after coffee") and the body already counted it.
 
-    An alert gets a Resolve button keyed on its own words (*key*): the press records
-    that a person has seen this condition, and the monitor's next run stays quiet.
+    An alert gets Acknowledge and Snooze, keyed on the condition (*key*): the press records
+    that a person has seen it, and the monitor's next run stays quiet. Neither says the
+    problem is fixed — only the monitor's own recovery does.
     """
     rows = [list(row) for row in BUTTONS.get(type_key, [])]
     due = _DUE.search(body or "")
@@ -270,7 +271,14 @@ def keyboard(type_key: str, body: str = "", *, key: str = "") -> list[list[dict[
         for row in rows
     ]
     if key and resolvable(type_key):
-        rows.append([{"text": "✓ Resolve", "callback_data": f"cd:{RESOLVE_PREFIX}:done:{key}"}])
+        from navig.core import i18n
+
+        rows.append(
+            [
+                {"text": i18n.t("tg.alert.btn_ack"), "callback_data": f"cd:{RESOLVE_PREFIX}:done:{key}"},
+                {"text": i18n.t("tg.alert.btn_snooze"), "callback_data": f"cd:{RESOLVE_PREFIX}:snz:{key}"},
+            ]
+        )
     return rows or None
 
 

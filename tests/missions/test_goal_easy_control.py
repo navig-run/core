@@ -9,7 +9,9 @@ were no goals.
 
 from __future__ import annotations
 
+import asyncio
 import json
+from datetime import datetime
 
 import pytest
 from typer.testing import CliRunner
@@ -102,7 +104,12 @@ def test_the_overview_says_what_the_goal_is_waiting_for(board, three, calls):
     assert seen["state"] == "paused" and seen["waiting_on_you"] is True
     assert seen["needs_you"] == ["choose the route"]
     assert seen["summary"] == "Needs you: choose the route"
-    assert seen["next_run"] == "2026-12-26T10:00:00" and seen["can_resume"] is True
+    # The overview gives an offset-aware moment (see standing_goals._with_offset): a
+    # desktop in another timezone must not read this host's wall clock as its own.
+    shown = datetime.fromisoformat(seen["next_run"])
+    assert shown.utcoffset() is not None
+    assert shown == datetime(2026, 12, 26, 10, 0).astimezone()
+    assert seen["can_resume"] is True
     assert json.dumps(seen)  # plain data: it crosses the link as JSON
 
 
@@ -230,6 +237,13 @@ async def test_a_linked_machine_answers_a_goal_by_name(routes, board, three, cal
 
     assert result["done"] is True and result["note"] == "started"
     assert result["goal"]["state"] == "active" and result["goal"]["pending_answers"] == ["enrolled at the school"]
+    # The start is handed to the event loop from a worker thread (`call_soon_threadsafe`), so
+    # the response may arrive before that callback has run: wait for it, do not assert on the
+    # same tick as the response (the sibling test below waits the same way).
+    for _ in range(50):
+        if routes.started:
+            break
+        await asyncio.sleep(0.02)
     assert routes.started == [three["licence"]["id"]]
 
 

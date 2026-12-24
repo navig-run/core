@@ -33,7 +33,13 @@ CLASSES_ROOT = "Software\\Classes"
 def _winreg():  # noqa: ANN202 — returns the module or None
     if sys.platform != "win32":
         return None
-    import winreg  # noqa: PLC0415
+    try:
+        import winreg  # noqa: PLC0415
+    except ImportError:
+        # A non-Windows host (or a test simulating `sys.platform == "win32"`) has no
+        # winreg module; treat it as "no registry" so the caller falls back instead
+        # of raising on import.
+        return None
 
     return winreg
 
@@ -463,6 +469,6 @@ def default_backend() -> RegistryBackend:
     Non-Windows callers get the memory backend so that ``--json`` audits and the
     test suite behave predictably instead of raising on import.
     """
-    if sys.platform == "win32":
+    if sys.platform == "win32" and _winreg() is not None:
         return WinRegBackend()
     return MemoryBackend()

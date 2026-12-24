@@ -39,6 +39,7 @@ class FakeEngine:
 
     def read(self, request, cancel):
         self.calls.append(request.url)
+        self.stuck = request.stuck_s
         if self.hold is not None:
             while not self.hold.is_set():
                 if cancel.wait(0.01):
@@ -561,3 +562,11 @@ def test_switched_off_the_tools_never_touch_the_reader(monkeypatch, site):
 def test_the_request_has_no_field_a_page_or_model_could_abuse():
     names = {f.name for f in dataclasses.fields(ar.ReadRequest)}
     assert not names & {"engine", "engine_path", "binary", "args", "script", "js", "headers", "cookies"}
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_a_stuck_page_is_given_up_early_only_when_a_browser_comes_next(site, engines, allowed):
+    engine = FakeEngine()
+    engines(engine, FakeBrowser(RENDERED))
+    assert read(site.url("/j/root"), allow_browser=allowed).ok is allowed
+    assert engine.stuck == (ar._STUCK if allowed else 0.0)

@@ -96,3 +96,19 @@ async def test_unknown_channel_is_rejected():
     router = NotificationRouter()
     ok, detail = await router._send_one("carrier-pigeon", "t", "T", "B", "normal", {})
     assert (ok, detail) == (False, "unknown channel")
+
+
+@pytest.mark.parametrize("how", ["cell", "pause"])
+async def test_a_silenced_type_is_recorded_as_held_not_failed(tmp_path, monkeypatch, how):
+    """Suppression is a choice: it must never read as a delivery failure."""
+    from navig.notify import feed, policy, prefs
+    from navig.notify.router import dispatch
+
+    monkeypatch.setenv("NAVIG_DATA_DIR", str(tmp_path / "data"))
+    if how == "cell":
+        prefs.set_cell("report", "telegram", False)
+    else:
+        policy.set_policy("report", {"paused_until": -1})
+    await dispatch("report", "Weekly report", "All good")
+    row = feed.list_items(limit=1, type_key="report")[0]
+    assert policy.outcome_of(row["data"])[0] in {"suppressed", "not_routed"}

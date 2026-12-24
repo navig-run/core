@@ -309,7 +309,8 @@ def test_category_plan_creates_one_root_per_extension(tmp_path):
     assert len(items) == 2
 
 
-def test_category_skips_a_tool_whose_program_is_missing(tmp_path):
+def test_category_skips_a_tool_whose_program_is_missing(tmp_path, monkeypatch):
+    from navig.contextmenu import categories
     from navig.contextmenu.categories import Category, CategoryTool, available_tools
 
     category = Category(
@@ -322,6 +323,11 @@ def test_category_skips_a_tool_whose_program_is_missing(tmp_path):
             CategoryTool(key="01_ok", label="Present", script="s", action="a", requires=("cmd.exe",)),
             CategoryTool(key="02_gone", label="Absent", script="s", action="a", requires=("definitely-not-installed-xyz.exe",)),
         ),
+    )
+    # `path_exists` probes the host disk; Windows binaries are absent on Linux CI, so
+    # declare which program is present instead of asking the runner.
+    monkeypatch.setattr(
+        categories, "path_exists", lambda program: str(program) == "cmd.exe"
     )
     labels = [tool.label for tool in available_tools(category)]
     assert labels == ["Present"]

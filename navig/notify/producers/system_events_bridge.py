@@ -35,9 +35,12 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 from weakref import WeakKeyDictionary
 
@@ -218,16 +221,16 @@ SYSTEM_EVENT_SPECS: dict[str, EventSpec] = {
         priority="high",
         recovery=False,
         family="cron",
-        title="Cron job failed",
-        lead="The scheduled job did not finish successfully.",
+        title="Scheduled job failed",
+        lead="It did not finish.",
         subject_keys=("job_name", "job_id"),
     ),
     "cron_job_complete": EventSpec(
         priority="normal",
         recovery=True,
         family="cron",
-        title="Cron job recovered",
-        lead="The scheduled job finished successfully after an earlier failure.",
+        title="Scheduled job works again",
+        lead="It finished normally after an earlier failure.",
         subject_keys=("job_name", "job_id"),
     ),
 }
@@ -280,6 +283,71 @@ def _facts(payload: dict[str, Any], skip: set[str]) -> str:
     return "\n".join(lines)
 
 
+def safe_error(text: Any) -> str:
+    """The one line of an error worth a phone: the exception, not the stack above it.
+
+    Secrets are redacted and local paths shortened to the file name; the full text stays
+    with the job's run history.
+    """
+    from navig.core.security import redact_sensitive_text
+
+    lines = [ln.strip() for ln in str(text or "").splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    line = redact_sensitive_text(lines[-1])
+    line = re.sub(r"(?:[A-Za-z]:)?(?:[\\/][\w.@~ -]+){2,}[\\/]([\w.@~-]+)", r"\1", line)
+    return line if len(line) <= 180 else line[:179].rstrip() + "…"
+
+
+def _span(seconds: Any) -> str:
+    try:
+        s = float(seconds)
+    except (TypeError, ValueError):
+        return ""
+    if s < 60:
+        return f"{s:.0f} s"
+    minutes = int(s // 60)
+    if minutes < 60:
+        return f"{minutes} min"
+    hours, rest = divmod(minutes, 60)
+    if hours < 48:
+        return f"{hours} h {rest} min" if rest else f"{hours} h"
+    return f"{hours // 24} d"
+
+
+def _clock_time(iso: Any) -> str:
+    """``14:05`` operator time from the scheduler's naive host-local timestamp."""
+    from navig.notify import clock
+
+    try:
+        return clock.local_now(datetime.fromisoformat(str(iso)).astimezone()).strftime("%H:%M")
+    except ValueError:
+        return ""
+
+
+def _cron_body(spec: EventSpec, payload: dict[str, Any]) -> str:
+    lines = [spec.lead]
+    if spec.recovery:
+        facts = []
+        if payload.get("failing_for"):
+            facts.append(f"Was failing for {_span(payload['failing_for'])}")
+        if payload.get("duration") is not None:
+            facts.append(f"last run took {_span(payload['duration'])}")
+        if facts:
+            text = " · ".join(facts)
+            lines.append(text[0].upper() + text[1:])
+        return "\n".join(lines)
+    why = safe_error(payload.get("error"))
+    if why:
+        lines.append(f"Reason: {why}")
+    when = _clock_time(payload.get("next_run"))
+    if when:
+        lines.append(f"{'Retrying' if payload.get('retrying') else 'Next run'} at {when}.")
+    if payload.get("job_id"):
+        lines.append("Full output: NAVIG OS, Life, Automations.")
+    return "\n".join(lines)
+
+
 def _numeric(payload: dict[str, Any]) -> float | None:
     """The reading behind an event, when it carries one (for ``alert_state.last_value``)."""
     for key in ("value", "usage", "pct", "percent", "used", "free"):
@@ -298,7 +366,8 @@ def dedupe_key(event_type: str, payload: dict[str, Any] | None) -> str:
     different reading) is not hidden behind an older one, and on the HOST so two
     machines failing at once each get their own alert.
     """
-    data = dict(payload or {})
+    # The retry clock moves on every attempt; it does not make a failure a new one.
+    data = {k: v for k, v in (payload or {}).items() if k not in ("next_run", "retrying")}
     digest = hashlib.sha256(
         json.dumps(data, sort_keys=True, default=str, ensure_ascii=True).encode("utf-8")
     ).hexdigest()[:16]
@@ -313,6 +382,11 @@ def _render(event_type: str, payload: dict[str, Any]) -> tuple[str, str, str]:
         return title, _facts(payload, set()), "normal"
     subject = _subject(spec, payload)
     title = f"{spec.title}: {subject}" if subject else spec.title
+    if spec.recovery:
+        # Good news must not wear the siren this type has by default.
+        title = f"✅ {title}"
+    if spec.family == "cron":
+        return title, _cron_body(spec, payload), spec.priority
     facts = _facts(payload, set(spec.subject_keys))
     body = f"{spec.lead}\n\n{facts}" if facts else spec.lead
     return title, body, spec.priority
@@ -370,7 +444,7 @@ class EventNotifyBridge:
         logger.debug("event→notify: suppressed %s (%s)", event_type, why)
 
     async def _handle(self, event: "SystemEvent") -> None:
-        from navig.notify import dedupe, dispatch
+        from navig.notify import acks, dedupe, dispatch
         from navig.notify.store import load_alert_states, save_alert_state
 
         event_type = event.event_type
@@ -408,6 +482,8 @@ class EventNotifyBridge:
             self._suppress(spec, event_type, "cooldown")
             return
 
+        if spec.recovery and spec.family == "cron" and row.get("since"):
+            payload = {**payload, "failing_for": time.time() - float(row["since"])}
         title, body, priority = _render(event_type, payload)
         pending = self._pending_alerts
         if pending:
@@ -415,10 +491,20 @@ class EventNotifyBridge:
 
         data: dict[str, Any] = dict(payload)
         data.update({"event_type": event_type, "host": host, "metric": metric})
+        alert_key = acks.condition_key(host, metric, event_type)
         if spec.recovery:
+            data["recovery"] = True
+            for kind, other in SYSTEM_EVENT_SPECS.items():
+                # The condition is over: an old acknowledgement must not hide its return.
+                if other.family == spec.family and not other.recovery:
+                    acks.forget(acks.condition_key(host, metric, kind))
             # The resources-monitor convention: an all-clear is day-bound routine
             # (the chat tidy may record it); an alert never is.
             data["tidy"] = "status"
+        else:
+            data["alert_key"] = alert_key
+            if spec.family == "cron":
+                data["links"] = [{"label": "Open automations", "app": "life"}]
 
         outcome = await dispatch(
             "system_alert", title, body, priority=priority, data=data
@@ -587,6 +673,7 @@ async def emit_or_notify(
     title, body, priority = _render(event_type, data)
     if spec is not None and spec.recovery:
         data.setdefault("tidy", "status")
+        data.setdefault("recovery", True)
     data.setdefault("event_type", event_type)
 
     from navig.notify import dispatch

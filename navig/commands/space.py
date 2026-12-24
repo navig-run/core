@@ -814,10 +814,12 @@ def _diagnose_space(space_path: Path, name: str) -> dict:
     tools = []
     ff = shutil.which("ffmpeg")
     tools.append(chk(bool(ff), "ffmpeg (frames / audio)",
-                     "" if ff else "not installed — `navig generate` video path is blocked", warn=not ff))
+                     "" if ff else "not installed — `navig generate` video path is blocked", warn=not ff,
+                     action="none"))
     wh = shutil.which("whisper") or shutil.which("faster-whisper")
     tools.append(chk(bool(wh), "whisper (transcription)",
-                     "" if wh else "not on PATH — may still work via API/python", warn=not wh))
+                     "" if wh else "not on PATH — may still work via API/python", warn=not wh,
+                     action="none"))
     groups.append({"name": "Media tools", "checks": tools})
 
     # Navigation (Unified Environments Phase 3): declared aliases vs links on disk.

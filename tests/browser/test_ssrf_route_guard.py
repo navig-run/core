@@ -9,6 +9,10 @@ without DNS and the route handler is driven with a fake route object.
 
 from __future__ import annotations
 
+import asyncio
+
+import pytest
+
 from navig.browser.ssrf_guard import install_ssrf_route_guard, ssrf_verdict
 
 
@@ -156,12 +160,35 @@ async def test_guard_controller_never_raises_without_target(monkeypatch):
 # an early return) that forgets `_guard_controller` makes the matching case fail.
 
 
+class _FakeCdp:
+    def __init__(self) -> None:
+        self.sent: list = []
+        self.fail = False
+
+    def on(self, _event: str, handler) -> None:
+        self.paused = handler
+
+    async def send(self, method: str, params: dict) -> None:
+        if self.fail:
+            raise RuntimeError("no interception")
+        self.sent.append((method, params))
+
+
+class _FakeBrowser:
+    def __init__(self) -> None:
+        self.session = _FakeCdp()
+
+    async def new_browser_cdp_session(self) -> _FakeCdp:
+        return self.session
+
+
 class _FakeController:
     """Stand-in for BrowserController / StealthController / CDPBridge (started)."""
 
     def __init__(self, *args, **kwargs) -> None:
         self._context = _FakeTarget()  # records `.route(...)` via `.handler`
         self._page = _FakeTarget()
+        self._browser = _FakeBrowser()
         self.started = False
 
     async def start(self) -> None:
@@ -204,6 +231,87 @@ async def test_open_controller_guards_cdp_desktop_pane(monkeypatch):
 
     ctrl = await _open_controller(stealth=False, cdp_url="http://127.0.0.1:9222")
     assert ctrl._context.handler is not None, "desktop-pane (CDP) controller must get the guard"
+    cdp = ctrl._browser.session
+    assert cdp.sent == [("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})]
+    for url, verdict in (("http://169.254.169.254/latest", "Fetch.failRequest"),
+                         ("http://93.184.216.34/", "Fetch.continueRequest"),
+                         ("data:text/plain,x", "Fetch.continueRequest")):
+        cdp.sent.clear()
+        cdp.paused({"requestId": "r1", "request": {"url": url}})
+        while not cdp.sent:
+            await asyncio.sleep(0.01)
+        assert cdp.sent[0][0] == verdict and cdp.sent[0][1]["requestId"] == "r1"
+
+
+async def test_an_unguarded_attached_browser_is_not_handed_out(monkeypatch):
+    _policy(monkeypatch)
+    stopped: list = []
+
+    class _Refuses(_FakeController):
+        def __init__(self, *a, **k) -> None:
+            super().__init__()
+            self._browser.session.fail = True
+
+        async def stop(self) -> None:
+            stopped.append(self)
+
+    monkeypatch.setattr("navig.browser.cdp_bridge.CDPBridge", _Refuses)
+    from navig.agent.tools.browser_session import _open_controller
+
+    with pytest.raises(RuntimeError, match="no interception"):
+        await _open_controller(stealth=False, cdp_url="http://127.0.0.1:9222")
+    assert len(stopped) == 1
+
+
+@pytest.mark.parametrize("stealth", [False, True])
+async def test_a_launched_browser_gets_the_egress_proxy(monkeypatch, stealth):
+    """The route guard misses redirect hops; the proxy is what stops them."""
+    from navig.agent.tools import browser_session as bs
+
+    _policy(monkeypatch)
+    seen: list = []
+
+    class _Ctrl(_FakeController):
+        is_running = True
+
+        def __init__(self, config) -> None:
+            super().__init__()
+            seen.append(config.proxy)
+
+        async def stop(self) -> None:
+            raise RuntimeError("a failing stop must not leave the proxy running")
+
+    monkeypatch.setattr("navig.browser.controller.BrowserController", _Ctrl)
+    monkeypatch.setattr("navig.browser.stealth.StealthController", _Ctrl)
+    monkeypatch.setattr(bs, "_SESSIONS", {})
+    session = await bs.get_or_open("k", stealth=stealth)
+    assert seen == [session.egress.url]
+    await bs._close("k")
+    with pytest.raises(RuntimeError):
+        _ = session.egress.url
+
+
+async def test_a_failed_launch_closes_the_egress_proxy(monkeypatch):
+    from navig.agent.tools import browser_session as bs
+
+    _policy(monkeypatch)
+    opened: list = []
+    real = bs._open_egress
+
+    async def _spy():
+        opened.append(await real())
+        return opened[-1]
+
+    async def _fail(*_a, **_k):
+        raise RuntimeError("no browser")
+
+    monkeypatch.setattr(bs, "_open_egress", _spy)
+    monkeypatch.setattr(bs, "_open_controller", _fail)
+    monkeypatch.setattr(bs, "_SESSIONS", {})
+    with pytest.raises(RuntimeError, match="no browser"):
+        await bs.get_or_open("k")
+    with pytest.raises(RuntimeError, match="not running"):
+        _ = opened[0].url
 
 
 # ── WebSockets: route() never sees them, route_web_socket() must guard them ──

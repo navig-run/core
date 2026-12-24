@@ -59,7 +59,7 @@ def tg(tmp_path, monkeypatch):
     return tr, fake
 
 
-MONEY = -1004466964318
+MONEY = -1001234567890
 
 
 def test_an_unrouted_type_goes_to_the_dm(tg):
@@ -71,9 +71,9 @@ def test_an_unrouted_type_goes_to_the_dm(tg):
 
 def test_a_routed_type_goes_to_its_own_chat_and_rings(tg):
     tr, fake = tg
-    tr.set_route("sale", MONEY, "Money Machine")
+    tr.set_route("sale", MONEY, "Sales channel")
     ok, detail = tr.deliver("sale", "💰 sale")
-    assert ok and detail == "sent to Money Machine"
+    assert ok and detail == "sent to Sales channel"
     assert fake.dm == []
     assert fake.routed[0]["chat_id"] == MONEY
     assert "disable_notification" not in fake.routed[0], "a sale must ring"
@@ -87,7 +87,7 @@ def test_the_daily_sales_summary_is_silent_by_default(tg):
     tr.deliver("sales_digest", "📊 yesterday")
     assert fake.dm[-1]["silent"] is True
 
-    tr.set_route("sales_digest", MONEY, "Money Machine")
+    tr.set_route("sales_digest", MONEY, "Sales channel")
     tr.deliver("sales_digest", "📊 yesterday's totals")
     assert fake.routed[-1]["disable_notification"] is True
 
@@ -108,22 +108,22 @@ def test_a_broken_route_falls_back_to_the_dm_loudly_and_is_recorded(tg):
     tr, fake = tg
     from navig.notify import feed
 
-    tr.set_route("sale", MONEY, "Money Machine")
+    tr.set_route("sale", MONEY, "Sales channel")
     fake.refuse[MONEY] = {"description": "Forbidden: bot is not a member of the channel chat"}
     ok, detail = tr.deliver("sale", "💰 sale")
 
     assert ok is True and "delivered to your DM" in detail
     assert len(fake.dm) == 1
     assert fake.dm[0]["text"].startswith("💰 sale")
-    assert "Money Machine" in fake.dm[0]["text"] and "not a member" in fake.dm[0]["text"]
+    assert "Sales channel" in fake.dm[0]["text"] and "not a member" in fake.dm[0]["text"]
     assert fake.dm[0]["silent"] is False, "a broken route is exactly when you need to hear it"
     items = feed.list_items(limit=10)
-    assert any("Money Machine" in i["title"] for i in items)
+    assert any("Sales channel" in i["title"] for i in items)
 
     # A second failure within the hour does not spam the feed — but still delivers.
     tr.deliver("sale", "💰 sale 2")
     assert len(fake.dm) == 2
-    assert sum("Money Machine" in i["title"] for i in feed.list_items(limit=10)) == 1
+    assert sum("Sales channel" in i["title"] for i in feed.list_items(limit=10)) == 1
 
 
 def test_a_broken_route_falls_back_to_the_bound_dm_not_the_target(tg):
@@ -131,7 +131,7 @@ def test_a_broken_route_falls_back_to_the_bound_dm_not_the_target(tg):
     route is refused, the message must reach the operator's bound DM — the target may
     be the very chat that just refused it."""
     tr, fake = tg
-    tr.set_route("sale", MONEY, "Money Machine")
+    tr.set_route("sale", MONEY, "Sales channel")
     fake.refuse[MONEY] = {"description": "Forbidden: bot is not a member of the channel chat"}
 
     ok, detail = tr.deliver("sale", "💰 sale", fallback_chat_id=str(MONEY))
@@ -143,7 +143,7 @@ def test_a_broken_route_falls_back_to_the_bound_dm_not_the_target(tg):
 
 def test_a_failed_dm_fallback_tries_a_distinct_target(tg, monkeypatch):
     tr, fake = tg
-    tr.set_route("sale", MONEY, "Money Machine")
+    tr.set_route("sale", MONEY, "Sales channel")
     fake.refuse[MONEY] = {"description": "Forbidden: bot is not a member of the channel chat"}
     sent: list[object] = []
 
@@ -176,20 +176,20 @@ def test_a_supergroup_migration_is_followed_and_saved(tg):
 
 
 def test_resolve_accepts_the_id_the_telegram_app_shows(tg):
-    """The app shows a channel as 4466964318; the Bot API needs -1004466964318."""
+    """The app shows a channel as 1234567890; the Bot API needs -1001234567890."""
     tr, fake = tg
-    fake.chats[MONEY] = {"id": MONEY, "type": "channel", "title": "Money Machine"}
-    for raw in ("4466964318", "-1004466964318", " 4466964318 "):
+    fake.chats[MONEY] = {"id": MONEY, "type": "channel", "title": "Sales channel"}
+    for raw in ("1234567890", "-1001234567890", " 1234567890 "):
         c = tr.resolve_chat(raw)
-        assert (c.chat_id, c.title, c.kind) == (MONEY, "Money Machine", "channel")
+        assert (c.chat_id, c.title, c.kind) == (MONEY, "Sales channel", "channel")
 
 
 def test_resolve_refuses_a_channel_the_bot_cannot_post_in(tg):
     tr, fake = tg
-    fake.chats[MONEY] = {"id": MONEY, "type": "channel", "title": "Money Machine"}
+    fake.chats[MONEY] = {"id": MONEY, "type": "channel", "title": "Sales channel"}
     fake.member = {"status": "member"}
     with pytest.raises(ValueError, match="Post messages"):
-        tr.resolve_chat("4466964318")
+        tr.resolve_chat("1234567890")
 
 
 def test_resolve_explains_an_invite_link_and_an_unknown_chat(tg):
@@ -219,10 +219,10 @@ def test_the_router_sends_a_routed_type_to_its_chat(tg, monkeypatch):
     for ch in ("deck", "telegram"):
         prefs.set_cell("sale", ch, ch == "telegram")
     monkeypatch.setattr(notifications, "get_notification_manager", lambda: type("NM", (), {"get_channel": lambda self, c: None})())
-    tr.set_route("sale", MONEY, "Money Machine")
+    tr.set_route("sale", MONEY, "Sales channel")
 
     out = asyncio.run(NotificationRouter().dispatch("sale", "New sale", "€4.99"))
-    assert out["channels"] == [{"channel": "telegram", "ok": True, "detail": "sent to Money Machine"}]
+    assert out["channels"] == [{"channel": "telegram", "ok": True, "detail": "sent to Sales channel"}]
     assert fake.routed[0]["chat_id"] == MONEY and "<b>New sale</b>" in fake.routed[0]["text"]
 
 
@@ -260,7 +260,7 @@ def test_a_buttons_keyboard_survives_routing(tg):
     tr.deliver("system_alert", "🚨 key rejected", keyboard=kb)
     assert fake.dm[-1]["keyboard"] == kb
 
-    tr.set_route("system_alert", MONEY, "Money Machine")
+    tr.set_route("system_alert", MONEY, "Sales channel")
     tr.deliver("system_alert", "🚨 key rejected (second alert)", keyboard=kb)
     assert fake.routed[-1]["reply_markup"] == {"inline_keyboard": kb}
 

@@ -35,6 +35,7 @@ from navig.debug_logger import get_debug_logger
 from navig.gateway.routes.common import (
     json_error_response,
     json_ok,
+    node_principal,
     require_bearer_auth,
 )
 
@@ -164,10 +165,19 @@ def _get_trust(gw: NavigGateway):
 
 def _list_missions(gw: NavigGateway):
     async def h(r: web.Request) -> web.Response:
-        auth = require_bearer_auth(r, gw)
+        auth = require_bearer_auth(r, gw, allow_node_credentials=True)
         if auth is not None:
             return auth
         node_id = r.rel_url.query.get("node_id")
+        principal = node_principal(r)
+        if principal is not None:
+            if node_id and node_id != principal:
+                return json_error_response(
+                    f"node credential {principal!r} may only list its own missions",
+                    status=403,
+                    code="forbidden",
+                )
+            node_id = principal
         status = r.rel_url.query.get("status")
         try:
             limit = int(r.rel_url.query.get("limit", 100))
@@ -237,7 +247,7 @@ def _create_mission(gw: NavigGateway):
 
 def _get_mission(gw: NavigGateway):
     async def h(r: web.Request) -> web.Response:
-        auth = require_bearer_auth(r, gw)
+        auth = require_bearer_auth(r, gw, allow_node_credentials=True)
         if auth is not None:
             return auth
         mission_id = r.match_info["mission_id"]
@@ -248,6 +258,13 @@ def _get_mission(gw: NavigGateway):
         if mission is None:
             return json_error_response(
                 f"Mission {mission_id!r} not found", status=404, code="not_found"
+            )
+        principal = node_principal(r)
+        if principal is not None and mission.node_id != principal:
+            return json_error_response(
+                f"node credential {principal!r} may only read its own missions",
+                status=403,
+                code="forbidden",
             )
         return json_ok(mission.to_dict())
 
@@ -261,7 +278,7 @@ def _advance_mission(gw: NavigGateway):
     """
 
     async def h(r: web.Request) -> web.Response:
-        auth = require_bearer_auth(r, gw)
+        auth = require_bearer_auth(r, gw, allow_node_credentials=True)
         if auth is not None:
             return auth
         mission_id = r.match_info["mission_id"]
@@ -289,9 +306,24 @@ def _advance_mission(gw: NavigGateway):
                 # "start" is a CLAIM: decided against the record on disk under the store
                 # lock, so a node and an in-process worker cannot both win it, and a
                 # retried request carrying the same claim_token is told it already won.
+                # A per-node credential (gateway.auth.node_tokens) may only claim a
+                # mission ADDRESSED to that node, and its claimant is the credential's
+                # node_id — never a name the caller chose.
+                principal = node_principal(r)
+                claimant = str(body.get("claimant") or actor)
+                if principal is not None:
+                    existing = store.get_mission(mission_id)
+                    if existing is not None and (existing.node_id or "") != principal:
+                        return json_error_response(
+                            f"node credential {principal!r} may only claim missions "
+                            "addressed to it",
+                            status=403,
+                            code="forbidden",
+                        )
+                    claimant = principal
                 updated = store.claim_mission(
                     mission_id,
-                    claimant=str(body.get("claimant") or actor),
+                    claimant=claimant,
                     token=str(body.get("claim_token") or "") or None,
                 )
             elif action == "renew":
@@ -303,8 +335,24 @@ def _advance_mission(gw: NavigGateway):
                         "'claim_token' required to renew", status=422,
                         code="validation_error",
                     )
+                principal = node_principal(r)
+                if principal is not None:
+                    existing = store.get_mission(mission_id)
+                    if existing is not None and (existing.node_id or "") != principal:
+                        return json_error_response(
+                            f"node credential {principal!r} may only renew missions "
+                            "addressed to it",
+                            status=403,
+                            code="forbidden",
+                        )
                 updated = store.renew_claim(mission_id, token=token)
             else:
+                if node_principal(r) is not None:
+                    return json_error_response(
+                        "a node credential may only start or renew a mission claim",
+                        status=403,
+                        code="forbidden",
+                    )
                 updated = store.advance_mission(mission_id, action)
         except StaleClaim as exc:
             return json_error_response(str(exc), status=409, code="stale_claim")
@@ -329,7 +377,7 @@ def _complete_mission(gw: NavigGateway):
     """
 
     async def h(r: web.Request) -> web.Response:
-        auth = require_bearer_auth(r, gw)
+        auth = require_bearer_auth(r, gw, allow_node_credentials=True)
         if auth is not None:
             return auth
         mission_id = r.match_info["mission_id"]
@@ -351,6 +399,15 @@ def _complete_mission(gw: NavigGateway):
         from navig.contracts.store import StaleClaim, get_runtime_store
 
         store = get_runtime_store()
+        principal = node_principal(r)
+        if principal is not None:
+            existing = store.get_mission(mission_id)
+            if existing is not None and (existing.node_id or "") != principal:
+                return json_error_response(
+                    f"node credential {principal!r} may only complete its own missions",
+                    status=403,
+                    code="forbidden",
+                )
         claim_token = str(body.get("claim_token") or "") or None
         try:
             receipt = store.complete_mission(

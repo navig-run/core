@@ -348,21 +348,27 @@ async def handle_outpost(action: Any) -> Screen | None:
 
 
 async def handle_ack(action: Any) -> Screen | None:
-    """The operator cleared an alert: record it, and say so where the card was.
+    """The operator has seen an alert, or wants an hour of quiet about it.
 
-    The card is edited in place, so the chat keeps one line of history — "✓ Resolved" —
-    instead of an alert that still looks live. The record is keyed on the alert's own
-    words, so the monitor's next run with the same condition stays quiet while a
-    different condition still arrives.
+    ``done`` is the action name old cards carry (their button read "Resolve"); it means
+    acknowledged now, on those cards too. The card keeps the alert's own headline — it is
+    still the chat's record of what went wrong — and never claims the problem is gone.
     """
     from navig.notify import acks
 
     key = (action.key or "").strip()
     if not key:
         return result_screen(_t("tg.notice.not_understood"), "")
-    if not acks.acknowledge(key):
+    snooze = getattr(action, "action", "done") == "snz"
+    if not (acks.snooze(key, 60) if snooze else acks.acknowledge(key)):
         return result_screen(_t("tg.notice.save_failed"), _t("tg.notice.may_resend"))
-    return result_screen(_t("tg.notice.resolved"), _t("tg.notice.resolved_body"))
+    message = (getattr(action, "callback_query", None) or {}).get("message") or {}
+    lines = [ln for ln in str(message.get("text") or "").splitlines() if ln.strip()]
+    note = _t("tg.alert.snoozed" if snooze else "tg.alert.acknowledged")
+    if not lines:
+        return result_screen(note, "" if snooze else _t("tg.alert.not_fixed"))
+    body = "\n".join([*lines[1:], "", note] + ([] if snooze else [_t("tg.alert.not_fixed")])).strip()
+    return result_screen(lines[0], body)
 
 
 def register() -> None:

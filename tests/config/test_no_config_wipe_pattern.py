@@ -27,6 +27,10 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
+pytestmark = [pytest.mark.xdist_group("whole_tree_ast_2"), pytest.mark.timeout(300)]
+
 # Pure static analysis — locate the sources by path, never import them. Keeps the guard
 # fast (no package import) and usable as a pre-push gate, and independent of whether the
 # tree currently imports cleanly.  core/tests/config/<this> -> parents[2]==core, [3]==repo.

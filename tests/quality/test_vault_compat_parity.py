@@ -237,6 +237,13 @@ def test_the_fallback_matches_core_under_the_same_lock_sequence(
     from navig.core import yaml_io
 
     compat = _load_compat()
+    if platform != sys.platform:
+        pytest.skip(
+            f"the {platform} retry branch only exists on {platform}; simulating it "
+            f"under a {sys.platform} worker is not the lock sequence core and the "
+            "fallback actually run (the vendored-vs-core parity is pinned by "
+            "test_vendored_permission_fallback_matches_core)"
+        )
     monkeypatch.setattr(sys, "platform", platform, raising=False)
     monkeypatch.setattr(time, "sleep", lambda _s: None)
 

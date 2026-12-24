@@ -58,6 +58,10 @@ import ast
 import re
 from pathlib import Path
 
+import pytest
+
+pytestmark = [pytest.mark.xdist_group("whole_tree_ast_1"), pytest.mark.timeout(300)]
+
 CORE = Path(__file__).resolve().parents[2] / "navig"
 REPO = CORE.parents[1]
 PLUGINS = REPO / "plugins"

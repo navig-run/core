@@ -48,7 +48,11 @@ def test_noise_counts_the_last_seven_days_per_type(env):
         "count": 1,
         "first": stats["by_type"][0]["first"],
         "last": stats["by_type"][0]["last"],
+        # No delivery was recorded for these rows, and the report says exactly that.
+        "telegram": {"accepted": 0, "failed": 0, "suppressed": 0, "unknown": 1, "not_routed": 0},
     }
+    assert stats["metric"] == "recorded"
+    assert stats["telegram"]["unknown"] == 2
     counts = {r["type"]: r["count"] for r in stats["by_type"]}
     assert counts == {"sale": 1, "reminder": 1}
 

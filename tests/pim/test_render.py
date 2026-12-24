@@ -29,6 +29,14 @@ TZ = timezone(timedelta(hours=2))
 NOW = datetime(2026, 9, 4, 15, 0, tzinfo=TZ)
 
 
+@pytest.fixture(autouse=True)
+def _pin_the_zone(monkeypatch):
+    """Render wall-clock times in TZ (UTC+2), not the host's zone (hosted CI is UTC)."""
+    from navig.pim import clock
+
+    monkeypatch.setattr(clock, "LOCAL", TZ)
+
+
 def todo(**over: Any) -> dict[str, Any]:
     base: dict[str, Any] = {
         "id": "abc123",

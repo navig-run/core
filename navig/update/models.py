@@ -34,6 +34,14 @@ class VersionInfo:
     error: str | None = None
     # Git checkouts only: upstream commits HEAD lacks (None = not a git install / unknown).
     commits_behind: int | None = None
+    #: Release identity (wheelhouse channel): versions repeat across builds from ``main``
+    #: (every build between two tags is "3.34.0"), so the build id / commit is what differs.
+    current_release: str | None = None
+    latest_release: str | None = None
+    current_commit: str | None = None
+    latest_commit: str | None = None
+    #: Plugin rows (``navig plugin outdated``): [{"name", "current", "latest"}].
+    plugins: list[dict] = field(default_factory=list)
 
     @property
     def needs_update(self) -> bool:
@@ -41,6 +49,15 @@ class VersionInfo:
             return False
         if self.install_type == "git" and self.commits_behind:
             return True
+        if self.latest_release:
+            # A wheelhouse build: the same version string can carry different code, so a
+            # different commit (or, lacking commits, a different build id) is the signal.
+            if self.current_commit and self.latest_commit:
+                return not (
+                    self.latest_commit.startswith(self.current_commit)
+                    or self.current_commit.startswith(self.latest_commit)
+                )
+            return self.current_release != self.latest_release
         return _version_lt(self.current, self.latest)
 
     @property
@@ -56,7 +73,16 @@ class VersionInfo:
             "source_name": self.source_name,
             "needs_update": self.needs_update,
             "error": self.error,
+            "current_release": self.current_release,
+            "latest_release": self.latest_release,
+            "current_commit": self.current_commit,
+            "latest_commit": self.latest_commit,
+            "plugins": list(self.plugins),
         }
+
+
+#: Skip reasons that mean "we could not do the job", not "there was no job".
+FAILING_SKIPS = frozenset({"unreachable", "source error"})
 
 
 @dataclass
@@ -79,10 +105,17 @@ class NodeResult:
     #: live, so :attr:`UpdateResult.success` is False until the restart happens.
     restart_pending: bool = False
     restart_note: str | None = None
+    #: Slot installs: the release now live, the one it replaced, and non-fatal warnings.
+    release_id: str | None = None
+    previous_release: str | None = None
+    warnings: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
             "node_id": self.node_id,
+            "release_id": self.release_id,
+            "previous_release": self.previous_release,
+            "warnings": list(self.warnings),
             "ok": self.ok,
             "old_version": self.old_version,
             "new_version": self.new_version,
@@ -134,7 +167,12 @@ class UpdateResult:
     def success(self) -> bool:
         # A node whose daemon still runs the old code is not a successful update:
         # automation must not treat that deployment as live.
-        return all((r.ok or r.skipped) and not r.restart_pending for r in self.node_results)
+        # An unreachable node or a source that could not answer is NOT "nothing to do":
+        # PyPI being down used to print "All nodes updated ✓".
+        return all(
+            (r.ok or (r.skipped and r.skip_reason not in FAILING_SKIPS)) and not r.restart_pending
+            for r in self.node_results
+        )
 
     @property
     def restart_pending_nodes(self) -> list[NodeResult]:
@@ -142,7 +180,10 @@ class UpdateResult:
 
     @property
     def failed_nodes(self) -> list[NodeResult]:
-        return [r for r in self.node_results if not r.ok and not r.skipped]
+        return [
+            r for r in self.node_results
+            if not r.ok and (not r.skipped or r.skip_reason in FAILING_SKIPS)
+        ]
 
     def node(self, node_id: str) -> NodeResult | None:
         for r in self.node_results:

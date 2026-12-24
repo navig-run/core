@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 from datetime import datetime
 from typing import Any
@@ -72,6 +73,13 @@ def register(server: Any) -> None:
                             "type": "integer",
                             "description": "Maximum characters to return (truncates when exceeded)",
                             "default": 50000,
+                        },
+                        "question": {
+                            "type": "string",
+                            "description": (
+                                "What you want to learn from the page. Selects the supporting "
+                                "passage kept as evidence; never sent to the site"
+                            ),
                         },
                     },
                     "required": ["url"],
@@ -363,6 +371,11 @@ def _tool_web_fetch(server: Any, args: dict[str, Any]) -> dict[str, Any]:
         if not coerce_bool(fetch_config.get("enabled", True), default=True):
             return {"error": "Web fetch is disabled in configuration"}
 
+        from navig.tools import adaptive_read  # noqa: PLC0415
+
+        if adaptive_read.adaptive_enabled():
+            return _adaptive_web_fetch(url, args, fetch_config)
+
         # Execute fetch
         result = web_fetch(
             url=url,
@@ -388,6 +401,59 @@ def _tool_web_fetch(server: Any, args: dict[str, Any]) -> dict[str, Any]:
         return {"error": f"Web tools not available: {e}"}
     except Exception as e:
         return {"error": f"Fetch failed: {str(e)}"}
+
+
+#: Default size of a read that carries evidence. A client that stores tool results replaces a long
+#: one with a summary (NAVIG OS: about 48 KB), and the evidence would go with it.
+_EVIDENCE_MAX_CHARS = 40_000
+
+
+def _adaptive_web_fetch(
+    url: str, args: dict[str, Any], fetch_config: dict[str, Any]
+) -> dict[str, Any]:
+    """``web.read.adaptive`` on: the shared reader, with the evidence a client may keep.
+
+    An MCP caller has no browser rights here, so Playwright is never started. The existing keys
+    keep their names; ``read_status``, ``read_reason`` and ``evidence`` are added.
+    """
+    import asyncio
+    import concurrent.futures
+
+    from navig.tools.adaptive_read import ReadRequest, failure_text, read_page, tool_output
+
+    if "://" not in url:
+        url = "https://" + url
+    limit = args.get("max_chars") or min(
+        int(fetch_config.get("max_chars") or _EVIDENCE_MAX_CHARS), _EVIDENCE_MAX_CHARS
+    )
+    request = ReadRequest(
+        url=url,
+        question=str(args.get("question") or ""),
+        mode=args.get("extract_mode", "markdown"),
+        max_chars=int(limit),
+    )
+    # Own thread: the HTTP transport may call this handler from inside a running event loop.
+    # `read_page` ends at its own deadline, so the wait is bounded.
+    with concurrent.futures.ThreadPoolExecutor(1, "navig-web-read") as pool:
+        read = pool.submit(lambda: asyncio.run(read_page(request))).result()
+
+    out: dict[str, Any] = {
+        "success": read.ok,
+        "title": read.title,
+        "requested_url": url,
+        "final_url": read.final_url or url,
+        "status_code": read.http_status,
+        "truncated": read.truncated,
+        "cached": read.cached,
+        **tool_output(read),
+    }
+    if read.observation is not None and read.observation.passage:
+        out["evidence"]["passage"] = read.observation.passage
+    if read.content:
+        out["text"] = read.content
+    if not read.ok:
+        out["error"] = failure_text(dataclasses.replace(read, content=""))
+    return out
 
 
 def _tool_web_search(server: Any, args: dict[str, Any]) -> dict[str, Any]:

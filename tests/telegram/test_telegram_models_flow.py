@@ -880,16 +880,21 @@ async def test_provider_picker_has_nav_and_close(monkeypatch):
 
 
 async def test_resolve_provider_models_drops_non_chat_cloud_ids(monkeypatch):
-    """The live NVIDIA catalog lists guard/embed/reward models; none may reach the
-    Telegram model keyboard or the tier-default fallback (models[0])."""
+    """The live NVIDIA catalog lists guard/embed/reward models and ids it has already
+    retired; none may reach the Telegram model keyboard or the tier-default fallback
+    (models[0]). The chat ids are invented, so a real retirement can't break this test."""
     import aiohttp
 
     from navig.gateway.channels.telegram_commands import TelegramCommandsMixin
+    from navig.llm.liveness import retired_model_ids
 
+    retired = sorted(retired_model_ids("nvidia"))
+    assert retired, "nothing is retired on nvidia, so the retired half proves nothing"
     catalog = {"data": [
         {"id": "meta/llama-guard-4-12b"}, {"id": "nvidia/nv-embedqa-mistral-7b-v2"},
-        {"id": "nvidia/nemotron-4-340b-reward"}, {"id": "meta/llama-3.1-70b-instruct"},
-        {"id": "nvidia/nemotron-3-super-120b-a12b"},
+        {"id": "nvidia/nemotron-4-340b-reward"}, {"id": "example/chat-alpha-instruct"},
+        *({"id": m} for m in retired),
+        {"id": "example/chat-beta-instruct"},
     ]}
 
     class _Resp:
@@ -919,4 +924,4 @@ async def test_resolve_provider_models_drops_non_chat_cloud_ids(monkeypatch):
     monkeypatch.setenv("NVIDIA_API_KEY", "nvapi-test")
 
     models = await TelegramCommandsMixin._resolve_provider_models(object(), "nvidia", manifest=None)
-    assert models == ["meta/llama-3.1-70b-instruct", "nvidia/nemotron-3-super-120b-a12b"]
+    assert models == ["example/chat-alpha-instruct", "example/chat-beta-instruct"]

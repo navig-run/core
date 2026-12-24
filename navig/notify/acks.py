@@ -1,14 +1,20 @@
-"""An alert the operator resolved does not come back the next time the monitor runs.
+"""An alert the operator has seen does not come back the next time the monitor runs.
 
 Every alert today is fire-and-forget: a unit fails, the monitor says so, the operator
 reads it, fixes the unit — and the monitor's next run has already re-sent the same
 words, because nothing recorded that a person had seen them. Pushover alone tracked
 ``acknowledged``; Telegram had no way to say "read, handled" at all.
 
-A resolution is keyed on the alert's own words (``alert:<digest of title and body>``),
-not on a timer: a *different* alert — a different unit, a different number — is a
-different key and still arrives. The record lives in ``notify_settings`` next to the
-dedupe claims, so it survives a daemon restart and every process sees it.
+Acknowledging says "I have seen this", never "this is fixed": NAVIG did nothing to the
+host. A producer that knows which condition it reports passes its own stable key and
+forgets the acknowledgement when the condition clears, so a recurrence is news again.
+Everything else is keyed on the alert's own words (``alert:<digest of title and body>``):
+a *different* alert — a different unit, a different number — still arrives, and because
+nothing ever tells us such a condition cleared, the acknowledgement expires after
+:data:`ACK_TTL_S` instead of silencing the same words for good.
+
+A snooze is the same record with an end time. Both live in ``notify_settings`` next to
+the dedupe claims, so they survive a daemon restart and every process sees them.
 """
 
 from __future__ import annotations
@@ -20,6 +26,8 @@ import time
 logger = logging.getLogger("navig.notify.acks")
 
 _PREFIX = "ack:"
+#: How long an acknowledgement holds when no recovery ever clears it.
+ACK_TTL_S = 7 * 86400.0
 
 
 def key_for(title: str, body: str) -> str:
@@ -28,9 +36,23 @@ def key_for(title: str, body: str) -> str:
     return f"alert:{digest}"
 
 
-def acknowledge(key: str, *, now: float | None = None) -> bool:
-    """Record that the operator handled *key*. False when the record could not be written."""
+def condition_key(*parts: str) -> str:
+    """A stable key for a condition the producer can name (host, metric, event)."""
+    return "alert:" + hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
+
+
+def snooze(key: str, minutes: int, *, now: float | None = None) -> bool:
+    """Stay quiet about *key* for *minutes*."""
     now = time.time() if now is None else now
+    return _write(key, f"until:{now + minutes * 60!r}")
+
+
+def acknowledge(key: str, *, now: float | None = None) -> bool:
+    """Record that the operator has seen *key*. False when the record could not be written."""
+    return _write(key, repr(time.time() if now is None else now))
+
+
+def _write(key: str, value: str) -> bool:
     try:
         from navig.notify import store
 
@@ -40,7 +62,7 @@ def acknowledge(key: str, *, now: float | None = None) -> bool:
             c.execute(
                 "INSERT INTO notify_settings (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (_PREFIX + key, repr(now)),
+                (_PREFIX + key, value),
             )
         return True
     except Exception:  # noqa: BLE001 — a lost ack repeats an alert; a crash costs the press
@@ -48,25 +70,31 @@ def acknowledge(key: str, *, now: float | None = None) -> bool:
         return False
 
 
-def acknowledged(key: str) -> bool:
-    """True when this exact alert has been resolved. An unreadable store answers False."""
+def acknowledged(key: str, *, now: float | None = None) -> bool:
+    """True while *key* is acknowledged or snoozed. An unreadable store answers False."""
+    now = time.time() if now is None else now
     try:
         from navig.notify import store
 
         store.init_db()
         row = (
             store.conn()
-            .execute("SELECT 1 FROM notify_settings WHERE key = ? LIMIT 1", (_PREFIX + key,))
+            .execute("SELECT value FROM notify_settings WHERE key = ?", (_PREFIX + key,))
             .fetchone()
         )
-        return row is not None
+        if row is None:
+            return False
+        value = str(row["value"])
+        if value.startswith("until:"):
+            return now < float(value[6:])
+        return now < float(value) + ACK_TTL_S
     except Exception:  # noqa: BLE001 — better a duplicate than a swallowed alert
         logger.debug("reading the ack for %r failed", key, exc_info=True)
         return False
 
 
 def forget(key: str) -> None:
-    """Drop the resolution — the alert is live again (used when its condition returns)."""
+    """Drop the acknowledgement — the alert is live again (used when its condition returns)."""
     try:
         from navig.notify import store
 
@@ -77,4 +105,4 @@ def forget(key: str) -> None:
         logger.debug("forgetting the ack for %r failed", key, exc_info=True)
 
 
-__all__ = ["acknowledge", "acknowledged", "forget", "key_for"]
+__all__ = ["acknowledge", "acknowledged", "condition_key", "forget", "key_for", "snooze"]

@@ -90,7 +90,18 @@ def test_apply_renames_the_label_only(backend, store):
     assert "--context-menu" in command.data
 
 
-def test_apply_registers_navig_tools_submenu(backend, store):
+def test_apply_registers_navig_tools_submenu(backend, store, monkeypatch):
+    from navig.contextmenu import registry
+
+    # The profile registers a tool only when its program probe finds the program.
+    # pwsh lives at a Windows install path, so on Linux CI the item is dropped; this
+    # test pins the registered submenu SHAPE, so declare that one path present.
+    real = registry.path_exists
+    monkeypatch.setattr(
+        registry,
+        "path_exists",
+        lambda path: True if "pwsh" in str(path).lower() else real(path),
+    )
     plan = develop(backend, store)
     apply(plan, backend=backend, store=store, confirm=True)
     from navig.contextmenu.model import RegistryRef

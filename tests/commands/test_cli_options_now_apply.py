@@ -65,8 +65,9 @@ def test_max_steps_cuts_the_plan_before_execution():
     async def _plan(task, toolset=None):
         return plan
 
-    async def _execute(p, toolset=None, max_retries=1):
+    async def _execute(p, toolset=None, max_retries=1, max_steps=None):
         executed["n"] = len(p.steps)
+        executed["cap"] = max_steps
 
     async def _approve(p):
         return True
@@ -76,6 +77,7 @@ def test_max_steps_cuts_the_plan_before_execution():
     agent._request_approval = _approve
     asyncio.run(agent.run("t", auto_approve=True, max_steps=2))
     assert executed["n"] == 2, f"--max-steps 2 executed {executed['n']} steps; the flag was decorative"
+    assert executed["cap"] == 2, "a revised plan is capped too, so the executor must get the cap"
 
 
 def test_no_max_steps_executes_the_whole_plan():
@@ -87,12 +89,13 @@ def test_no_max_steps_executes_the_whole_plan():
     executed = {}
 
     async def _plan(task, toolset=None): return plan
-    async def _execute(p, toolset=None, max_retries=1): executed["n"] = len(p.steps)
+    async def _execute(p, toolset=None, max_retries=1, max_steps=None):
+        executed.update(n=len(p.steps), cap=max_steps)
     async def _approve(p): return True
 
     agent._plan, agent._execute, agent._request_approval = _plan, _execute, _approve
     asyncio.run(agent.run("t", auto_approve=True))
-    assert executed["n"] == 3
+    assert executed == {"n": 3, "cap": None}
 
 
 # ── web hestia list --users / --domains ──────────────────────────────────────

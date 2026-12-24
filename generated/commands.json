@@ -63820,6 +63820,93 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "host",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig notify incident"
+      ],
+      "handler": "incident",
+      "module": "navig.commands.notify",
+      "options": [
+        {
+          "flags": [
+            "--check",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--ok"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--reporter"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--priority"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig notify incident",
+      "since": "",
+      "status": "stable",
+      "summary": "Report what is failing on a host; one card is kept up to date instead of many alerts.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "type-key",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig notify preview"
+      ],
+      "handler": "preview",
+      "module": "navig.commands.notify",
+      "options": [
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig notify preview",
+      "since": "",
+      "status": "stable",
+      "summary": "Show what a notification looks like in Telegram, with made-up text. Never sends.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "minutes",
           "required": true,
           "variadic": false
@@ -73206,6 +73293,34 @@
       "since": "",
       "status": "stable",
       "summary": "Scaffold a new plugin skeleton into ~/.navig/plugins/<name>/.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig plugin outdated"
+      ],
+      "handler": "_plugin_outdated",
+      "module": "navig.commands.plugin",
+      "options": [
+        {
+          "flags": [
+            "--channel"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig plugin outdated",
+      "since": "",
+      "status": "stable",
+      "summary": "Show installed NAVIG plugins that are behind their update channel (read-only).",
       "tags": []
     },
     {
@@ -94287,6 +94402,60 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig update build"
+      ],
+      "handler": "update_build",
+      "module": "navig.commands.update",
+      "options": [
+        {
+          "flags": [
+            "--host",
+            "-H"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--plugin",
+            "-p"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--ref"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--repo"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--no-fetch"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig update build",
+      "since": "",
+      "status": "stable",
+      "summary": "Build a wheelhouse: core + plugins from one clean commit, hashed into a manifest.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig update check"
       ],
       "handler": "update_check",
@@ -94391,6 +94560,94 @@
     },
     {
       "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig update prune"
+      ],
+      "handler": "update_prune",
+      "module": "navig.commands.update",
+      "options": [
+        {
+          "flags": [
+            "--keep"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--legacy"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig update prune",
+      "since": "",
+      "status": "stable",
+      "summary": "Delete old release slots and wheelhouses. Never the live release or the previous one.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig update push"
+      ],
+      "handler": "update_push",
+      "module": "navig.commands.update",
+      "options": [
+        {
+          "flags": [
+            "--host",
+            "-H"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--build"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--allow-older"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig update push",
+      "since": "",
+      "status": "stable",
+      "summary": "Copy a verified wheelhouse to a host (hidden until every hash checks out there).",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [
         {
           "name": "version",
@@ -94422,7 +94679,7 @@
       "path": "navig update rollback",
       "since": "",
       "status": "stable",
-      "summary": "Roll back NAVIG to a specific version.",
+      "summary": "Roll back NAVIG to a specific version (or, on a slot runtime, to the previous release).",
       "tags": []
     },
     {
@@ -94494,6 +94751,24 @@
         },
         {
           "flags": [
+            "--drop"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--allow-dropping-patches"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--upgrade-deps"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
             "--json"
           ],
           "takes_value": false
@@ -94560,6 +94835,35 @@
       "since": "",
       "status": "stable",
       "summary": "Show current installed version and update source config.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig update system"
+      ],
+      "handler": "update_system",
+      "module": "navig.commands.update",
+      "options": [
+        {
+          "flags": [
+            "--host",
+            "-H"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig update system",
+      "since": "",
+      "status": "stable",
+      "summary": "Pending OS packages (security first), reboot-required, and unpinned container images.",
       "tags": []
     },
     {
@@ -99730,7 +100034,7 @@
       "tags": []
     }
   ],
-  "generated_at": "2026-12-23T09:05:57.759795+00:00",
+  "generated_at": "2026-12-23T14:12:59.349954+00:00",
   "groups": {
     "action": "Manage quick actions (stored shortcuts)",
     "agent": "Manage autonomous agent mode",
@@ -99945,5 +100249,5 @@
     "wut": "Show what NAVIG thinks is happening (context snapshot)"
   },
   "schema_version": "1.0.0",
-  "total": 2856
+  "total": 2863
 }

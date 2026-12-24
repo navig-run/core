@@ -1,6 +1,6 @@
 # NAVIG Command Reference
 
-_Generated 2026-12-23T09:05:57.759795+00:00_
+_Generated 2026-12-23T14:12:59.349954+00:00_
 
 ## `navig action add`
 **Status:** `stable` · **Since:** 
@@ -14459,6 +14459,22 @@ How many notes, where they live, and when the Dock last synced.
 navig notes status
 ```
 
+## `navig notify incident`
+**Status:** `stable` · **Since:** 
+Report what is failing on a host; one card is kept up to date instead of many alerts.
+**Examples:**
+```sh
+navig notify incident
+```
+
+## `navig notify preview`
+**Status:** `stable` · **Since:** 
+Show what a notification looks like in Telegram, with made-up text. Never sends.
+**Examples:**
+```sh
+navig notify preview
+```
+
 ## `navig notify pushover call`
 **Status:** `stable` · **Since:** 
 Telephone you when a Pushover emergency goes unacknowledged.
@@ -16729,6 +16745,14 @@ Scaffold a new plugin skeleton into ~/.navig/plugins/<name>/.
 **Examples:**
 ```sh
 navig plugin new
+```
+
+## `navig plugin outdated`
+**Status:** `stable` · **Since:** 
+Show installed NAVIG plugins that are behind their update channel (read-only).
+**Examples:**
+```sh
+navig plugin outdated
 ```
 
 ## `navig plugin show`
@@ -21587,6 +21611,14 @@ Upgrade NAVIG.
 navig update
 ```
 
+## `navig update build`
+**Status:** `stable` · **Since:** 
+Build a wheelhouse: core + plugins from one clean commit, hashed into a manifest.
+**Examples:**
+```sh
+navig update build
+```
+
 ## `navig update check`
 **Status:** `stable` · **Since:** 
 Check current vs. latest available version (no changes made).
@@ -21611,9 +21643,25 @@ List all nodes NAVIG knows about (local + configured hosts).
 navig update nodes
 ```
 
+## `navig update prune`
+**Status:** `stable` · **Since:** 
+Delete old release slots and wheelhouses. Never the live release or the previous one.
+**Examples:**
+```sh
+navig update prune
+```
+
+## `navig update push`
+**Status:** `stable` · **Since:** 
+Copy a verified wheelhouse to a host (hidden until every hash checks out there).
+**Examples:**
+```sh
+navig update push
+```
+
 ## `navig update rollback`
 **Status:** `stable` · **Since:** 
-Roll back NAVIG to a specific version.
+Roll back NAVIG to a specific version (or, on a slot runtime, to the previous release).
 **Examples:**
 ```sh
 navig update rollback
@@ -21641,6 +21689,14 @@ Show current installed version and update source config.
 **Examples:**
 ```sh
 navig update status
+```
+
+## `navig update system`
+**Status:** `stable` · **Since:** 
+Pending OS packages (security first), reboot-required, and unpinned container images.
+**Examples:**
+```sh
+navig update system
 ```
 
 ## `navig upgrade`

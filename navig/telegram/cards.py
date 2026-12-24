@@ -166,6 +166,8 @@ class _Entry:
     #: answered BEFORE its handler runs, so the handler's own note can land at the
     #: top of a long card, off-screen: without a toast the press looks ignored.
     ack: Callable[[str], str] | None = None
+    #: Told when the operator closes the card, so whoever keeps it up to date stops.
+    on_close: Handler | None = None
 
 
 @dataclass
@@ -193,6 +195,7 @@ def register_card_action(
     *,
     module: str | None = None,
     ack: Callable[[str], str] | None = None,
+    on_close: Handler | None = None,
 ) -> None:
     """Route ``cd:<prefix>:*`` presses to *handler*.
 
@@ -210,7 +213,7 @@ def register_card_action(
         raise ValueError(f"card prefix {prefix!r} is too long (8 characters at most)")
     if not callable(handler):
         raise ValueError("a card action needs a callable handler")
-    _REGISTRY[prefix] = _Entry(handler, module or None, ack)
+    _REGISTRY[prefix] = _Entry(handler, module or None, ack, on_close)
 
 
 def unregister_card_action(prefix: str) -> None:
@@ -644,6 +647,17 @@ async def dispatch(channel: Any, callback_query: dict[str, Any], callback_data: 
         await answer(channel, callback_query, "")
         if chat_id is not None and message_id is not None:
             await _close_safely(chat_id, message_id, channel=channel)
+        if entry.on_close is not None:
+            closed = Action(
+                prefix=prefix, action="close", key=key, channel=channel,
+                chat_id=chat_id, message_id=message_id, user_id=user_id,
+            )
+            try:
+                result = entry.on_close(closed)
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:  # noqa: BLE001 — the card is closed either way
+                logger.debug("card on_close for %s failed", prefix, exc_info=True)
         return True
 
     flight = (prefix, action_name, key)

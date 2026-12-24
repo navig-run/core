@@ -43,6 +43,7 @@ first draft of the very notes that documented their removal.
 from __future__ import annotations
 
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -67,6 +68,18 @@ _BACKTICKED = re.compile(r"`navig ([^`\n]+)`")
 _FENCED = re.compile(r"^\s*(?:\$\s*)?navig ([^\n]+)$", re.M)
 
 _DEBT_FILE = Path(__file__).with_name("handbook_known_missing.txt")
+
+# Verb groups that exist on ONE platform only — the same fact the content-refs guard records
+# in `test_content_command_refs_resolve.py`: `navig-ahk` registers only on Windows
+# (`navig/cli/registration.py:599`), so `navig ahk …` in the docs cannot resolve on a Linux
+# runner while the page stays correct on the machine that can run it.
+PLATFORM_ONLY_VERBS = {"ahk": "win32"}
+
+
+def _platform_scoped_out(words: list[str]) -> bool:
+    """True when the verb group cannot exist on this platform, by design."""
+    platform = PLATFORM_ONLY_VERBS.get(words[0])
+    return platform is not None and sys.platform != platform
 
 
 @pytest.fixture(scope="module")
@@ -184,6 +197,8 @@ def _unresolvable_among(root, raws: list[str]) -> set[str]:
     for raw in raws:
         words, flags, late = _parse_all(raw)
         if not words:
+            continue
+        if _platform_scoped_out(words):
             continue
         command, _tail = _resolve(root, words)
         if command is None:

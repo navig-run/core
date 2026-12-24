@@ -870,19 +870,18 @@ def should_notify() -> tuple[bool, str]:
     router decisions that must still hold are consulted directly here rather than
     re-implemented: the master switch and the ``message_deleted`` type's channels
     (the operator muting that type has to mean something), plus quiet hours via
-    the router's own helper so the two cannot drift apart."""
+    the operator's own clock (:mod:`navig.notify.clock`), the one the router uses."""
     try:
-        from navig.notify import prefs
-        from navig.notify.router import _in_quiet_hours
+        from navig.notify import clock, policy, prefs
 
         settings = prefs.get_settings()
         if not settings["master_enabled"]:
             return False, "notifications master switch off"
         if "telegram" not in prefs.enabled_channels("message_deleted"):
             return False, "message_deleted muted for telegram"
-        if settings["quiet_hours_enabled"] and _in_quiet_hours(
-            datetime.now().hour, settings["quiet_hours_start"], settings["quiet_hours_end"]
-        ):
+        if policy.get("message_deleted")["paused_until"] is not None:
+            return False, "message_deleted paused"
+        if clock.quiet_active(settings):
             return False, "quiet hours"
     except Exception:  # noqa: BLE001
         # Prefs unavailable (a CLI, a test): deliver rather than silently drop —

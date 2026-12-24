@@ -111,6 +111,10 @@ NOTIFICATION_TYPES: list[dict] = [
     # the "it's back" follow-up). Deduped by navig.llm.model_fallback (first switch,
     # then at most every 6 h). An alert, not day-bound routine — never chat-tidied.
     {"key": "model_fallback",   "label": "Model fallbacks",    "category": "NAVIG",    "default_channels": ["deck", "telegram"]},
+    # A newer NAVIG release (or wheelhouse build) exists for THIS install, or a watched
+    # host's OS updates need attention (security fixes, an old pending reboot, unpinned
+    # images) — the daily `release_updates` monitor. Nothing is applied.
+    {"key": "update_available", "label": "Updates",            "category": "NAVIG",    "default_channels": ["deck", "telegram"]},
     # A Lens is waiting on a person: an agent proposed one, or an update was fetched from
     # its install link (navig.lenses.review). Nothing runs until it is approved.
     {"key": "lens_review",      "label": "Lens reviews",       "category": "NAVIG",    "default_channels": ["deck", "telegram"]},
@@ -158,6 +162,18 @@ NOTIFICATION_TYPES: list[dict] = [
 ]
 TYPE_KEYS: list[str] = [t["key"] for t in NOTIFICATION_TYPES]
 
+#: Types whose text is private: mail, codes, other people's messages, health, journal.
+#: When their own chat refuses a message it is not re-sent to any other chat
+#: (navig.notify.telegram_routes.deliver).
+SENSITIVE_TYPES: frozenset[str] = frozenset(
+    {
+        "sms_inbound", "email_important", "email_new", "mail_priority", "mail_forward", "mail_otp",
+        "mail_digest", "mail_outbox", "mail_sent", "mail_send_problem", "security_alert", "breach_alert",
+        "message_deleted", "deletions_digest", "transcript", "journal_saved", "journal_reflection",
+        "medication", "weigh_in", "habits_checkin", "weekly_checkin",
+    }
+)
+
 # ── Priorities ───────────────────────────────────────────────────────────────
 PRIORITIES = ("low", "normal", "high", "critical")
 
@@ -177,7 +193,7 @@ def emoji_for_type(type_key: str) -> str:
         "finance_alert": "💸", "webcam_on": "📷", "webcam_off": "📷",
         "message_deleted": "🗑", "breach_alert": "🔓",
         "signal_event": "📡", "self_error": "💥", "deploy": "🚀",
-        "connectivity": "📶", "config_incident": "🩺", "model_fallback": "🔀", "lens_review": "👓", "free_game": "🎮",
+        "connectivity": "📶", "config_incident": "🩺", "model_fallback": "🔀", "lens_review": "👓", "update_available": "📦", "free_game": "🎮",
         "webflow_needs_user": "⏸️",
         "sale": "💰", "sales_digest": "📊", "sales_check_failed": "⚠️",
         "custom": "📢", "recall_digest": "🌱",

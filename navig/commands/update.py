@@ -483,7 +483,15 @@ def _offer_redeploys(con):
 
     This is the "automatic, user-friendly" half: the user runs ``navig update``
     and is prompted to push the matching edge/deck — nothing to remember.
+
+    Both prompts default to YES and publish to the user's public edge, so they are only
+    for a person at a terminal: a detached or piped update never asks.
     """
+    try:
+        if not sys.stdin.isatty():
+            return
+    except (AttributeError, ValueError):
+        return
     try:
         from navig.core import Config
 
@@ -701,6 +709,13 @@ def _run_update(check=False, force=False, dry_run=False, channel=None, restart=T
     _offer_redeploys(con)
 
 
+def _engine_inputs(cm, channel: str | None):
+    """``(source, channel, update_config)`` — see :func:`navig.update.sources.engine_inputs`."""
+    from navig.update.sources import engine_inputs
+
+    return engine_inputs(cm, channel)
+
+
 # ============================================================================
 # Typer sub-application  (navig update <subcommand>)
 # ============================================================================
@@ -778,22 +793,19 @@ def update_check(
     host: str | None = typer.Option(None, "--host", "-H", help="Target host (default: local)."),
     group: str | None = typer.Option(None, "--group", "-g", help="Host group name."),
     all_hosts: bool = typer.Option(False, "--all", "-a", help="Check all configured hosts."),
-    channel: str = typer.Option("stable", "--channel", help="Channel: stable, beta, nightly."),
+    channel: str | None = typer.Option(
+        None, "--channel", help="stable · beta · nightly · wheelhouse (default: update.channel)."
+    ),
     json_out: bool = typer.Option(False, "--json", help="Output JSON."),
 ) -> None:
     """Check current vs. latest available version (no changes made)."""
     from navig.config import get_config_manager
     from navig.update.lifecycle import UpdateEngine
-    from navig.update.sources import build_source
     from navig.update.targets import TargetResolver
 
     cm = get_config_manager()
-    src_cfg = cm.get("update.source", {"type": "pypi", "package": "navig"}) or {}
-    if isinstance(src_cfg, str):
-        src_cfg = {"type": src_cfg}
-
     try:
-        source = build_source(src_cfg, channel)
+        source, channel, upd_cfg = _engine_inputs(cm, channel)
     except Exception as exc:
         typer.echo(f"Error building source: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -804,7 +816,7 @@ def update_check(
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
 
-    engine = UpdateEngine(targets=targets, source=source)
+    engine = UpdateEngine(targets=targets, source=source, config=upd_cfg)
     plan = engine.plan(force=False)
 
     if json_out:
@@ -812,15 +824,20 @@ def update_check(
 
         out = [vi.to_dict() for vi in plan.version_infos.values()]
         typer.echo(_json.dumps(out, indent=2))
+        if any(vi.error for vi in plan.version_infos.values()):
+            raise typer.Exit(1)
         return
 
     con = _con()
     for vi in plan.version_infos.values():
         if vi.needs_update:
+            build = ""
+            if vi.latest_release:
+                build = f"  [dim]{(vi.current_commit or vi.current_release or '?')[:9]} → {(vi.latest_commit or vi.latest_release)[:9]}[/dim]"
             _p(
                 con,
                 f"[yellow][!][/yellow]  [bold]{vi.node_id}[/bold]  "
-                f"[dim]{vi.current}[/dim] → [cyan bold]{vi.latest}[/cyan bold]  "
+                f"[dim]{vi.current}[/dim] → [cyan bold]{vi.latest}[/cyan bold]{build}  "
                 f"[dim]({vi.source_name})[/dim]",
             )
         elif vi.error:
@@ -834,6 +851,10 @@ def update_check(
                 f"[green][✓][/green]  [bold]{vi.node_id}[/bold]  "
                 f"[cyan]{vi.current}[/cyan]  [dim]up to date[/dim]",
             )
+    if any(vi.error for vi in plan.version_infos.values()):
+        raise typer.Exit(1)
+    if any(vi.needs_update for vi in plan.version_infos.values()):
+        _p(con, "[dim]Next step: navig update run[/dim]")
 
 
 # ---------------------------------------------------------------------------
@@ -846,7 +867,9 @@ def update_run(
     host: str | None = typer.Option(None, "--host", "-H", help="Target host (default: local)."),
     group: str | None = typer.Option(None, "--group", "-g", help="Host group."),
     all_hosts: bool = typer.Option(False, "--all", "-a", help="Update all configured hosts."),
-    channel: str = typer.Option("stable", "--channel", help="Channel: stable, beta, nightly."),
+    channel: str | None = typer.Option(
+        None, "--channel", help="stable · beta · nightly · wheelhouse (default: update.channel)."
+    ),
     force: bool = typer.Option(False, "--force", "-f", help="Update even if already on latest."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Show plan without applying."),
     no_rollback: bool = typer.Option(
@@ -857,26 +880,45 @@ def update_run(
         "--no-restart",
         help="Don't reload the local daemon after updating (leave the live bot on the old code).",
     ),
-    skip_backup: bool = typer.Option(False, "--skip-backup", help="Skip pre-update version pin."),
+    skip_backup: bool = typer.Option(
+        False, "--skip-backup", help="In-place installs: skip the pre-update snapshot used for rollback."
+    ),
+    drop: list[str] = typer.Option(
+        [], "--drop", help="Slot installs: leave this installed dist out of the new release (repeatable)."
+    ),
+    allow_dropping_patches: bool = typer.Option(
+        False,
+        "--allow-dropping-patches",
+        help="Slot installs: proceed even though files patched in place in the live release will not carry over.",
+    ),
+    upgrade_deps: bool = typer.Option(
+        False,
+        "--upgrade-deps",
+        help="Slot installs: also take the newest third-party packages (default: keep the live versions).",
+    ),
+    no_detach: bool = typer.Option(False, "--no-detach", hidden=True),
+    result_file: str | None = typer.Option(None, "--result-file", hidden=True),
     json_out: bool = typer.Option(False, "--json", help="Output JSON result."),
 ) -> None:
     """Apply updates to one or more nodes.
 
-    After a verified local install the running daemon is restarted so the new code goes
-    live immediately — pass ``--no-restart`` to skip that.
+    On a systemd-supervised runtime (the outpost brain) the update is a **release slot**:
+    the whole release — core plus every installed plugin — is built into a fresh venv,
+    smoke-tested, swapped in atomically, and kept only if the daemon comes back healthy on
+    it; otherwise the previous release is restored automatically. It runs as its own
+    transient systemd unit, so a dropped SSH session cannot interrupt it.
+
+    Elsewhere the install is in place, verified against the expected version, and rolled
+    back to a pre-update snapshot on failure. The running daemon is restarted afterwards —
+    pass ``--no-restart`` to skip that.
     """
     from navig.config import get_config_manager
     from navig.update.lifecycle import UpdateEngine
-    from navig.update.sources import build_source
     from navig.update.targets import TargetResolver
 
     cm = get_config_manager()
-    src_cfg = cm.get("update.source", {"type": "pypi", "package": "navig"}) or {}
-    if isinstance(src_cfg, str):
-        src_cfg = {"type": src_cfg}
-
     try:
-        source = build_source(src_cfg, channel)
+        source, channel, upd_cfg = _engine_inputs(cm, channel)
     except Exception as exc:
         typer.echo(f"Error building source: {exc}", err=True)
         raise typer.Exit(1) from exc
@@ -886,6 +928,35 @@ def update_run(
     except ValueError as exc:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(1) from exc
+
+    upd_cfg = dict(upd_cfg)
+    if drop:
+        upd_cfg["drop"] = list(upd_cfg.get("drop") or []) + list(drop)
+    if allow_dropping_patches:
+        upd_cfg["allow_dropping_patches"] = True
+    if upgrade_deps:
+        upd_cfg["_upgrade_deps"] = True
+
+    local_only = not host and not group and not all_hosts
+    if local_only and not dry_run and not no_detach and os.environ.get("NAVIG_UPDATE_DETACHED") != "1":
+        probe_engine = UpdateEngine(targets=targets, source=source, config=upd_cfg)
+        mgr = probe_engine._slot_manager()
+        if mgr is not None:
+            args = ["update", "run", "--channel", channel, "--no-detach"]
+            if force:
+                args.append("--force")
+            if no_rollback:
+                args.append("--no-rollback")
+            if no_restart:
+                args.append("--no-restart")
+            for d in drop:
+                args += ["--drop", d]
+            if allow_dropping_patches:
+                args.append("--allow-dropping-patches")
+            if upgrade_deps:
+                args.append("--upgrade-deps")
+            code = _run_detached(mgr.root, args, json_out=json_out)
+            raise typer.Exit(code)
 
     con = _con()
     if dry_run:
@@ -902,7 +973,7 @@ def update_run(
         msg = f"  {message}" if message else ""
         _p(con, f"  {icon}  [bold]{node_id}[/bold]  [dim]{step}[/dim]{msg}")
 
-    engine = UpdateEngine(targets=targets, source=source)
+    engine = UpdateEngine(targets=targets, source=source, config=upd_cfg)
     result = engine.run(
         dry_run=dry_run,
         force=force,
@@ -913,12 +984,28 @@ def update_run(
         restart=not no_restart,
     )
 
+    if result_file:
+        try:
+            from navig.platform.paths import resolve_user_path
+
+            resolve_user_path(result_file).write_text(
+                json.dumps(result.to_dict(), indent=2), encoding="utf-8"
+            )
+        except OSError:
+            pass  # the exit code still carries the verdict
     if json_out:
         import json as _json
 
         typer.echo(_json.dumps(result.to_dict(), indent=2))
     else:
         _p(con, "")
+        for nr in result.node_results:
+            for w in nr.warnings:
+                _p(con, f"[yellow][!][/yellow]  [bold]{nr.node_id}[/bold]  {w}")
+            if nr.restart_note and not nr.restart_pending:
+                _p(con, f"[yellow][!][/yellow]  [bold]{nr.node_id}[/bold]  {nr.restart_note}")
+            if nr.rolled_back:
+                _p(con, f"[yellow][↺][/yellow]  [bold]{nr.node_id}[/bold]  rolled back — the previous release is live")
         if result.success:
             _p(
                 con,
@@ -949,15 +1036,21 @@ def update_run(
 
 @update_app.command("rollback")
 def update_rollback(
-    version: str = typer.Argument(..., help="Version to roll back to, e.g. 2.4.15"),
+    version: str = typer.Argument(
+        ..., help="Version to roll back to (e.g. 2.4.15), or 'previous' for the previous release slot."
+    ),
     host: str | None = typer.Option(None, "--host", "-H", help="Target host (default: local)."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip confirmation."),
 ) -> None:
-    """Roll back NAVIG to a specific version."""
+    """Roll back NAVIG to a specific version (or, on a slot runtime, to the previous release)."""
     from navig.config import get_config_manager
     from navig.update.targets import TargetResolver
 
     cm = get_config_manager()
+    if not host or host in ("local", "localhost"):
+        code = _slot_rollback(cm, version, yes)
+        if code is not None:
+            raise typer.Exit(code)
     try:
         targets = TargetResolver(cm).resolve(host=host)
     except ValueError as exc:
@@ -1044,12 +1137,14 @@ def update_status(
             )
         return
 
+    slots = _slot_status(cm)
     data = {
         "node_id": "local",
         "version": current,
         "install_type": install_type,
         "source": src_cfg,
         "channel": channel,
+        "slots": slots,
     }
     if json_out:
         typer.echo(json.dumps(data, indent=2))
@@ -1068,6 +1163,13 @@ def update_status(
             src_cfg.get("type", "pypi") if isinstance(src_cfg, dict) else str(src_cfg),
         )
         grid.add_row("Location", str(src_dir))
+        if slots:
+            cur = slots.get("current") or {}
+            prev = slots.get("previous") or {}
+            grid.add_row("Layout", slots.get("layout", "?"))
+            grid.add_row("Release", str(cur.get("release_id") or "—"))
+            grid.add_row("Previous", str(prev.get("release_id") or "—"))
+            grid.add_row("Slots", str(len(slots.get("releases") or [])))
         con.print(Panel(grid, title="[bold]NAVIG[/bold]", border_style="cyan", padding=(0, 2)))
     else:
         print(f"NAVIG  v{current}  ({install_type})  ch={channel}  {src_dir}")
@@ -1196,3 +1298,384 @@ def update_source(
     else:
         _p(con, f"  {src_cfg}")
     _p(con, f"  [dim]{'channel':20}[/dim]  {channel}")
+
+
+# ---------------------------------------------------------------------------
+# Release slots — detached apply, rollback, status
+# ---------------------------------------------------------------------------
+
+
+def _run_detached(root: Path, args: list[str], *, json_out: bool = False, timeout_s: float = 2400.0) -> int:
+    """Run ``navig <args>`` as a transient ``systemd --user`` unit and follow its log.
+
+    The slot pipeline restarts the daemon and may run for minutes. Run inline over SSH, a
+    dropped connection (or the restart tearing down a session) would kill it between the
+    swap and the health gate, the one moment it must not stop. As its own unit it finishes
+    regardless; this process only watches.
+    """
+    import datetime as _dt
+
+    stamp = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    unit = f"navig-update-{stamp}"
+    logs = root / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    log = logs / f"{unit}.log"
+    result = logs / f"{unit}.json"
+    passthrough = [f"--setenv={k}={v}" for k, v in os.environ.items() if k.startswith("NAVIG_")]
+    cmd = [
+        "systemd-run", "--user", "--collect", "--quiet", f"--unit={unit}",
+        "-p", f"StandardOutput=append:{log}", "-p", f"StandardError=append:{log}",
+        "--setenv=NAVIG_UPDATE_DETACHED=1", "--setenv=PYTHONUNBUFFERED=1", "--setenv=COLUMNS=120",
+        *passthrough,
+        sys.executable, "-m", "navig", *args, "--result-file", str(result),
+    ]
+    con = _con()
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        _p(con, f"[red][✗][/red]  could not start the update unit: {(r.stderr or r.stdout).strip()[:200]}")
+        return 1
+    if not json_out:
+        _p(con, f"[dim]Running as unit {unit} (survives this session) · log: {log}[/dim]")
+    pos = 0
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            with open(log, encoding="utf-8", errors="replace") as fh:
+                fh.seek(pos)
+                chunk = fh.read()
+                pos = fh.tell()
+        except OSError:
+            chunk = ""
+        if chunk and not json_out:
+            sys.stdout.write(chunk)
+            sys.stdout.flush()
+        state = subprocess.run(
+            ["systemctl", "--user", "is-active", unit], capture_output=True, text=True, timeout=10, encoding="utf-8", errors="replace"
+        ).stdout.strip()
+        if state not in ("active", "activating", "deactivating", "reloading"):
+            break
+        time.sleep(1.0)
+    else:
+        _p(con, f"[yellow][!][/yellow]  still running after {int(timeout_s)}s — follow: journalctl --user -u {unit}")
+        return 1
+    try:
+        data = json.loads(result.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        _p(con, f"[red][✗][/red]  the update unit ended without a result — see {log}")
+        return 1
+    if json_out:
+        typer.echo(json.dumps(data, indent=2))
+    return 0 if data.get("success") else 1
+
+
+def _slot_status(cm) -> dict | None:
+    """Slot layout facts for ``update status`` — None off a runtime layout (dev checkout, Windows)."""
+    if sys.platform == "win32":
+        return None
+    from navig.update.slots import SlotManager, runtime_dir_from_prefix
+
+    root = runtime_dir_from_prefix()
+    mgr = SlotManager(root)
+    layout = mgr.layout()
+    if layout == "missing":
+        return None
+    legacy = sorted(p.name for p in root.glob("venv.pre-*") if p.is_dir())
+    return {
+        "runtime": str(root),
+        "layout": layout,
+        "current": mgr.current_release(),
+        "previous": mgr.previous_release(),
+        "releases": [p.name for p in mgr.list_releases()],
+        "legacy_backups": legacy,
+    }
+
+
+def _slot_rollback(cm, version: str, yes: bool) -> int | None:
+    """Swap back to the previous release slot. None when this runtime is not slotted."""
+    from navig.update.lifecycle import UpdateEngine
+    from navig.update.slots import ReleaseSpec, SlotError
+    from navig.update.sources import PyPISource
+
+    upd_cfg = cm.get("update", {}) or {}
+    mgr = UpdateEngine(targets=[], source=PyPISource(), config=upd_cfg if isinstance(upd_cfg, dict) else {})._slot_manager()
+    if mgr is None or mgr.layout() != "slots":
+        return None
+    prev = mgr.previous_release()
+    if not mgr.previous.exists() or not prev:
+        if version == "previous":
+            _p(_con(), "[red][✗][/red]  no previous release slot to roll back to")
+            return 1
+        return None
+    if version != "previous" and version not in (prev.get("version"), prev.get("release_id")):
+        return None  # a specific older version: the in-place path handles it
+    con = _con()
+    cur = mgr.current_release() or {}
+    if not yes:
+        _p(con, f"[yellow]Roll back {cur.get('release_id', '?')} → {prev.get('release_id', '?')}?[/yellow]")
+        if not typer.confirm("Proceed?", default=False):
+            _p(con, "[dim]Aborted.[/dim]")
+            return 0
+    came_from = mgr.venv.resolve()
+    target = mgr.previous.resolve()
+    spec = ReleaseSpec(release_id=prev.get("release_id") or target.name, version=prev.get("version") or "")
+    try:
+        with mgr.locked():
+            mgr.swap(target)
+            mgr.restart()
+            ok, detail = mgr.health_gate(spec)
+            if not ok:
+                mgr.swap(came_from)
+                mgr.restart()
+                _p(con, f"[red][✗][/red]  previous release unhealthy ({detail}) — kept {cur.get('release_id', '?')}")
+                return 1
+    except SlotError as exc:
+        _p(con, f"[red][✗][/red]  {exc}")
+        return 1
+    _p(con, f"[green]✓[/green]  Rolled back to {spec.release_id}  [dim]{detail}[/dim]")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# navig update build / push / prune — the wheelhouse channel
+# ---------------------------------------------------------------------------
+
+
+def _host_server_config(cm, host: str) -> dict:
+    from navig.update.targets import TargetResolver
+
+    targets = TargetResolver(cm).resolve(host=host)
+    if not targets or targets[0].is_local:
+        raise ValueError(f"{host} is not a remote host")
+    return targets[0].server_config or {}
+
+
+@update_app.command("build")
+def update_build(
+    host: str | None = typer.Option(
+        None, "--host", "-H", help="Include every navig plugin installed on this host."
+    ),
+    plugin: list[str] = typer.Option([], "--plugin", "-p", help="Also build this plugin (repeatable)."),
+    ref: str = typer.Option("origin/main", "--ref", help="Commit or branch to build."),
+    repo: str | None = typer.Option(None, "--repo", help="Labs checkout (default: the current directory's)."),
+    no_fetch: bool = typer.Option(False, "--no-fetch", help="Do not `git fetch` before resolving --ref."),
+    json_out: bool = typer.Option(False, "--json", help="Output the manifest as JSON."),
+) -> None:
+    """Build a wheelhouse: core + plugins from one clean commit, hashed into a manifest."""
+    from navig.config import get_config_manager
+    from navig.platform.paths import invocation_cwd, resolve_user_path
+    from navig.remote import RemoteOperations
+    from navig.update.build import build_wheelhouse, labs_root, remote_dists
+    from navig.update.wheelhouse import WheelhouseError
+
+    cm = get_config_manager()
+    con = _con()
+    try:
+        root = labs_root(resolve_user_path(repo) if repo else invocation_cwd())
+        names = list(plugin)
+        if host:
+            names += remote_dists(_host_server_config(cm, host), RemoteOperations(cm))
+        elif not names:
+            _p(con, "[yellow][!][/yellow]  core only — pass --host <name> to include that host's plugins")
+        manifest, unsourced = build_wheelhouse(
+            root, ref=ref, names=names, uv=_find_uv(), fetch=not no_fetch,
+            on_step=None if json_out else (lambda m: _p(con, f"  [dim]…[/dim]  {m}")),
+        )
+    except (WheelhouseError, ValueError, subprocess.TimeoutExpired) as exc:
+        _p(con, f"[red][✗][/red]  {exc}")
+        raise typer.Exit(1) from exc
+    if json_out:
+        typer.echo(json.dumps(manifest.to_dict() | {"path": str(manifest.path), "unsourced": unsourced}, indent=2))
+        return
+    if _RICH and con:
+        t = Table(box=None, show_header=True, padding=(0, 2), header_style="bold dim")
+        t.add_column("Wheel", no_wrap=True)
+        t.add_column("Version", no_wrap=True, style="cyan")
+        t.add_column("sha256", no_wrap=True, style="dim")
+        for w in manifest.wheels:
+            t.add_row(w.name, w.version, w.sha256[:12])
+        con.print(t)
+    _p(con, f"[green]✓[/green]  Wheelhouse [bold]{manifest.id}[/bold]  [dim]{manifest.path}[/dim]")
+    for name in unsourced:
+        _p(con, f"[dim]  ○ {name}: no source in labs — the host keeps its installed copy[/dim]")
+    if host:
+        _p(con, f"[dim]Next step: navig update push --host {host}[/dim]")
+
+
+@update_app.command("push")
+def update_push(
+    host: str = typer.Option(..., "--host", "-H", help="Host to copy the wheelhouse to."),
+    release_id: str | None = typer.Option(None, "--id", help="Wheelhouse id (default: the newest)."),
+    build: bool = typer.Option(False, "--build", help="Build one first (core + the host's plugins, from origin/main)."),
+    allow_older: bool = typer.Option(
+        False, "--allow-older", help="Push even though the build does not contain the commit the host runs."
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Output JSON."),
+) -> None:
+    """Copy a verified wheelhouse to a host (hidden until every hash checks out there).
+
+    Refuses a build that does not contain the commit the host already runs — shipping a
+    stale ``main`` once silently removed the Feed from the live brain.
+    """
+    from navig.config import get_config_manager
+    from navig.platform.paths import invocation_cwd
+    from navig.remote import RemoteOperations
+    from navig.update.build import (
+        build_wheelhouse,
+        contains_commit,
+        labs_root,
+        push_wheelhouse,
+        remote_commit,
+        remote_dists,
+    )
+    from navig.update.wheelhouse import (
+        WheelhouseError,
+        default_root,
+        latest_manifest,
+        read_manifest,
+        verify,
+    )
+
+    cm = get_config_manager()
+    con = _con()
+    ops = RemoteOperations(cm)
+    say = None if json_out else (lambda m: _p(con, f"  [dim]…[/dim]  {m}"))
+    try:
+        server = _host_server_config(cm, host)
+        if build:
+            manifest, _unsourced = build_wheelhouse(
+                labs_root(invocation_cwd()), names=remote_dists(server, ops), uv=_find_uv(), on_step=say
+            )
+        elif release_id:
+            manifest = read_manifest(default_root() / release_id)
+        else:
+            manifest = latest_manifest()
+            if manifest is None:
+                raise WheelhouseError("no local wheelhouse — run: navig update build --host " + host)
+        verify(manifest)
+        installed = remote_commit(server, ops)
+        if not installed and say:
+            say(f"{host} cannot report the commit it runs — check by hand that this build is not older")
+        if installed and manifest.commit and not allow_older:
+            contained = contains_commit(labs_root(invocation_cwd()), manifest.commit, installed)
+            if contained is False:
+                raise WheelhouseError(
+                    f"{host} runs {installed[:9]}, which {manifest.commit[:9]} does not contain — "
+                    "this would move the host BACKWARDS. Build from a newer ref, or pass --allow-older."
+                )
+            if contained is None and say:
+                say(f"{host} runs {installed[:9]}, unknown to this checkout — cannot prove the build is newer")
+        remote_dir = push_wheelhouse(manifest, server, ops, on_step=say)
+    except (WheelhouseError, ValueError, subprocess.TimeoutExpired) as exc:
+        _p(con, f"[red][✗][/red]  {exc}")
+        raise typer.Exit(1) from exc
+    if json_out:
+        typer.echo(json.dumps({"id": manifest.id, "host": host, "remote_dir": remote_dir}, indent=2))
+        return
+    _p(con, f"[green]✓[/green]  {manifest.id} → {host}:{remote_dir}")
+    _p(con, f"[dim]Next step: navig update run --host {host} --channel wheelhouse[/dim]")
+
+
+@update_app.command("prune")
+def update_prune(
+    keep: int = typer.Option(2, "--keep", help="Release slots / wheelhouses to keep (min 2 slots)."),
+    legacy: bool = typer.Option(
+        False, "--legacy", help="Also delete pre-slot venv backups (venv.pre-*) left by hand updates."
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Delete without asking."),
+    json_out: bool = typer.Option(False, "--json", help="Output JSON."),
+) -> None:
+    """Delete old release slots and wheelhouses. Never the live release or the previous one."""
+    from navig.update.slots import SlotManager, _dir_size, runtime_dir_from_prefix
+    from navig.update.wheelhouse import list_manifests
+
+    con = _con()
+    root = runtime_dir_from_prefix()
+    mgr = SlotManager(root, keep=keep)
+    live = mgr.venv.resolve() if mgr.venv.exists() else None
+    prev = mgr.previous.resolve() if mgr.previous.exists() else None
+    slots = mgr.list_releases()
+    removable = [s for s in slots if s.resolve() not in {live, prev}][: max(0, len(slots) - mgr.keep)]
+    houses = list_manifests()
+    old_houses = [m.path for m in houses[: max(0, len(houses) - max(1, keep))] if m.path]
+    legacy_dirs = sorted(p for p in root.glob("venv.pre-*") if p.is_dir()) if legacy else []
+    doomed = [*removable, *old_houses, *legacy_dirs]
+    sizes = {str(p): _dir_size(p) for p in doomed}
+    if json_out and not yes:
+        typer.echo(json.dumps({"would_delete": sizes}, indent=2))
+        return
+    if not doomed:
+        _p(con, "[green]✓[/green]  nothing to prune")
+        return
+    total = sum(sizes.values())
+    for p in doomed:
+        _p(con, f"  [dim]−[/dim] {p}  [dim]{sizes[str(p)] // 2**20} MiB[/dim]")
+    if not yes and not typer.confirm(f"Delete {len(doomed)} director{'y' if len(doomed) == 1 else 'ies'} ({total // 2**20} MiB)?", default=False):
+        _p(con, "[dim]Aborted.[/dim]")
+        return
+    for p in doomed:
+        shutil.rmtree(p, ignore_errors=True)
+    if json_out:
+        typer.echo(json.dumps({"deleted": sizes}, indent=2))
+        return
+    _p(con, f"[green]✓[/green]  freed {total // 2**20} MiB")
+
+
+# ---------------------------------------------------------------------------
+# navig update system — OS packages + container images (read-only)
+# ---------------------------------------------------------------------------
+
+
+@update_app.command("system")
+def update_system(
+    host: list[str] = typer.Option(
+        [], "--host", "-H", help="Host to check (repeatable; default: update.watch_hosts, else this machine)."
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Output JSON."),
+) -> None:
+    """Pending OS packages (security first), reboot-required, and unpinned container images.
+
+    Read-only: NAVIG reports, unattended-upgrades applies. ``apt list --upgradable`` reads
+    the local package lists, so this never locks dpkg or touches the network.
+    """
+    from navig.config import get_config_manager
+    from navig.update.system import collect_many
+
+    cm = get_config_manager()
+    hosts: list[str | None] = list(host) or list((cm.get("update", {}) or {}).get("watch_hosts") or []) or [None]
+    rows = collect_many(hosts)
+    if json_out:
+        typer.echo(json.dumps([r.to_dict() for r in rows], indent=2))
+        raise typer.Exit(1 if any(r.errors and r.upgradable is None for r in rows) else 0)
+    con = _con()
+    if _RICH and con:
+        t = Table(box=None, show_header=True, padding=(0, 2), header_style="bold dim")
+        t.add_column("Host", no_wrap=True, style="bold")
+        t.add_column("Packages", no_wrap=True)
+        t.add_column("Security", no_wrap=True)
+        t.add_column("Reboot", no_wrap=True)
+        t.add_column("Containers", no_wrap=True)
+        t.add_column("Notes")
+        for r in rows:
+            pk = "[dim]○ —[/dim]" if r.upgradable is None else (f"{r.upgradable} pending" if r.upgradable else "[green]● current[/green]")
+            sec = "[dim]—[/dim]" if r.security is None else (f"[red]✗ {r.security}[/red]" if r.security else "[green]0[/green]")
+            if r.reboot_required:
+                age = f" {r.reboot_age_days:g}d" if r.reboot_age_days is not None else ""
+                rb = f"[yellow]▲ required{age}[/yellow]"
+            else:
+                rb = "[dim]no[/dim]"
+            if not r.docker:
+                ct = "[dim]no docker[/dim]"
+            elif r.containers is None:
+                ct = "[dim]○ —[/dim]"
+            else:
+                ct = f"{r.containers} running" + (f", [yellow]{len(r.unpinned)} unpinned[/yellow]" if r.unpinned else "")
+            notes = "; ".join([*r.unpinned, *r.errors])
+            t.add_row(r.host, pk, sec, rb, ct, notes)
+        con.print(t)
+    else:
+        for r in rows:
+            print(json.dumps(r.to_dict()))
+    if any(r.security for r in rows):
+        _p(con, "[dim]Next step: unattended-upgrades applies security updates daily — or apply now on the host: sudo unattended-upgrade[/dim]")
+    elif any(r.unpinned for r in rows):
+        _p(con, "[dim]Next step: pin those images to a version tag or digest[/dim]")

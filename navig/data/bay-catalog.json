@@ -1,7 +1,7 @@
 {
-  "navigVersion": "3.36.0",
-  "sourceCommit": "5c82dcc83",
-  "generatedAt": "2026-12-23",
+  "navigVersion": "3.37.0",
+  "sourceCommit": "099c4f336",
+  "generatedAt": "2026-12-24",
   "source": "local",
   "items": [
     {
@@ -1739,8 +1739,62 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-ahk",
       "install": "pip install navig-ahk",
-      "version": "0.1.2",
+      "version": "0.1.3",
       "readme": "## Install\n\n```\npip install navig-ahk\n```"
+    },
+    {
+      "slug": "navig-alexa",
+      "name": "Alexa",
+      "kind": "plugin",
+      "discoveryMode": "marketplace",
+      "acquisitionType": "installable",
+      "surfaces": [
+        "cli"
+      ],
+      "tagline": "Alexa custom skill server — host the official skill that runs NAVIG by voice, with request verification, interaction-model generation and…",
+      "description": "Alexa custom skill server — host the official skill that runs NAVIG by voice, with request verification, interaction-model generation and a tunnel runbook",
+      "tags": [
+        "pip",
+        "alexa"
+      ],
+      "pricing": {
+        "model": "free"
+      },
+      "status": "active",
+      "repository": "https://github.com/navig-run/plugins/tree/main/navig-alexa",
+      "install": "pip install navig-alexa",
+      "version": "0.1.0",
+      "commands": [
+        "navig alexa"
+      ],
+      "readme": "## Commands\n\n- `navig alexa`\n\n## Install\n\n```\npip install navig-alexa\n```"
+    },
+    {
+      "slug": "navig-alice",
+      "name": "Alice",
+      "kind": "plugin",
+      "discoveryMode": "marketplace",
+      "acquisitionType": "installable",
+      "surfaces": [
+        "cli"
+      ],
+      "tagline": "A Yandex Dialog (навык Алисы) webhook for NAVIG, plus Yandex Station and smart-home control through api.iot.yandex.net",
+      "description": "A Yandex Dialog (навык Алисы) webhook for NAVIG, plus Yandex Station and smart-home control through api.iot.yandex.net",
+      "tags": [
+        "pip",
+        "alice"
+      ],
+      "pricing": {
+        "model": "free"
+      },
+      "status": "active",
+      "repository": "https://github.com/navig-run/plugins/tree/main/navig-alice",
+      "install": "pip install navig-alice",
+      "version": "0.1.0",
+      "commands": [
+        "navig alice"
+      ],
+      "readme": "## Commands\n\n- `navig alice`\n\n## Install\n\n```\npip install navig-alice\n```"
     },
     {
       "slug": "navig-antivirus",
@@ -1790,7 +1844,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-audio",
       "install": "pip install navig-audio",
-      "version": "0.6.4",
+      "version": "0.6.5",
       "commands": [
         "navig audio"
       ],
@@ -1872,7 +1926,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-browser",
       "install": "pip install navig-browser",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "readme": "## Install\n\n```\npip install navig-browser\n```"
     },
     {
@@ -1897,7 +1951,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-cabinet",
       "install": "pip install navig-cabinet",
-      "version": "0.3.4",
+      "version": "0.3.6",
       "commands": [
         "navig cabinet",
         "navig paperwork"
@@ -2100,7 +2154,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-devnet",
       "install": "pip install navig-devnet",
-      "version": "0.5.1",
+      "version": "0.5.2",
       "commands": [
         "navig devnet"
       ],
@@ -2133,7 +2187,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-download",
       "status": "active",
       "install": "navig store install pip:navig-download",
-      "version": "0.3.3",
+      "version": "0.3.4",
       "commands": [
         "navig dl",
         "navig download",
@@ -2163,7 +2217,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-ebay",
       "install": "pip install navig-ebay",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "commands": [
         "navig ebay"
       ],
@@ -2196,7 +2250,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-email",
       "status": "active",
       "install": "navig store install pip:navig-email",
-      "version": "0.4.8",
+      "version": "0.4.10",
       "commands": [
         "navig email",
         "navig mailroom"
@@ -2225,7 +2279,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-explore",
       "install": "pip install navig-explore",
-      "version": "0.2.3",
+      "version": "0.2.5",
       "commands": [
         "navig explore",
         "navig telegram-exports"
@@ -2286,7 +2340,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-generate",
       "status": "active",
       "install": "navig store install pip:navig-generate",
-      "version": "0.5.4",
+      "version": "0.5.6",
       "readme": "Generate images, video and audio with your own provider keys, keep the variants you like, and edit them: cut, fx, beats, tonality, sprites. Runs on its own as `navig-generate`; the shared media engine lives in `navig-media-core`\n\n## Install\n\n```\npip install navig-generate\n```"
     },
     {
@@ -2324,6 +2378,33 @@
         "navig github"
       ],
       "readme": "The full GitHub toolbox (backup, mirror, export, manage): its own navig-github command, and `navig github` inside navig\n\n## Commands\n\n- `navig github`\n\n## Install\n\n```\npip install navig-github\n```"
+    },
+    {
+      "slug": "navig-home",
+      "name": "Home",
+      "kind": "plugin",
+      "discoveryMode": "marketplace",
+      "acquisitionType": "installable",
+      "surfaces": [
+        "cli"
+      ],
+      "tagline": "One control plane for the whole home: find every device on the LAN, keep one inventory, read the Livebox DHCP truth, and drive lamps, swi…",
+      "description": "One control plane for the whole home: find every device on the LAN, keep one inventory, read the Livebox DHCP truth, and drive lamps, switches, the robot vacuum, climate, humidifier, purifier, washer, dryer, dishwasher, wake-up light, projector, scenes and speech",
+      "tags": [
+        "pip",
+        "home"
+      ],
+      "pricing": {
+        "model": "free"
+      },
+      "status": "active",
+      "repository": "https://github.com/navig-run/plugins/tree/main/navig-home",
+      "install": "pip install navig-home",
+      "version": "0.6.1",
+      "commands": [
+        "navig home"
+      ],
+      "readme": "## Commands\n\n- `navig home`\n\n## Install\n\n```\npip install navig-home\n```"
     },
     {
       "slug": "navig-matrix",
@@ -2420,7 +2501,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-menu",
       "status": "active",
       "install": "npm install -g navig-menu",
-      "version": "1.2.0",
+      "version": "1.7.0",
       "readme": "AI-first menu builder — auto-detects any project's stack and builds a premium interactive terminal menu with layouts, a plugin system, and a live settings panel. Standalone or via `navig menu`\n\n## Install\n\n```\nnpm i -g navig-menu\n```"
     },
     {
@@ -2453,7 +2534,7 @@
         "homelab-space"
       ],
       "install": "pip install navig-mini",
-      "version": "1.1.5",
+      "version": "1.1.6",
       "commands": [
         "navig mini"
       ],
@@ -2483,7 +2564,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-mobile",
       "install": "pip install navig-mobile",
-      "version": "0.10.0",
+      "version": "0.11.1",
       "commands": [
         "navig android",
         "navig ios",
@@ -2577,7 +2658,7 @@
       "repository": "https://github.com/navig-run/plugins",
       "status": "active",
       "install": "pip install navig-obs",
-      "version": "0.9.0",
+      "version": "0.9.1",
       "commands": [
         "navig obs"
       ],
@@ -2612,11 +2693,38 @@
       "repository": "https://github.com/navig-run/plugins",
       "status": "active",
       "install": "pip install navig-pentest",
-      "version": "0.1.1",
+      "version": "0.1.3",
       "commands": [
         "navig pentest"
       ],
       "readme": "The authorized-only offensive-security toolkit: passive recon (RDAP/whois, DNS, crt.sh subdomains, HTTP fingerprint), gated active recon (port scan, subdomain probe, template checks) behind a written-authorization engagement gate, plus direct active Wi-Fi verbs (monitor, capture, bounded deauth, cracking) with practical guardrails. Wired into `navig pentest` (+ `navig-warroom` / `warroom-osint` conveniences)\n\n## Commands\n\n- `navig pentest`\n\n## Install\n\n```\npip install navig-pentest\n```"
+    },
+    {
+      "slug": "navig-perplexity",
+      "name": "Perplexity",
+      "kind": "plugin",
+      "discoveryMode": "marketplace",
+      "acquisitionType": "installable",
+      "surfaces": [
+        "cli"
+      ],
+      "tagline": "Delegate independent intellectual work — research, articles, marketing copy, naming, comparisons, critique, translation — to the Perplexi…",
+      "description": "Delegate independent intellectual work — research, articles, marketing copy, naming, comparisons, critique, translation — to the Perplexity desktop app over CDP: routed model and reasoning, persistent conversations you can continue, structured results; runs on its own as `navig-perplexity`",
+      "tags": [
+        "pip",
+        "perplexity"
+      ],
+      "pricing": {
+        "model": "free"
+      },
+      "status": "active",
+      "repository": "https://github.com/navig-run/plugins/tree/main/navig-perplexity",
+      "install": "pip install navig-perplexity",
+      "version": "0.11.1",
+      "commands": [
+        "navig perplexity"
+      ],
+      "readme": "## Commands\n\n- `navig perplexity`\n\n## Install\n\n```\npip install navig-perplexity\n```"
     },
     {
       "slug": "navig-pipeline",
@@ -2679,7 +2787,7 @@
         "social-media"
       ],
       "install": "navig store install pip:navig-social",
-      "version": "0.3.3",
+      "version": "0.3.5",
       "commands": [
         "navig facebook",
         "navig fb",
@@ -2778,7 +2886,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-vault",
       "status": "active",
       "install": "pip install navig-vault   # also bundled with navig: navig vault --help",
-      "version": "0.14.4",
+      "version": "0.14.5",
       "readme": "A free, standalone, encrypted developer secrets manager (Doppler / 1Password-CLI / Infisical class). Installs without navig; shares one vault\n\n## Install\n\n```\npip install navig-vault\n```"
     },
     {
@@ -2802,7 +2910,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-video",
       "install": "pip install navig-video",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "commands": [
         "navig video"
       ],
@@ -4722,8 +4830,62 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-ahk",
           "install": "pip install navig-ahk",
-          "version": "0.1.2",
+          "version": "0.1.3",
           "readme": "## Install\n\n```\npip install navig-ahk\n```"
+        },
+        {
+          "slug": "navig-alexa",
+          "name": "Alexa",
+          "kind": "plugin",
+          "discoveryMode": "marketplace",
+          "acquisitionType": "installable",
+          "surfaces": [
+            "cli"
+          ],
+          "tagline": "Alexa custom skill server — host the official skill that runs NAVIG by voice, with request verification, interaction-model generation and…",
+          "description": "Alexa custom skill server — host the official skill that runs NAVIG by voice, with request verification, interaction-model generation and a tunnel runbook",
+          "tags": [
+            "pip",
+            "alexa"
+          ],
+          "pricing": {
+            "model": "free"
+          },
+          "status": "active",
+          "repository": "https://github.com/navig-run/plugins/tree/main/navig-alexa",
+          "install": "pip install navig-alexa",
+          "version": "0.1.0",
+          "commands": [
+            "navig alexa"
+          ],
+          "readme": "## Commands\n\n- `navig alexa`\n\n## Install\n\n```\npip install navig-alexa\n```"
+        },
+        {
+          "slug": "navig-alice",
+          "name": "Alice",
+          "kind": "plugin",
+          "discoveryMode": "marketplace",
+          "acquisitionType": "installable",
+          "surfaces": [
+            "cli"
+          ],
+          "tagline": "A Yandex Dialog (навык Алисы) webhook for NAVIG, plus Yandex Station and smart-home control through api.iot.yandex.net",
+          "description": "A Yandex Dialog (навык Алисы) webhook for NAVIG, plus Yandex Station and smart-home control through api.iot.yandex.net",
+          "tags": [
+            "pip",
+            "alice"
+          ],
+          "pricing": {
+            "model": "free"
+          },
+          "status": "active",
+          "repository": "https://github.com/navig-run/plugins/tree/main/navig-alice",
+          "install": "pip install navig-alice",
+          "version": "0.1.0",
+          "commands": [
+            "navig alice"
+          ],
+          "readme": "## Commands\n\n- `navig alice`\n\n## Install\n\n```\npip install navig-alice\n```"
         },
         {
           "slug": "navig-antivirus",
@@ -4773,7 +4935,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-audio",
           "install": "pip install navig-audio",
-          "version": "0.6.4",
+          "version": "0.6.5",
           "commands": [
             "navig audio"
           ],
@@ -4855,7 +5017,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-browser",
           "install": "pip install navig-browser",
-          "version": "0.4.0",
+          "version": "0.4.1",
           "readme": "## Install\n\n```\npip install navig-browser\n```"
         },
         {
@@ -4880,7 +5042,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-cabinet",
           "install": "pip install navig-cabinet",
-          "version": "0.3.4",
+          "version": "0.3.6",
           "commands": [
             "navig cabinet",
             "navig paperwork"
@@ -5083,7 +5245,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-devnet",
           "install": "pip install navig-devnet",
-          "version": "0.5.1",
+          "version": "0.5.2",
           "commands": [
             "navig devnet"
           ],
@@ -5116,7 +5278,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-download",
           "status": "active",
           "install": "navig store install pip:navig-download",
-          "version": "0.3.3",
+          "version": "0.3.4",
           "commands": [
             "navig dl",
             "navig download",
@@ -5146,7 +5308,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-ebay",
           "install": "pip install navig-ebay",
-          "version": "0.2.2",
+          "version": "0.2.3",
           "commands": [
             "navig ebay"
           ],
@@ -5179,7 +5341,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-email",
           "status": "active",
           "install": "navig store install pip:navig-email",
-          "version": "0.4.8",
+          "version": "0.4.10",
           "commands": [
             "navig email",
             "navig mailroom"
@@ -5208,7 +5370,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-explore",
           "install": "pip install navig-explore",
-          "version": "0.2.3",
+          "version": "0.2.5",
           "commands": [
             "navig explore",
             "navig telegram-exports"
@@ -5269,7 +5431,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-generate",
           "status": "active",
           "install": "navig store install pip:navig-generate",
-          "version": "0.5.4",
+          "version": "0.5.6",
           "readme": "Generate images, video and audio with your own provider keys, keep the variants you like, and edit them: cut, fx, beats, tonality, sprites. Runs on its own as `navig-generate`; the shared media engine lives in `navig-media-core`\n\n## Install\n\n```\npip install navig-generate\n```"
         },
         {
@@ -5307,6 +5469,33 @@
             "navig github"
           ],
           "readme": "The full GitHub toolbox (backup, mirror, export, manage): its own navig-github command, and `navig github` inside navig\n\n## Commands\n\n- `navig github`\n\n## Install\n\n```\npip install navig-github\n```"
+        },
+        {
+          "slug": "navig-home",
+          "name": "Home",
+          "kind": "plugin",
+          "discoveryMode": "marketplace",
+          "acquisitionType": "installable",
+          "surfaces": [
+            "cli"
+          ],
+          "tagline": "One control plane for the whole home: find every device on the LAN, keep one inventory, read the Livebox DHCP truth, and drive lamps, swi…",
+          "description": "One control plane for the whole home: find every device on the LAN, keep one inventory, read the Livebox DHCP truth, and drive lamps, switches, the robot vacuum, climate, humidifier, purifier, washer, dryer, dishwasher, wake-up light, projector, scenes and speech",
+          "tags": [
+            "pip",
+            "home"
+          ],
+          "pricing": {
+            "model": "free"
+          },
+          "status": "active",
+          "repository": "https://github.com/navig-run/plugins/tree/main/navig-home",
+          "install": "pip install navig-home",
+          "version": "0.6.1",
+          "commands": [
+            "navig home"
+          ],
+          "readme": "## Commands\n\n- `navig home`\n\n## Install\n\n```\npip install navig-home\n```"
         },
         {
           "slug": "navig-matrix",
@@ -5403,7 +5592,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-menu",
           "status": "active",
           "install": "npm install -g navig-menu",
-          "version": "1.2.0",
+          "version": "1.7.0",
           "readme": "AI-first menu builder — auto-detects any project's stack and builds a premium interactive terminal menu with layouts, a plugin system, and a live settings panel. Standalone or via `navig menu`\n\n## Install\n\n```\nnpm i -g navig-menu\n```"
         },
         {
@@ -5436,7 +5625,7 @@
             "homelab-space"
           ],
           "install": "pip install navig-mini",
-          "version": "1.1.5",
+          "version": "1.1.6",
           "commands": [
             "navig mini"
           ],
@@ -5466,7 +5655,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-mobile",
           "install": "pip install navig-mobile",
-          "version": "0.10.0",
+          "version": "0.11.1",
           "commands": [
             "navig android",
             "navig ios",
@@ -5560,7 +5749,7 @@
           "repository": "https://github.com/navig-run/plugins",
           "status": "active",
           "install": "pip install navig-obs",
-          "version": "0.9.0",
+          "version": "0.9.1",
           "commands": [
             "navig obs"
           ],
@@ -5595,11 +5784,38 @@
           "repository": "https://github.com/navig-run/plugins",
           "status": "active",
           "install": "pip install navig-pentest",
-          "version": "0.1.1",
+          "version": "0.1.3",
           "commands": [
             "navig pentest"
           ],
           "readme": "The authorized-only offensive-security toolkit: passive recon (RDAP/whois, DNS, crt.sh subdomains, HTTP fingerprint), gated active recon (port scan, subdomain probe, template checks) behind a written-authorization engagement gate, plus direct active Wi-Fi verbs (monitor, capture, bounded deauth, cracking) with practical guardrails. Wired into `navig pentest` (+ `navig-warroom` / `warroom-osint` conveniences)\n\n## Commands\n\n- `navig pentest`\n\n## Install\n\n```\npip install navig-pentest\n```"
+        },
+        {
+          "slug": "navig-perplexity",
+          "name": "Perplexity",
+          "kind": "plugin",
+          "discoveryMode": "marketplace",
+          "acquisitionType": "installable",
+          "surfaces": [
+            "cli"
+          ],
+          "tagline": "Delegate independent intellectual work — research, articles, marketing copy, naming, comparisons, critique, translation — to the Perplexi…",
+          "description": "Delegate independent intellectual work — research, articles, marketing copy, naming, comparisons, critique, translation — to the Perplexity desktop app over CDP: routed model and reasoning, persistent conversations you can continue, structured results; runs on its own as `navig-perplexity`",
+          "tags": [
+            "pip",
+            "perplexity"
+          ],
+          "pricing": {
+            "model": "free"
+          },
+          "status": "active",
+          "repository": "https://github.com/navig-run/plugins/tree/main/navig-perplexity",
+          "install": "pip install navig-perplexity",
+          "version": "0.11.1",
+          "commands": [
+            "navig perplexity"
+          ],
+          "readme": "## Commands\n\n- `navig perplexity`\n\n## Install\n\n```\npip install navig-perplexity\n```"
         },
         {
           "slug": "navig-pipeline",
@@ -5662,7 +5878,7 @@
             "social-media"
           ],
           "install": "navig store install pip:navig-social",
-          "version": "0.3.3",
+          "version": "0.3.5",
           "commands": [
             "navig facebook",
             "navig fb",
@@ -5761,7 +5977,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-vault",
           "status": "active",
           "install": "pip install navig-vault   # also bundled with navig: navig vault --help",
-          "version": "0.14.4",
+          "version": "0.14.5",
           "readme": "A free, standalone, encrypted developer secrets manager (Doppler / 1Password-CLI / Infisical class). Installs without navig; shares one vault\n\n## Install\n\n```\npip install navig-vault\n```"
         },
         {
@@ -5785,7 +6001,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-video",
           "install": "pip install navig-video",
-          "version": "0.4.1",
+          "version": "0.4.2",
           "commands": [
             "navig video"
           ],

@@ -121,6 +121,29 @@ def t(key: str, **fields: object) -> str:
     return shared().t(key, **fields)
 
 
+def plural_form(n: int, lang: str) -> str:
+    """The CLDR cardinal category for a whole number in the languages core ships."""
+    n = abs(int(n))
+    if lang == "ru":
+        if n % 10 == 1 and n % 100 != 11:
+            return "one"
+        if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+            return "few"
+        return "many"
+    if lang == "fr":
+        return "one" if n < 2 else "many"
+    return "one" if n == 1 else "many"
+
+
+def t_n(key: str, n: int, **fields: object) -> str:
+    """A counted string: ``<key>.one`` / ``.few`` / ``.many`` picked by *n*, ``{n}`` filled.
+
+    Every locale carries all three forms (``few`` repeats ``many`` where the language has
+    no such form), so a missing translation can never show a raw key.
+    """
+    return t(f"{key}.{plural_form(n, current_language())}", n=n, **fields)
+
+
 def t_in(lang: str, key: str) -> str:
     """Shortcut for ``shared().t_in(...)``."""
     return shared().t_in(lang, key)

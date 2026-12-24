@@ -168,10 +168,34 @@ def _identity(gw) -> dict:
     return {"port": port, "canonical": recorded is None or recorded == port}
 
 
+_RELEASE_IDENTITY: dict | None = None
+
+
+def _release_identity() -> dict:
+    """``version`` + ``release`` of the code serving this request — the update health gate's proof.
+
+    A slot apply restarts the unit and polls ``/health`` until it reports the release it just
+    installed; without this an OLD process still answering (a supervisor that never really
+    restarted) would pass as the new one. Computed once per process: the code cannot change
+    under a running interpreter.
+    """
+    global _RELEASE_IDENTITY
+    if _RELEASE_IDENTITY is None:
+        try:
+            from navig.update.identity import local_identity  # noqa: PLC0415
+
+            ident = local_identity()
+            _RELEASE_IDENTITY = {k: ident[k] for k in ("version", "release") if ident.get(k)}
+        except Exception:  # noqa: BLE001 — identity is never worth failing health over
+            _RELEASE_IDENTITY = {}
+    return dict(_RELEASE_IDENTITY)
+
+
 def _health(gw):
     async def h(r):
         payload = {"status": "ok", "timestamp": datetime.now().isoformat()}
         payload.update(_identity(gw))
+        payload.update(_release_identity())
         return json_ok(payload)
 
     return h

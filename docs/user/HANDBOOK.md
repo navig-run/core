@@ -3078,6 +3078,42 @@ NAVIG uses a **ConnectionAdapter** pattern for unified command execution:
 
 System maintenance and cleanup tasks.
 
+### `navig update` — updating NAVIG itself
+
+Core and plugins update **together**. On a runtime supervised by a per-user systemd unit
+(a server or the outpost brain) every `navig update run` is a **release slot**: the new
+core plus every installed plugin is built into a fresh venv under
+`~/.navig/runtime/releases/`, smoke-tested, swapped in atomically, and kept only if the
+daemon comes back healthy on it — otherwise the previous release is restored
+automatically. Elsewhere the install is in place, verified against the expected version,
+and rolled back to a pre-update snapshot on failure.
+
+| Command | What it does |
+|---|---|
+| `navig update check [--host H] [--channel C]` | current vs latest (no changes); exit 1 when the source cannot answer |
+| `navig update run [--host H] [--channel C]` | apply (slots: stage → smoke → swap → health gate → rollback on failure) |
+| `navig update run --upgrade-deps` | also move third-party packages to their newest versions (default: keep the live ones) |
+| `navig update status` | version, channel, live release slot, previous slot |
+| `navig update rollback previous` | swap back to the previous release slot, health-gated |
+| `navig update build --host H` | build a wheelhouse: core + H's plugins from a clean `origin/main` |
+| `navig update push --host H` | copy it to H, hash-checked; refuses a build older than what H runs |
+| `navig update prune [--legacy]` | delete old slots / wheelhouses (never the live or previous one) |
+| `navig update system [--host H]` | read-only: pending OS packages (security), reboot-required, unpinned images |
+| `navig plugin outdated` | installed plugins behind their channel |
+
+Channels (`update.channel`): `stable` (PyPI, default), `beta`, `nightly`, and
+`wheelhouse` — builds of a labs commit, compared by commit rather than version. The
+daemon's `release_updates` monitor checks once a day and sends one `update_available`
+notice per new release; it never applies anything. Shipping to the brain:
+`docs/dev/outpost-brain-update.md`.
+
+```bash
+navig update check
+navig update run                       # health-gated, rolls back by itself
+navig update build --host outpost && navig update push --host outpost
+navig update system --host outpost --json
+```
+
 ### `navig host maintenance`
 
 Show system information for the active host (OS, uptime, disk, memory).
@@ -6082,18 +6118,47 @@ cash register, reminders with a chime. Add the bot to the channel as an admin wi
 messages", then:
 
 ```bash
-navig notify route set sale 4466964318        # the id the Telegram app shows, -100… or @name
+navig notify route set sale 1234567890        # the id the Telegram app shows, -100… or @name
 navig notify route set reminder 4425457788
 navig notify route test sale                  # posts a test there — set the chat's sound now
 navig notify route sound sales_digest off     # off = silent (the default for the daily summary)
 navig notify route list                       # where each type lands, and whether it rings
 navig notify route clear sale                 # back to your DM
+navig notify route set report 1234567890/12   # one topic of a forum group (chat/topic)
 ```
 
 Or in the Mini App: Notifications → **Telegram chats**. If a routed chat stops accepting
 posts, the message comes to your DM with a note saying why, and the deck feed records it. A
 post in the reminder channel (`dentist friday 9am #health`) becomes a task with a reminder;
 the bot replies silently with what it scheduled.
+
+**Quieten one source without losing it.** In NAVIG OS → Settings → Notifications (or the Mini
+App → Notifications → **Sources**), each kind of message can be paused, collected into a daily
+digest, sent only when something changed, or limited to once every few hours. Everything is
+still recorded in the Feed, and nothing held is replayed later. "Why did I get this?" on a Feed
+row lists the rules that decided it. The full order of the rules, and what each source offers,
+is in `docs/telegram-notifications.md`.
+
+```bash
+navig notify preview                     # what each kind looks like, with made-up text
+navig notify preview tasks_due           # just one
+navig notify preview --out samples.html  # one searchable page
+```
+
+**One card per host problem.** A watcher script that reports a failing host over and over should
+call `incident`, not `send`. The first report sends one message; later ones update it, and a new
+failing check or a higher priority alerts again. `--ok` closes it with one recovery message.
+
+```bash
+navig notify incident web-1 --check "nginx=restarting 12" --check "disk=91%"
+navig notify incident web-1 --ok
+```
+
+`--check` takes a name, `name=detail`, or `name=restarting N`; repeat it for each failing check.
+`--reporter` separates two watchers of the same host, `--priority` is low, normal, high or
+critical, and `--json` prints the incident. It exits 1 when Telegram did not take the message.
+Acknowledge on the card means you have seen it and Snooze holds the reminders; only a healthy
+report closes it.
 
 **Alerts that must wake you: Pushover.** Telegram can't ring on silent or repeat. Pushover's
 emergency priority does both — it re-alerts every minute until you tap Acknowledge. Create an

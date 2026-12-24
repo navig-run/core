@@ -184,3 +184,26 @@ def test_a_markdown_body_does_not_arrive_with_its_asterisks():
     assert "**" not in html
     assert "`" not in html
     assert "LE MOTIF:" in html
+
+
+# ── a push receipt says what is known, not what is hoped ────────────────────
+
+
+def _autofix(body: str) -> str:
+    from navig.notify.presenters import present
+
+    return present("autofix", "Autofix", body, {})[1]
+
+
+def test_zero_tests_is_reported_as_no_result(monkeypatch):
+    from navig.core import i18n
+
+    monkeypatch.setattr(i18n, "current_language", lambda: "en")
+    text = _autofix("autofix/crash-1 \u00b7 tests=0 \u00b7 commit=0123456789abcdef")
+    assert "no test results reported" in text.lower()
+    assert "tests=0" not in text
+    assert "01234567" in text and "0123456789abcdef" not in text
+
+
+def test_an_unknown_autofix_shape_is_left_alone():
+    assert _autofix("Something else happened") == "Something else happened"

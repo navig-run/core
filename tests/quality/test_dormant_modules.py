@@ -32,6 +32,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = [pytest.mark.xdist_group("whole_tree_ast_2"), pytest.mark.timeout(300)]
+
 _CORE_NAVIG = Path(__file__).resolve().parents[2] / "navig"
 
 # module path (relative to core/navig) -> public names that would signal a live caller

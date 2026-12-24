@@ -17,8 +17,20 @@ def run_version(json_output: bool = False) -> None:
     from navig.cli._callbacks import _get_hacker_quotes
 
     if json_output:
+        try:
+            from navig.update.identity import local_identity
+
+            ident = local_identity()
+        except Exception:  # noqa: BLE001 — version output must never fail
+            ident = {}
         info = {
             "navig_version": __version__,
+            # `version` is what `navig update` reads on a remote node; before it existed the
+            # checker saw "unknown" and called every remote host up to date.
+            "version": __version__,
+            "release": ident.get("release"),
+            "commit": ident.get("commit"),
+            "layout": ident.get("layout"),
             "python_version": sys.version.split()[0],
             "platform": platform.system(),
             "platform_release": platform.release(),
@@ -175,6 +187,29 @@ def run_upgrade(check: bool = False, force: bool = False) -> None:
 
     is_git = _is_navig_git_checkout(src_dir)
 
+    # One engine behind every verb: on a slot runtime (the outpost brain) an upgrade is a
+    # staged, health-gated release with automatic rollback — never an in-place pip install
+    # into the venv the daemon is running from.
+    if not check and not is_git:
+        try:
+            from navig.config import get_config_manager
+            from navig.update.lifecycle import UpdateEngine
+            from navig.update.sources import engine_inputs
+
+            source, _channel, cfg = engine_inputs(get_config_manager(), None)
+            slotted = UpdateEngine([], source=source, remote_ops=object(), config=cfg)._slot_manager()
+        except Exception:  # noqa: BLE001 — detection failing must not block the classic path
+            slotted = None
+        if slotted is not None:
+            _con.print("[cyan]▶[/cyan] Release-slot runtime — delegating to [bold]navig update run[/bold]")
+            from navig.commands.update import update_run
+
+            update_run(host=None, group=None, all_hosts=False, channel=None, force=force,
+                       dry_run=False, no_rollback=False, no_restart=False, skip_backup=False,
+                       drop=[], allow_dropping_patches=False, upgrade_deps=False, no_detach=False, result_file=None,
+                       json_out=False)
+            return
+
     # ------------------------------------------------------------------ check
     if check:
         if is_git:
@@ -191,10 +226,26 @@ def run_upgrade(check: bool = False, force: bool = False) -> None:
             except Exception as exc:
                 _con.print(f"[dim]Could not read git info: {exc}[/dim]")
         else:
-            _con.print(f"[green]✓[/green] NAVIG v{__version__}")
-            _con.print(
-                "[dim]Run [bold]navig upgrade[/bold] to upgrade to the latest release.[/dim]"
-            )
+            # Ask the update source for real — this used to print the local version only.
+            latest, err = None, None
+            try:
+                from navig.config import get_config_manager
+                from navig.update.sources import engine_inputs
+
+                source, _ch, _cfg = engine_inputs(get_config_manager(), None)
+                latest = source.latest_version()
+            except Exception as exc:  # noqa: BLE001 — report it, never pretend to be current
+                err = str(exc)[:160]
+            if err:
+                _con.print(f"[yellow]⚠[/yellow] NAVIG v{__version__} — could not check for updates: {err}")
+                raise SystemExit(1)
+            from navig.update.models import _version_lt
+
+            if latest and _version_lt(__version__, latest):
+                _con.print(f"[yellow]▲[/yellow] NAVIG v{__version__} → [bold cyan]v{latest}[/bold cyan] available")
+                _con.print("[dim]Run [bold]navig upgrade[/bold] (or navig update run) to apply it.[/dim]")
+            else:
+                _con.print(f"[green]✓[/green] NAVIG v{__version__} is the latest ({source.label})")
         return
 
     # ---------------------------------------------------------------- upgrade

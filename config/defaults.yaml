@@ -382,13 +382,32 @@ identity:
 
 # Self-update system (navig update)
 update:
-  # Default release channel: stable | beta | nightly
+  # Default release channel: stable | beta | nightly | wheelhouse
+  #   wheelhouse = wheels built from a labs commit (`navig update build` / `push`),
+  #   compared by commit, not version (every build between two tags says the same version).
   channel: stable
   # Version source used to discover latest available release
   source:
-    type: pypi        # pypi | github | git-repo | artifact-url | local-file
+    type: pypi        # pypi | github | git-repo | artifact-url | local-file | wheelhouse
     package: navig    # PyPI package name (used when type=pypi)
-  # Pin previous version before installing so rollback is possible
+  # Release slots (systemd-supervised runtimes, e.g. the outpost brain): every update
+  # builds core + all installed plugins into a fresh venv under <runtime>/releases/,
+  # smoke-tests it, swaps it in atomically and keeps it only if the daemon comes back
+  # healthy — otherwise the previous release is restored automatically.
+  #   auto = use slots when the runtime is a per-user systemd unit · off = never
+  slots: auto
+  # Release slots kept on disk (the live one + the previous one at minimum)
+  keep_releases: 2
+  # How long the daemon has to prove the new release healthy (seconds)
+  health_timeout_s: 90
+  # Commands run against a staged release before it goes live (post_stage, with
+  # $NAVIG_STAGE_VENV / $NAVIG_STAGE_SITE_PACKAGES) or right after the swap (post_swap).
+  # Use them to re-apply local patches; a slot refuses to drop patched files silently.
+  hooks: {}
+  # .path units to re-arm after a swap (they watch files inside the venv)
+  rearm_units: []
+  # In-place installs: snapshot the installed set before installing, so rollback
+  # restores it (`--skip-backup` skips the snapshot)
   backup_before_update: true
   # Max entries kept in update_history.jsonl
   history_keep: 50

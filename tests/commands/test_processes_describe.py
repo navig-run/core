@@ -387,6 +387,10 @@ def test_summarize_by_role_groups_and_counts():
     assert gate["kinds"] == {"ci-local": 1, "ci-push": 1}
 
 
+# Enumerates the live process table (17 s idle on 2026-12-23; over the old 30 s per-test
+# ceiling on the loaded runner, main-integration run 51328836046). Hang guard, not a
+# load guard.
+@pytest.mark.timeout(180)
 def test_machine_summary_shape_and_ranking():
     m = P.machine_summary(top=3, cpu_interval=0)
     for key in ("cpu_percent", "ram_total_gb", "ram_free_gb", "commit_used_gb", "commit_total_gb", "processes", "families"):

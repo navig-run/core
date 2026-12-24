@@ -31,7 +31,11 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 import navig
+
+pytestmark = [pytest.mark.xdist_group("whole_tree_ast_2"), pytest.mark.timeout(300)]
 
 PKG_ROOT = Path(navig.__file__).resolve().parent
 

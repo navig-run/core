@@ -26,10 +26,19 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 import navig.console_helper as ch
 
 CORE = Path(__file__).resolve().parents[2] / "navig"
 PLUGINS = CORE.parents[1] / "plugins"
+
+# Whole-tree AST guard: it parses every .py under core and every navig-* plugin
+# (3,235 files, 18 s idle on 2026-12-23 — over 30 s on the loaded runner, where the
+# core profile's per-test ceiling then failed it as TestTimeout). Pinned to one xdist
+# worker with its own ceiling, like the other whole-tree guards
+# (tests/quality/test_heavy_tree_guards_are_pinned.py).
+pytestmark = [pytest.mark.xdist_group("whole_tree_ast_1"), pytest.mark.timeout(300)]
 
 
 def _exists(name: str) -> bool:

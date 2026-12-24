@@ -17,6 +17,9 @@ import base64
 
 import pytest
 
+# Loaded before the fixture below replaces ``check_url``: the proxy binds that name on import, so a
+# first import during a test would leave it unchecked for the rest of the process.
+import navig.browser.egress  # noqa: F401
 from navig.agent.tools import browser_session as bs
 from navig.agent.tools.browser_tools import BrowserTool, parse_commands
 
@@ -74,7 +77,9 @@ def _fake_browser(monkeypatch):
     """Patch the controller factory + reset session state around each test."""
     created: list[FakeController] = []
 
-    async def _fake_open(stealth: bool = False, cdp_url: str | None = None) -> FakeController:
+    async def _fake_open(
+        stealth: bool = False, cdp_url: str | None = None, proxy: str | None = None
+    ) -> FakeController:
         c = FakeController()
         c.cdp_url = cdp_url  # record how the session was opened (attach vs headless)
         created.append(c)

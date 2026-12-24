@@ -378,6 +378,25 @@ def test_doctor_does_not_offer_fix_for_an_incomplete_install(tmp_path, monkeypat
     assert "fix" not in [key for key, _ in space_mod._doctor_menu_options(diag)]
 
 
+def test_absent_media_tools_are_not_offered_as_a_fix(tmp_path, monkeypatch):
+    """--fix cannot install ffmpeg or whisper; the media rows must warn without promising
+    a repair. (The full doctor test caught this only on a runner missing whisper.)"""
+    from navig.commands import space as space_mod
+
+    global_cfg = tmp_path / "global"
+    monkeypatch.setattr(
+        "navig.commands.space.get_config_manager", lambda: _FakeConfigManager(global_cfg)
+    )
+    assert runner.invoke(space_app, ["init", "studio"]).exit_code == 0
+    space = global_cfg / "spaces" / "studio"
+
+    monkeypatch.setattr(space_mod.shutil, "which", lambda name: None)
+    diag = space_mod._diagnose_space(space, "studio")
+    media = next(g for g in diag["groups"] if g["name"] == "Media tools")["checks"]
+    assert [c["status"] for c in media] == ["warn", "warn"], media
+    assert all(c.get("action") != "fix" for c in media), media
+
+
 def test_space_init_scaffolds_the_distillery_when_the_template_ships(tmp_path):
     """The happy path the wheel now delivers: the /inbox skill + library land in the space."""
     dest = tmp_path / "proj"

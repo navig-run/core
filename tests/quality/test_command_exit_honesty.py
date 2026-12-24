@@ -65,6 +65,10 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
+pytestmark = [pytest.mark.xdist_group("whole_tree_ast_2"), pytest.mark.timeout(300)]
+
 COMMANDS = Path(__file__).resolve().parents[2] / "navig" / "commands"
 # Plugins ship CLI verbs too (`navig games doctor`, `navig github status`, …), so the
 # same rule has to reach them or the last un-guarded command surface stays un-guarded.

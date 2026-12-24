@@ -250,7 +250,7 @@ async def test_local_site_up_then_down_then_up_announces_each_edge_once(
         assert len(env.rec.alerts) == 2
         recovery = env.rec.alerts[1]
         assert recovery.data["event_type"] == "site_up"
-        assert recovery.title.startswith("Site up")
+        assert recovery.title.startswith("✅ Site up")
         assert recovery.data["tidy"] == "status"
         assert store.load_alert_states()[("web", "site")]["state"] == "cleared"
 

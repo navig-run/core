@@ -134,6 +134,8 @@ def test_install_sh_dry_run(bash_cmd):
 
 def test_install_ps1_dry_run(pwsh_cmd):
     """Ensure install.ps1 runs successfully in dry-run mode."""
+    if sys.platform != "win32":
+        pytest.skip("install.ps1 is a Windows installer: $env:USERPROFILE and the registry do not exist on Linux")
     if not pwsh_cmd:
         pytest.skip("powershell not found")
     assert INSTALL_PS1.exists(), "install.ps1 not found"
@@ -353,6 +355,8 @@ def test_install_sh_profile_branch_keeps_the_base_daemon_path():
 
 def test_install_ps1_profile_flag_dry_run(pwsh_cmd):
     """`-Profile server -DryRun` previews the profile and touches nothing."""
+    if sys.platform != "win32":
+        pytest.skip("install.ps1 is a Windows installer: $env:USERPROFILE and the registry do not exist on Linux")
     if not pwsh_cmd:
         pytest.skip("powershell not found")
     result = run_cmd(
@@ -374,6 +378,8 @@ def test_install_ps1_profile_flag_dry_run(pwsh_cmd):
 
 
 def test_install_ps1_without_profile_has_no_profile_row(pwsh_cmd):
+    if sys.platform != "win32":
+        pytest.skip("install.ps1 is a Windows installer: $env:USERPROFILE and the registry do not exist on Linux")
     if not pwsh_cmd:
         pytest.skip("powershell not found")
     result = run_cmd(

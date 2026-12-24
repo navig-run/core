@@ -114,7 +114,6 @@ KNOWN_UNWIRED: dict[str, str] = {
     # is a product call for its owning module, not for this guard.
     "_format_bridge_status": "Bridge Grid status line, localized; no /bridge caller yet",
     "_floor_title": "localized habit floor title; the card still reads FLOOR_TITLE directly",
-    "_media_line": "approval-card media summary line; the card builds its own today",
     # Reaction Intelligence, retired on purpose: `_process_update` now does
     # `if update.get("message_reaction"): return` with "replaced by reply keywords
     # (see navig.telegram.reply_actions)". The module's own header asserted both

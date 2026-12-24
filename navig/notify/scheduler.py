@@ -64,10 +64,23 @@ def _due_briefings(last_check: datetime, now: datetime, times: list[str]) -> lis
     return due
 
 
+def _local_now() -> tuple[datetime, str]:
+    """Naive wall-clock time where the operator is, and the zone it was read in.
+
+    Briefing times are what the operator typed, so they are read on their clock and not
+    on the server's (:mod:`navig.notify.clock`)."""
+    from navig.notify import clock
+
+    z = clock.zone()
+    if z.source == "system":
+        return datetime.now(), z.name
+    return clock.local_now().replace(tzinfo=None), z.name
+
+
 async def _loop(gateway) -> None:
     # Anchor for the briefing window; seeded to now so a restart doesn't replay
     # briefing times that already passed today. Advanced every tick below.
-    last_check = datetime.now()
+    last_check, zone_name = _local_now()
     while True:
         # 1) Keep the inbound SMS webhook in sync with the public URL.
         try:
@@ -80,7 +93,11 @@ async def _loop(gateway) -> None:
         # 2) Fire scheduled briefings — window-based so a slow tick can't skip a
         #    minute (see _due_briefings). One dispatch per tick even if several
         #    times fall in the same window (e.g. after a long stall).
-        now = datetime.now()
+        now, current_zone = _local_now()
+        if current_zone != zone_name:
+            # The operator moved the clock, time did not pass: start the window afresh
+            # instead of firing every briefing the jump appears to cover.
+            zone_name, last_check = current_zone, now
         if now < last_check and last_check - now > _MAX_BACKWARD_HOLD:
             # A large backwards correction (NTP / manual fix of a wrong clock): holding
             # the anchor would suppress every briefing until wall time caught up. Re-seed
@@ -120,6 +137,16 @@ async def _loop(gateway) -> None:
             except Exception:
                 logger.debug("notify: briefing tick failed", exc_info=True)
             last_check = now  # advance the window every tick, even on error
+
+        # 2b) Host incidents waiting for quiet hours, a retry or the end of a snooze, and
+        #     the daily digest of sources set to "digest".
+        try:
+            from navig.notify import digest, incidents
+
+            await incidents.tick()
+            await asyncio.to_thread(digest.flush)
+        except Exception:
+            logger.warning("notify: incident/digest tick failed", exc_info=True)
 
         # 3) Email-ops: filter→notify on new mail + scheduled email briefings.
         # Lives in the optional navig-email plugin; the import is soft (skipped

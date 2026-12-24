@@ -25,7 +25,11 @@ import ast
 import textwrap
 from pathlib import Path
 
+import pytest
+
 import navig
+
+pytestmark = [pytest.mark.xdist_group("whole_tree_ast_1"), pytest.mark.timeout(300)]
 
 PKG = Path(navig.__file__).resolve().parent
 

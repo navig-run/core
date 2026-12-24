@@ -185,7 +185,7 @@ async def test_disk_edge_emits_warning_once_then_a_paired_all_clear(env, monkeyp
     await _drain(env.queue)
     assert len(env.rec.alerts) == 2
     recovery = env.rec.alerts[1]
-    assert recovery.title.startswith("Disk space OK")
+    assert recovery.title.startswith("✅ Disk space OK")
     assert recovery.data["event_type"] == "host_disk_ok"
     assert recovery.data["tidy"] == "status"
     assert store.load_alert_states()[("nas", "disk")]["state"] == "cleared"

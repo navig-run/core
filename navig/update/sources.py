@@ -236,6 +236,52 @@ class LocalFileSource(_BaseSource):
 
 
 # ---------------------------------------------------------------------------
+# Wheelhouse (wheels built from one commit — see navig.update.wheelhouse)
+# ---------------------------------------------------------------------------
+
+
+class WheelhouseSource(_BaseSource):
+    """The newest verified wheelhouse under *root* (default ``~/.navig/wheelhouse``).
+
+    ``latest_version()`` is the core version; ``latest_manifest()`` is the whole set, which
+    the checker uses to compare COMMITS — every build between two tags says "3.34.0".
+    """
+
+    def __init__(self, root: str | None = None):
+        self._root = root
+
+    @property
+    def label(self) -> str:
+        return "wheelhouse"
+
+    def latest_manifest(self):
+        from pathlib import Path
+
+        from navig.update.wheelhouse import WheelhouseError, latest_manifest, verify
+
+        root = Path(self._root).expanduser() if self._root else None
+        manifest = latest_manifest(root)
+        if manifest is None:
+            where = self._root or "~/.navig/wheelhouse"
+            raise SourceError(f"no wheelhouse in {where} — build one: navig update build")
+        try:
+            verify(manifest)
+        except WheelhouseError as exc:
+            raise SourceError(f"wheelhouse {manifest.id} failed verification: {exc}") from exc
+        return manifest
+
+    def latest_version(self) -> str:
+        return self.latest_manifest().core_version
+
+
+def source_manifest(source: _BaseSource):
+    """The wheelhouse manifest behind *source*, or None for a version-only source."""
+    if isinstance(source, WheelhouseSource):
+        return source.latest_manifest()
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
 
@@ -243,6 +289,12 @@ class LocalFileSource(_BaseSource):
 def build_source(cfg: dict[str, Any], channel: str = "stable") -> _BaseSource:
     """Construct a source from a config dict (from defaults.yaml ``update.source``)."""
     src_type = (cfg.get("type") or "pypi").lower()
+
+    # The wheelhouse channel overrides the configured source: it is a different thing to
+    # track (builds of a commit), not a different place to ask for releases.
+    if channel == "wheelhouse" or src_type == "wheelhouse":
+        root = cfg.get("wheelhouse_dir") or (cfg.get("path") if src_type == "wheelhouse" else None)
+        return WheelhouseSource(root=root)
 
     if src_type == "pypi":
         return PyPISource(package=cfg.get("package", "navig"), channel=channel)
@@ -261,5 +313,21 @@ def build_source(cfg: dict[str, Any], channel: str = "stable") -> _BaseSource:
 
     raise ValueError(
         f"Unknown update source type: '{src_type}'. "
-        "Valid: pypi, github, git-repo, artifact-url, local-file"
+        "Valid: pypi, github, git-repo, artifact-url, local-file, wheelhouse"
     )
+
+
+def engine_inputs(cm: Any, channel: str | None = None) -> tuple[_BaseSource, str, dict[str, Any]]:
+    """``(source, channel, update_config)`` — one resolution for check / run / status / monitor.
+
+    The channel comes from *channel*, else ``update.channel`` (default ``stable``);
+    ``wheelhouse`` selects the commit-built wheelhouse regardless of ``update.source``.
+    """
+    cfg = cm.get("update", {}) or {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    resolved = (channel or cfg.get("channel") or "stable").strip().lower()
+    src_cfg = cfg.get("source") or {"type": "pypi", "package": "navig"}
+    if isinstance(src_cfg, str):
+        src_cfg = {"type": src_cfg}
+    return build_source(src_cfg, resolved), resolved, cfg

@@ -81,11 +81,57 @@ def gateway_mesh_token(gateway: Any) -> str | None:
     return None
 
 
+#: Request key under which a node credential's node_id is recorded by
+#: :func:`require_bearer_auth`. Runtime mission routes read it through
+#: :func:`node_principal` so a node can only act on its own queue.
+NODE_PRINCIPAL_KEY = "navig.node_principal"
+
+
+def node_tokens(gateway: Any) -> dict[str, str]:
+    """node_id -> bearer token from ``gateway.auth.node_tokens``.
+
+    A node credential exists so a worker machine can claim and complete *its own*
+    missions without holding the installation-wide operator token. Read at request
+    time, from the live config manager first — the same boot-order reason as
+    :func:`gateway_mesh_token`. Malformed entries (non-string id or token, empty
+    values) are ignored rather than guessed at.
+    """
+    cm = getattr(gateway, "config_manager", None)
+    sources: list[Any] = [
+        getattr(cm, "global_config", None),
+        getattr(getattr(gateway, "config", None), "raw_gateway_cfg", None),
+    ]
+    for raw in sources:
+        if not isinstance(raw, dict):
+            continue
+        section = raw.get("gateway") if isinstance(raw.get("gateway"), dict) else raw
+        auth = section.get("auth") if isinstance(section, dict) else None
+        tokens = auth.get("node_tokens") if isinstance(auth, dict) else None
+        if not isinstance(tokens, dict):
+            continue
+        return {
+            node_id: token
+            for node_id, token in tokens.items()
+            if isinstance(node_id, str) and node_id and isinstance(token, str) and token
+        }
+    return {}
+
+
+def node_principal(request: Any) -> str | None:
+    """The node_id this request authenticated as, or ``None`` for the operator token."""
+    try:
+        value = request.get(NODE_PRINCIPAL_KEY)
+    except (AttributeError, TypeError):
+        return None
+    return value if isinstance(value, str) and value else None
+
+
 def require_bearer_auth(
     request: web.Request,
     gateway: Any,
     allow_anonymous: bool = False,
     extra_tokens: tuple[str | None, ...] = (),
+    allow_node_credentials: bool = False,
 ) -> web.Response | None:
     """Return 401/503 response when no accepted credential is presented.
 
@@ -101,6 +147,10 @@ def require_bearer_auth(
             if NO credential is configured at all (no admin token and no
             extras) the request still fails closed with 503, exactly as
             before (Gate 0).
+        allow_node_credentials: Also accept a per-node token from
+            ``gateway.auth.node_tokens``. Only the runtime mission routes opt in;
+            every admin route stays operator-only. On a match the node_id is
+            stored on the request under :data:`NODE_PRINCIPAL_KEY`.
     """
     token = getattr(getattr(gateway, "config", None), "auth_token", None)
     accepted: list[str] = []
@@ -109,8 +159,9 @@ def require_bearer_auth(
     for extra in extra_tokens:
         if isinstance(extra, str) and extra:
             accepted.append(extra)
+    nodes = node_tokens(gateway) if allow_node_credentials else {}
 
-    if not accepted:
+    if not accepted and not nodes:
         if allow_anonymous:
             return None  # local-only endpoints (e.g. the Rust bridge) opt in explicitly
         # The gateway mints and persists a token at startup (`server._ensure_auth_token`),
@@ -142,6 +193,10 @@ def require_bearer_auth(
         return json_error_response("Invalid bearer token", status=401, code="unauthorized")
     for candidate in accepted:
         if hmac.compare_digest(provided, candidate):
+            return None
+    for node_id, candidate in nodes.items():
+        if hmac.compare_digest(provided, candidate):
+            request[NODE_PRINCIPAL_KEY] = node_id
             return None
     return json_error_response("Invalid bearer token", status=401, code="unauthorized")
 

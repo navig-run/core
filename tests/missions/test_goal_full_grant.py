@@ -526,7 +526,7 @@ async def test_opening_a_session_never_asks_the_plugin_for_a_persistent_profile(
 
     opened: list[tuple] = []
 
-    async def fake_open(stealth, cdp_url=None):
+    async def fake_open(stealth, cdp_url=None, proxy=None):
         opened.append((stealth, cdp_url))
         return SimpleNamespace(_context=_FakeContext(), is_running=True)
 

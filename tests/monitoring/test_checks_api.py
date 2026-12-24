@@ -776,8 +776,12 @@ def test_the_shell_recipes_are_the_originals_byte_for_byte() -> None:
 
 
 def test_the_check_names_the_api_accepts() -> None:
-    assert checks.VALID_CHECKS == ("resources", "disk", "services", "network", "http", "cert")
+    assert checks.VALID_CHECKS == (
+        "resources", "disk", "services", "network", "http", "cert", "packages", "containers",
+    )
     assert checks.HOST_CHECKS == ("resources", "disk", "services", "network")
+    # Update visibility is opt-in by name: "is the host healthy" never runs apt.
+    assert checks.UPDATE_CHECKS == ("packages", "containers")
     assert checks.DEFAULT_CHECKS == checks.HOST_CHECKS
 
 

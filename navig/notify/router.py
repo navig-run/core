@@ -21,10 +21,9 @@ a per-channel summary so the UI / test button can show what happened.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
 from typing import Any
 
-from navig.notify import feed, prefs
+from navig.notify import feed, policy, prefs
 from navig.notify.types import emoji_for_type
 
 logger = logging.getLogger("navig.notify")
@@ -77,27 +76,26 @@ def format_telegram_html(type_key: str, title: str, body: str = "") -> str:
     return f"{header}\n\n{body_html}" if body_html else header
 
 
-def _in_quiet_hours(hour: int, start: int, end: int) -> bool:
-    if start == end:
-        return False
-    if start < end:
-        return start <= hour < end
-    return hour >= start or hour < end  # wraps midnight
+def _alert_resolution(
+    type_key: str, title: str, body: str, data: dict[str, Any] | None = None
+) -> tuple[str, bool]:
+    """``(key, already acknowledged)`` for an alert, or ``("", False)`` for anything else.
 
+    A condition a person has already seen must not be announced again on the monitor's
+    next run; the Acknowledge button on the card is what records that. A producer that
+    knows which condition this is names it in ``data["alert_key"]`` (stable across
+    readings, forgotten on recovery); otherwise the key is the alert's own words, so a
+    *different* alert still arrives while the same one stays quiet.
 
-def _alert_resolution(type_key: str, title: str, body: str) -> tuple[str, bool]:
-    """``(key, already resolved)`` for an alert, or ``("", False)`` for anything else.
-
-    An alert is a condition, and a condition a person has already cleared must not be
-    announced again on the monitor's next run — the Resolve button on the card is what
-    records that. The key is the alert's own words, so a *different* alert still
-    arrives while the same one stays quiet.
+    A recovery and an incident card have no such key: there is nothing left to
+    acknowledge on the first, and the second carries its own buttons.
     """
     from navig.notify import acks, notify_card
 
-    if not notify_card.resolvable(type_key):
+    data = data or {}
+    if data.get("recovery") or data.get("incident") or not notify_card.resolvable(type_key):
         return "", False
-    key = acks.key_for(title, body)
+    key = str(data.get("alert_key") or "") or acks.key_for(title, body)
     return key, acks.acknowledged(key)
 
 
@@ -132,6 +130,7 @@ class NotificationRouter:
         links: list[dict[str, Any]] | None = None,
         actions: list[dict[str, Any]] | None = None,
         source: str = "navig",
+        reuse_feed_id: str | None = None,
     ) -> dict[str, Any]:
         """Record a notification in the Feed, then fan it out to its enabled channels.
 
@@ -159,8 +158,22 @@ class NotificationRouter:
         same bag sold twice at $19.99 — so keying those on the text alone would swallow
         the second one. Producers without an identity keep the text key, which is what
         stops five taps on a test button from ringing five times.
+
+        ``reuse_feed_id`` retries a message that is already in the Feed (it was held or
+        refused): no second row, no second bell — only the outbound channels run.
+
+        The result's ``telegram`` (``{outcome, rule, …}``) says what happened to the
+        Telegram copy: accepted | failed | suppressed | unknown | not_routed.
         """
-        record_data = dict(data or {})
+        data = dict(data or {})
+        if type_key == "system_alert" and not data.get("incident") and only_channels is None:
+            grouped = await self._as_incident(title, body, priority)
+            if grouped is not None:
+                return grouped
+        from navig.notify import presenters
+
+        title, body, data = presenters.present(type_key, title, body, data)
+        record_data = dict(data)
         for key, value in (("media", media), ("links", links), ("actions", actions)):
             if value:
                 record_data[key] = value
@@ -174,7 +187,10 @@ class NotificationRouter:
                 skipped="master_off",
             )
             await self._announce(item, alert=False)
-            return {"type": type_key, "skipped": "master_off", "channels": [], "feed_id": item.get("id")}
+            return {
+                "type": type_key, "skipped": "master_off", "channels": [], "feed_id": item.get("id"),
+                "telegram": {"outcome": "suppressed", "rule": "master"},
+            }
 
         channels = prefs.enabled_channels(type_key)
 
@@ -199,24 +215,12 @@ class NotificationRouter:
         if only_channels is not None:
             channels = [c for c in channels if c in only_channels]
 
-        # Quiet hours: keep the silent in-app deck channel, mute the noisy
-        # outbound channels for anything below CRITICAL — except a Pushover
-        # EMERGENCY: the operator chose that type + priority as "must wake me", and
-        # quiet hours silencing it would make "never miss" mean "miss at night".
-        if (
-            settings["quiet_hours_enabled"]
-            and priority != "critical"
-            and _in_quiet_hours(
-                datetime.now().hour, settings["quiet_hours_start"], settings["quiet_hours_end"]
-            )
-        ):
-            keep = {"deck"}
-            if "pushover" in channels:
-                from navig.notify import pushover
-
-                if pushover.pushover_priority(priority) == 2:
-                    keep.add("pushover")
-            channels = [c for c in channels if c in keep]
+        # Pause, minimum priority, quiet hours, only-changes, cooldown, digest and
+        # acknowledged alerts — one decision, recorded on the row (navig.notify.policy).
+        decision = policy.gate(
+            type_key, title, body or "", priority=priority, settings=settings, channels=channels, data=data
+        )
+        channels = decision.channels
 
         text = body or ""
 
@@ -228,10 +232,14 @@ class NotificationRouter:
         # different amount, a re-fired reminder and a new brief all still arrive.
         from navig.notify import dedupe
 
+        # A copy your settings held back never arrived, so it must not swallow the one you
+        # send after resuming: held copies collapse only with each other.
+        held_rule = decision.held.get("telegram", "")
+        space = "dispatch:held" if held_rule else "dispatch"
         collapse = (
-            dedupe.payload_key("dispatch", type_key, dedupe_key)
+            dedupe.payload_key(space, type_key, dedupe_key)
             if dedupe_key
-            else dedupe.payload_key("dispatch", type_key, title, text)
+            else dedupe.payload_key(space, type_key, title, text)
         )
         if not dedupe.claim(collapse, dedupe.COLLAPSE_WINDOW_S):
             logger.info(
@@ -246,18 +254,32 @@ class NotificationRouter:
                 "channels": [
                     {"channel": ch, "ok": True, "detail": "duplicate collapsed"} for ch in channels
                 ],
+                "telegram": (
+                    {"outcome": "suppressed", "rule": held_rule, "steps": decision.steps}
+                    if held_rule
+                    else {"outcome": "suppressed", "rule": "duplicate"}
+                ),
             }
 
         # The record. One row per event (the collapse above already dropped a repeat),
         # alerting in NAVIG OS only when the deck cell is on for this type.
         alert = "deck" in channels
-        item = self._record(type_key, title, text, priority, record_data, alert=alert, source=source)
+        item = feed.get(reuse_feed_id) if reuse_feed_id else None
+        if item is not None:
+            channels = [ch for ch in channels if ch != "deck"]
+        else:
+            item = self._record(
+                type_key, title, text, priority, record_data, alert=alert, source=source
+            )
         if not alert:
             # Silent rows still refresh an open Feed; only alerting rows are a
             # `notification` (which is what rings / toasts in NAVIG OS).
             await self._announce(item, alert=False)
 
+        from navig.telegram import send_receipts
+
         results: list[dict[str, Any]] = []
+        got = send_receipts.Receipts()
         not_set_up = [ch for ch in channels if _not_set_up(ch)]
         for ch in channels:
             if ch in not_set_up:
@@ -267,18 +289,19 @@ class NotificationRouter:
                 # channel the operator never configured.
                 continue
             try:
-                ok, detail = await self._send_one(
-                    ch,
-                    type_key,
-                    title,
-                    text,
-                    priority,
-                    data or {},
-                    keyboard=keyboard,
-                    dedupe_key=dedupe_key,
-                    card=card,
-                    feed_item=item,
-                )
+                with send_receipts.collect(got if ch == "telegram" else None):
+                    ok, detail = await self._send_one(
+                        ch,
+                        type_key,
+                        title,
+                        text,
+                        priority,
+                        data,
+                        keyboard=keyboard,
+                        dedupe_key=dedupe_key,
+                        card=card,
+                        feed_item=item,
+                    )
             except Exception as exc:  # noqa: BLE001 — isolate per-channel failures
                 logger.debug("notify channel %s failed: %s", ch, exc)
                 ok, detail = False, str(exc)
@@ -297,10 +320,14 @@ class NotificationRouter:
 
         # Where it went, on the row: the Feed shows "also sent to Telegram ✓" and a
         # channel that failed is visible next to the message it lost.
+        telegram = policy.telegram_record(decision, results, got, silent=_silent(type_key))
+        if telegram["outcome"] == "accepted":
+            policy.note_sent(type_key, title, text, data)
         if item.get("id"):
             try:
                 patch: dict[str, Any] = {
-                    "delivered": [{"channel": r["channel"], "ok": bool(r["ok"])} for r in results]
+                    "delivered": [{"channel": r["channel"], "ok": bool(r["ok"])} for r in results],
+                    "_tg": telegram,
                 }
                 if not_set_up:
                     patch["not_set_up"] = not_set_up
@@ -313,7 +340,39 @@ class NotificationRouter:
             "priority": priority,
             "channels": results,
             "feed_id": item.get("id"),
+            "telegram": telegram,
         }
+
+    async def _as_incident(self, title: str, body: str, priority: str) -> dict[str, Any] | None:
+        """A watcher's failure line becomes an update of one incident; anything else, None."""
+        from navig.notify import incidents
+
+        try:
+            report = incidents.parse_legacy(title, body)
+            if report is None:
+                return None
+            inc = await incidents.observe(**report, priority=priority)
+        except Exception:  # noqa: BLE001 — a grouping bug must not cost the alert
+            logger.warning("notify: incident grouping failed, sending as is", exc_info=True)
+            return None
+        how = inc["delivery"]
+        out: dict[str, Any] = {
+            "type": "system_alert", "priority": priority, "incident": inc["id"],
+            "delivery": how, "feed_id": inc.get("feed_id"), "channels": [],
+        }
+        if how == "failed":
+            out["channels"] = [{"channel": "telegram", "ok": False, "detail": "not delivered; will retry"}]
+        elif how == "sent":
+            out["channels"] = [{"channel": "telegram", "ok": True, "detail": "sent"}]
+        return out
+
+    async def record_only(
+        self, type_key: str, title: str, body: str, *, data: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """File a row in the Feed and send nothing anywhere."""
+        item = self._record(type_key, title, body, "low", dict(data or {}), alert=False)
+        await self._announce(item, alert=False)
+        return item
 
     def _record(
         self,
@@ -427,6 +486,7 @@ class NotificationRouter:
                 if (
                     ch_obj is None
                     or card is not None
+                    or data.get("incident")
                     or telegram_routes.wants_direct_delivery(type_key)
                 ):
                     import asyncio
@@ -443,11 +503,10 @@ class NotificationRouter:
                     # gets the whole notification.
                     from navig.notify import notify_card
 
-                    if card is None:
+                    if card is None and not data.get("incident"):
                         card = notify_card.build(type_key, title, body)
-                    ack_key, resolved = _alert_resolution(type_key, title, body)
-                    if resolved:
-                        return True, "resolved"
+                    # Whether it was already acknowledged is the policy gate's question.
+                    ack_key = _alert_resolution(type_key, title, body, data)[0]
                     # The card is a report; its buttons are the way from the report
                     # to the work it talks about (the task list, the habit week).
                     if keyboard is None:
@@ -544,6 +603,12 @@ class NotificationRouter:
             return ok, (err or status)
 
         return False, "unknown channel"
+
+
+def _silent(type_key: str) -> bool:
+    from navig.notify import telegram_routes
+
+    return telegram_routes.is_silent(type_key)
 
 
 def _not_set_up(channel: str) -> bool:

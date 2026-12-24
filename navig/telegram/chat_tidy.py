@@ -348,6 +348,11 @@ def note(result: Any, *, routine: bool | None = None, kind: str | None = None) -
     Two switches govern recording: routine kinds need ``daily_clean.enabled``,
     kind ``"system"`` needs ``system_cleanup.enabled`` — a send is recorded when
     the switch that owns its kind is on (neither on → record nothing)."""
+    from navig.telegram import send_receipts as receipts
+
+    # Every send path reports its result here, so this is also where a delivery learns
+    # which message it became (whatever the tidy switches say).
+    receipts.note(result)
     try:
         cfg = settings()
         is_routine = _ROUTINE.get() if routine is None else routine

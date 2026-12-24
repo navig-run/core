@@ -126,6 +126,7 @@ def test_wizard_setup_telegram(wizard, mock_input, mock_print):
         patch.object(wizard, "_confirm", return_value=True),
         patch("navig.cli.wizard.HAS_QUESTIONARY", False),
         patch.object(wizard, "_test_telegram_token", return_value=True),
+        patch("navig.vault.core.get_vault", side_effect=RuntimeError("vault unavailable in this test")),
         patch("pathlib.Path.mkdir"),
         patch("builtins.open"),
     ):

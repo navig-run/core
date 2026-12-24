@@ -112,6 +112,9 @@ def _send_rich(target: str, html_text: str, *, keyboard=None, silent: bool = Fal
         api_call(load_telegram_token(), "sendRichMessage", payload)
         return True
     except Exception as exc:  # noqa: BLE001 — see the fallback in notify_operator
+        from navig.telegram import send_receipts
+
+        send_receipts.note_failure(exc)
         logger.debug("notify_operator: rich send refused (%s), falling back to text", exc)
         return False
 
@@ -239,5 +242,8 @@ def _deliver(
         )
         return True
     except Exception as exc:  # noqa: BLE001 — see docstring
+        from navig.telegram import send_receipts
+
+        send_receipts.note_failure(exc)
         logger.warning("notify_operator: Telegram send failed: %s", exc)
         return False

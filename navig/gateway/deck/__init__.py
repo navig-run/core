@@ -1178,20 +1178,26 @@ def register_deck_routes(
         # Notifications — cross-channel router: deck feed + per-type×channel matrix
         from navig.gateway.deck.routes.notify import (
             handle_notify_briefing_now,
+            handle_notify_explain,
             handle_notify_feed_archive,
             handle_notify_feed_groups,
             handle_notify_feed_list,
             handle_notify_feed_media,
             handle_notify_feed_read,
             handle_notify_feed_read_all,
+            handle_notify_incident_action,
+            handle_notify_incidents,
             handle_notify_monitors_get,
             handle_notify_monitors_post,
+            handle_notify_policy,
             handle_notify_prefs_get,
             handle_notify_prefs_post,
+            handle_notify_preview,
             handle_notify_pushover,
             handle_notify_signals_get,
             handle_notify_signals_post,
             handle_notify_sms_webhook,
+            handle_notify_sources,
             handle_notify_telegram_route,
             handle_notify_test,
         )
@@ -1219,6 +1225,12 @@ def register_deck_routes(
         app.router.add_post("/api/deck/media/tiktok", handle_tiktok_from_os)
         app.router.add_get("/api/deck/notify/prefs", handle_notify_prefs_get)
         app.router.add_post("/api/deck/notify/prefs", handle_notify_prefs_post)
+        app.router.add_get("/api/deck/notify/sources", handle_notify_sources)
+        app.router.add_post("/api/deck/notify/policy", handle_notify_policy)
+        app.router.add_get("/api/deck/notify/explain/{feed_id}", handle_notify_explain)
+        app.router.add_post("/api/deck/notify/preview", handle_notify_preview)
+        app.router.add_get("/api/deck/notify/incidents", handle_notify_incidents)
+        app.router.add_post("/api/deck/notify/incidents/{id}", handle_notify_incident_action)
         app.router.add_post("/api/deck/notify/test", handle_notify_test)
         app.router.add_post("/api/deck/notify/telegram-route", handle_notify_telegram_route)
         app.router.add_post("/api/deck/notify/pushover", handle_notify_pushover)
