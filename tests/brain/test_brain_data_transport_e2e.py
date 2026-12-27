@@ -208,3 +208,54 @@ async def test_an_old_brain_is_reported_as_needing_an_upgrade(
             await asyncio.to_thread(BrainClient(link).memory_stats)
     assert caught.value.reason == "brain_not_upgraded"
     assert "upgrade the brain" in str(caught.value).lower()
+
+
+async def test_a_note_captured_on_the_client_lands_once_in_the_brains_inbox(
+    brain_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``navig inbox capture`` on a linked machine: the Brain writes it, a retry finds it."""
+    from navig.inbox import capture_write
+
+    monkeypatch.setattr(capture_write, "_space_names", dict)
+    _device_id, token = _brain_device()
+    capture = {"kind": "selection", "title": "Late-night stream", "content": "Late-night stream",
+               "id": "voice-e2e-0001", "client": {"id": "assistant"}}
+    async with TestClient(TestServer(_app())) as server:
+        _client_pass(monkeypatch)
+        client = BrainClient(_link_to(str(server.make_url("/")).rstrip("/"), token))
+        first = await asyncio.to_thread(client.inbox_op, "add", {"capture": capture})
+        again = await asyncio.to_thread(client.inbox_op, "add", {"capture": capture})
+        refused = await asyncio.to_thread(
+            client.inbox_op, "add", {"capture": {**capture, "id": "voice-e2e-0002"}, "space": "nope"}
+        )
+    assert first["captured"] and again["duplicate"], (first, again)
+    assert refused["refused"] == "unknown_space"
+    assert len(list((brain_home / "data" / "inbox").glob("*.md"))) == 1
+
+
+async def test_a_document_from_a_client_lands_in_the_brains_feed(
+    brain_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``navig notify document`` on a linked machine: the text travels, the Brain keeps the file."""
+    from navig.notify import document, feed
+
+    monkeypatch.setattr(document, "_telegram_sender", lambda *a: lambda: True)
+    _device_id, token = _brain_device()
+    async with TestClient(TestServer(_app())) as server:
+        _client_pass(monkeypatch)
+        link = _link_to(str(server.make_url("/")).rstrip("/"), token)
+        done = await asyncio.to_thread(
+            BrainClient(link).notify_document, "Plan.md", "# Plan\n\n- one", type_key="briefing"
+        )
+        for bad in ({"type_key": "nope"}, {}):
+            with pytest.raises(BrainUnavailable):
+                await asyncio.to_thread(BrainClient(link).notify_document, "x.md", "" if not bad else "x", **bad)
+        with pytest.raises(BrainUnavailable) as denied:
+            await asyncio.to_thread(
+                BrainClient(_link_to(link.url, "wrong")).notify_document, "x.md", "x"
+            )
+    assert denied.value.reason == "unauthorized"
+    rows = feed.list_items(limit=5)
+    assert [r["id"] for r in rows] == [done["feed_id"]] and rows[0]["title"] == "Plan"
+    kept = Path(rows[0]["data"]["media"][0]["path"])
+    assert kept.is_relative_to(brain_home) and kept.name == "Plan.md"

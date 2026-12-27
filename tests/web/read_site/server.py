@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 import threading
+import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -32,6 +33,7 @@ class ReadSite:
                 site.log.append(self.path)
                 site.headers.append(dict(self.headers.items()))
                 page = BY_PATH.get(path) or site.extra.get(path)
+                time.sleep(page.delay if page else 0)
                 status = page.status if page else 404
                 body = (page.body if page else "missing").encode()
                 try:

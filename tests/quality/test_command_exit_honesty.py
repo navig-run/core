@@ -463,9 +463,8 @@ def _tail_errors(body: list[ast.stmt], hits: list[tuple[int, str]]) -> None:
     legitimate and common shape (see `backup_system_config`). Deciding whether a
     raise is actually reachable AFTER a given error is path-sensitive analysis,
     which is more than a source guard should attempt. Without the exemption the
-    same scan reports 18 sites, 13 of them legitimate. So this catches a subset by
-    design; `config_backup.import_config`'s catch-all is a known miss (it raises in
-    an earlier validation branch) and is covered by a behaviour test instead.
+    same scan reports 18 sites, 13 of them legitimate. Functions that do raise are
+    covered by `_falls_off_after_error`, which follows only provably final statements.
     """
     for i, stmt in enumerate(body):
         sink = _is_error_call(stmt)
@@ -483,6 +482,47 @@ def _tail_errors(body: list[ast.stmt], hits: list[tuple[int, str]]) -> None:
                 _tail_errors(nested, hits)
         for handler in getattr(stmt, "handlers", []):
             _tail_errors(handler.body, hits)
+
+
+def _falls_off_after_error(body: list[ast.stmt], hits: list[tuple[int, str]]) -> None:
+    """Errors on a path that then provably reaches the END OF THE FUNCTION.
+
+    Closes the hole `_tail_errors` documents: that check skips any function containing a
+    `raise` anywhere, so one honest validation branch hid every dishonest one beside it.
+    This follows only the LAST statement of each block, so "error here, raise later" is
+    never matched — there is always a later statement — and no exemption is needed.
+
+        if result.success: ...
+        else:
+            ch.error("Failed")      # <- nothing follows at any level: exit 0
+
+    Loops are not followed (an error per item is reporting, usually summed up after).
+    """
+    if not body:
+        return
+    last = body[-1]
+    if isinstance(last, ast.If):
+        _falls_off_after_error(last.body, hits)
+        _falls_off_after_error(last.orelse, hits)
+    elif isinstance(last, ast.Try):
+        if last.finalbody and isinstance(last.finalbody[-1], (ast.Raise, ast.Return)):
+            return
+        for handler in last.handlers:
+            _falls_off_after_error(handler.body, hits)
+        _falls_off_after_error(last.orelse or last.body, hits)
+    elif isinstance(last, (ast.With, ast.AsyncWith)):
+        _falls_off_after_error(last.body, hits)
+    elif isinstance(last, ast.Match):
+        for case in last.cases:
+            _falls_off_after_error(case.body, hits)
+    else:
+        for stmt in reversed(body):
+            sink = _is_error_call(stmt)
+            if sink:
+                hits.append((stmt.lineno, sink))
+                return
+            if not isinstance(stmt, ast.Expr):
+                return
 
 
 def _qualnames(tree: ast.AST) -> dict[ast.AST, str]:
@@ -546,6 +586,14 @@ def _offenders_of(tree: ast.AST, label: str) -> list[str]:
                 f"{label}:{lineno}  in {qual}()  {sink}(...) ends the "
                 "function — falling off the end exits 0"
                 for lineno, sink in tails
+            ]
+        else:
+            ends: list[tuple[int, str]] = []
+            _falls_off_after_error(node.body, ends)
+            out += [
+                f"{label}:{lineno}  in {qual}()  {sink}(...) ends the "
+                "function — another branch raises, this one exits 0"
+                for lineno, sink in ends
             ]
         swallowed: list[tuple[int, str]] = []
         _swallows(node, helpers, swallowed)
@@ -674,6 +722,42 @@ def _named(tree: ast.AST, name: str) -> ast.FunctionDef:
         n for n in ast.walk(tree)
         if isinstance(n, ast.FunctionDef) and n.name == name
     )
+
+
+def test_a_raise_elsewhere_does_not_excuse_a_dishonest_branch() -> None:
+    """The shape that hid 12 live commands: one branch raises, a sibling only prints."""
+    src = (
+        "def cmd():\n"
+        "    if missing:\n"
+        "        ch.error('not found')\n"
+        "        raise typer.Exit(1)\n"
+        "    try:\n"
+        "        go()\n"
+        "    except ImportError as e:\n"
+        "        ch.error('no module')\n"
+        "        ch.info('install it')\n"
+        "    except Exception as e:\n"
+        "        ch.error('failed')\n"
+        "        raise typer.Exit(1) from e\n"
+    )
+    found = _offenders_of(ast.parse(src), "x.py")
+    assert len(found) == 1 and "x.py:8" in found[0], found
+    fixed = src.replace("        ch.info('install it')\n", "        raise typer.Exit(1) from e\n")
+    assert _offenders_of(ast.parse(fixed), "x.py") == []
+
+
+def test_an_error_with_a_later_raise_is_not_flagged() -> None:
+    """"Error here, raise later" is legitimate and must stay unflagged."""
+    src = (
+        "def cmd():\n"
+        "    for item in items:\n"
+        "        ch.error('one failed')\n"
+        "    if bad:\n"
+        "        ch.error('summary')\n"
+        "    if bad:\n"
+        "        raise typer.Exit(1)\n"
+    )
+    assert _offenders_of(ast.parse(src), "x.py") == []
 
 
 def test_value_returning_helpers_are_not_commands() -> None:

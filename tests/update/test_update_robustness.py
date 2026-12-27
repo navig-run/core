@@ -169,6 +169,26 @@ class TestNeverShipOlder:
         assert contains_commit(tmp_path, c2, "deadbeef" * 5) is None  # unknown: cannot prove
 
 
+    def test_reads_the_commit_from_the_real_version_output(self, capsys, monkeypatch):
+        """The guard is only as good as this read: feed it what `version --json` prints."""
+        from navig.commands.upgrade import run_version
+        from navig.update.build import remote_commit
+
+        monkeypatch.setattr("navig.update.identity.local_identity", lambda: {"commit": "48531eb49"})
+        run_version(json_output=True)
+        printed = capsys.readouterr().out
+
+        def ops(stdout):
+            m = MagicMock()
+            m.execute_command.return_value = subprocess.CompletedProcess([], 0, stdout=stdout, stderr="")
+            return m
+
+        assert remote_commit({}, ops(printed)) == "48531eb49"
+        assert remote_commit({}, ops("Applying migrations...\n" + printed)) == "48531eb49"
+        assert remote_commit({}, ops("")) is None
+        assert remote_commit({}, ops('{"navig_version": "3.30.0"}')) is None
+
+
 class TestWheelCommitIdentity:
     def test_both_recorded_forms(self):
         from navig.update.identity import _COMMIT_IN_WHEEL

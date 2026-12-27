@@ -1075,11 +1075,23 @@ def update_rollback(
 
     engine = UpdateEngine(targets=targets, source=PyPISource())
     try:
-        engine._rollback_node(target, version)
+        deferred_log = engine._rollback_node(target, version)
     except Exception as exc:
         _p(con, f"[red]Rollback failed: {exc}[/red]")
         raise typer.Exit(1) from exc
 
+    if deferred_log:
+        _p(
+            con,
+            f"[yellow][↺][/yellow]  Windows keeps the running navig.exe locked — the rollback "
+            f"to v[bold]{version}[/bold] finishes as soon as this command exits.",
+        )
+        _p(
+            con,
+            "  Check in a few seconds: [bold]navig --version[/bold]  "
+            f"[dim](log: {deferred_log})[/dim]",
+        )
+        return
     _p(con, f"[green]✓[/green]  Rolled back to v[cyan]{version}[/cyan]")
 
 
@@ -1137,6 +1149,9 @@ def update_status(
             )
         return
 
+    if str(channel).strip().lower() == "wheelhouse":
+        # The channel wins over update.source (see engine_inputs): show what an update uses.
+        src_cfg = {"type": "wheelhouse"}
     slots = _slot_status(cm)
     data = {
         "node_id": "local",
@@ -1421,12 +1436,23 @@ def _slot_rollback(cm, version: str, yes: bool) -> int | None:
     try:
         with mgr.locked():
             mgr.swap(target)
-            mgr.restart()
-            ok, detail = mgr.health_gate(spec)
-            if not ok:
-                mgr.swap(came_from)
+            # Past the swap every failure goes back, a restart that fails or hangs included:
+            # the runtime must never be left pointing at a release nobody saw healthy.
+            try:
                 mgr.restart()
-                _p(con, f"[red][✗][/red]  previous release unhealthy ({detail}) — kept {cur.get('release_id', '?')}")
+                ok, detail = mgr.health_gate(spec)
+            except SlotError as exc:
+                ok, detail = False, str(exc)
+            if not ok:
+                kept = cur.get("release_id") or came_from.name
+                mgr.swap(came_from)
+                try:
+                    mgr.restart()
+                except SlotError as exc:
+                    _p(con, f"[red][✗][/red]  previous release unhealthy ({detail}) — back on {kept}, "
+                            f"but its restart failed too: {exc}")
+                    return 1
+                _p(con, f"[red][✗][/red]  previous release unhealthy ({detail}) — kept {kept}")
                 return 1
     except SlotError as exc:
         _p(con, f"[red][✗][/red]  {exc}")

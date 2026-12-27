@@ -5468,6 +5468,28 @@ Secrets: `discord_bot_token` (shared with `navig init --messaging` and the messa
 adapter) and `discord_user_token` (account mode) live in the vault only. The bot needs
 the optional `discord.py` library (`pip install 'navig[discord]'`, or let `setup` install it).
 
+### 22.7c Slack — talk to NAVIG from your workspace
+
+DM the NAVIG Slack app, or mention it in a channel, and the answer comes back in the
+same thread. It uses **Socket Mode**: the daemon opens the connection to Slack, so no
+public URL is needed. Engine: `navig/gateway/channels/slack.py`.
+
+**Set up (once):** create a Slack app, turn Socket Mode on, make an app-level token
+with `connections:write`, give the bot `chat:write`, `im:history` and
+`app_mentions:read`, and subscribe it to the `message.im` and `app_mention` events.
+Then:
+
+```bash
+navig vault set slack/bot_token       # xoxb-…
+navig vault set slack/app_token       # xapp-…
+navig config set slack.allowed_users U012345   # your Slack member id; comma-separate several
+navig config set slack.enabled true
+```
+
+Restart the daemon. Only the member ids in `slack.allowed_users` get an answer; everyone
+else is ignored. A Slack message never runs a `navig …` command: text that starts
+with `navig` goes to the assistant like any other message.
+
 ### 22.8 navig-bridge Extension — Builder Bridge & MCP File Tools
 
 **Version:** v3.39.78+
@@ -6112,6 +6134,36 @@ its own, every 60 seconds:
 Each event or email is announced once, even across restarts. To keep the watcher off:
 `navig config set proactive.enabled false`.
 
+**The Calendar — a year of plans, one agenda.** (navig-calendar plugin.) Import calendar files
+and keep them in your brain; the same agenda is then in NAVIG OS (the **Calendar** app), in
+Telegram and in the terminal.
+
+```bash
+navig calendar inspect plans.ics          # read a file, change nothing (works without navig)
+navig calendar import plans.ics           # preview: new / updated / unchanged / problems
+navig calendar import plans.ics --goals --yes   # commit; --goals = entries I can act on
+navig calendar undo <import-id>           # take back one import
+navig calendar agenda --days 7            # the imported agenda
+navig calendar calendars                  # what is kept, and which calendars are goals
+```
+
+Importing the same file again — under any name — changes nothing, and a re-import keeps every
+status, note and move. An all-day entry is a plan for the day: it never shows up as a meeting
+at 00:00. `navig calendar list` still reads a *live* feed; `import` keeps a *snapshot*.
+
+In Telegram: `/today`, `/tomorrow`, `/week`, `/month`, `/next`, and `/calendar` (`pause [days]`,
+`resume`, `progress`). Each entry has **Done · Started · Blocked · Help me · +30 min · Move ·
+Skip · Pause**, and you can simply reply to a card ("only 15 minutes", "done", "blocked: …").
+
+The agent is **off until you turn it on** (Calendar → Settings): **Reminders** sends a morning
+briefing and reminders before timed entries; **Coach** adds a check-in when something is still
+untouched and an evening review (a weekly summary replaces it on its day); **Coach + Research**
+may also consult the web for entries that are not private. It respects quiet hours, a daily
+limit and per-calendar pauses, sends to your private chat only, and after downtime sends one
+catch-up — never a replay. It works with no AI provider; with one, the wording gets better.
+It needs a brain that is running: nothing is sent while the brain is asleep, and Calendar →
+Settings shows when it last ran.
+
 **Give a notification type its own Telegram chat (and sound).** Telegram sets the sound per
 chat on your phone, so a type routed to its own channel can ring differently — sales with a
 cash register, reminders with a chime. Add the bot to the channel as an admin with "Post
@@ -6131,6 +6183,18 @@ Or in the Mini App: Notifications → **Telegram chats**. If a routed chat stops
 posts, the message comes to your DM with a note saying why, and the deck feed records it. A
 post in the reminder channel (`dentist friday 9am #health`) becomes a task with a reminder;
 the bot replies silently with what it scheduled.
+
+**Send a document to your phone and NAVIG OS.** A report a script writes should not open on your
+screen by itself. This puts it in the NAVIG OS Feed and in Telegram, formatted, with the `.md` file
+one click away in both:
+
+```bash
+navig notify document report.md                  # title = the file's first heading
+navig notify document brief.md --type briefing   # follow another type's switches and chat
+```
+
+On a machine linked to a Brain, the Brain delivers it. The same document again within 15 minutes
+is a retry and is not sent twice.
 
 **Quieten one source without losing it.** In NAVIG OS → Settings → Notifications (or the Mini
 App → Notifications → **Sources**), each kind of message can be paused, collected into a daily
@@ -7534,6 +7598,43 @@ navig voice speak "Bonjour" -p local   # speak from an installed pack (on-device
 - **Prices** shown in Options → Voice and `GET /api/deck/voice/catalog` come from the
   providers' pricing pages with the date they were checked (ElevenLabs v2 Multilingual
   $0.08 / 1k characters, OpenAI tts-1 $0.015 / 1k).
+## 23.5.8 Room speaker (`navig assistant setup`)
+
+Turn a speaker and a microphone of this computer into a push-to-talk assistant that keeps notes,
+runs timers and answers in English, French or Russian. Speech is recognised on this computer.
+Provided by the navig-voice plugin; guide, limits and VK Capsula notes:
+[docs/voice/capsula.md](../../../docs/voice/capsula.md).
+
+```bash
+navig store install "pip:navig-voice[capsula]"
+navig assistant setup --device capsula      # guided; or --device generic
+navig assistant run                         # Enter talks or stops, m mutes, q quits
+navig assistant talk                        # push to talk from another terminal or a hotkey
+navig assistant stop                        # stop listening, speaking and music
+navig assistant mute                        # close the microphone until `unmute`
+navig assistant status
+navig assistant devices list                # speakers, and this computer's audio devices
+navig assistant devices test --check note --keep   # output | microphone | note
+navig assistant devices repair | disable | enable | revoke | remove | purge-cache
+navig assistant simulate --text "write down: call the studio"   # same path, no audio
+```
+
+- Notes and timers are allowed by default. Home, PC, media and AI questions are allowed per
+  speaker, and a question goes to a cloud provider only with `--cloud-chat`.
+- `setup --no-input` never asks and exits 3 when something is missing. Add `--json` or `--dry-run`.
+- A repeated sentence id never writes a second note. A note NAVIG cannot confirm is reported as
+  "not saved yet" and retried.
+
+The note itself is an ordinary command, for any script or device:
+
+```bash
+navig inbox capture "Night stream idea" --space schema --hint idea --id night-stream-1   # same id = same note
+navig inbox capture-show night-stream-1
+navig inbox capture-undo night-stream-1     # the file moves to inbox-undone
+```
+
+`navig obs launch` starts OBS Studio on this computer and answers once it runs; `--check` only
+looks.
 ## 23.5.6 Content production (`navig content`)
 
 The assembly line that composes the media engines — topic → script → narration → cut → pack —
@@ -12726,6 +12827,10 @@ their turns, their excerpts and every record they support are withheld.
 
 `--only` takes any bundle names, comma-separated (`--only recall,memory`). A misspelt name is
 an error, never an empty server.
+
+`--only web` serves `navig_web_fetch` and `navig_web_search` and nothing else, so it cannot run
+commands. Each page it reads comes back with its evidence (address, time, passage). NAVIG OS adds
+it for you: Sources → Connectors → Web page reader.
 
 ### 56.2 Automatic reading (monitor `recall_ingest`)
 

@@ -93,6 +93,7 @@ def memory_sessions(
 
     except ImportError as e:
         ch.error(f"Memory module not available: {e}")
+        raise typer.Exit(1) from e
     except Exception as e:
         ch.error(f"Error listing sessions: {e}")
         raise typer.Exit(1) from e
@@ -631,6 +632,7 @@ def memory_bank_index(
     except ImportError as e:
         ch.error(f"Missing dependency: {e}")
         ch.info("For embeddings, install: pip install sentence-transformers")
+        raise typer.Exit(1) from e
     except Exception as e:
         ch.error(f"Error: {e}")
         raise typer.Exit(1) from e
@@ -985,6 +987,7 @@ def memory_forget(
                 ch.success(f"Forgot: {f.content[:60]}")
         else:
             ch.error("Provide a fact ID or --query")
+            raise typer.Exit(2)
 
     except typer.Abort:
         ch.info("Cancelled")

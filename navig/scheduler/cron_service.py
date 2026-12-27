@@ -1617,6 +1617,30 @@ class CronService:
             setattr(job, name, getattr(disk, name))
         logger.info("cron: applied an external edit to %s made while it ran", job.name)
 
+    def _habit_variant_covering_today(self, job: CronJob) -> str | None:
+        """The enabled ``<habit>_weekend`` job that reminds today in place of *job*.
+
+        ``out`` and ``ship`` run seven days a week and their weekend variants move the same
+        reminder to another hour, so with both added a Saturday sent it twice. Decided when
+        the reminder fires, not when the habit is added: someone with only the base habit
+        keeps every day, and pausing or removing the variant brings the base one back.
+        """
+        now = datetime.now()
+        if now.weekday() < 5:
+            return None
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        for other in (getattr(self, "jobs", None) or {}).values():
+            if other.name != f"{job.name}_weekend" or not other.enabled:
+                continue
+            try:
+                first = CronParser.calculate_next(other.schedule, midnight - timedelta(minutes=1))
+            except Exception:  # noqa: BLE001 — an unreadable variant must not cost the reminder
+                logger.debug("habit variant %s: unreadable schedule", other.name, exc_info=True)
+                continue
+            if first.date() == now.date():
+                return other.name
+        return None
+
     async def _execute_job_command(self, job: CronJob) -> str:
         """Execute the job's command."""
         command = job.command.strip()
@@ -1644,6 +1668,9 @@ class CronService:
 
             if not is_enabled("habits"):
                 return "skipped: the Habits extension is off (/extensions to turn it on)"
+            variant = CronService._habit_variant_covering_today(self, job)
+            if variant is not None:
+                return f"skipped: {variant} covers today"
             try:
                 import base64 as _b64
 

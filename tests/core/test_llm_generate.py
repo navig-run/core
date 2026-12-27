@@ -217,6 +217,88 @@ class TestLlmGenerateModelOverride:
         assert kwargs["provider"] == "azure"
         assert kwargs["model"] == "gpt-4o"
 
+    @pytest.fixture
+    def router(self):
+        """OpenAI answers everything, as on an install with one configured provider."""
+        from navig.llm.router import LLMModeRouter
+
+        made = LLMModeRouter({"llm_modes": {
+            name: {"provider": "openai", "model": f"gpt-{name}", "temperature": 0.2, "max_tokens": 9000}
+            for name in ("small_talk", "big_tasks", "coding", "summarize", "research")
+        }})
+        with patch("navig.llm.router.get_llm_router", return_value=made):
+            yield made
+
+    @pytest.mark.parametrize("provider", ["openai", "anthropic", "deepseek", "ollama"])
+    @pytest.mark.parametrize("entry", ["llm_generate", "llm_generate_stream"])
+    def test_a_provider_named_alone_gets_the_request(self, router, provider, entry):
+        """It used to be ignored: text meant for one company, or for none, went to another."""
+        from navig.llm import generate
+
+        target = "_call_provider" if entry == "llm_generate" else "_call_provider_rich_stream"
+        with patch.object(generate, target, return_value="ok") as call:
+            try:
+                getattr(generate, entry)(
+                    messages=[{"role": "user", "content": "x"}], provider_override=provider
+                )
+            except ValueError:
+                assert provider == "ollama"  # no local model known: refusing is right
+                call.assert_not_called()
+                return
+        assert call.call_args.kwargs["provider"] == provider
+        assert call.call_args.kwargs["model"].startswith("gpt") == (provider == "openai")
+
+    @pytest.mark.parametrize("provider", ["openai", "deepseek"])
+    def test_a_pinned_provider_keeps_the_settings_of_the_task(self, router, provider):
+        from navig.llm import generate
+
+        with patch.object(generate, "_call_provider", return_value="ok") as call:
+            generate.llm_generate(
+                messages=[{"role": "user", "content": "x"}], mode="summary",
+                provider_override=provider,
+            )
+        used = call.call_args.kwargs
+        assert (used["temperature"], used["max_tokens"]) == (0.2, 9000)
+        assert provider != "openai" or used["model"] == "gpt-summarize"  # through the alias
+
+    def test_a_failing_pinned_provider_is_not_replaced_by_another(self, router):
+        from navig.llm import generate
+        from navig.llm.types import LLMResult
+
+        asked = []
+
+        def fail(*, selection, **_):
+            asked.append(selection.provider_name)
+            return LLMResult(content="", model=selection.model_name,
+                             provider=selection.provider_name, finish_reason="error: 429 rate limit")
+
+        with (
+            patch.object(generate, "_call_and_wrap", side_effect=fail),
+            patch("navig.llm.fallback_policy.mark_cooldown"),
+            patch("navig.llm.fallback_policy.is_cooling", return_value=False),
+            patch("navig.llm.model_fallback.note_primary_failed"),
+            patch("navig.llm.model_fallback.note_fallback"),
+        ):
+            message = [{"role": "user", "content": "x"}]
+            chain = ["openai:gpt-4o"]
+            generate.run_llm(message, provider_override="deepseek", fallback_models=chain)
+            assert set(asked) == {"deepseek"}
+            asked.clear()
+            generate.run_llm(message, model_override="deepseek:deepseek-chat", fallback_models=chain)
+            assert "openai" in asked  # without a pin the chain still works
+
+    def test_a_provider_without_a_known_model_fails_instead_of_going_elsewhere(self, router):
+        from navig.llm import generate
+
+        with (
+            patch.object(generate, "_call_provider") as call,
+            pytest.raises(ValueError, match="provider:model"),
+        ):
+            generate.llm_generate(
+                messages=[{"role": "user", "content": "x"}], provider_override="no-such-provider"
+            )
+        call.assert_not_called()
+
     def test_temperature_override_forwarded(self):
         from navig.llm.generate import llm_generate
 

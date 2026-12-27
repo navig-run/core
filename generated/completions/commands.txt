@@ -200,18 +200,35 @@ navig assistant alarms check
 navig assistant alarms list
 navig assistant alarms set
 navig assistant ask
+navig assistant devices disable
+navig assistant devices enable
+navig assistant devices list
+navig assistant devices purge-cache
+navig assistant devices remove
+navig assistant devices repair
+navig assistant devices revoke
+navig assistant devices show
+navig assistant devices test
 navig assistant doctor
 navig assistant listen
+navig assistant mute
 navig assistant profile clear
 navig assistant profile set-name
 navig assistant profile show
+navig assistant run
 navig assistant say
 navig assistant serve
+navig assistant setup
+navig assistant simulate
 navig assistant skills
+navig assistant status
+navig assistant stop
+navig assistant talk
 navig assistant timers cancel
 navig assistant timers check
 navig assistant timers list
 navig assistant timers set
+navig assistant unmute
 navig audio ad-slot
 navig audio ambience
 navig audio arrange
@@ -381,9 +398,14 @@ navig cabinet status
 navig cabinet undelete
 navig cabinet verify
 navig calendar add
+navig calendar agenda
 navig calendar auth
+navig calendar calendars
+navig calendar import
+navig calendar inspect
 navig calendar list
 navig calendar sync
+navig calendar undo
 navig capabilities
 navig capabilities find
 navig capabilities suggest
@@ -1381,6 +1403,9 @@ navig import
 navig import list-sources
 navig inbox
 navig inbox add
+navig inbox capture
+navig inbox capture-show
+navig inbox capture-undo
 navig inbox dry-run
 navig inbox filter
 navig inbox process-all
@@ -1804,6 +1829,7 @@ navig notes share push
 navig notes share status
 navig notes show
 navig notes status
+navig notify document
 navig notify incident
 navig notify preview
 navig notify pushover call
@@ -1862,6 +1888,7 @@ navig obs items list
 navig obs items remove
 navig obs items transform
 navig obs items visible
+navig obs launch
 navig obs layer audio
 navig obs layer bg
 navig obs layer cam

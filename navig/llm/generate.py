@@ -70,7 +70,8 @@ def llm_generate(
         temperature: Override temperature.
         max_tokens: Override max_tokens.
         model_override: Force a specific model (e.g. "openai:gpt-4o").
-        provider_override: Force a specific provider.
+        provider_override: Force a specific provider. Without a model, that provider's
+            configured or default model is used; another provider never answers instead.
         stream: Whether to stream (not yet implemented).
         timeout: HTTP timeout in seconds.
 
@@ -120,6 +121,7 @@ def llm_generate(
         mode=mode,
         user_input=user_input,
         prefer_uncensored=prefer_uncensored,
+        provider=provider_override,
     )
     logger.debug(
         "Router resolved: %s → %s:%s (reason: %s)",
@@ -187,7 +189,8 @@ def run_llm(
         temperature: Override temperature.
         max_tokens: Override max_tokens.
         model_override: Force a specific model (e.g. "openai:gpt-4o").
-        provider_override: Force a specific provider.
+        provider_override: Force a specific provider. Without a model, that provider's
+            configured or default model is used; another provider never answers instead.
         stream: Whether to stream (not yet implemented).
         timeout: HTTP timeout in seconds.
         fallback_models: List of fallback model specs for automatic retry.
@@ -230,6 +233,7 @@ def run_llm(
             mode=mode,
             user_input=user_input,
             prefer_uncensored=prefer_uncensored,
+            provider=provider_override,
         )
         selection = ModelSelection(
             provider_name=resolved.provider,
@@ -305,6 +309,11 @@ def run_llm(
         nonlocal _chain_cache
         if _chain_cache is None:
             _chain_cache = _assemble_fallback_chain(selection, _global_chain, model_override)
+            if provider_override:  # it decides where the text may go, also after a failure
+                _chain_cache = [
+                    spec for spec in _chain_cache
+                    if _parse_model_spec(_split_conn(spec)[0])[0] == selection.provider_name
+                ]
         return _chain_cache
 
     # Pre-emptive skip: if the primary is *already* cooling down from a recent
@@ -919,6 +928,7 @@ def llm_generate_stream(
             mode=mode,
             user_input=user_input,
             prefer_uncensored=prefer_uncensored,
+            provider=provider_override,
         )
         provider = resolved.provider
         model = resolved.model

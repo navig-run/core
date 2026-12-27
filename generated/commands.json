@@ -6309,6 +6309,290 @@
     },
     {
       "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant devices disable"
+      ],
+      "handler": "command",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant devices disable",
+      "since": "",
+      "status": "stable",
+      "summary": "Stop listening now, and keep the settings.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant devices enable"
+      ],
+      "handler": "command",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant devices enable",
+      "since": "",
+      "status": "stable",
+      "summary": "Allow a speaker to run again.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig assistant devices list"
+      ],
+      "handler": "list_",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant devices list",
+      "since": "",
+      "status": "stable",
+      "summary": "Configured speakers, and the audio devices of this computer. Opens nothing.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig assistant devices purge-cache"
+      ],
+      "handler": "purge",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant devices purge-cache",
+      "since": "",
+      "status": "stable",
+      "summary": "Delete test results, turn history and temporary state. Speakers and notes stay.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant devices remove"
+      ],
+      "handler": "remove",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant devices remove",
+      "since": "",
+      "status": "stable",
+      "summary": "Remove a speaker and its login entry. Notes, models and other speakers stay.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant devices repair"
+      ],
+      "handler": "repair",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--output"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--input"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant devices repair",
+      "since": "",
+      "status": "stable",
+      "summary": "Bind a speaker to this computer again, optionally with other audio devices.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant devices revoke"
+      ],
+      "handler": "command",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant devices revoke",
+      "since": "",
+      "status": "stable",
+      "summary": "Withdraw every permission until setup is done again.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant devices show"
+      ],
+      "handler": "show",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant devices show",
+      "since": "",
+      "status": "stable",
+      "summary": "One speaker: settings, live state and what is really proven.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant devices test"
+      ],
+      "handler": "test",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--check"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--heard"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--keep"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant devices test",
+      "since": "",
+      "status": "stable",
+      "summary": "Prove one part: play a short chime, hear one sentence, or save a test note.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [],
       "examples": [
         "navig assistant doctor"
@@ -6368,6 +6652,34 @@
       "since": "",
       "status": "stable",
       "summary": "Wake \u2192 record \u2192 transcribe \u2192 ask \u2192 speak, using the optional audio extras.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant mute"
+      ],
+      "handler": "handler",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant mute",
+      "since": "",
+      "status": "stable",
+      "summary": "Close the microphone at once and keep it closed. Timers and alarms still sound.",
       "tags": []
     },
     {
@@ -6447,6 +6759,40 @@
       "since": "",
       "status": "stable",
       "summary": "Show the durable profile (empty until 'call me \u2026' is said).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant run"
+      ],
+      "handler": "run",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--detach"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant run",
+      "since": "",
+      "status": "stable",
+      "summary": "Run a speaker here. Enter talks or stops, m mutes, q quits.",
       "tags": []
     },
     {
@@ -6547,6 +6893,188 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig assistant setup"
+      ],
+      "handler": "setup",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--device"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--mode"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--label"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--room"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--output"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--input"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--language"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--wake"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--allow"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--chat-model"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--cloud-chat/--no-cloud-chat"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--volume-limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--autostart/--no-autostart"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--download-model"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--no-input"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--restart"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--cancel"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant setup",
+      "since": "",
+      "status": "stable",
+      "summary": "Add or change a speaker. Stopping half-way is safe: run it again to continue.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant simulate"
+      ],
+      "handler": "simulate",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--text"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--wav"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--turn-id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant simulate",
+      "since": "",
+      "status": "stable",
+      "summary": "Send fixture speech through the real recogniser, rules and permissions. No audio is used.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig assistant skills"
       ],
       "handler": "skills",
@@ -6563,6 +7091,84 @@
       "since": "",
       "status": "stable",
       "summary": "The skill manifests: what the voice accepts and what each one reads.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig assistant status"
+      ],
+      "handler": "status",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant status",
+      "since": "",
+      "status": "stable",
+      "summary": "What each speaker is doing right now.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant stop"
+      ],
+      "handler": "handler",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant stop",
+      "since": "",
+      "status": "stable",
+      "summary": "Stop listening, thinking, speaking and music.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant talk"
+      ],
+      "handler": "handler",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant talk",
+      "since": "",
+      "status": "stable",
+      "summary": "Push to talk: the speaker listens for one sentence.",
       "tags": []
     },
     {
@@ -6682,6 +7288,34 @@
       "since": "",
       "status": "stable",
       "summary": "Set one timer.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "device-id",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig assistant unmute"
+      ],
+      "handler": "handler",
+      "module": "navig_voice.commands.devices",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig assistant unmute",
+      "since": "",
+      "status": "stable",
+      "summary": "Allow the microphone again.",
       "tags": []
     },
     {
@@ -13728,6 +14362,41 @@
     },
     {
       "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig calendar agenda"
+      ],
+      "handler": "show_agenda",
+      "module": "navig_calendar.commands.calendar",
+      "options": [
+        {
+          "flags": [
+            "--days",
+            "-d"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--from"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig calendar agenda",
+      "since": "",
+      "status": "stable",
+      "summary": "The imported agenda, by day \u2014 the same entries NAVIG OS and Telegram show.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [
         {
           "name": "provider",
@@ -13745,6 +14414,116 @@
       "since": "",
       "status": "stable",
       "summary": "Authenticate with a calendar provider.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig calendar calendars"
+      ],
+      "handler": "list_calendars",
+      "module": "navig_calendar.commands.calendar",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig calendar calendars",
+      "since": "",
+      "status": "stable",
+      "summary": "The calendars kept in NAVIG, and whether each one is treated as goals.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "file",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig calendar import"
+      ],
+      "handler": "import_file",
+      "module": "navig_calendar.commands.calendar",
+      "options": [
+        {
+          "flags": [
+            "--calendar",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--name"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--goals"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--remove-missing"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig calendar import",
+      "since": "",
+      "status": "stable",
+      "summary": "Import an ICS file as a snapshot: preview first, commit with --yes.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "file",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig calendar inspect"
+      ],
+      "handler": "inspect_file",
+      "module": "navig_calendar.commands.calendar",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig calendar inspect",
+      "since": "",
+      "status": "stable",
+      "summary": "Read an ICS file and report what it contains. Changes nothing.",
       "tags": []
     },
     {
@@ -13802,6 +14581,27 @@
       "since": "",
       "status": "stable",
       "summary": "Nothing to sync: events are read live from your provider on every `list`.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "batch",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig calendar undo"
+      ],
+      "handler": "undo_import",
+      "module": "navig_calendar.commands.calendar",
+      "options": [],
+      "path": "navig calendar undo",
+      "since": "",
+      "status": "stable",
+      "summary": "Undo one import: what it added goes, what it changed returns to what it was.",
       "tags": []
     },
     {
@@ -50662,6 +51462,156 @@
     },
     {
       "aliases": [],
+      "arguments": [
+        {
+          "name": "text",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig inbox capture"
+      ],
+      "handler": "capture_cmd",
+      "module": "navig.commands.inbox",
+      "options": [
+        {
+          "flags": [
+            "--stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--title"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--hint"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--language"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--client"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--device"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--at"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig inbox capture",
+      "since": "",
+      "status": "stable",
+      "summary": "Save a note to the inbox once, on the machine that holds your notes.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "capture-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig inbox capture-show"
+      ],
+      "handler": "capture_show_cmd",
+      "module": "navig.commands.inbox",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig inbox capture-show",
+      "since": "",
+      "status": "stable",
+      "summary": "Read one captured note back by its id.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "capture-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig inbox capture-undo"
+      ],
+      "handler": "capture_undo_cmd",
+      "module": "navig.commands.inbox",
+      "options": [
+        {
+          "flags": [
+            "--client"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig inbox capture-undo",
+      "since": "",
+      "status": "stable",
+      "summary": "Take a captured note out of the inbox; the file is kept in `inbox-undone`.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [],
       "examples": [
         "navig inbox dry-run"
@@ -63820,6 +64770,47 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "file",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig notify document"
+      ],
+      "handler": "document",
+      "module": "navig.commands.notify",
+      "options": [
+        {
+          "flags": [
+            "--type",
+            "-t"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--title"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig notify document",
+      "since": "",
+      "status": "stable",
+      "summary": "Send a Markdown file to NAVIG OS and Telegram; nothing opens on this screen.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "host",
           "required": true,
           "variadic": false
@@ -65503,6 +66494,34 @@
       "since": "",
       "status": "stable",
       "summary": "Show or hide a scene item.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig obs launch"
+      ],
+      "handler": "launch_cmd",
+      "module": "navig_obs.commands.obs",
+      "options": [
+        {
+          "flags": [
+            "--check"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig obs launch",
+      "since": "",
+      "status": "stable",
+      "summary": "Start OBS Studio on this computer; does nothing when it already runs.",
       "tags": []
     },
     {
@@ -71605,9 +72624,17 @@
         },
         {
           "flags": [
-            "--telegram/--no-telegram"
+            "--telegram/--no-telegram",
+            "--send",
+            "--no-send"
           ],
           "takes_value": false
+        },
+        {
+          "flags": [
+            "--providers"
+          ],
+          "takes_value": true
         },
         {
           "flags": [
@@ -100034,7 +101061,7 @@
       "tags": []
     }
   ],
-  "generated_at": "2026-12-23T14:12:59.349954+00:00",
+  "generated_at": "2026-12-25T09:10:32.084388+00:00",
   "groups": {
     "action": "Manage quick actions (stored shortcuts)",
     "agent": "Manage autonomous agent mode",
@@ -100249,5 +101276,5 @@
     "wut": "Show what NAVIG thinks is happening (context snapshot)"
   },
   "schema_version": "1.0.0",
-  "total": 2863
+  "total": 2890
 }

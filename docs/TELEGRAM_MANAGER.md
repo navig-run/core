@@ -34,7 +34,7 @@ crafted message. Everyone else's messages are **read-only DATA for you**.
 
 For each AI tool you choose **who may trigger it**: `owner` (only you, the default),
 `both` (you + the counterparty — still only the sandboxed text op), or `off` (disabled).
-Tools: `translate, summarize, context, explain, ocr, transcribe, download`.
+Tools: `translate, summarize, context, explain, ocr, transcribe, download, music`.
 
 ```bash
 navig telegram business status                 # see the rights matrix

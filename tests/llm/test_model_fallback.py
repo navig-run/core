@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 
 import pytest
 
@@ -523,6 +524,55 @@ def test_doctor_row_honesty(env):
     mf.reset_for_tests()
     (icon, ok, line), = doctor.check_model_fallback()
     assert ok is False and icon == doctor._WARN
+
+
+def _age(spec, hours):
+    """Rewrite *spec*'s timestamps as if everything about it happened *hours* ago."""
+    st = mf._load_state()
+    for key in ("since", "last_switch", "last_notified"):
+        st["degraded"][spec][key] = time.time() - hours * 3600
+    mf._save_state(st)
+
+
+def test_a_one_off_model_nothing_uses_stops_being_reported(env, monkeypatch):
+    from navig.commands import doctor
+
+    unused = "xai:grok-retired"
+    mf.note_fallback("ask", unused, NEMO, "payment")
+    assert unused in mf.current_degraded(), "a fresh failure is always current"
+
+    _age(unused, 25)
+    assert mf.current_degraded() == {}
+    assert mf.status()["degraded"] == {}
+    assert doctor.check_model_fallback()[0][1] is True
+    assert mf.recheck_degraded(probe=lambda *_a, **_k: pytest.fail("must not probe")) == []
+    assert unused in mf.degraded(), "the record stays, so a later success still recovers it"
+
+
+def test_a_configured_model_stays_reported_however_old(env, monkeypatch):
+    from types import SimpleNamespace
+
+    from navig.llm import router
+
+    mf.note_fallback("big_tasks", OPUS, NEMO, "auth")
+    _age(OPUS, 24 * 90)
+    provider, _, model = OPUS.partition(":")
+    monkeypatch.setattr(
+        router, "resolve_llm", lambda mode=None: SimpleNamespace(provider=provider, model=model)
+    )
+    assert OPUS in mf.current_degraded()
+
+
+def test_an_unresolvable_mode_hides_nothing(env, monkeypatch):
+    from navig.llm import router
+
+    def broken(mode=None):
+        raise RuntimeError("no router config")
+
+    mf.note_fallback("ask", "xai:grok-retired", NEMO, "payment")
+    _age("xai:grok-retired", 25)
+    monkeypatch.setattr(router, "resolve_llm", broken)
+    assert "xai:grok-retired" in mf.current_degraded()
 
 
 # ── heartbeat + chat notice ─────────────────────────────────────────

@@ -178,7 +178,12 @@ def register_all_tools(server: Any, only: list[str] | tuple[str, ...] | None = N
     bundles = all_bundles()
     if only:
         wanted = {n.strip() for n in only if n and n.strip()}
-        known = {bundle_name(b) for b in bundles}
+        if "web" in wanted:
+            # By name only: `system` already puts these tools in the full catalogue.
+            from navig.mcp.tools import web  # noqa: PLC0415
+
+            bundles.append(web)
+        known = {bundle_name(b) for b in bundles} | {"web"}
         unknown = sorted(wanted - known)
         if unknown:
             raise ValueError(f"unknown MCP tool bundle(s): {', '.join(unknown)} (available: {', '.join(sorted(known))})")

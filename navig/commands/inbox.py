@@ -618,6 +618,132 @@ def add_url_cmd(
         )
 
 
+def _capture_refusal(exc: Exception, json_output: bool) -> None:
+    """One failure shape for the capture verbs: a stable code, the reason, candidates."""
+    from navig import console_helper as ch
+    from navig.brain.client import BrainUnavailable
+
+    code = exc.reason if isinstance(exc, BrainUnavailable) else getattr(exc, "code", "invalid")
+    candidates = list(getattr(exc, "candidates", []) or [])
+    if json_output:
+        ch.emit_json({"ok": False, "code": code, "error": str(exc), "candidates": candidates})
+    else:
+        ch.error(str(exc), f"did you mean: {', '.join(candidates)}" if candidates else None)
+    raise typer.Exit(1) from exc
+
+
+def _capture_call(op: str, args: dict, json_output: bool) -> dict:
+    from navig.brain.client import BrainUnavailable
+    from navig.inbox.capture_v1 import CaptureError
+    from navig.inbox.capture_write import CaptureRefused, submit
+
+    try:
+        return submit(op, args)
+    except (BrainUnavailable, CaptureRefused, CaptureError) as exc:
+        _capture_refusal(exc, json_output)
+    except OSError as exc:
+        _capture_refusal(CaptureRefused(f"the note was not written: {exc}", code="write_failed"),
+                         json_output)
+    raise typer.Exit(1)  # unreachable: _capture_refusal always exits
+
+
+@inbox_app.command("capture")
+def capture_cmd(
+    text: str | None = typer.Argument(None, help="The note's text; omit it with --stdin"),
+    stdin: bool = typer.Option(False, "--stdin", help="Read the text from standard input (UTF-8)"),
+    title: str = typer.Option("", "--title", help="Note title (default: its first words)"),
+    space: str = typer.Option("", "--space", help="Space to file it in (default: the private inbox)"),
+    capture_id: str = typer.Option("", "--id", help="Stable id: repeating it never writes a second note"),
+    hint: str = typer.Option("note", "--hint", help="auto | idea | decision | note | prompt | term | table"),
+    language: str = typer.Option("", "--language", help="Language the note was spoken or written in"),
+    client: str = typer.Option("cli", "--client", help="What is writing the note"),
+    device: str = typer.Option("", "--device", help="Device the note came from"),
+    captured_at: str = typer.Option("", "--at", help="ISO 8601 time it was captured (default: now)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Resolve the Space and validate; write nothing"),
+    json_output: bool = typer.Option(False, "--json", help="Output raw JSON"),
+) -> None:
+    """Save a note to the inbox once, on the machine that holds your notes.
+
+    A named Space must exist: an unknown or ambiguous name is refused with candidates, never
+    filed somewhere else. On a machine linked to a Brain the note is written on the Brain.
+
+    \b
+    Examples:
+      navig inbox capture "Late-night stream idea" --space schema --hint idea
+      navig inbox capture --stdin --id turn-0001-abcd --json < note.txt
+    """
+    import sys
+
+    from navig import console_helper as ch
+    from navig.inbox.capture_write import CaptureRefused
+
+    if stdin == (text is not None):
+        _capture_refusal(CaptureRefused("give the text as an argument or with --stdin", code="invalid"),
+                         json_output)
+    content = (sys.stdin.buffer.read().decode("utf-8", "replace") if stdin else text or "").strip()
+    if not content:
+        _capture_refusal(CaptureRefused("the note is empty", code="invalid"), json_output)
+    words = " ".join(content.split())
+    capture = {
+        "kind": "selection", "content": content, "hint": hint, "id": capture_id or None,
+        "title": title or (words if len(words) <= 72 else f"{words[:71].rstrip()}…"),
+        "client": {"id": client}, "meta": {"language": language, "device": device},
+        "captured_at": captured_at or None,
+    }
+    result = _capture_call("add", {"capture": capture, "space": space, "dry_run": dry_run}, json_output)
+    saved = result.get("status") != "undone"
+    if json_output:
+        ch.emit_json({"ok": saved, **result})
+    elif dry_run:
+        ch.info(f"Would write to {result['dest']} on {result['stored_on']}")
+    elif not saved:
+        ch.warning("That note was undone earlier, so it was not written again.")
+    else:
+        where = result.get("space") or "the private inbox"
+        ch.success(f"{'Already saved' if result.get('duplicate') else 'Saved'} to {where}",
+                   f"{result['id']} · {result['path']} ({result['stored_on']})")
+        ch.dim(f"  undo: navig inbox capture-undo {result['id']}")
+    if not saved:
+        raise typer.Exit(1)
+
+
+@inbox_app.command("capture-show")
+def capture_show_cmd(
+    capture_id: str = typer.Argument(..., help="The note's id"),
+    json_output: bool = typer.Option(False, "--json", help="Output raw JSON"),
+) -> None:
+    """Read one captured note back by its id."""
+    from navig import console_helper as ch
+
+    result = _capture_call("show", {"id": capture_id}, json_output)
+    if json_output:
+        ch.emit_json({"ok": bool(result.get("found")), **result})
+    elif result.get("found"):
+        ch.info(f"{result['path']} ({result['stored_on']})")
+        typer.echo(result["content"])
+    else:
+        ch.error(f"no note with the id '{capture_id}' is in an inbox",
+                 f"its last known state is '{result['status']}'" if result.get("status") else None)
+    if not result.get("found"):
+        raise typer.Exit(1)
+
+
+@inbox_app.command("capture-undo")
+def capture_undo_cmd(
+    capture_id: str = typer.Argument(..., help="The note's id"),
+    client: str = typer.Option("", "--client", help="Undo only if this client wrote the note"),
+    json_output: bool = typer.Option(False, "--json", help="Output raw JSON"),
+) -> None:
+    """Take a captured note out of the inbox; the file is kept in `inbox-undone`."""
+    from navig import console_helper as ch
+
+    result = _capture_call("undo", {"id": capture_id, "client": client}, json_output)
+    if json_output:
+        ch.emit_json({"ok": True, **result})
+    else:
+        ch.success("Note removed from the inbox", str(result.get("kept_at") or "it was already undone"))
+
+
 @inbox_app.command("ui")
 def ui_cmd(
     path: str | None = typer.Option(

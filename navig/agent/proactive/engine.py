@@ -8,7 +8,10 @@ Inspired by proactive assistance loop patterns.
 """
 
 import asyncio
+import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
+from typing import Any
 
 from navig import console_helper as ch
 from navig.agent.proactive.providers import (
@@ -18,6 +21,57 @@ from navig.agent.proactive.providers import (
     MockEmail,
 )
 from navig.core.hooks import HookEvent, register_hook, trigger_hook, unregister_hook
+
+# -- Watchers -----------------------------------------------------------------
+# A capability that owns its own notion of "due" (the Calendar plugin's imported agenda)
+# registers ONE async tick here instead of starting a loop of its own. The engine stays the
+# single execution owner: one loop, one cadence, one place to switch it all off.
+#
+# ``has_work`` answers "is there anything to watch?" without doing the work -- it is what
+# lets the engine start for a locally imported calendar with no Google and no mailbox.
+_WATCHERS: dict[str, tuple[Callable[[], Awaitable[Any]], Callable[[], bool] | None]] = {}
+
+
+def register_watcher(
+    name: str,
+    tick: Callable[[], Awaitable[Any]],
+    *,
+    has_work: Callable[[], bool] | None = None,
+) -> None:
+    """Run ``tick()`` on every engine cycle. Re-registering a name replaces it."""
+    if not name or not callable(tick):
+        raise ValueError("a watcher needs a name and an async tick")
+    _WATCHERS[name] = (tick, has_work)
+
+
+def unregister_watcher(name: str) -> None:
+    _WATCHERS.pop(name, None)
+
+
+def watchers() -> list[str]:
+    return sorted(_WATCHERS)
+
+
+def _watchers_with_work() -> bool:
+    for _tick, has_work in list(_WATCHERS.values()):
+        try:
+            if has_work is None or has_work():
+                return True
+        except Exception:  # noqa: BLE001 -- an unreadable source is "no work", never a crash
+            logging.getLogger(__name__).debug("watcher has_work failed", exc_info=True)
+    return False
+
+
+def _proactive_enabled() -> bool:
+    """``proactive.enabled`` read LIVE, so switching it off stops deliveries within a cycle
+    (it was only read at boot, which made "off" mean "off after the next restart")."""
+    try:
+        from navig.config import get_config_manager  # noqa: PLC0415
+        from navig.core.coerce import coerce_bool  # noqa: PLC0415
+
+        return coerce_bool(get_config_manager().get("proactive.enabled"), default=True)
+    except Exception:  # noqa: BLE001 -- config unreadable: keep the default (on)
+        return True
 
 
 def _t(key: str, fallback: str, **fields: object) -> str:
@@ -83,7 +137,11 @@ class ProactiveEngine:
             return True
         if self.email_providers:
             return True
-        return self.email is not None and not isinstance(self.email, MockEmail)
+        if self.email is not None and not isinstance(self.email, MockEmail):
+            return True
+        # A registered watcher with something to watch (a locally imported calendar) is a
+        # real source too -- it needs no Google account and no mailbox.
+        return _watchers_with_work()
 
     async def _alert_once(
         self, key: str, type_key: str, title: str, body: str, data: dict | None = None
@@ -194,6 +252,12 @@ class ProactiveEngine:
                     self.provider_status["calendar"] = "ok"
                     if events:
                         for evt in events:
+                            # An all-day entry is a plan for the day, not a meeting at
+                            # 00:00. A provider marks it at the parser (it is never
+                            # inferred from a midnight timestamp, which a real midnight
+                            # meeting also has), and it gets no "Coming up at 00:00".
+                            if getattr(evt, "all_day", False):
+                                continue
                             # 1. Fire hook (for logging/other listeners)
                             await trigger_hook(
                                 "proactive:alert",
@@ -307,6 +371,22 @@ class ProactiveEngine:
             if not email_sources:
                 self.provider_status["email"] = "mock"
 
+            # Registered watchers (the Calendar plugin's agenda). Each decides for itself
+            # what is due; a failure in one is its own status line, not the cycle's.
+            if _proactive_enabled():
+                for name, (tick, _has_work) in list(_WATCHERS.items()):
+                    try:
+                        await tick()
+                        self.provider_status[f"watcher:{name}"] = "ok"
+                    except Exception as e:  # noqa: BLE001
+                        self.provider_status[f"watcher:{name}"] = f"error: {e}"
+                        logging.getLogger(__name__).warning(
+                            "proactive watcher %s failed: %s", name, e
+                        )
+            else:
+                for name in _WATCHERS:
+                    self.provider_status[f"watcher:{name}"] = "off"
+
             self.last_check_status = "success"
 
         except Exception as e:
@@ -383,6 +463,7 @@ class ProactiveEngine:
 
         cm = get_config_manager()
         global_config = cm.global_config or {}
+        from navig.core.coerce import coerce_bool  # noqa: PLC0415
 
         def _section(name: str) -> dict:
             # `navig proactive setup` writes `proactive.<name>`; older configs (and the
@@ -391,14 +472,32 @@ class ProactiveEngine:
             proactive = global_config.get("proactive")
             nested = proactive.get(name) if isinstance(proactive, dict) else None
             if isinstance(nested, dict) and nested.get("provider"):
-                return nested
+                # Switched off in the documented place means off, not "try the old key".
+                return nested if coerce_bool(nested.get("enabled"), default=True) else {}
             top = global_config.get(name)
             return top if isinstance(top, dict) else {}
 
         # Calendar
         cal_conf = _section("calendar")
         provider_name = cal_conf.get("provider")
-        if provider_name == "google":
+        if provider_name in ("ics", "caldav"):
+            try:
+                from navig_calendar.ics import (  # noqa: PLC0415
+                    CalDAVProvider,
+                    ICSCalendarProvider,
+                )
+
+                if provider_name == "ics" and cal_conf.get("url"):
+                    self.calendar = ICSCalendarProvider(url=cal_conf.get("url"))
+                elif provider_name == "caldav" and cal_conf.get("url"):
+                    self.calendar = CalDAVProvider(
+                        url=cal_conf.get("url"),
+                        username=cal_conf.get("username"),
+                        password=cal_conf.get("password"),
+                    )
+            except Exception as e:  # noqa: BLE001 -- plugin absent or misconfigured
+                ch.warning(f"Failed to init {provider_name} calendar: {e}")
+        elif provider_name == "google":
             try:
                 # Imported HERE, not at the top of this method. `google_calendar` imports
                 # google.auth / google_auth_oauthlib / googleapiclient at module scope, and
@@ -535,3 +634,27 @@ def get_proactive_engine() -> ProactiveEngine:
         _engine.init_providers()
         _initialized = True
     return _engine
+
+
+def ensure_running() -> bool:
+    """Start the engine if it has work now and is not running. True when it (already) runs.
+
+    The gateway decides once, at boot, whether there is anything to watch. A source added
+    afterwards -- the first calendar imported into a fresh brain -- would otherwise wait for
+    a restart. Must be called from the gateway's event loop; anywhere else it is a no-op.
+    """
+    if not _proactive_enabled():
+        return False
+    engine = get_proactive_engine()
+    if engine.running:
+        return True
+    if not engine.has_real_provider():
+        return False
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    from navig.core.background import spawn  # noqa: PLC0415
+
+    spawn(engine.start())
+    return True

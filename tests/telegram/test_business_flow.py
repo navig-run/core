@@ -898,3 +898,25 @@ async def test_a_bulk_clear_of_files_resends_only_a_capped_few(biz, monkeypatch)
     photos = [c for c in ch._api_call.call_args_list if c.args and c.args[0] == "sendPhoto"]
     assert len(photos) == b._MEDIA_MAX
     assert f"{60 - b._MEDIA_MAX} more file(s) not re-sent" in calls[0]["body"]
+
+
+@pytest.mark.parametrize(
+    ("who", "is_owner", "answered"),
+    [("owner", False, False), ("owner", True, True), ("both", False, True), ("off", True, False)],
+)
+async def test_a_music_link_is_answered_only_for_whom_the_owner_allowed(
+    biz, monkeypatch, who, is_owner, answered
+):
+    """The reply is posted AS the owner, so a customer could make the owner speak."""
+    import navig.telegram.music_actions as ma
+
+    _stub_actions(monkeypatch)
+    monkeypatch.setattr(b.permissions, "tool_policy", lambda tool: who if tool == "music" else "off")
+    offer = AsyncMock()
+    monkeypatch.setattr(ma, "offer_links", offer)
+    await b.handle_business_message(_ch("8490556839:ABC"), {
+        "chat": {"id": 555}, "message_id": 81, "business_connection_id": "bc1", "date": 1,
+        "from": {"id": 777 if is_owner else 555, "first_name": "x"},
+        "text": "https://open.spotify.com/track/1",
+    })
+    assert bool(offer.await_count) is answered

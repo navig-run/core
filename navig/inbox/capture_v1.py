@@ -7,7 +7,7 @@ with its project, page and message ids::
 
     {v: 1, kind: page|selection|chat|prompt|table|link, project?, url, title,
      content_md | content | selection, hint?, note?, id?,
-     meta | source: {site?, conversation_id?, message_ids?, role?},
+     meta | source: {site?, conversation_id?, message_ids?, role?, language?, device?},
      client: {id, version}, captured_at}
 
 A body without ``v`` (or any v1 field) is a **legacy** capture and is written exactly as
@@ -104,7 +104,9 @@ def _meta(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise CaptureError("meta must be an object")
     out: dict[str, Any] = {}
-    for key in ("site", "conversation_id"):
+    # ``language`` and ``device`` say how a dictated note was spoken; the text itself is
+    # stored as it was heard, never translated.
+    for key in ("site", "conversation_id", "language", "device"):
         v = _line(raw.get(key), MAX_SHORT, f"meta.{key}")
         if v:
             out[key] = v
@@ -144,6 +146,10 @@ def _client(raw: Any) -> dict[str, str]:
         if v:
             out[key] = v
     return out
+
+
+def valid_id(value: str) -> bool:
+    return bool(_ID_RE.match(value))
 
 
 def is_v1_payload(body: dict[str, Any]) -> bool:

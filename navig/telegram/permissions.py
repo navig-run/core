@@ -8,7 +8,7 @@ The owner controls, for EACH AI tool, who may trigger it in a business chat:
 
 ⚠️ HARD INVARIANT (never configurable): these policies govern ONLY the
 **sandboxed, no-tools text/AI helpers** (translate / summarize / context /
-explain / ocr / transcribe / link-download). System/CLI/deck/skill control is
+explain / ocr / transcribe / link-download / music-links). System/CLI/deck/skill control is
 **always owner-only** and is NOT in this table — a counterparty can never reach
 the system no matter what these toggles say. "both" simply lets the other person
 run, say, a translation on a message; it grants zero system access.
@@ -34,6 +34,7 @@ BUSINESS_TOOLS: tuple[str, ...] = (
     "ocr",         # read text from an image
     "transcribe",  # voice/video → text
     "download",    # ⬇️ fetch a tiktok/youtube link
+    "music",       # 🎵 answer a bare music link with the same track on every platform
 )
 
 _WHO = ("owner", "both", "off")

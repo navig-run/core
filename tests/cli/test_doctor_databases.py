@@ -174,6 +174,9 @@ def test_corruption_is_an_error_not_a_warning(tmp_path, monkeypatch):
             return self._row
 
     class _Con:
+        def set_progress_handler(self, *_a):
+            pass
+
         def __init__(self, inner):
             self._inner = inner
 
@@ -274,3 +277,32 @@ def test_locked_stores_cannot_wait_past_the_sweep_budget(tmp_path, monkeypatch):
     assert elapsed < 3.5, f"sweep took {elapsed:.1f}s against a 1s budget"
     assert ok is False
     assert "skipped" in text
+
+
+def test_one_big_store_cannot_use_up_the_time_of_the_small_ones(tmp_path, monkeypatch):
+    """audit.db sorts first by name and took the whole budget: 34 of 35 stores went unchecked."""
+    big, small = tmp_path / "audit.db", tmp_path / "vault.db"
+    _make_db(small)
+    con = sqlite3.connect(str(big))
+    con.execute("CREATE TABLE t (x BLOB)")
+    con.execute("INSERT INTO t VALUES (zeroblob(500000))")
+    con.commit()
+    con.close()
+    order = []
+    scan = doctor._scan_database
+    monkeypatch.setattr(doctor, "_DB_SCAN_WORKERS", 1)
+    monkeypatch.setattr(doctor, "_local_databases", lambda: [big, small])
+    monkeypatch.setattr(
+        doctor, "_scan_database", lambda path, dl: order.append(path.name) or scan(path, dl)
+    )
+    assert _row(doctor.check_databases())[1] is True
+    assert order == ["vault.db", "audit.db"]
+
+
+def test_a_store_that_runs_out_of_time_is_named_as_skipped(tmp_path, monkeypatch):
+    _make_db(tmp_path / "a.db")
+    monkeypatch.setattr(doctor, "_local_databases", lambda: [tmp_path / "a.db"])
+    monkeypatch.setattr(doctor, "_DB_SCAN_BUDGET_S", 0.0)
+    _icon, ok, text = _row(doctor.check_databases())
+    assert ok is False
+    assert "1 skipped" in text and "a.db" in text

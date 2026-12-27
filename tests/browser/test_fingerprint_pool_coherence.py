@@ -119,6 +119,13 @@ def test_chrome_versions_are_reasonably_current() -> None:
     )
 
 
+# The desktop Chrome majors curl_cffi could impersonate on 2026-12-24. Used only where curl_cffi
+# is not installed, so the guard below always checks something; a newer installed release wins.
+_PINNED_CHROME_TARGETS = frozenset(
+    {99, 100, 101, 104, 107, 110, 116, 119, 120, 123, 124, 131, 133, 136, 142, 145, 146}
+)
+
+
 def _curl_cffi_chrome_targets() -> set[int] | None:
     """The desktop Chrome majors curl_cffi can impersonate, or None if unreadable."""
     if importlib.util.find_spec("curl_cffi") is None:
@@ -145,9 +152,7 @@ def test_every_chrome_major_is_a_curl_cffi_impersonate_target() -> None:
     The old pool's ``chrome130`` was NOT in curl_cffi's set, so the TLS-impersonation target
     it produced was unsatisfiable — a silent hole in the anti-detect chain.
     """
-    supported = _curl_cffi_chrome_targets()
-    if supported is None:
-        pytest.skip("curl_cffi not installed / target list unreadable")
+    supported = _curl_cffi_chrome_targets() or _PINNED_CHROME_TARGETS
     pool = {int(p["chrome"]) for p in F._PROFILES}
     unsupported = sorted(pool - supported)
     assert not unsupported, (

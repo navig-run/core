@@ -137,6 +137,7 @@ class EmailAccountConfig:
     smtp_host: str | None = None
     imap_port: int = 993
     smtp_port: int = 465
+    smtp_security: str = "auto"  # auto (by port) | ssl | starttls
     check_interval: int = 60  # seconds between checks
 
     def to_dict(self) -> dict[str, Any]:
@@ -158,6 +159,8 @@ class EmailAccountConfig:
             d["imap_port"] = self.imap_port
         if self.smtp_port != 465:
             d["smtp_port"] = self.smtp_port
+        if self.smtp_security != "auto":
+            d["smtp_security"] = self.smtp_security
         return d
 
     @classmethod
@@ -173,6 +176,7 @@ class EmailAccountConfig:
             smtp_host=data.get("smtp_host"),
             imap_port=data.get("imap_port", 993),
             smtp_port=data.get("smtp_port", 465),
+            smtp_security=data.get("smtp_security") or "auto",
             check_interval=data.get("check_interval", 60),
         )
 

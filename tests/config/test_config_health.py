@@ -11,6 +11,7 @@ So each rescue leaves a durable trace, and `navig doctor` reports it under Confi
 
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from navig.core import incidents
@@ -185,3 +186,53 @@ def test_a_torn_last_line_never_breaks_the_health_check(monkeypatch, tmp_path):
         fh.write('{"ts": 123, "event": "trunc')  # a torn write
 
     assert len(incidents.recent(limit=5)) == 1, "the intact entry must still be read"
+
+
+# ── housekeeping is not a rescue ─────────────────────────────────────────────
+
+
+def test_a_retention_sweep_that_worked_is_not_a_rescue(monkeypatch, tmp_path):
+    _cfg_dir(monkeypatch, tmp_path)
+    incidents.record(incidents.RETENTION_SWEPT, sessions=4, spillover=0, failed=0)
+
+    from navig.commands.doctor import check_config_health
+
+    row = next(r for r in check_config_health() if r.label == "Incidents")
+    assert row[1] is True, row.detail
+
+
+def test_a_sweep_that_could_not_move_files_is_reported(monkeypatch, tmp_path):
+    _cfg_dir(monkeypatch, tmp_path)
+    incidents.record(incidents.RETENTION_SWEPT, sessions=4, spillover=0, failed=2)
+
+    from navig.commands.doctor import check_config_health
+
+    assert next(r for r in check_config_health() if r.label == "Incidents")[1] is False
+
+
+def test_sweeps_cannot_push_a_real_rescue_off_the_list(monkeypatch, tmp_path):
+    """Doctor shows three. Every boot adds a sweep, so three boots used to hide the wipe."""
+    _cfg_dir(monkeypatch, tmp_path)
+    incidents.record(incidents.WIPE_REFUSED, path="config.yaml")
+    for _ in range(4):
+        incidents.record(incidents.RETENTION_SWEPT, sessions=1, spillover=0, failed=0)
+
+    from navig.commands.doctor import check_config_health
+
+    assert "EMPTY config" in _rows(check_config_health())
+
+
+@pytest.mark.parametrize(
+    ("ok", "seconds_after", "over"), [(True, 60, True), (False, 60, False), (True, -60, False)]
+)
+def test_a_refused_login_is_over_only_once_a_later_call_worked(monkeypatch, ok, seconds_after, over):
+    from datetime import datetime, timezone
+
+    from navig.commands import doctor
+
+    at = datetime.fromtimestamp(1_000_000 + seconds_after, timezone.utc).isoformat()
+    store = type("S", (), {"last_call": lambda self: {"ok": ok, "at": at.replace("+00:00", "Z")}})()
+    monkeypatch.setattr("navig.store.decide_usage.get_decide_usage_store", lambda: store)
+    entry = {"event": incidents.DECIDER_AUTH_FAILED, "ts": 1_000_000}
+    assert doctor._incident_is_over(entry) is over
+    assert doctor._incident_is_over({"event": incidents.WIPE_REFUSED, "ts": 1}) is False

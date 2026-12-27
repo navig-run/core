@@ -172,7 +172,7 @@ navig telegram business ping <owner|both|off>   # who gets a /ping reply in busi
 counts + round-trip). Owner-only by default; the one safe canned reply (no system
 access, never a command). Set `both` to let a counterparty ping, `off` to disable.
 
-`tool` ∈ `translate · summarize · context · explain · ocr · transcribe · download`.
+`tool` ∈ `translate · summarize · context · explain · ocr · transcribe · download · music`.
 `who`: **owner** (only you) · **both** (you + counterparty, still sandboxed) · **off**.
 
 ## 🎵 TikTok (yt-dlp)

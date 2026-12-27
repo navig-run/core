@@ -32,7 +32,6 @@ core/navig/commands/update.py::_step_pypi | subprocess.run(cmd; capture_output,t
 core/navig/commands/update.py::_step_reload_daemon | subprocess.run(cmd; capture_output,text,timeout)
 core/navig/commands/upgrade.py::run_upgrade | subprocess.run(cmd; capture_output,text,timeout) x2
 core/navig/mcp_manager.py::MCPManager.install_server | subprocess.run([sys.executable, '-m', 'pip', 'install', package]; capture_output,text,timeout)
-core/navig/update/lifecycle.py::UpdateEngine._rollback_node | subprocess.run(cmd; capture_output,text,timeout)
 plugins/navig-mini/install.py::find_python | subprocess.run([c, '--version']; capture_output,text,timeout)
 plugins/navig-mobile/navig_mobile/engine/ios/device.py::_run | subprocess.run(argv; capture_output,text,timeout)
 plugins/navig-msstore/navig_msstore/__init__.py::_vault_get | subprocess.run(argv; capture_output,text,timeout)

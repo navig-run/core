@@ -302,7 +302,10 @@ def init_operation_recorder(
             # SIGTERM) that never reaches the atexit completer still leaves a
             # trace — `navig ledger reap` / `navig doctor` turn it into an honest
             # `interrupted` record instead of a silently-lost operation.
-            recorder.mark_inflight(record)
+            # A service is the exception: being stopped is how it normally ends, so a
+            # marker would only ever turn into a false "never completed".
+            if not _is_service_invocation(non_global, raw_argv):
+                recorder.mark_inflight(record)
 
     except Exception as exc:
         if verbose:
@@ -311,6 +314,26 @@ def init_operation_recorder(
     if "_operation_record" in ctx.obj:
         _register_operation_complete_atexit(ctx)
         _install_sigterm_completer(ctx)
+
+
+def _is_service_invocation(tokens: list[str], raw_argv: list[str]) -> bool:
+    """Does this command run until somebody stops it (``mcp serve``, ``email watch --every``)?
+
+    The client that spawned an MCP server kills it when its session closes: 135 of the 138
+    "interrupted operations" on one workstation were exactly that (2026-12-25), and they came
+    back daily after every reap. Judged on the subcommand only, so a remote shell payload
+    (``navig run "x serve"``) is still an operation. A bare ``watch`` is not a service: several
+    are a single pass that a scheduler repeats.
+    """
+    if not tokens:
+        return False
+    resource = _RESOURCE_ALIASES.get(tokens[0], tokens[0])
+    if resource in _FREE_ARG_RESOURCE_TYPES:
+        return False
+    action = tokens[1] if len(tokens) > 1 else ""
+    return action == "serve" or (
+        action == "watch" and _has_flag(raw_argv, frozenset({"--every"}))
+    )
 
 
 def _should_skip_record(raw_argv: list[str], tokens: list[str]) -> bool:

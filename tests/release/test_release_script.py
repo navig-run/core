@@ -170,10 +170,21 @@ def test_the_release_attaches_the_artifacts_and_uses_the_one_body(src: str) -> N
     assert "awk " not in cmds, "the body comes from the one writer, not a second extractor"
 
 
+def test_nothing_public_happens_without_publish(src: str) -> None:
+    """Without --publish the script used to push main, push the tag and create the GitHub
+    Release, then print the upload command: a public version nobody could install."""
+    cmds = "\n".join(_commands(src))
+    stop = cmds.index('if [[ "$PUBLISH" != "true" ]]')
+    block = cmds[stop : cmds.index("\nfi", stop)]
+    assert "exit 0" in block
+    assert cmds.index("verify-install.mjs") < stop, "the dry run still builds and verifies"
+    for public in ("git push", "git tag -a", "twine upload", "gh release create"):
+        assert cmds.index(public) > stop, f"{public} runs before the --publish stop"
+
+
 def test_publish_is_explicit_and_the_workflow_claim_is_honest(src: str) -> None:
     cmds = "\n".join(_commands(src))
-    assert "twine upload dist/*" in cmds
-    assert 'if [[ "$PUBLISH" == "true" ]]' in cmds
+    assert "twine upload --skip-existing dist/*" in cmds
     assert "publish.yml" not in cmds
     assert not re.search(r"\bdevelop\b", cmds), "there is no develop branch; releases cut from main"
     assert "billing-blocked" in src, "say why this script publishes instead of the tag workflow"

@@ -729,6 +729,29 @@ class LLMModeRouter:
         # original provider's model. None → caller skips the override.
         return PROVIDER_DEFAULT_MODELS.get(provider)
 
+    def pin_provider(self, resolved: ResolvedLLMConfig, provider: str) -> ResolvedLLMConfig:
+        """Send this route to *provider*, or fail: a pin is never silently dropped."""
+        if resolved.provider == provider:
+            return resolved
+        model = self._pick_model_for_provider(provider, resolved.mode, resolved.model)
+        if not model:
+            from navig.providers.types import BUILTIN_PROVIDERS
+
+            config = BUILTIN_PROVIDERS.get(provider)
+            model = config.models[0].id if config is not None and config.models else None
+        if not model:
+            raise ValueError(
+                f"No default model is known for provider '{provider}'. Name one as provider:model."
+            )
+        resolved.resolution_reason += (
+            f" [provider pin: {resolved.provider}:{resolved.model} -> {provider}:{model}]"
+        )
+        resolved.provider, resolved.model = provider, model
+        resolved.base_url = ""  # the provider resolves its own endpoint
+        resolved.api_key_env = _get_env_var_name(provider)
+        resolved.is_uncensored = False
+        return resolved
+
     # ── Main routing logic ────────────────────────────────
 
     def _get_config_impl(
@@ -1204,9 +1227,13 @@ def resolve_llm(
     mode: str | None = None,
     user_input: str | None = None,
     prefer_uncensored: bool | None = None,
+    provider: str | None = None,
 ) -> ResolvedLLMConfig:
     """
     One-call convenience: detect or resolve mode, return full config.
+
+    *provider* pins where the text goes: the mode keeps its settings, the model becomes one
+    of that provider's, and ``ValueError`` is raised when none is known.
 
     Usage:
         cfg = resolve_llm(user_input="write a python script to ...")
@@ -1225,6 +1252,8 @@ def resolve_llm(
         canonical = "big_tasks"
 
     resolved = router.get_config(canonical, prefer_uncensored=prefer_uncensored)
+    if provider:
+        return router.pin_provider(resolved, provider)
 
     # Fast-chat override: only for small_talk, only when uncensored isn't
     # being explicitly requested. Picks up the first available fast

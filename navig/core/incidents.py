@@ -216,6 +216,15 @@ DESCRIPTIONS: dict[str, str] = {
 }
 
 
+def is_routine(event: str, data: dict[str, Any] | None = None) -> bool:
+    """Is this housekeeping that went as planned, rather than something being rescued?
+
+    The retention sweep records itself so moved files can be traced, but a daemon boots often
+    and a sweep that worked is not a symptom. One that could not move a file still is.
+    """
+    return event == RETENTION_SWEPT and not (data or {}).get("failed")
+
+
 # Optional push sink. The gateway's config-incident reporter registers here so a recorded
 # incident can ALSO fan out as a proactive notification — turning Config Health from a
 # doctor PULL into a PUSH. Unset (None) on the CLI and in tests, where record() just writes
@@ -257,12 +266,19 @@ def _log_path():
 
 
 def recent(
-    limit: int = 5, *, max_age_days: float | None = 30.0, strict: bool = False
+    limit: int = 5,
+    *,
+    max_age_days: float | None = 30.0,
+    strict: bool = False,
+    include_routine: bool = True,
 ) -> list[dict[str, Any]]:
     """The most recent incidents, newest first. Empty on any failure (never raises).
 
     ``strict=True`` re-raises a failure to read the log instead: a health check must be
     able to tell "no incidents" from "I could not read the incident log".
+
+    ``include_routine=False`` drops :func:`is_routine` entries BEFORE the limit is applied, so
+    a few cleanups cannot push a real rescue off the end of the list.
 
     Older entries are ignored by default: a wipe that was refused two months ago is
     history, not an open problem, and a doctor row that never goes green again is a row
@@ -282,8 +298,11 @@ def recent(
                 entry = json.loads(line)
             except ValueError:
                 continue  # a torn last line — skip it, never fail the health check
-            if isinstance(entry, dict) and float(entry.get("ts") or 0) >= cutoff:
-                out.append(entry)
+            if not isinstance(entry, dict) or float(entry.get("ts") or 0) < cutoff:
+                continue
+            if not include_routine and is_routine(str(entry.get("event")), entry.get("data")):
+                continue
+            out.append(entry)
         out.sort(key=lambda e: float(e.get("ts") or 0), reverse=True)
         return out[:limit]
     except Exception:  # noqa: BLE001

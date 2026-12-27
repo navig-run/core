@@ -1,6 +1,6 @@
 # NAVIG Command Reference
 
-_Generated 2026-12-23T14:12:59.349954+00:00_
+_Generated 2026-12-25T09:10:32.084388+00:00_
 
 ## `navig action add`
 **Status:** `stable` · **Since:** 
@@ -1618,6 +1618,78 @@ Run one text turn: normalise → NLU → skill → reply.
 navig assistant ask
 ```
 
+## `navig assistant devices disable`
+**Status:** `stable` · **Since:** 
+Stop listening now, and keep the settings.
+**Examples:**
+```sh
+navig assistant devices disable
+```
+
+## `navig assistant devices enable`
+**Status:** `stable` · **Since:** 
+Allow a speaker to run again.
+**Examples:**
+```sh
+navig assistant devices enable
+```
+
+## `navig assistant devices list`
+**Status:** `stable` · **Since:** 
+Configured speakers, and the audio devices of this computer. Opens nothing.
+**Examples:**
+```sh
+navig assistant devices list
+```
+
+## `navig assistant devices purge-cache`
+**Status:** `stable` · **Since:** 
+Delete test results, turn history and temporary state. Speakers and notes stay.
+**Examples:**
+```sh
+navig assistant devices purge-cache
+```
+
+## `navig assistant devices remove`
+**Status:** `stable` · **Since:** 
+Remove a speaker and its login entry. Notes, models and other speakers stay.
+**Examples:**
+```sh
+navig assistant devices remove
+```
+
+## `navig assistant devices repair`
+**Status:** `stable` · **Since:** 
+Bind a speaker to this computer again, optionally with other audio devices.
+**Examples:**
+```sh
+navig assistant devices repair
+```
+
+## `navig assistant devices revoke`
+**Status:** `stable` · **Since:** 
+Withdraw every permission until setup is done again.
+**Examples:**
+```sh
+navig assistant devices revoke
+```
+
+## `navig assistant devices show`
+**Status:** `stable` · **Since:** 
+One speaker: settings, live state and what is really proven.
+**Examples:**
+```sh
+navig assistant devices show
+```
+
+## `navig assistant devices test`
+**Status:** `stable` · **Since:** 
+Prove one part: play a short chime, hear one sentence, or save a test note.
+**Examples:**
+```sh
+navig assistant devices test
+```
+
 ## `navig assistant doctor`
 **Status:** `stable` · **Since:** 
 Which engines exist, which are missing, and the exact install command.
@@ -1632,6 +1704,14 @@ Wake → record → transcribe → ask → speak, using the optional audio extra
 **Examples:**
 ```sh
 navig assistant listen
+```
+
+## `navig assistant mute`
+**Status:** `stable` · **Since:** 
+Close the microphone at once and keep it closed. Timers and alarms still sound.
+**Examples:**
+```sh
+navig assistant mute
 ```
 
 ## `navig assistant profile clear`
@@ -1658,6 +1738,14 @@ Show the durable profile (empty until 'call me …' is said).
 navig assistant profile show
 ```
 
+## `navig assistant run`
+**Status:** `stable` · **Since:** 
+Run a speaker here. Enter talks or stops, m mutes, q quits.
+**Examples:**
+```sh
+navig assistant run
+```
+
 ## `navig assistant say`
 **Status:** `stable` · **Since:** 
 Speak with the first available engine and report exactly which one did.
@@ -1674,12 +1762,52 @@ Serve the OpenAI-compatible endpoint, /ask, /health and /skills until Ctrl+C.
 navig assistant serve
 ```
 
+## `navig assistant setup`
+**Status:** `stable` · **Since:** 
+Add or change a speaker. Stopping half-way is safe: run it again to continue.
+**Examples:**
+```sh
+navig assistant setup
+```
+
+## `navig assistant simulate`
+**Status:** `stable` · **Since:** 
+Send fixture speech through the real recogniser, rules and permissions. No audio is used.
+**Examples:**
+```sh
+navig assistant simulate
+```
+
 ## `navig assistant skills`
 **Status:** `stable` · **Since:** 
 The skill manifests: what the voice accepts and what each one reads.
 **Examples:**
 ```sh
 navig assistant skills
+```
+
+## `navig assistant status`
+**Status:** `stable` · **Since:** 
+What each speaker is doing right now.
+**Examples:**
+```sh
+navig assistant status
+```
+
+## `navig assistant stop`
+**Status:** `stable` · **Since:** 
+Stop listening, thinking, speaking and music.
+**Examples:**
+```sh
+navig assistant stop
+```
+
+## `navig assistant talk`
+**Status:** `stable` · **Since:** 
+Push to talk: the speaker listens for one sentence.
+**Examples:**
+```sh
+navig assistant talk
 ```
 
 ## `navig assistant timers cancel`
@@ -1712,6 +1840,14 @@ Set one timer.
 **Examples:**
 ```sh
 navig assistant timers set
+```
+
+## `navig assistant unmute`
+**Status:** `stable` · **Since:** 
+Allow the microphone again.
+**Examples:**
+```sh
+navig assistant unmute
 ```
 
 ## `navig audio ad-slot`
@@ -3066,12 +3202,44 @@ Add a new calendar event.
 navig calendar add
 ```
 
+## `navig calendar agenda`
+**Status:** `stable` · **Since:** 
+The imported agenda, by day — the same entries NAVIG OS and Telegram show.
+**Examples:**
+```sh
+navig calendar agenda
+```
+
 ## `navig calendar auth`
 **Status:** `stable` · **Since:** 
 Authenticate with a calendar provider.
 **Examples:**
 ```sh
 navig calendar auth
+```
+
+## `navig calendar calendars`
+**Status:** `stable` · **Since:** 
+The calendars kept in NAVIG, and whether each one is treated as goals.
+**Examples:**
+```sh
+navig calendar calendars
+```
+
+## `navig calendar import`
+**Status:** `stable` · **Since:** 
+Import an ICS file as a snapshot: preview first, commit with --yes.
+**Examples:**
+```sh
+navig calendar import
+```
+
+## `navig calendar inspect`
+**Status:** `stable` · **Since:** 
+Read an ICS file and report what it contains. Changes nothing.
+**Examples:**
+```sh
+navig calendar inspect
 ```
 
 ## `navig calendar list`
@@ -3088,6 +3256,14 @@ Nothing to sync: events are read live from your provider on every `list`.
 **Examples:**
 ```sh
 navig calendar sync
+```
+
+## `navig calendar undo`
+**Status:** `stable` · **Since:** 
+Undo one import: what it added goes, what it changed returns to what it was.
+**Examples:**
+```sh
+navig calendar undo
 ```
 
 ## `navig capabilities`
@@ -11075,6 +11251,30 @@ Fetch a URL, classify it, and route it into the wiki inbox.
 navig inbox add
 ```
 
+## `navig inbox capture`
+**Status:** `stable` · **Since:** 
+Save a note to the inbox once, on the machine that holds your notes.
+**Examples:**
+```sh
+navig inbox capture
+```
+
+## `navig inbox capture-show`
+**Status:** `stable` · **Since:** 
+Read one captured note back by its id.
+**Examples:**
+```sh
+navig inbox capture-show
+```
+
+## `navig inbox capture-undo`
+**Status:** `stable` · **Since:** 
+Take a captured note out of the inbox; the file is kept in `inbox-undone`.
+**Examples:**
+```sh
+navig inbox capture-undo
+```
+
 ## `navig inbox dry-run`
 **Status:** `stable` · **Since:** 
 Preview routing for all inbox files (no files written or moved).
@@ -14459,6 +14659,14 @@ How many notes, where they live, and when the Dock last synced.
 navig notes status
 ```
 
+## `navig notify document`
+**Status:** `stable` · **Since:** 
+Send a Markdown file to NAVIG OS and Telegram; nothing opens on this screen.
+**Examples:**
+```sh
+navig notify document
+```
+
 ## `navig notify incident`
 **Status:** `stable` · **Since:** 
 Report what is failing on a host; one card is kept up to date instead of many alerts.
@@ -14921,6 +15129,14 @@ Show or hide a scene item.
 **Examples:**
 ```sh
 navig obs items visible
+```
+
+## `navig obs launch`
+**Status:** `stable` · **Since:** 
+Start OBS Studio on this computer; does nothing when it already runs.
+**Examples:**
+```sh
+navig obs launch
 ```
 
 ## `navig obs layer audio`

@@ -452,6 +452,60 @@ def test_www_copy_never_promises_an_ungranted_capability() -> None:
         )
 
 
+# The pricing cards render `bullets`, not `modules`, so the check above never saw the words a
+# buyer reads. Each bullet that promises something the licence gates is named here with what it
+# needs; `None` is prose with nothing to grant. New or reworded bullets fail until classified.
+_ALL_BAY = {"core_ops", "business_ops", "ai_operator", "security_ops", "deploy_ops"}
+_BULLET_NEEDS: dict[str, set[str] | None] = {
+    "Full Deck & OS shell — free apps + Harbor Bay access": {"core_ops"},
+    "Full CLI + Telegram bot, forever": {"core_ops"},
+    "Every standalone app (vault, menu, mini…)": None,
+    "Bring your own AI key": None,
+    "Updates always free": None,
+    "Everything in Harbor Bay unlocked while active": _ALL_BAY,
+    "Cloud surfaces: Telegram Mini App, Echo, browser": {"echo"},
+    "Bring your own AI key — included AI allowance coming soon": None,
+    "Everything in Harbor Pass, at fleet scale": _ALL_BAY | {"echo"},
+    "Everything in Harbor Bay unlocked": _ALL_BAY,
+    "Larger AI allowance — coming soon": None,
+    "Shared Harbor — per-seat ($20/seat/mo, min 2)": None,
+    "Roles + shared registry / spaces / secrets": {"client_ops"},
+    "Org-pooled AI credits": None,
+    "Optional white-label": {"client_ops"},
+    "Coming soon — talk to us": None,
+    "SLA + dedicated support": None,
+    "On-prem Lighthouse on your own cloud": None,
+    "SSO/SAML, audit retention, reseller white-label — on the roadmap, scoped per contract": None,
+}
+
+
+def test_www_pricing_bullets_promise_only_what_the_tier_grants() -> None:
+    text = _read("web/www/content/copy.ts")
+    if text is None:
+        pytest.skip("web/www/content/copy.ts not present in this checkout")
+    arr = re.search(r"export const deckTiers\s*=\s*\[(.*?)\n\]", text, re.S)
+    assert arr, "could not find deckTiers"
+    spec = _spec()["live"]["tiers"]
+    checked = 0
+    for chunk in re.split(r"\n    id:\s*'", arr.group(1))[1:]:
+        tier = chunk[: chunk.index("'")]
+        block = re.search(r"bullets:\s*\[(.*?)\n    \]", chunk, re.S)
+        assert block, f"{tier}: no bullets"
+        for bullet in re.findall(r"^\s*'((?:[^'\\]|\\.)*)',?$", block.group(1), re.M):
+            hosts = re.match(r"([\d,]+) hosts\b", bullet)
+            if hosts:
+                assert int(hosts.group(1).replace(",", "")) == spec[tier]["host_limit"], f"{tier}: {bullet!r}"
+            else:
+                assert bullet in _BULLET_NEEDS, (
+                    f"{tier}: the pricing page has a new promise, {bullet!r}. Add it to _BULLET_NEEDS "
+                    f"with the capabilities it needs."
+                )
+                missing = (_BULLET_NEEDS[bullet] or set()) - set(spec[tier]["capabilities"])
+                assert not missing, f"{tier} promises {bullet!r} without granting {sorted(missing)}"
+            checked += 1
+    assert checked >= 20, f"only {checked} bullets read — parser drift?"
+
+
 def test_no_live_tier_is_sold_as_a_lifetime() -> None:
     """Harbor tiers are subscriptions only — in the spec, the billing table and on the page.
 

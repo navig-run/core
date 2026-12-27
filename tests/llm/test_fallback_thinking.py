@@ -52,7 +52,7 @@ def _pin_primary_model(monkeypatch):
     """
     from navig.llm.router import ResolvedLLMConfig
 
-    def _fixed_resolve(mode=None, user_input=None, prefer_uncensored=None):
+    def _fixed_resolve(mode=None, user_input=None, prefer_uncensored=None, provider=None):
         return ResolvedLLMConfig(
             provider=_PRIMARY_PROVIDER,
             model=_PRIMARY_MODEL,

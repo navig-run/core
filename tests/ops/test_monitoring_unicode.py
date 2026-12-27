@@ -34,6 +34,7 @@ def _import_monitoring():
     stub_cfg.get_config_manager = MagicMock
     stub_remote = types.ModuleType("navig.remote")
     stub_remote.RemoteOperations = MagicMock
+    stub_remote.is_local_host = lambda _config: False
 
     # Stub console_helper so it doesn't touch stdout
     stub_ch = types.ModuleType("navig.console_helper")

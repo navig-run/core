@@ -378,6 +378,26 @@ class BrainClient:
         data = self._post("/standing-goal/file", {"goal_id": goal_id, "path": path}, tool="goal_file")
         return base64.b64decode((data or {}).get("content_b64") or "")
 
+    # ------------------------------------------------------------------ notify
+
+    def notify_document(
+        self, name: str, markdown: str, *, type_key: str = "report", title: str = ""
+    ) -> dict[str, Any]:
+        """Hand the Brain a Markdown document for its Feed and Telegram."""
+        data = self._post(
+            "/notify/document",
+            {"name": name, "markdown": markdown, "type": type_key, "title": title},
+            tool="notify_document",
+        )
+        return dict(data or {})
+
+    # ------------------------------------------------------------------- inbox
+
+    def inbox_op(self, op: str, args: dict[str, Any]) -> dict[str, Any]:
+        """Add, show or undo one inbox capture on the Brain (``navig.inbox.capture_write``)."""
+        data = self._post(f"/inbox/{op}", dict(args or {}), tool=f"inbox_{op}")
+        return data if isinstance(data, dict) else {}
+
     # ------------------------------------------------------------------ health
 
     def health(self) -> dict[str, Any]:

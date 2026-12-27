@@ -150,6 +150,44 @@ def send(
             raise typer.Exit(1)
 
 
+@notify_app.command("document")
+def document(
+    file: str = typer.Argument(..., help="The Markdown file to deliver"),
+    type_key: str = typer.Option("report", "--type", "-t", help="Notification type (see `navig notify types`)"),
+    title: str = typer.Option("", "--title", help="Headline (default: the document's first heading)"),
+    json_out: bool = typer.Option(False, "--json", help="Print the delivery result as JSON"),
+) -> None:
+    """Send a Markdown file to NAVIG OS and Telegram; nothing opens on this screen."""
+    from navig.brain.client import BrainUnavailable
+    from navig.notify import document as doc
+    from navig.platform.paths import resolve_user_path
+
+    path = resolve_user_path(file)
+    try:
+        markdown = path.read_text(encoding="utf-8-sig")
+        outcome = doc.deliver(path.name, markdown, type_key=type_key, title=title)
+    except (OSError, ValueError, BrainUnavailable) as exc:
+        ch.error(f"{path.name} was not delivered: {exc}")
+        raise typer.Exit(1) from exc
+
+    ok = doc.delivered(outcome)
+    if json_out:
+        ch.emit_json(outcome)
+    elif outcome.get("skipped") == "duplicate":
+        ch.info(f"{path.name}: already delivered, duplicate suppressed.")
+    elif ok:
+        sent = [c["channel"] for c in outcome.get("channels") or [] if c.get("ok")]
+        failed = [c["channel"] for c in outcome.get("channels") or [] if not c.get("ok")]
+        ch.success(f"{path.name} → {', '.join(sent) or 'Feed only'}")
+        if failed:
+            ch.warning(f"failed: {', '.join(failed)}")
+        ch.dim("read it in NAVIG OS → Feed, or in Telegram")
+    else:
+        ch.error(f"{path.name} reached no channel")
+    if not ok:
+        raise typer.Exit(1)
+
+
 @notify_app.command("incident")
 def incident(
     host: str = typer.Argument(..., help="The machine or service group this report is about"),

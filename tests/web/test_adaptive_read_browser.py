@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import socket
+import time
 from ipaddress import IPv4Network
 
 import psutil
@@ -188,3 +189,61 @@ def test_cancelling_leaves_no_browser_process(pair):
             break
         asyncio.run(asyncio.sleep(0.1))
     assert not mine() - before
+
+
+# ── text that pauses is not text that has finished ───────────────────────────
+
+_BANNER = "<p>Welcome to the Ruff console, the place to manage every Ruff project you own.</p>"
+
+
+def _console(script: str) -> str:
+    draw = "document.getElementById('root').innerHTML="
+    return doc(f"<div id='root'></div><script>{draw}\"{_BANNER}\";{script}</script>")
+
+
+def test_chromium_waits_for_data_that_is_still_loading():
+    """The banner holds still for far longer than the settle check before the data arrives."""
+    script = ("fetch('/slow').then(r=>r.text()).then(t=>{"
+              "document.getElementById('root').innerHTML+='<p>'+t+'</p>'});")
+    extra = {
+        "/console": Page("/console", "x", _console(script)),
+        "/slow": Page("/slow", "x", "Ruff quota is 81 GiB.", ctype="text/plain", delay=1.2),
+    }
+    with ReadSite(extra=extra) as site:
+        result = _read(site.url("/console"), policy=SsrfPolicy(True))
+    assert result.ok and "81 GiB" in result.content
+
+
+@pytest.mark.parametrize(("limit", "expected"), [(40.0, "complete"), (1.0, "partial")])
+def test_a_page_still_receiving_data_at_the_limit_is_partial(monkeypatch, limit, expected):
+    """Six requests in a row, 0.7 s each: past the usual limit, and unfinished at a short one."""
+    monkeypatch.setattr(ar, "_SETTLE", 0.5)
+    monkeypatch.setattr(ar, "_SETTLE_BUSY", limit)
+    script = ("(async()=>{for(let i=1;i<7;i++){const t=await(await fetch('/part/'+i)).text();"
+              "document.getElementById('root').innerHTML+='<p>'+t+'</p>'}})();")
+    extra = {f"/part/{i}": Page(f"/part/{i}", "x", f"Ruff part {i}.", delay=0.7) for i in range(1, 7)}
+    extra["/console"] = Page("/console", "x", _console(script))
+    with ReadSite(extra=extra) as site:
+        result = _read(site.url("/console"), policy=SsrfPolicy(True))
+    assert result.status == expected and "Ruff console" in result.content
+    assert ("Ruff part 6" in result.content) is (expected == "complete")
+
+
+@pytest.mark.parametrize("script", [
+    "fetch('/hang');",
+    "setInterval(function(){fetch('/beacon?'+Date.now())},100);",
+], ids=["long-poll", "beacon"])
+def test_an_endless_request_does_not_hold_the_page_to_the_settle_limit(monkeypatch, script):
+    """The settle limit is out of reach here, so only ignoring the request ends the wait in time."""
+    monkeypatch.setattr(ar, "_SETTLE", 50.0)
+    monkeypatch.setattr(ar, "_SETTLE_BUSY", 50.0)
+    extra = {
+        "/console": Page("/console", "x", _console(script)),
+        "/hang": Page("/hang", "x", "late", delay=60.0),
+        "/beacon": Page("/beacon", "x", "ok"),
+    }
+    with ReadSite(extra=extra) as site:
+        started = time.monotonic()
+        page = asyncio.run(ar._run_browser(site.url("/console"), SsrfPolicy(True), 55.0, False))
+    assert "Ruff console" in page.html
+    assert time.monotonic() - started < 40

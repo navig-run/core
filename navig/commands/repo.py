@@ -462,10 +462,11 @@ def pair_conflicts(root: Path, ref_a: str, ref_b: str) -> dict:
 def collect_conflicts(root: Path, include_dirty: bool = True) -> dict:
     """Pairwise merge simulation across all worktrees (optionally + dirty state).
 
-    Two **sound** reductions change no verdict, only the work done:
+    Two reductions drop work whose answer nobody can act on:
 
-    * a pair whose sides are BOTH ancestors of the default branch cannot conflict —
-      nothing to merge — so its ``git merge-tree`` never runs. Measured 2026-10-20 on
+    * a pair whose sides are BOTH ancestors of the default branch has nothing left to
+      merge: a pairwise ``merge-tree`` could still report a conflict between the two old
+      tips, but the default branch already holds its resolution. So its ``git merge-tree`` never runs. Measured 2026-10-20 on
       this box (104 worktrees): ~5,300 per-pair subprocesses, over 9 minutes, and four
       sessions running it at once, so nobody could get a verdict;
     * two sides at the same commit are trivially clean.

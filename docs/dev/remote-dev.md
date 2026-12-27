@@ -49,7 +49,9 @@ claim back.
 - the same registry over the brain's gateway API (`GET /runtime/nodes`) when `remote_dev.brain_url`
   and `gateway.auth.token` are both configured — the registry that decides placement lives on the
   brain, so a store read on a client machine is reported as *that machine's* store and the fleet
-  registry stays `UNKNOWN` rather than being silently equated with it
+  registry stays `UNKNOWN` rather than being silently equated with it; a store that registers
+  this host itself as the `brain` node *is* the fleet registry, so reading it on the brain
+  answers for the fleet
 - the local process table for CI runners — a runner process here is reported as a fact and kept
   `UNKNOWN`, because the same process is the answer on the brain and the dependency on a
   workstation; runner *provisioning* elsewhere is not locally observable, so it too is reported

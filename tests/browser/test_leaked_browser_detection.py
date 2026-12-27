@@ -198,3 +198,77 @@ def test_status_still_flags_a_leak_when_a_tracked_browser_is_also_running(monkey
     assert "never closed" in out, "a leaked browser must still be warned about"
     assert "navig cdp stop --all" in out
     assert "30187" in out and "9222" in out
+
+
+# ── browsers on an automatic port ──────────────────────────────────────────────────
+#
+# `cdp new` launches with `--remote-debugging-port=0`, so the command line says 0 while the
+# registry holds the real port. The two never matched, and a live session's browser was
+# listed as leaked with `stop --all` as the remedy.
+
+
+@pytest.fixture()
+def auto(monkeypatch, tmp_path):
+    """A NAVIG throwaway profile whose browser bound port 14915."""
+    root = tmp_path / "cdp-profiles"
+    profile = root / "sessions" / "s1"
+    profile.mkdir(parents=True)
+    (profile / "DevToolsActivePort").write_text("14915\n/devtools/browser/x", encoding="utf-8")
+    monkeypatch.setattr(t, "_launched_registry_path", lambda: tmp_path / "cdp-launched.json")
+    monkeypatch.setattr(t, "_profile_root", lambda: str(root))
+    procs = [
+        _P(10, ["chrome.exe", "--remote-debugging-port=0", f"--user-data-dir={profile}"]),
+        _P(11, ["chrome.exe", "--remote-debugging-port=9223",
+                f"--user-data-dir={root / 'named' / 'play'}"]),
+        _P(12, ["chrome.exe", "--remote-debugging-port=0", "--user-data-dir=/tmp/other"]),
+    ]
+    fake = type("psutil", (), {"process_iter": staticmethod(lambda _a: list(procs))})
+    monkeypatch.setitem(__import__("sys").modules, "psutil", fake)
+    killed: list[int] = []
+
+    def kill(pid):
+        killed.append(pid)
+        procs[:] = [p for p in procs if p.info["pid"] != pid]
+        return True
+
+    monkeypatch.setattr(t, "_terminate_pid", kill)
+    monkeypatch.setattr(t, "request_browser_close", lambda _p, **_k: False)
+    monkeypatch.setattr(
+        t, "probe_port", lambda _p, **_k: {} if any(p.info["pid"] == 10 for p in procs) else None
+    )
+    return type("Auto", (), {"profile": profile, "killed": killed})
+
+
+def test_a_live_session_on_an_automatic_port_is_tracked_not_leaked(auto):
+    t.record_launched(14915, pid=10, app="chrome", user_data_dir=str(auto.profile))
+    kinds = {b["pid"]: (b["kind"], b["port"]) for b in t.list_debug_browsers()}
+    assert kinds[10] == ("tracked", 14915)
+    assert kinds[12] == ("foreign", 0), "another tool's port is not ours to look up"
+    assert 10 not in t._orphan_debug_browser_pids()
+
+
+def test_its_process_is_found_so_a_stop_can_finish_the_job(auto):
+    assert t._debug_browser_pids(14915, str(auto.profile)) == [10]
+    assert t._debug_browser_pids(9999, str(auto.profile)) == []
+
+
+def test_one_leak_can_be_reclaimed_by_port_and_nothing_else_is_touched(auto):
+    result = t.stop_launched(14915)
+    assert result["ok"] is True, result
+    assert auto.killed == [10]
+    assert auto.profile.exists(), "nobody recorded what is in it, so it is kept"
+    assert result["profile"] == str(auto.profile)
+    assert "hourly cleanup deletes" in result["note"], "the folder does not outlive the next sweep"
+
+
+def test_a_browser_that_is_slow_to_die_is_not_reported_as_still_open(auto, monkeypatch):
+    # A large browser keeps answering for a moment after the kill.
+    answers = iter([{}, {}, {}])
+    monkeypatch.setattr(t, "probe_port", lambda _p, **_k: next(answers, None))
+    assert t.stop_launched(14915)["ok"] is True
+
+
+@pytest.mark.parametrize("port", [0, 9999])
+def test_a_port_no_leaked_browser_holds_is_refused(auto, port):
+    assert t.stop_launched(port)["ok"] is False
+    assert auto.killed == []

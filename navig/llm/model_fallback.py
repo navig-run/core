@@ -54,6 +54,9 @@ CONFIG_PREFIX = "llm.fallback"
 
 #: While a primary stays degraded, re-notify at most this often.
 RENOTIFY_S = 6 * 3600.0
+#: A degraded model that no mode uses and nothing hit for this long is history. Longer than
+#: :data:`RENOTIFY_S`, because a model that keeps failing refreshes ``last_notified`` that often.
+UNUSED_AFTER_S = 24 * 3600.0
 #: Minimum gap between two credential-triggered re-checks.
 _RECHECK_MIN_GAP_S = 30.0
 
@@ -454,6 +457,36 @@ def degraded() -> dict[str, dict[str, Any]]:
         return {}
 
 
+def current_degraded() -> dict[str, dict[str, Any]]:
+    """:func:`degraded` without the entries that no longer describe anything in use.
+
+    An entry clears when its model answers again, so a model called once by name and never
+    again stays "degraded" for good: a one-off ``navig ask`` was still reported as "replies
+    are on a fallback" 64 days later, while every configured mode ran on its own model.
+    An entry counts while a mode is configured for its model, or while it is still being hit.
+    """
+    entries = degraded()
+    if not entries:
+        return {}
+    cutoff = time.time() - UNUSED_AFTER_S
+    old = [
+        spec for spec, e in entries.items()
+        if max(float(e.get(k) or 0) for k in ("since", "last_switch", "last_notified")) < cutoff
+    ]
+    if not old:
+        return entries
+    from navig.llm.router import CANONICAL_MODES, resolve_llm
+
+    configured: set[str] = set()
+    for mode in CANONICAL_MODES:
+        try:
+            r = resolve_llm(mode=mode)
+            configured.add(norm_spec(f"{r.provider}:{r.model}"))
+        except Exception:  # noqa: BLE001 — an unresolvable mode: cannot rule anything out
+            return entries
+    return {spec: e for spec, e in entries.items() if spec not in old or spec in configured}
+
+
 def history(limit: int = 20) -> list[dict[str, Any]]:
     """The newest ``limit`` ledger rows, newest first, flattened to
     ``{ts, event, mode, from, to, reason}``."""
@@ -782,7 +815,7 @@ def recheck_degraded(*, probe: Callable[..., tuple[str, str]] | None = None,
     if probe is None:
         from navig.llm.liveness import probe_model as probe
     recovered: list[str] = []
-    for spec in list(degraded()):
+    for spec in list(current_degraded()):  # never spend a call on a model nothing uses
         provider, _, model = spec.partition(":")
         try:
             status, _detail = probe(provider, model, timeout=timeout)
@@ -876,7 +909,7 @@ def status(*, history_limit: int = 20, include_candidates: bool = True) -> dict[
     from navig.llm.router import CANONICAL_MODES, resolve_llm
 
     policy = load_policy()
-    deg = degraded()
+    deg = current_degraded()
     hist = history(history_limit)
     last_switch_by_mode: dict[str, float] = {}
     for row in hist:

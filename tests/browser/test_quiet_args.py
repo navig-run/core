@@ -138,3 +138,25 @@ def test_merge_disable_features_is_an_ordered_deduplicated_union():
     assert out[-1] == "--disable-features=Z,W,X,Y", "base first, then callers, no repeats"
     assert merge_disable_features(["--a"]) == ["--a"], "nothing to merge ⇒ no switch added"
     assert merge_disable_features(["--disable-features="]) == [], "an empty switch vanishes"
+
+
+def test_a_throwaway_session_never_signs_in_or_syncs(monkeypatch, tmp_path):
+    # Edge signs a fresh profile in with the Windows account and syncs passwords into it.
+    from navig.browser import targets
+
+    monkeypatch.setattr(targets, "_profile_root", lambda: str(tmp_path))
+    args = _build_launch_args("msedge.exe", "edge", 0, str(tmp_path / "sessions" / "s1"), None, None)
+    features = [a for a in args if a.startswith("--disable-features=")]
+    assert "--disable-sync" in args
+    assert len(features) == 1 and "msImplicitSignin" in features[0]
+    for feature in CHROMIUM_DISABLED_FEATURES:
+        assert feature in features[0]
+
+
+def test_a_named_profile_keeps_its_own_sign_in(monkeypatch, tmp_path):
+    from navig.browser import targets
+
+    monkeypatch.setattr(targets, "_profile_root", lambda: str(tmp_path))
+    args = _build_launch_args("msedge.exe", "edge", 0, str(tmp_path / "named" / "play"), None, None)
+    assert "--disable-sync" not in args
+    assert not any("msImplicitSignin" in a for a in args)

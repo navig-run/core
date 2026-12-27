@@ -994,6 +994,7 @@ class NavigGateway:
         _ts = _time_mod.monotonic()
         await self._init_channels()
         await self._init_discord_channel()
+        await self._init_slack_channel()
         _dt = _time_mod.monotonic() - _ts
         logger.debug("[startup] Channels: %.2fs", _dt)
         _boot_step("channels", _dt, icon="radio")
@@ -1195,6 +1196,12 @@ class NavigGateway:
                 await discord_channel.stop()
         except Exception as exc:  # noqa: BLE001 - shutdown continues regardless
             logger.debug("Discord channel stop raised: %s", exc)
+        try:
+            slack_channel = getattr(self, "channels", {}).pop("slack", None)
+            if slack_channel is not None:
+                await slack_channel.stop()
+        except Exception as exc:  # noqa: BLE001 - shutdown continues regardless
+            logger.debug("Slack channel stop raised: %s", exc)
 
         # Stop the system-event processor (symmetric with start()).
         try:
@@ -2879,6 +2886,24 @@ class NavigGateway:
             logger.info("Discord bot starting")
         except Exception as exc:  # noqa: BLE001 - a bot problem must never block the gateway
             logger.error("Failed to start the Discord bot: %s", exc)
+
+    async def _init_slack_channel(self) -> None:
+        """Start the Slack Socket Mode channel when ``slack.enabled`` and both tokens are in the vault.
+
+        Independent of Telegram for the same reason as Discord. Owner allowlist and the
+        no-CLI rule live in ``navig.gateway.channels.slack``.
+        """
+        try:
+            from navig.gateway.channels.slack import create_slack_channel
+
+            channel = create_slack_channel(self.router.route_message)
+            if channel is None:
+                return
+            self.channels["slack"] = channel
+            await channel.start()
+            logger.info("Slack channel starting (Socket Mode)")
+        except Exception as exc:  # noqa: BLE001 - a channel problem must never block the gateway
+            logger.error("Failed to start the Slack channel: %s", exc)
 
     async def _init_channels(self):
         """Instantiate and start channel adapters (e.g. Telegram polling loop)."""

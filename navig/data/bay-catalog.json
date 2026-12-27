@@ -1,7 +1,7 @@
 {
-  "navigVersion": "3.37.0",
-  "sourceCommit": "099c4f336",
-  "generatedAt": "2026-12-24",
+  "navigVersion": "3.38.0",
+  "sourceCommit": "11efdd07c3f",
+  "generatedAt": "2026-12-27",
   "source": "local",
   "items": [
     {
@@ -1739,7 +1739,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-ahk",
       "install": "pip install navig-ahk",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "readme": "## Install\n\n```\npip install navig-ahk\n```"
     },
     {
@@ -1844,7 +1844,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-audio",
       "install": "pip install navig-audio",
-      "version": "0.6.5",
+      "version": "0.6.6",
       "commands": [
         "navig audio"
       ],
@@ -1926,7 +1926,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-browser",
       "install": "pip install navig-browser",
-      "version": "0.4.1",
+      "version": "0.4.4",
       "readme": "## Install\n\n```\npip install navig-browser\n```"
     },
     {
@@ -1990,11 +1990,11 @@
         "human-space"
       ],
       "install": "navig store install pip:navig-calendar",
-      "version": "0.2.2",
+      "version": "0.3.0",
       "commands": [
         "navig calendar"
       ],
-      "readme": "List/add/sync events (Google Calendar, CalDAV, ICS)\n\n## Commands\n\n- `navig calendar`\n\n## Install\n\n```\npip install navig-calendar\n```"
+      "readme": "Import a year of plans (ICS), one agenda in NAVIG OS and Telegram, and an opt-in agent that prepares ahead\n\n## Commands\n\n- `navig calendar`\n\n## Install\n\n```\npip install navig-calendar\n```"
     },
     {
       "slug": "navig-chats",
@@ -2154,11 +2154,38 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-devnet",
       "install": "pip install navig-devnet",
-      "version": "0.5.2",
+      "version": "0.5.3",
       "commands": [
         "navig devnet"
       ],
       "readme": "## Commands\n\n- `navig devnet`\n\n## Install\n\n```\npip install navig-devnet\n```"
+    },
+    {
+      "slug": "navig-distribution",
+      "name": "Distribution",
+      "kind": "plugin",
+      "discoveryMode": "marketplace",
+      "acquisitionType": "installable",
+      "surfaces": [
+        "cli"
+      ],
+      "tagline": "Distribution for NAVIG OS: project-scoped channel research, eligibility, campaigns, block-level content, identities, approvals and a publ…",
+      "description": "Distribution for NAVIG OS: project-scoped channel research, eligibility, campaigns, block-level content, identities, approvals and a publication journal",
+      "tags": [
+        "pip",
+        "distribution"
+      ],
+      "pricing": {
+        "model": "free"
+      },
+      "status": "active",
+      "repository": "https://github.com/navig-run/plugins/tree/main/navig-distribution",
+      "install": "pip install navig-distribution",
+      "version": "0.8.3",
+      "commands": [
+        "navig distribution"
+      ],
+      "readme": "## Commands\n\n- `navig distribution`\n\n## Install\n\n```\npip install navig-distribution\n```"
     },
     {
       "slug": "navig-download",
@@ -2187,7 +2214,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-download",
       "status": "active",
       "install": "navig store install pip:navig-download",
-      "version": "0.3.4",
+      "version": "0.3.5",
       "commands": [
         "navig dl",
         "navig download",
@@ -2250,7 +2277,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-email",
       "status": "active",
       "install": "navig store install pip:navig-email",
-      "version": "0.4.10",
+      "version": "0.4.12",
       "commands": [
         "navig email",
         "navig mailroom"
@@ -2279,7 +2306,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-explore",
       "install": "pip install navig-explore",
-      "version": "0.2.5",
+      "version": "0.2.6",
       "commands": [
         "navig explore",
         "navig telegram-exports"
@@ -2340,7 +2367,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-generate",
       "status": "active",
       "install": "navig store install pip:navig-generate",
-      "version": "0.5.6",
+      "version": "0.5.7",
       "readme": "Generate images, video and audio with your own provider keys, keep the variants you like, and edit them: cut, fx, beats, tonality, sprites. Runs on its own as `navig-generate`; the shared media engine lives in `navig-media-core`\n\n## Install\n\n```\npip install navig-generate\n```"
     },
     {
@@ -2658,7 +2685,7 @@
       "repository": "https://github.com/navig-run/plugins",
       "status": "active",
       "install": "pip install navig-obs",
-      "version": "0.9.1",
+      "version": "0.10.0",
       "commands": [
         "navig obs"
       ],
@@ -2693,7 +2720,7 @@
       "repository": "https://github.com/navig-run/plugins",
       "status": "active",
       "install": "pip install navig-pentest",
-      "version": "0.1.3",
+      "version": "0.1.4",
       "commands": [
         "navig pentest"
       ],
@@ -2720,7 +2747,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-perplexity",
       "install": "pip install navig-perplexity",
-      "version": "0.11.1",
+      "version": "0.11.2",
       "commands": [
         "navig perplexity"
       ],
@@ -2756,6 +2783,87 @@
       "readme": "## Commands\n\n- `navig content`\n- `navig pipeline`\n\n## Install\n\n```\npip install navig-pipeline\n```"
     },
     {
+      "slug": "navig-r2",
+      "name": "R2",
+      "kind": "plugin",
+      "discoveryMode": "marketplace",
+      "acquisitionType": "installable",
+      "surfaces": [
+        "cli"
+      ],
+      "tagline": "Read and write single objects in a Cloudflare R2 bucket over its S3 endpoint, with vault credentials (read-only by default)",
+      "description": "Read and write single objects in a Cloudflare R2 bucket over its S3 endpoint, with vault credentials (read-only by default)",
+      "tags": [
+        "pip",
+        "r2"
+      ],
+      "pricing": {
+        "model": "free"
+      },
+      "status": "active",
+      "repository": "https://github.com/navig-run/plugins/tree/main/navig-r2",
+      "install": "pip install navig-r2",
+      "version": "0.1.0",
+      "commands": [
+        "navig r2"
+      ],
+      "readme": "## Commands\n\n- `navig r2`\n\n## Install\n\n```\npip install navig-r2\n```"
+    },
+    {
+      "slug": "navig-router",
+      "name": "Router",
+      "kind": "plugin",
+      "discoveryMode": "marketplace",
+      "acquisitionType": "installable",
+      "surfaces": [
+        "cli"
+      ],
+      "tagline": "NAVIG Router: one native OpenAI- and Anthropic-compatible LLM endpoint over every provider you already have keys for — aliases, fallbacks…",
+      "description": "NAVIG Router: one native OpenAI- and Anthropic-compatible LLM endpoint over every provider you already have keys for — aliases, fallbacks, retries, cost and latency accounting",
+      "tags": [
+        "pip",
+        "router"
+      ],
+      "pricing": {
+        "model": "free"
+      },
+      "status": "active",
+      "repository": "https://github.com/navig-run/plugins/tree/main/navig-router",
+      "install": "pip install navig-router",
+      "version": "0.1.0",
+      "commands": [
+        "navig router"
+      ],
+      "readme": "## Commands\n\n- `navig router`\n\n## Install\n\n```\npip install navig-router\n```"
+    },
+    {
+      "slug": "navig-signing",
+      "name": "Signing",
+      "kind": "plugin",
+      "discoveryMode": "marketplace",
+      "acquisitionType": "installable",
+      "surfaces": [
+        "cli"
+      ],
+      "tagline": "Drive a project's Windows signing policy, verifier and release gate from NAVIG (read-only by default)",
+      "description": "Drive a project's Windows signing policy, verifier and release gate from NAVIG (read-only by default)",
+      "tags": [
+        "pip",
+        "signing"
+      ],
+      "pricing": {
+        "model": "free"
+      },
+      "status": "active",
+      "repository": "https://github.com/navig-run/plugins/tree/main/navig-signing",
+      "install": "pip install navig-signing",
+      "version": "0.1.0",
+      "commands": [
+        "navig signing"
+      ],
+      "readme": "## Commands\n\n- `navig signing`\n\n## Install\n\n```\npip install navig-signing\n```"
+    },
+    {
       "slug": "navig-social",
       "name": "Social",
       "kind": "plugin",
@@ -2787,13 +2895,40 @@
         "social-media"
       ],
       "install": "navig store install pip:navig-social",
-      "version": "0.3.5",
+      "version": "0.3.6",
       "commands": [
         "navig facebook",
         "navig fb",
         "navig social"
       ],
       "readme": "Compose, schedule & publish across social networks (Studio + one-call fan-out)\n\n## Commands\n\n- `navig facebook`\n- `navig fb`\n- `navig social`\n\n## Install\n\n```\npip install navig-social\n```"
+    },
+    {
+      "slug": "navig-tasks",
+      "name": "Tasks",
+      "kind": "plugin",
+      "discoveryMode": "marketplace",
+      "acquisitionType": "installable",
+      "surfaces": [
+        "cli"
+      ],
+      "tagline": "Navig-tasks: project-scoped tasks, triggers, actions and a Telegram review loop for NAVIG",
+      "description": "Navig-tasks: project-scoped tasks, triggers, actions and a Telegram review loop for NAVIG",
+      "tags": [
+        "pip",
+        "tasks"
+      ],
+      "pricing": {
+        "model": "free"
+      },
+      "status": "active",
+      "repository": "https://github.com/navig-run/plugins/tree/main/navig-tasks",
+      "install": "pip install navig-tasks",
+      "version": "0.1.2",
+      "commands": [
+        "navig tasks"
+      ],
+      "readme": "## Commands\n\n- `navig tasks`\n\n## Install\n\n```\npip install navig-tasks\n```"
     },
     {
       "slug": "telegram",
@@ -2827,7 +2962,7 @@
         "social-media"
       ],
       "install": "pip install navig-telegram",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "readme": "Telegram surface for navig — bot management, sessions, status and the MTProto user-account verbs, as its own plugin\n\n## Install\n\n```\npip install navig-telegram\n```"
     },
     {
@@ -2860,6 +2995,33 @@
       "readme": "## Commands\n\n- `navig design`\n- `navig text`\n\n## Install\n\n```\npip install navig-text\n```"
     },
     {
+      "slug": "navig-unity",
+      "name": "Unity",
+      "kind": "plugin",
+      "discoveryMode": "marketplace",
+      "acquisitionType": "installable",
+      "surfaces": [
+        "cli"
+      ],
+      "tagline": "Build, deploy and verify a Unity Android or Meta Quest project from the command line — toolchain check, batch tests, a build that proves …",
+      "description": "Build, deploy and verify a Unity Android or Meta Quest project from the command line — toolchain check, batch tests, a build that proves which APK it made, in-place install, a launch smoke test, and a rebuild-on-save loop",
+      "tags": [
+        "pip",
+        "unity"
+      ],
+      "pricing": {
+        "model": "free"
+      },
+      "status": "active",
+      "repository": "https://github.com/navig-run/plugins/tree/main/navig-unity",
+      "install": "pip install navig-unity",
+      "version": "0.1.3",
+      "commands": [
+        "navig unity"
+      ],
+      "readme": "## Commands\n\n- `navig unity`\n\n## Install\n\n```\npip install navig-unity\n```"
+    },
+    {
       "slug": "vault",
       "name": "Vault",
       "kind": "plugin",
@@ -2886,7 +3048,7 @@
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-vault",
       "status": "active",
       "install": "pip install navig-vault   # also bundled with navig: navig vault --help",
-      "version": "0.14.5",
+      "version": "0.14.6",
       "readme": "A free, standalone, encrypted developer secrets manager (Doppler / 1Password-CLI / Infisical class). Installs without navig; shares one vault\n\n## Install\n\n```\npip install navig-vault\n```"
     },
     {
@@ -4830,7 +4992,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-ahk",
           "install": "pip install navig-ahk",
-          "version": "0.1.3",
+          "version": "0.1.4",
           "readme": "## Install\n\n```\npip install navig-ahk\n```"
         },
         {
@@ -4935,7 +5097,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-audio",
           "install": "pip install navig-audio",
-          "version": "0.6.5",
+          "version": "0.6.6",
           "commands": [
             "navig audio"
           ],
@@ -5017,7 +5179,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-browser",
           "install": "pip install navig-browser",
-          "version": "0.4.1",
+          "version": "0.4.4",
           "readme": "## Install\n\n```\npip install navig-browser\n```"
         },
         {
@@ -5081,11 +5243,11 @@
             "human-space"
           ],
           "install": "navig store install pip:navig-calendar",
-          "version": "0.2.2",
+          "version": "0.3.0",
           "commands": [
             "navig calendar"
           ],
-          "readme": "List/add/sync events (Google Calendar, CalDAV, ICS)\n\n## Commands\n\n- `navig calendar`\n\n## Install\n\n```\npip install navig-calendar\n```"
+          "readme": "Import a year of plans (ICS), one agenda in NAVIG OS and Telegram, and an opt-in agent that prepares ahead\n\n## Commands\n\n- `navig calendar`\n\n## Install\n\n```\npip install navig-calendar\n```"
         },
         {
           "slug": "navig-chats",
@@ -5245,11 +5407,38 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-devnet",
           "install": "pip install navig-devnet",
-          "version": "0.5.2",
+          "version": "0.5.3",
           "commands": [
             "navig devnet"
           ],
           "readme": "## Commands\n\n- `navig devnet`\n\n## Install\n\n```\npip install navig-devnet\n```"
+        },
+        {
+          "slug": "navig-distribution",
+          "name": "Distribution",
+          "kind": "plugin",
+          "discoveryMode": "marketplace",
+          "acquisitionType": "installable",
+          "surfaces": [
+            "cli"
+          ],
+          "tagline": "Distribution for NAVIG OS: project-scoped channel research, eligibility, campaigns, block-level content, identities, approvals and a publ…",
+          "description": "Distribution for NAVIG OS: project-scoped channel research, eligibility, campaigns, block-level content, identities, approvals and a publication journal",
+          "tags": [
+            "pip",
+            "distribution"
+          ],
+          "pricing": {
+            "model": "free"
+          },
+          "status": "active",
+          "repository": "https://github.com/navig-run/plugins/tree/main/navig-distribution",
+          "install": "pip install navig-distribution",
+          "version": "0.8.3",
+          "commands": [
+            "navig distribution"
+          ],
+          "readme": "## Commands\n\n- `navig distribution`\n\n## Install\n\n```\npip install navig-distribution\n```"
         },
         {
           "slug": "navig-download",
@@ -5278,7 +5467,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-download",
           "status": "active",
           "install": "navig store install pip:navig-download",
-          "version": "0.3.4",
+          "version": "0.3.5",
           "commands": [
             "navig dl",
             "navig download",
@@ -5341,7 +5530,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-email",
           "status": "active",
           "install": "navig store install pip:navig-email",
-          "version": "0.4.10",
+          "version": "0.4.12",
           "commands": [
             "navig email",
             "navig mailroom"
@@ -5370,7 +5559,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-explore",
           "install": "pip install navig-explore",
-          "version": "0.2.5",
+          "version": "0.2.6",
           "commands": [
             "navig explore",
             "navig telegram-exports"
@@ -5431,7 +5620,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-generate",
           "status": "active",
           "install": "navig store install pip:navig-generate",
-          "version": "0.5.6",
+          "version": "0.5.7",
           "readme": "Generate images, video and audio with your own provider keys, keep the variants you like, and edit them: cut, fx, beats, tonality, sprites. Runs on its own as `navig-generate`; the shared media engine lives in `navig-media-core`\n\n## Install\n\n```\npip install navig-generate\n```"
         },
         {
@@ -5749,7 +5938,7 @@
           "repository": "https://github.com/navig-run/plugins",
           "status": "active",
           "install": "pip install navig-obs",
-          "version": "0.9.1",
+          "version": "0.10.0",
           "commands": [
             "navig obs"
           ],
@@ -5784,7 +5973,7 @@
           "repository": "https://github.com/navig-run/plugins",
           "status": "active",
           "install": "pip install navig-pentest",
-          "version": "0.1.3",
+          "version": "0.1.4",
           "commands": [
             "navig pentest"
           ],
@@ -5811,7 +6000,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-perplexity",
           "install": "pip install navig-perplexity",
-          "version": "0.11.1",
+          "version": "0.11.2",
           "commands": [
             "navig perplexity"
           ],
@@ -5847,6 +6036,87 @@
           "readme": "## Commands\n\n- `navig content`\n- `navig pipeline`\n\n## Install\n\n```\npip install navig-pipeline\n```"
         },
         {
+          "slug": "navig-r2",
+          "name": "R2",
+          "kind": "plugin",
+          "discoveryMode": "marketplace",
+          "acquisitionType": "installable",
+          "surfaces": [
+            "cli"
+          ],
+          "tagline": "Read and write single objects in a Cloudflare R2 bucket over its S3 endpoint, with vault credentials (read-only by default)",
+          "description": "Read and write single objects in a Cloudflare R2 bucket over its S3 endpoint, with vault credentials (read-only by default)",
+          "tags": [
+            "pip",
+            "r2"
+          ],
+          "pricing": {
+            "model": "free"
+          },
+          "status": "active",
+          "repository": "https://github.com/navig-run/plugins/tree/main/navig-r2",
+          "install": "pip install navig-r2",
+          "version": "0.1.0",
+          "commands": [
+            "navig r2"
+          ],
+          "readme": "## Commands\n\n- `navig r2`\n\n## Install\n\n```\npip install navig-r2\n```"
+        },
+        {
+          "slug": "navig-router",
+          "name": "Router",
+          "kind": "plugin",
+          "discoveryMode": "marketplace",
+          "acquisitionType": "installable",
+          "surfaces": [
+            "cli"
+          ],
+          "tagline": "NAVIG Router: one native OpenAI- and Anthropic-compatible LLM endpoint over every provider you already have keys for — aliases, fallbacks…",
+          "description": "NAVIG Router: one native OpenAI- and Anthropic-compatible LLM endpoint over every provider you already have keys for — aliases, fallbacks, retries, cost and latency accounting",
+          "tags": [
+            "pip",
+            "router"
+          ],
+          "pricing": {
+            "model": "free"
+          },
+          "status": "active",
+          "repository": "https://github.com/navig-run/plugins/tree/main/navig-router",
+          "install": "pip install navig-router",
+          "version": "0.1.0",
+          "commands": [
+            "navig router"
+          ],
+          "readme": "## Commands\n\n- `navig router`\n\n## Install\n\n```\npip install navig-router\n```"
+        },
+        {
+          "slug": "navig-signing",
+          "name": "Signing",
+          "kind": "plugin",
+          "discoveryMode": "marketplace",
+          "acquisitionType": "installable",
+          "surfaces": [
+            "cli"
+          ],
+          "tagline": "Drive a project's Windows signing policy, verifier and release gate from NAVIG (read-only by default)",
+          "description": "Drive a project's Windows signing policy, verifier and release gate from NAVIG (read-only by default)",
+          "tags": [
+            "pip",
+            "signing"
+          ],
+          "pricing": {
+            "model": "free"
+          },
+          "status": "active",
+          "repository": "https://github.com/navig-run/plugins/tree/main/navig-signing",
+          "install": "pip install navig-signing",
+          "version": "0.1.0",
+          "commands": [
+            "navig signing"
+          ],
+          "readme": "## Commands\n\n- `navig signing`\n\n## Install\n\n```\npip install navig-signing\n```"
+        },
+        {
           "slug": "navig-social",
           "name": "Social",
           "kind": "plugin",
@@ -5878,13 +6148,40 @@
             "social-media"
           ],
           "install": "navig store install pip:navig-social",
-          "version": "0.3.5",
+          "version": "0.3.6",
           "commands": [
             "navig facebook",
             "navig fb",
             "navig social"
           ],
           "readme": "Compose, schedule & publish across social networks (Studio + one-call fan-out)\n\n## Commands\n\n- `navig facebook`\n- `navig fb`\n- `navig social`\n\n## Install\n\n```\npip install navig-social\n```"
+        },
+        {
+          "slug": "navig-tasks",
+          "name": "Tasks",
+          "kind": "plugin",
+          "discoveryMode": "marketplace",
+          "acquisitionType": "installable",
+          "surfaces": [
+            "cli"
+          ],
+          "tagline": "Navig-tasks: project-scoped tasks, triggers, actions and a Telegram review loop for NAVIG",
+          "description": "Navig-tasks: project-scoped tasks, triggers, actions and a Telegram review loop for NAVIG",
+          "tags": [
+            "pip",
+            "tasks"
+          ],
+          "pricing": {
+            "model": "free"
+          },
+          "status": "active",
+          "repository": "https://github.com/navig-run/plugins/tree/main/navig-tasks",
+          "install": "pip install navig-tasks",
+          "version": "0.1.2",
+          "commands": [
+            "navig tasks"
+          ],
+          "readme": "## Commands\n\n- `navig tasks`\n\n## Install\n\n```\npip install navig-tasks\n```"
         },
         {
           "slug": "telegram",
@@ -5918,7 +6215,7 @@
             "social-media"
           ],
           "install": "pip install navig-telegram",
-          "version": "0.1.7",
+          "version": "0.1.8",
           "readme": "Telegram surface for navig — bot management, sessions, status and the MTProto user-account verbs, as its own plugin\n\n## Install\n\n```\npip install navig-telegram\n```"
         },
         {
@@ -5951,6 +6248,33 @@
           "readme": "## Commands\n\n- `navig design`\n- `navig text`\n\n## Install\n\n```\npip install navig-text\n```"
         },
         {
+          "slug": "navig-unity",
+          "name": "Unity",
+          "kind": "plugin",
+          "discoveryMode": "marketplace",
+          "acquisitionType": "installable",
+          "surfaces": [
+            "cli"
+          ],
+          "tagline": "Build, deploy and verify a Unity Android or Meta Quest project from the command line — toolchain check, batch tests, a build that proves …",
+          "description": "Build, deploy and verify a Unity Android or Meta Quest project from the command line — toolchain check, batch tests, a build that proves which APK it made, in-place install, a launch smoke test, and a rebuild-on-save loop",
+          "tags": [
+            "pip",
+            "unity"
+          ],
+          "pricing": {
+            "model": "free"
+          },
+          "status": "active",
+          "repository": "https://github.com/navig-run/plugins/tree/main/navig-unity",
+          "install": "pip install navig-unity",
+          "version": "0.1.3",
+          "commands": [
+            "navig unity"
+          ],
+          "readme": "## Commands\n\n- `navig unity`\n\n## Install\n\n```\npip install navig-unity\n```"
+        },
+        {
           "slug": "vault",
           "name": "Vault",
           "kind": "plugin",
@@ -5977,7 +6301,7 @@
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-vault",
           "status": "active",
           "install": "pip install navig-vault   # also bundled with navig: navig vault --help",
-          "version": "0.14.5",
+          "version": "0.14.6",
           "readme": "A free, standalone, encrypted developer secrets manager (Doppler / 1Password-CLI / Infisical class). Installs without navig; shares one vault\n\n## Install\n\n```\npip install navig-vault\n```"
         },
         {

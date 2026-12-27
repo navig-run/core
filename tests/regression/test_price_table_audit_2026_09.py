@@ -32,6 +32,10 @@ from navig.agent.usage_tracker import _lookup_price
         ("claude-opus-5", 5.00, 25.00),
         ("claude-opus-5-5", 4.00, 20.00),  # NOT a variant of opus-5: longest key wins
         ("claude-sonnet-5", 2.00, 10.00),
+        ("claude-opus-5-6", 4.00, 20.00),
+        ("claude-sonnet-5-6", 2.00, 10.00),
+        ("claude-fable-5-2", 8.00, 40.00),
+        ("claude-haiku-5-5", 0.10, 0.50),
     ],
 )
 def test_audited_prices(model, inp, out):
@@ -54,7 +58,7 @@ def test_every_keyed_providers_catalog_head_has_a_price(provider):
     assert sum(PRICE_TABLE[key][:2]) > 0
 
 
-@pytest.mark.parametrize("model", ["claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5"])
+@pytest.mark.parametrize("model", ["claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5"])
 def test_the_claude_5_family_is_cacheable(model):
     assert supports_caching(model)
 

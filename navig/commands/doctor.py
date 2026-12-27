@@ -119,6 +119,20 @@ def _gateway_reachable(host: str, port: int, timeout: float = 2.0) -> bool:
         return False
 
 
+def _health_answers(port: int, timeout: float = 4.0) -> bool:
+    """Does a NAVIG gateway answer ``/health`` with ok on this loopback port?"""
+    import json  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+
+    try:
+        # No proxies: a system proxy would answer for loopback instead of the tunnel.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{port}/health", timeout=timeout) as resp:
+            return json.loads(resp.read(65536)).get("ok") is True
+    except Exception:  # noqa: BLE001 — refused, reset, timed out or not JSON: no answer
+        return False
+
+
 def _count_yaml_files(directory: Path) -> tuple[int, int]:
     """Return (total, error_count) for YAML files in directory."""
     total = 0
@@ -315,14 +329,14 @@ def check_runtime() -> list[tuple[str, bool, str]]:
         )
         results.append(_shim_path_row(shim))
         registered, kind = _daemon_autostart()
-        results.append(
-            _check(
-                "daemon auto-start",
-                registered,
-                kind if registered else "not registered — run 'navig service install'",
-                warn=True,
-            )
-        )
+        brain = None if registered else _linked_brain_name()
+        if brain:
+            # Registering one here would start the second authority the Brain role row fails.
+            autostart_ok, autostart = True, f"off — this install is a client of {brain}"
+        else:
+            autostart_ok = registered
+            autostart = kind if registered else "not registered — run 'navig service install'"
+        results.append(_check("daemon auto-start", autostart_ok, autostart, warn=True))
 
     try:
         from navig.platform.paths import store_dir
@@ -442,6 +456,13 @@ def check_logs() -> list[tuple[str, bool, str]]:
     except Exception as exc:  # noqa: BLE001 - a probe must not break doctor
         results.append(
             _check("daemon log path", False, f"could not read the pid file: {exc}", warn=True)
+        )
+        return results
+
+    brain = None if pid else _linked_brain_name()
+    if brain:
+        results.append(
+            _check("daemon log path", True, f"no daemon here by design — {brain} runs it and logs there")
         )
         return results
 
@@ -597,6 +618,7 @@ def check_storage() -> list[tuple[str, bool, str]]:
 # holding an unbounded number of databases.
 _DB_SCAN_SKIP = {".backup", "backups", "cache", "spaces", "runtime", ".git", "trash"}
 _DB_SCAN_BUDGET_S = 8.0
+_DB_SCAN_WORKERS = 4
 
 # The unsafe-FTS-trigger defect is repaired by the owning store's schema init, which runs
 # when that store is next opened — so the remedy is "open this store", and the operator
@@ -679,6 +701,55 @@ def _external_content_fts_misuse(con: Any) -> list[str]:
     return sorted(offenders)
 
 
+def _size_or_zero(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _scan_database(path: Path, deadline: float) -> dict[str, Any]:
+    """Look at one store, giving up at *deadline*: ``state`` is checked, unreadable or skipped."""
+    import sqlite3
+    import time
+
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return {"state": "skipped"}
+    con = None
+    try:
+        # mode=ro: doctor must never create, migrate or write a live store.
+        # busy_timeout: these are the operator's LIVE stores, so the daemon may hold a
+        # write lock as we look. Without it a momentary lock raises instantly and the
+        # store is reported "unreadable" — a health warning about a perfectly healthy
+        # database, which is exactly the noise that trains you to skim past this row.
+        # The wait is clamped to what is left of the sweep budget, so several locked
+        # stores cannot each wait the full 5 s and blow past it.
+        con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+        con.execute(f"PRAGMA busy_timeout={int(min(5.0, remaining) * 1000)}")
+        # One huge store must not run past the budget either.
+        con.set_progress_handler(lambda: time.monotonic() > deadline, 20_000)
+        row = con.execute("PRAGMA quick_check").fetchone()
+        verdict = (row[0] if row else "") or ""
+        result: dict[str, Any] = {"state": "checked"}
+        if verdict.lower() != "ok":
+            result["corrupt"] = f"{path.name}: {(verdict.splitlines() or ['no verdict'])[0]}"
+        result["fts"] = [f"{path.name}:{table}" for table in _external_content_fts_misuse(con)]
+        return result
+    except sqlite3.DatabaseError as exc:
+        # Out of time (stopped by us, or still waiting for a lock) is "not looked at", which is
+        # a different answer from "cannot be read".
+        waited_out = isinstance(exc, sqlite3.OperationalError) and (
+            "interrupted" in str(exc) or "locked" in str(exc)
+        )
+        if waited_out and time.monotonic() >= deadline - 0.2:
+            return {"state": "skipped"}
+        return {"state": "unreadable", "error": f"{path.name} ({exc})"}
+    finally:
+        if con is not None:
+            con.close()
+
+
 def check_databases() -> list[tuple[str, bool, str]]:
     """Integrity of the local SQLite stores — read-only, never mutating.
 
@@ -691,51 +762,26 @@ def check_databases() -> list[tuple[str, bool, str]]:
     index-vs-table cross-check, and the whole sweep is capped by ``_DB_SCAN_BUDGET_S``
     so a large install can never make ``navig doctor`` hang.
     """
-    import sqlite3
     import time
+    from concurrent.futures import ThreadPoolExecutor
 
     databases = _local_databases()
     if not databases:
         # Nothing found is not "healthy" — it means the scan learned nothing.
         return [_check("Database integrity", False, "no local databases found to check", warn=True)]
 
+    # Smallest first: in name order a 293 MB audit.db used up the whole budget, and the 34
+    # small stores after it were never looked at (1 of 35 verified, 2026-12-27).
+    databases = sorted(databases, key=_size_or_zero)
     deadline = time.monotonic() + _DB_SCAN_BUDGET_S
-    checked = 0
-    corrupt: list[str] = []
-    unreadable: list[str] = []
-    fts_defects: list[str] = []
-    skipped = 0
+    with ThreadPoolExecutor(max_workers=_DB_SCAN_WORKERS) as pool:
+        scans = list(pool.map(lambda path: _scan_database(path, deadline), databases))
 
-    for path in databases:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            skipped = len(databases) - checked - len(unreadable)
-            break
-        try:
-            # mode=ro: doctor must never create, migrate or write a live store.
-            # busy_timeout: these are the operator's LIVE stores, so the daemon may hold a
-            # write lock as we look. Without it a momentary lock raises instantly and the
-            # store is reported "unreadable" — a health warning about a perfectly healthy
-            # database, which is exactly the noise that trains you to skim past this row.
-            # The wait is clamped to what is left of the sweep budget, so several locked
-            # stores cannot each wait the full 5 s and blow past it.
-            con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
-            con.execute(f"PRAGMA busy_timeout={int(min(5.0, remaining) * 1000)}")
-        except sqlite3.DatabaseError as exc:
-            unreadable.append(f"{path.name} ({exc})")
-            continue
-        try:
-            row = con.execute("PRAGMA quick_check").fetchone()
-            verdict = (row[0] if row else "") or ""
-            if verdict.lower() != "ok":
-                corrupt.append(f"{path.name}: {verdict.splitlines()[0]}")
-            for table in _external_content_fts_misuse(con):
-                fts_defects.append(f"{path.name}:{table}")
-            checked += 1
-        except sqlite3.DatabaseError as exc:
-            unreadable.append(f"{path.name} ({exc})")
-        finally:
-            con.close()
+    checked = sum(1 for scan in scans if scan["state"] == "checked")
+    corrupt = [scan["corrupt"] for scan in scans if scan.get("corrupt")]
+    fts_defects = [defect for scan in scans for defect in scan.get("fts", [])]
+    unreadable = [scan["error"] for scan in scans if scan["state"] == "unreadable"]
+    skipped = [path.name for path, scan in zip(databases, scans) if scan["state"] == "skipped"]
 
     if corrupt:
         return [
@@ -773,7 +819,8 @@ def check_databases() -> list[tuple[str, bool, str]]:
         if unreadable:
             parts.append(f"{len(unreadable)} unreadable ({'; '.join(unreadable[:2])})")
         if skipped:
-            parts.append(f"{skipped} skipped (budget {_DB_SCAN_BUDGET_S:.0f}s)")
+            names = ", ".join(skipped[-3:]) + (" …" if len(skipped) > 3 else "")
+            parts.append(f"{len(skipped)} skipped (budget {_DB_SCAN_BUDGET_S:.0f}s): {names}")
         return [
             _check(
                 "Database integrity",
@@ -1528,6 +1575,88 @@ def _port_owner_pids(port: int):
         return None
 
 
+#: ``ssh`` options that consume the next argument (``man ssh``) — needed to find the host.
+_SSH_OPTS_WITH_VALUE = frozenset("BbcDEeFIiJLlmOoPpQRSWw")
+
+
+def _ssh_tunnel_host(argv: list[str], port: int) -> str | None:
+    """The host an ``ssh -L <port>:…`` client forwards *port* to, else ``None``.
+
+    Strict on purpose: the executable must be ``ssh`` and one ``-L`` must bind exactly
+    *port*. Anything looser would excuse the second authority this section exists to catch.
+    """
+    if not argv or argv[0].replace("\\", "/").rsplit("/", 1)[-1].lower() not in {"ssh", "ssh.exe"}:
+        return None
+    host, forwards = "", []
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        i += 1
+        if not arg.startswith("-") or arg == "-":
+            host = arg
+            break
+        for pos, flag in enumerate(arg[1:], start=1):
+            if flag not in _SSH_OPTS_WITH_VALUE:
+                continue
+            value = arg[pos + 1 :]  # ``-L8789:…`` or the last flag of ``-NL 8789:…``
+            if not value and i < len(argv):
+                value = argv[i]
+                i += 1
+            if flag == "L":
+                forwards.append(value)
+            break
+    for spec in forwards:
+        # ``[bind:]port:host:hostport`` — the listening port is third from the end.
+        parts = re.sub(r"\[[^\]]*\]", "ipv6", spec).split(":")
+        if len(parts) in (3, 4) and parts[-3] == str(port):
+            return host or None
+    return None
+
+
+def _port_tunnel_host(port: int, owners=None) -> str | None:
+    """Where an SSH tunnel carries *port*, when that tunnel is its ONLY listener.
+
+    A client reaches its Brain through ``ssh -L 8789:127.0.0.1:8789 <brain>``. The port is
+    then bound and answers, but by the Brain: no NAVIG authority runs on this machine.
+    ``None`` covers "not a tunnel" and "cannot tell", so callers keep their strict verdict.
+    """
+    owners = _port_owner_pids(port) if owners is None else owners
+    if not owners:
+        return None
+    try:
+        import psutil  # noqa: PLC0415
+
+        hosts = {_ssh_tunnel_host(psutil.Process(pid).cmdline() or [], port) for pid in owners}
+    except Exception:  # noqa: BLE001 — unreadable process: not provably a tunnel
+        return None
+    return hosts.pop() if len(hosts) == 1 else None
+
+
+def _linked_brain_name() -> str | None:
+    """The remote Brain this install is a client of, or ``None`` without a usable link."""
+    from navig.brain.link import read_brain_link_state  # noqa: PLC0415
+
+    link = read_brain_link_state(_brain_link_path()).link
+    return (link.brain_name or "a remote brain") if link else None
+
+
+def _tunnel_port_row(port: int, host: str, brain: str | None) -> CheckResult:
+    """The gateway port is carried to another machine: right for a client, a clash otherwise."""
+    if brain:
+        return _check(
+            "Port Occupation",
+            True,
+            f"Port {port} is this client's SSH tunnel to {host} (brain: {brain})",
+        )
+    return _check(
+        "Port Occupation",
+        False,
+        f"Port {port} is an SSH tunnel to {host}, but this install has no brain link — "
+        "a local gateway cannot bind the port while the tunnel is open",
+        warn=True,
+    )
+
+
 def _classify_gateway_owner(port: int, owners, own_pids: set[int]) -> CheckResult:
     """Who is on the gateway port, and is it us?
 
@@ -1568,7 +1697,12 @@ def _classify_gateway_owner(port: int, owners, own_pids: set[int]) -> CheckResul
 
 def _gateway_owner_row(port: int) -> CheckResult:
     """Live row: classify the current owner of *port* against our own PID files."""
-    return _classify_gateway_owner(port, _port_owner_pids(port), _managed_daemon_pids())
+    owners = _port_owner_pids(port)
+    if owners:
+        host = _port_tunnel_host(port, owners)
+        if host:
+            return _tunnel_port_row(port, host, _linked_brain_name())
+    return _classify_gateway_owner(port, owners, _managed_daemon_pids())
 
 
 def _brain_link_path():
@@ -1594,7 +1728,9 @@ def _local_brain_running() -> bool:
 
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
             probe.settimeout(0.3)
-            return probe.connect_ex(("127.0.0.1", _GATEWAY_PORT)) == 0
+            answering = probe.connect_ex(("127.0.0.1", _GATEWAY_PORT)) == 0
+        # Our own tunnel to the Brain answers too; that is the Brain, not a local one.
+        return answering and _port_tunnel_host(_GATEWAY_PORT) is None
     except Exception:  # noqa: BLE001 — unknown is not "running"
         return False
 
@@ -2268,6 +2404,21 @@ def check_gateway(port: int | None = None) -> list[tuple[str, bool, str]]:
             results.append(_check("Gateway", True, f"Responding at 127.0.0.1:{port}"))
         elif _is_gateway_cmdline(owner):
             results.append(_check("Gateway", True, f"Responding at 127.0.0.1:{port} (gateway up)"))
+        elif (tunnel := _port_tunnel_host(port)) and (brain := _linked_brain_name()):
+            # ``ssh -L`` accepts the connection even when the far end is down, so the TCP
+            # probe above proves only the tunnel. The Brain has to answer for itself.
+            healthy = _health_answers(port)
+            results.append(
+                _check(
+                    "Gateway",
+                    healthy,
+                    f"{brain} is responding at 127.0.0.1:{port} through the SSH tunnel to {tunnel}"
+                    if healthy
+                    else f"the SSH tunnel to {tunnel} is open, but {brain} does not answer "
+                    f"/health through it — check the daemon on {tunnel}",
+                    warn=True,
+                )
+            )
         else:
             # Something else answers on the gateway's port: with no gateway there is
             # no uplink either, so a green "Responding" here is the phantom green
@@ -3351,7 +3502,7 @@ def check_browsers() -> list[tuple[str, bool, str]]:
                 "Leaked browsers",
                 False,
                 f"{len(orphans)} NAVIG-launched browser(s) still running "
-                f"(reclaim: navig cdp stop --all)",
+                f"(reclaim one: navig cdp stop --port <port> · all: navig cdp stop --all)",
                 warn=True,
             )
         )
@@ -4139,6 +4290,30 @@ def check_mcp_trust() -> list[tuple[str, bool, str]]:
     return results
 
 
+def _incident_is_over(entry: dict[str, Any]) -> bool:
+    """Has the thing this incident reported worked again since?
+
+    Only a refused decision-model login leaves proof of recovery: the ledger keeps its last
+    call. Without this, one refusal stayed red for 30 days after the login was repaired.
+    """
+    from navig.core import incidents
+
+    if entry.get("event") != incidents.DECIDER_AUTH_FAILED:
+        return False
+    try:
+        from datetime import datetime
+
+        from navig.store.decide_usage import get_decide_usage_store
+
+        last = get_decide_usage_store().last_call()
+        if not last or not last["ok"]:
+            return False
+        at = datetime.fromisoformat(str(last["at"]).replace("Z", "+00:00"))
+        return at.timestamp() > float(entry.get("ts") or 0)
+    except Exception:  # noqa: BLE001 — no proof of recovery: keep reporting it
+        return False
+
+
 def check_config_health() -> list[tuple[str, bool, str]]:
     """Did the config/identity layer have to SAVE ITSELF recently — and is it still armed?
 
@@ -4177,7 +4352,8 @@ def check_config_health() -> list[tuple[str, bool, str]]:
     try:
         from navig.core import incidents
 
-        events = incidents.recent(limit=3, strict=True)
+        events = incidents.recent(limit=50, strict=True, include_routine=False)
+        events = [e for e in events if not _incident_is_over(e)][:3]
         if events:
             results.append(
                 _check(
@@ -4203,6 +4379,28 @@ def check_config_health() -> list[tuple[str, bool, str]]:
         # opposite answers, and silence renders as the first. This section exists because a
         # daemon that heals itself at 3am and tells nobody looks exactly like a healthy one.
         results.append(_check("Incidents", False, f"COULD NOT VERIFY ({exc})", warn=True))
+
+    # Commands that crashed. The report was written to a log folder nobody opens: `navig todo`
+    # failed on the brain for an hour (2026-12-25) while every row here was green.
+    try:
+        from navig.core.crash_handler import CrashHandler
+
+        crashes = CrashHandler().recent_crashes(hours=24)
+        for group in crashes[:3]:
+            results.append(
+                _check(
+                    "Crashes",
+                    False,
+                    f"{group['command']} crashed {group['count']}× in the last 24 h, last at "
+                    f"{group['last'].astimezone():%H:%M} — {group['error']}. "
+                    "Details: navig crash export",
+                    warn=True,
+                )
+            )
+        if not crashes:
+            results.append(_check("Crashes", True, "none in the last 24 h"))
+    except Exception as exc:  # noqa: BLE001
+        results.append(_check("Crashes", False, f"COULD NOT VERIFY ({exc})", warn=True))
 
     # 3. Is the identity recoverable at all? (deck.api_key IS the Lighthouse tenant.)
     try:
@@ -5723,7 +5921,7 @@ def check_model_fallback() -> list[tuple[str, bool, str]]:
     try:
         from navig.llm import model_fallback
 
-        deg = model_fallback.degraded()
+        deg = model_fallback.current_degraded()
         state_path = model_fallback._state_path()
         if state_path.exists():
             import json as _json
@@ -6482,7 +6680,11 @@ def remote_dev_cmd(
     brain_url = str(get_config_value("remote_dev.brain_url", "") or "")
     gateway_token = str(get_config_value("gateway.auth.token", "") or "")
 
-    repo_root = Path(__file__).resolve().parents[3]
+    # The checkout the operator stands in — the same resolver every other repo-scoped
+    # doctor section uses. ``Path(__file__).resolve().parents[3]`` is the stdlib under
+    # a wheel install, which made the release probe report "no publication path"
+    # against a tree that was never the repository; None keeps that probe UNKNOWN.
+    repo_root = _invocation_repo_root()
     capabilities = rd.assess(
         repo_root=repo_root,
         editor_url=configured_url,

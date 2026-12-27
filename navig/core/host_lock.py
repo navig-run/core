@@ -61,12 +61,21 @@ out — a read of a log file cost another app an hour. So a claim now carries it
   (a deploy, a migration). Keeps the full :data:`LOCK_TTL_MINUTES`, and an implicit claim
   from the same session never downgrades it.
 
+A running command keeps its claim alive
+---------------------------------------
+The TTL measures *inactivity*, but only the start of a command used to refresh it: a
+25-minute build outlived its 20-minute implicit claim and a second session could take the
+host mid-build. :func:`guard` therefore starts a heartbeat (:func:`_keep_alive`) that
+refreshes the lock until the CLI command that asked for it ends. A killed process stops
+refreshing, so its claim still idles out normally.
+
 A lock written before ``kind`` existed reads as explicit — the old behaviour, never a
 surprise shortening for a lock someone may be relying on.
 """
 
 from __future__ import annotations
 
+import asyncio
 import getpass
 import json
 import logging
@@ -75,6 +84,7 @@ import platform
 import socket
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -89,6 +99,13 @@ logger = logging.getLogger(__name__)
 LOCK_TTL_MINUTES = 60
 #: An implicit claim (one command, not a declared operation) idles out this much sooner.
 IMPLICIT_TTL_MINUTES = 20
+#: How often a running command refreshes its claim — well inside the shortest TTL.
+HEARTBEAT_SECONDS = 5 * 60.0
+#: Upper bound on one command's heartbeat, so a wedged command cannot hold a host for ever.
+HEARTBEAT_MAX_SECONDS = 6 * 60 * 60.0
+#: Commands that host OTHER work for as long as the operator leaves them open. Their context
+#: ends when the program closes, not when the guarded operation does.
+_HOSTING_COMMANDS = frozenset({"menu", "interactive", "shell", "repl"})
 #: Accepted values of a lock's ``kind``; anything else (or nothing) reads as explicit.
 CLAIM_KINDS = ("implicit", "explicit")
 
@@ -486,6 +503,77 @@ def claim(
     return payload
 
 
+def refresh(host: str, *, base_dir: Path | None = None, me: str | None = None) -> bool:
+    """Mark this session's existing claim as active now. ``False`` when it is not ours.
+
+    Unlike :func:`claim` it never creates or takes over a lock: a claim that was released,
+    or taken by another session, stays that way.
+    """
+    me = me or session_id()
+    with exclusive(host, base_dir):
+        lock = read_lock(host, base_dir)
+        if not lock or str(lock.get("session_id")) != me:
+            return False
+        lock["updated_at"] = datetime.now(timezone.utc).isoformat()
+        _atomic_write(lock_path(host, base_dir), lock)
+    return True
+
+
+def _running_command():
+    """The CLI context whose end is the end of the guarded work, or ``None``.
+
+    ``None`` outside a CLI command, inside an event loop (the daemon and the MCP server run
+    many operations under one never-ending command) and for the hosting commands. Those
+    callers keep the plain TTL: a heartbeat there would hold the host until the process exits.
+    """
+    try:
+        asyncio.get_running_loop()
+        return None
+    except RuntimeError:
+        pass
+    try:
+        from navig.core.click_compat import get_current_context
+
+        ctx = get_current_context(silent=True)
+        node = ctx
+        while node is not None:
+            if node.info_name in _HOSTING_COMMANDS:
+                return None
+            node = node.parent
+        return ctx
+    except Exception as exc:  # noqa: BLE001 — no context means no heartbeat, never no command
+        logger.debug("host lock: no command context (%s)", exc)
+        return None
+
+
+def _keep_alive(host: str, base_dir: Path | None = None) -> threading.Event | None:
+    """Refresh this session's claim until the current CLI command ends.
+
+    Returns the event that stops the heartbeat, or ``None`` when none was started.
+    """
+    ctx = _running_command()
+    if ctx is None:
+        return None
+    # Resolve identity and location NOW: both read the environment, which can change.
+    me = session_id()
+    if base_dir is None:
+        base_dir = lock_dir().parent if not os.environ.get("NAVIG_HOST_LOCK_DIR") else None
+    stop = threading.Event()
+    deadline = time.monotonic() + HEARTBEAT_MAX_SECONDS
+
+    def beat() -> None:
+        while not stop.wait(HEARTBEAT_SECONDS) and time.monotonic() < deadline:
+            try:
+                if not refresh(host, base_dir=base_dir, me=me):
+                    return
+            except OSError as exc:  # a busy file: the next beat retries well inside the TTL
+                logger.debug("host lock: heartbeat for %r failed (%s)", host, exc)
+
+    ctx.call_on_close(stop.set)
+    threading.Thread(target=beat, name=f"host-lock-{host}", daemon=True).start()
+    return stop
+
+
 def release(
     host: str,
     *,
@@ -574,6 +662,7 @@ def guard(host: str, command: str | None = None, *, base_dir: Path | None = None
             raise _typer.Exit(2)
         return st
 
+    _keep_alive(host, base_dir)
     if identity_quality() == "weak" and st.state == "free":
         # Say it once per claim rather than implying protection that isn't there — on
         # STDERR: a notice on stdout is sitting in front of a `--json` payload (measured

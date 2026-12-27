@@ -54,6 +54,12 @@ NOTIFICATION_TYPES: list[dict] = [
     # channel matrix cannot express that while both share one type.
     {"key": "appointment",      "label": "Appointments",       "category": "Personal", "default_channels": ["deck", "telegram", "sms"]},
     {"key": "briefing",         "label": "Briefings",          "category": "Personal", "default_channels": ["deck", "telegram", "email"]},
+    # The Calendar (navig-calendar). Two types so the phone can be tuned apart: the daily
+    # briefing and the coach's check-ins, and reminders for timed entries. The plugin sends
+    # the Telegram half itself, to the owner's private chat only — a calendar entry is
+    # private, and a per-type route may point at a group.
+    {"key": "calendar_briefing", "label": "Calendar briefings", "category": "Personal", "default_channels": ["deck", "telegram"]},
+    {"key": "calendar_reminder", "label": "Calendar reminders", "category": "Personal", "default_channels": ["deck", "telegram"]},
     {"key": "mission_complete", "label": "Mission complete",   "category": "Agent",    "default_channels": ["deck"]},
     # One per cycle of a standing goal (`navig goal`). Telegram by default: the operator
     # asked for the goal, so its progress is news, not noise — unlike mission_complete.
@@ -186,6 +192,7 @@ def emoji_for_type(type_key: str) -> str:
         "sms_inbound": "📩", "email_important": "📧", "email_new": "✉️",
         "mail_outbox": "📤", "mail_sent": "📨", "mail_send_problem": "📛", "mail_digest": "📰",
         "reminder": "⏰", "appointment": "📅", "briefing": "☀️", "mission_complete": "✅", "goal_digest": "🎯",
+        "calendar_briefing": "🗓", "calendar_reminder": "🗓",
         "approval": "🔔", "approval_resume": "☑️", "agent_message": "🤖",
         "agent_done": "✅", "agent_failed": "❌", "agent_needs_input": "🙋", "agent_stalled": "⏳", "system_alert": "🚨",
         "creative_proposal": "💡",

@@ -190,9 +190,10 @@ class _Store:
 
 
 class _Node:
-    def __init__(self, hostname: str, status: str) -> None:
+    def __init__(self, hostname: str, status: str, metadata: dict | None = None) -> None:
         self.hostname = hostname
         self.status = status
+        self.metadata = metadata or {}
 
 
 def test_an_empty_registry_proves_nothing_can_be_dispatched() -> None:
@@ -425,6 +426,15 @@ def test_no_publisher_fails(tmp_path: Path) -> None:
     assert requirements[0].status is rd.Status.FAIL
 
 
+def test_no_checkout_is_unknown_not_a_repository_without_a_publisher() -> None:
+    requirements = rd.probe_release_authority(None)
+    by_name = {r.name: r for r in requirements}
+
+    assert by_name["publication_authority"].status is rd.Status.UNKNOWN
+    assert "no repository checkout" in by_name["publication_authority"].evidence
+    assert by_name["publication_credentials"].status is rd.Status.UNKNOWN
+
+
 # ── the composite assessment ────────────────────────────────────────────────
 
 
@@ -567,6 +577,44 @@ def test_json_output_exits_zero_only_when_every_capability_is_ready(
     assert payload["neuron_off_ready"] is True
 
 
+def _seen_assess(monkeypatch: pytest.MonkeyPatch, capabilities: list[rd.Capability]) -> dict:
+    monkeypatch.setattr(doctor, "_remote_dev_config_value", lambda _key, default: default)
+    seen: dict = {}
+
+    def fake_assess(**kw):
+        seen.update(kw)
+        return capabilities
+
+    monkeypatch.setattr(rd, "assess", fake_assess)
+    return seen
+
+
+def test_the_command_probes_the_resolved_checkout_not_the_package_install(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    capabilities = _all_green(monkeypatch, tmp_path)
+    seen = _seen_assess(monkeypatch, capabilities)
+    monkeypatch.setattr(doctor, "_invocation_repo_root", lambda: tmp_path)
+
+    with pytest.raises(typer.Exit):
+        doctor.remote_dev_cmd(json_output=True, editor_url="", no_remote_probe=True, verbose=False)
+
+    assert seen["repo_root"] == tmp_path
+
+
+def test_no_checkout_passes_none_so_the_release_probe_stays_honest(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    capabilities = _all_green(monkeypatch, tmp_path)
+    seen = _seen_assess(monkeypatch, capabilities)
+    monkeypatch.setattr(doctor, "_invocation_repo_root", lambda: None)
+
+    with pytest.raises(typer.Exit):
+        doctor.remote_dev_cmd(json_output=True, editor_url="", no_remote_probe=True, verbose=False)
+
+    assert seen["repo_root"] is None
+
+
 def test_dictionary_nodes_from_the_gateway_count_as_online() -> None:
     nodes = [{"hostname": "brain", "status": "online"}]
     rows = {r.name: r for r in rd.probe_runtime_nodes(fetcher=lambda: (nodes, ""))}
@@ -578,6 +626,16 @@ def test_a_store_naming_only_this_machine_leaves_the_fleet_unknown() -> None:
     here = rd.socket.gethostname()
     rows = {r.name: r for r in rd.probe_runtime_nodes(_Store([_Node(here, "online")]))}
     assert rows["fleet_registry_readable"].status is rd.Status.UNKNOWN
+
+
+def test_a_store_that_registers_this_host_as_the_brain_is_the_fleet_registry() -> None:
+    here = rd.socket.gethostname()
+    node = _Node(here, "online", metadata={"role": "brain"})
+    requirements = rd.probe_runtime_nodes(_Store([node]))
+    by_name = {r.name: r for r in requirements}
+
+    assert "fleet_registry_readable" not in by_name
+    assert all(r.status is rd.Status.PASS for r in requirements)
 
 
 def test_a_malformed_host_file_does_not_abort_the_registry_read(tmp_path) -> None:

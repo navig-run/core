@@ -22,6 +22,8 @@ SAMPLES: dict[str, tuple[str, str]] = {
     "reminder": ("Call the dentist", "Due now, 15:00"),
     "appointment": ("Dentist in 1 hour", "Today 16:00–16:30 · 1 Example Street"),
     "briefing": ("Good morning", "2 meetings, first at 10:00\n3 tasks due today\nRain from 17:00"),
+    "calendar_briefing": ("Today, 4 January", "Planned: 2\n15:00 Design review"),
+    "calendar_reminder": ("At 15:00: Design review", "Room 2"),
     "mission_complete": ("Mission complete: Tidy the photo library", "412 files sorted, 0 errors · 6 min"),
     "goal_digest": ("Goals: 1 of 3 moved today", "Launch the site: 60% → 70%\nNo change: Learn piano, Tax return"),
     "approval": ("Approve a change?", "Restart the web service on Example server\nAbout 10 seconds of downtime."),

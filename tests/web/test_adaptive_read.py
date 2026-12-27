@@ -97,6 +97,68 @@ def read(url, **kw):
 RENDERED = doc(f"<h1>Tern status</h1><p>Tern build 8812 is the current build.</p><p>{LOREM}</p>")
 
 
+# ── a splash screen is not a page ────────────────────────────────────────────
+
+SPINNER = '<img class="editor__splash-spinner" alt="Loading..." src="l.gif">'
+ADVERT = "<div class='promo'>Try our testing product free for seven days. " + "Learn more. " * 20 + "</div>"
+SPLASH = doc(f'<div id="app"><p>5.11.3</p>{SPINNER}</div>{ADVERT}')
+
+
+def test_a_splash_screen_with_an_advert_goes_to_the_browser(site, engines):
+    """Seen on editor.swagger.io: the advert's text made the half-loaded page look complete."""
+    engine = FakeEngine({"/j/root": SPLASH})
+    browser = engines(engine, FakeBrowser(RENDERED))
+    result = read(site.url("/j/root"), allow_browser=True)
+    assert result.ok and result.engine == "playwright"
+    assert "Tern build 8812" in result.content
+    assert len(engine.calls) == len(browser.calls) == 1
+
+
+def test_a_splash_screen_is_only_partial_without_a_browser(site, engines):
+    engines(FakeEngine({"/j/root": SPLASH}))
+    result = read(site.url("/j/root"))
+    assert (result.status, result.reason) == ("partial", "loading_marker")
+    assert "testing product" in result.content
+
+
+@pytest.mark.parametrize("body", [
+    f"<p>{'Real prose. ' * 100}</p>{SPINNER}",
+    f"<p>{LOREM}</p><div hidden class='spinner'></div>",
+    f"<p>{LOREM}</p><div class='spinner' style='display: none'></div>",
+    f"<p>{LOREM}</p><nav><i class='spinner'></i></nav>",
+    f"<p>{LOREM}</p><img class='lazyloaded' loading='lazy' alt='A crane loading a ship'>",
+], ids=["long-page", "hidden", "display-none", "in-navigation", "similar-words"])
+def test_a_finished_page_is_not_mistaken_for_a_splash_screen(site, engines, body):
+    browser = engines(FakeEngine({"/j/root": doc(body)}))
+    assert read(site.url("/j/root"), allow_browser=True).engine == "fake"
+    assert not browser.calls
+
+
+@pytest.mark.parametrize("allowed", [True, False], ids=["browser", "no-browser"])
+def test_a_page_with_an_open_data_request_is_not_complete(site, engines, allowed):
+    class Pending(FakeEngine):
+        def read(self, request, cancel):
+            return dataclasses.replace(super().read(request, cancel), pending=True)
+
+    engines(Pending({"/j/root": RENDERED}), FakeBrowser(RENDERED))
+    result = read(site.url("/j/root"), allow_browser=allowed)
+    expected = ("complete", "playwright") if allowed else ("partial", "fake")
+    assert (result.status, result.engine) == expected
+
+
+def test_known_facts_outrank_a_leftover_spinner(site, engines):
+    engines(FakeEngine({"/j/root": SPLASH}))
+    assert read(site.url("/j/root"), facts=("5.11.3",)).ok
+
+
+def test_a_static_page_with_a_spinner_starts_no_renderer(site, engines):
+    engine, path = FakeEngine(), "/j/root"
+    browser = engines(engine)
+    prior = ar.FetchedPage(site.url(path), site.url(path), 200, "text/html", SPLASH)
+    assert read(site.url(path), allow_browser=True, prior=prior).engine == "httpx"
+    assert not engine.calls and not browser.calls
+
+
 # ── cost: who gets called, and how often ─────────────────────────────────────
 
 

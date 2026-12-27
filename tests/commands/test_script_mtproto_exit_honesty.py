@@ -178,3 +178,28 @@ def test_an_enforced_owner_gate_exits_zero(monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert "enforced" in " ".join(result.output.split())
+
+
+def test_an_unsafe_gate_on_a_disabled_layer_exits_zero(monkeypatch):
+    """A fresh install has no allowed_users and the layer off: nothing is exposed, so a
+    script asking for the status must not read a failure. It is still told NOT SAFE."""
+    import types
+
+    import typer
+
+    import navig.commands._telegram_mtproto as mod
+    import navig.telegram as tg_pkg
+
+    app = typer.Typer()
+    mod.register(app)
+    perm = types.SimpleNamespace(
+        business_enabled=lambda: False,
+        arming_blocked_reason=lambda: "telegram.allowed_users is empty",
+        all_policies=lambda: {"translate": "owner"},
+    )
+    monkeypatch.setattr(tg_pkg, "permissions", perm, raising=False)
+    monkeypatch.setattr(tg_pkg, "business", types.SimpleNamespace(deletion_alert_enabled=lambda: False), raising=False)
+
+    result = CliRunner().invoke(app, ["business", "status"], obj={})
+    assert result.exit_code == 0, result.output
+    assert "NOT SAFE" in " ".join(result.output.split())

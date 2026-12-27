@@ -67,11 +67,13 @@ bash tools/release.sh 3.26.0 --publish            # everything below
 3. **Build** wheel + sdist, `twine check`, prove the wheel is `navig-X.Y.Z-*.whl`, then the
    **real-install smoke** (`scripts/verify-install.mjs`: install into a clean venv and drive
    it — the gate every repo-side check cannot be). `--skip-verify` skips only that.
+   **Without `--publish` the script stops here**: nothing is pushed, tagged or published. The
+   release commit stays local, and rerunning with `--publish` ships it.
 4. **Push main, tag, push the tag.**
-5. **Publish to PyPI** with `--publish` (`python -m twine upload dist/*`; twine reads
+5. **Publish to PyPI** (`python -m twine upload dist/*`; twine reads
    `TWINE_USERNAME=__token__` / `TWINE_PASSWORD` or `~/.pypirc`). The org's GitHub Actions is
    **billing-blocked**, so the tag workflow (`.github/workflows/release.yml`) does not run —
-   this flag IS how a release reaches PyPI. Without it the exact command is printed.
+   this step IS how a release reaches PyPI.
 6. **GitHub Release** with the wheel and sdist **attached**, body from the one release-notes
    writer (`python tools/changelog_assemble.py --release-notes X.Y.Z`: install block + that
    version's changelog block, or its headline digest when the block is over GitHub's

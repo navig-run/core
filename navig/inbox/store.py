@@ -238,6 +238,16 @@ class InboxStore:
         )
         return _row_to_event(row) if row else None
 
+    def find_capture(self, capture_id: str) -> InboxEvent | None:
+        """The newest event of a capture note (``<slug>--<id>.md``), wherever it is now."""
+        suffix = f"--{capture_id}.md"
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM inbox_events WHERE substr(filename, ?) = ? ORDER BY id DESC LIMIT 1",
+                (-len(suffix), suffix),
+            ).fetchone()
+        return _row_to_event(row) if row else None
+
     def list_events(
         self,
         status: str | None = None,

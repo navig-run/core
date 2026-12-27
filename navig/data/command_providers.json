@@ -36,7 +36,7 @@
       "plugin": "navig-voice",
       "module": null,
       "pip": "navig-voice",
-      "description": "A local voice stack for NAVIG, mounted as `navig assistant`: wake word, speech to text, a rules NLU with skills, TTS, and an OpenAI-compatible endpoint that turns Home Assistant Assist into a NAVIG satellite."
+      "description": "A local voice stack for NAVIG, mounted as `navig assistant`: guided setup for a room speaker such as VK Capsula, wake word, speech to text, a rules NLU with skills, TTS, and an OpenAI-compatible endpoint that turns Home Assistant Assist into a NAVIG satellite."
     },
     "audio": {
       "plugin": "navig-audio",

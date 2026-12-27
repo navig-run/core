@@ -25,6 +25,60 @@ from navig.update.targets import UpdateTarget
 ProgressCallback = Callable[[str, str, str, str], None]
 
 
+def _run_rollback_command(
+    cmd: list[str], timeout: int
+) -> tuple[subprocess.CompletedProcess | None, str | None]:
+    """Run a local rollback install, handling the Windows navig.exe lock.
+
+    Windows refuses to delete a running ``Scripts\\navig.exe`` (os error 32), and a
+    uv-installed launcher cannot even be renamed while it runs — the lock `navig upgrade`
+    already works around. When the command runs through that launcher the install is
+    deferred until this process exits and the log path is returned instead of a result;
+    otherwise the running launcher is parked and restored when the install fails.
+    """
+    if sys.platform == "win32":
+        from navig.commands.upgrade import (
+            _defer_windows_upgrade,
+            _LauncherLocked,
+            _park_running_launcher,
+            _restore_launcher,
+        )
+
+        try:
+            parked = _park_running_launcher()
+        except _LauncherLocked:
+            log = _defer_windows_upgrade(cmd)
+            if log is None:
+                raise RuntimeError(
+                    "Windows keeps the running navig.exe locked and the rollback could not "
+                    "be scheduled; re-run the installer instead"
+                ) from None
+            return None, str(log)
+        try:
+            r = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except Exception:
+            _restore_launcher(parked)
+            raise
+        _restore_launcher(parked)  # no-op when the install wrote a new launcher
+        return r, None
+    r = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return r, None
+
+
 class UpdateEngine:
     """Orchestrates update operations across one or more targets."""
 
@@ -245,10 +299,29 @@ class UpdateEngine:
         else:
             ok = _step("install", lambda: self._install_ssh(target, channel))
 
+        def _rollback() -> str | None:
+            deferred: list[str] = []
+
+            def _do() -> None:
+                log = self._rollback_node(target, old_version, snapshot)
+                if log:
+                    deferred.append(log)
+
+            _step("rollback", _do)
+            return deferred[0] if deferred else None
+
+        def _note_deferred_rollback(log: str | None) -> None:
+            if log:
+                nr.warnings.append(
+                    "Windows kept the running launcher locked; the rollback finishes after "
+                    f"this command exits (log: {log})"
+                )
+
         if not ok:
             if auto_rollback and old_version not in ("unknown", ""):
-                _step("rollback", lambda: self._rollback_node(target, old_version, snapshot))
+                log = _rollback()
                 nr.rolled_back = True
+                _note_deferred_rollback(log)
             nr.elapsed_seconds = time.monotonic() - t0
             return nr
 
@@ -256,8 +329,9 @@ class UpdateEngine:
         ok = _step("verify", lambda: self._verify_version(target, nr))
 
         if not ok and auto_rollback and old_version not in ("unknown", ""):
-            _step("rollback", lambda: self._rollback_node(target, old_version, snapshot))
+            log = _rollback()
             nr.rolled_back = True
+            _note_deferred_rollback(log)
 
         # Reload the LOCAL daemon so the freshly-installed code goes live. Best-effort:
         # a reload issue is surfaced but never fails an already-applied update (disk is
@@ -398,46 +472,49 @@ class UpdateEngine:
 
     def _rollback_node(
         self, target: UpdateTarget, old_version: str, snapshot: str | None = None
-    ) -> None:
+    ) -> str | None:
+        """Restore the previous release; returns the deferral log path on Windows.
+
+        ``None`` means the rollback completed. A returned string means the running
+        ``navig.exe`` could not be replaced in place and the install is scheduled to run
+        right after this command exits.
+        """
         from navig.commands.update import _find_uv
 
         uv = _find_uv()
         if target.is_local:
-            if snapshot and uv:
-                # Restore the exact pre-update set (core AND plugins), not just the core pin.
-                r = subprocess.run(
-                    [uv, "pip", "install", "--python", sys.executable, "-r", snapshot],
-                    capture_output=True, text=True, timeout=600, encoding="utf-8", errors="replace",
-                )
-                if r.returncode == 0:
-                    return
+            commands: list[tuple[list[str], int]] = []
             if uv:
-                cmd = [
-                    uv,
-                    "pip",
-                    "install",
-                    "--python",
-                    sys.executable,
-                    f"navig=={old_version}",
-                ]
+                if snapshot:
+                    # Restore the exact pre-update set (core AND plugins), not just the pin.
+                    commands.append((
+                        [uv, "pip", "install", "--python", sys.executable, "-r", snapshot],
+                        600,
+                    ))
+                commands.append((
+                    [uv, "pip", "install", "--python", sys.executable, f"navig=={old_version}"],
+                    120,
+                ))
             else:
-                cmd = [
-                    sys.executable,
-                    "-m",
-                    "pip",
-                    "install",
-                    f"navig=={old_version}",
-                    "-q",
-                ]
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
-            if r.returncode != 0:
-                raise RuntimeError(f"Rollback failed: {r.stderr[:80]}")
+                commands.append((
+                    [sys.executable, "-m", "pip", "install", f"navig=={old_version}", "-q"],
+                    120,
+                ))
+            r = None
+            for cmd, timeout in commands:
+                r, deferred_log = _run_rollback_command(cmd, timeout)
+                if deferred_log:
+                    return deferred_log
+                if r is not None and r.returncode == 0:
+                    return None
+            detail = ((r.stderr or r.stdout) if r is not None else "").strip()[-400:]
+            raise RuntimeError(f"Rollback failed: {detail}")
         else:
             if self._remote_ops is None:
                 raise RuntimeError("No remote_ops for rollback")
             remote = getattr(self, "_remote_result", None) or {}
             if any(n.get("rolled_back") for n in remote.get("nodes") or []):
-                return  # the remote slot pipeline already put its previous release back
+                return None  # the remote slot pipeline already put its previous release back
             from navig.update.checker import REMOTE_NAVIG
 
             cmd = " || ".join(f"{b} update rollback {old_version} --yes" for b in REMOTE_NAVIG[:2])
@@ -445,6 +522,7 @@ class UpdateEngine:
             if getattr(r, "returncode", 0) != 0:
                 tail = (getattr(r, "stdout", "") or "")[-120:]
                 raise RuntimeError(f"remote rollback failed: {tail}")
+            return None
 
     # ------------------------------------------------------------------
     # Release slots

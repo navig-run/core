@@ -138,6 +138,7 @@ class AgentToolRegistry:
     """
 
     def __init__(self) -> None:
+        # Loop over a copy: MCP, plugin and lazy tools register while a turn reads this.
         self._entries: dict[str, AgentToolEntry] = {}
         #: Bumped on every mutation. Part of the ``capability_summary`` memo key
         #: and of the conversational agent's system-prompt cache key, so a
@@ -258,7 +259,7 @@ class AgentToolRegistry:
         tool list, so a tool the server had since dropped was never removed and stayed
         callable against a client that no longer advertised it.
         """
-        names = [n for n, e in self._entries.items() if e.toolset == toolset]
+        names = [n for n, e in list(self._entries.items()) if e.toolset == toolset]
         for name in names:
             del self._entries[name]
             _forget_declared_safety(name)
@@ -311,7 +312,7 @@ class AgentToolRegistry:
         is_blocked = _operator_block_filter()
         in_toolsets = _in_toolsets(toolsets)
         results: list[str] = []
-        for name, entry in self._entries.items():
+        for name, entry in list(self._entries.items()):
             if not in_toolsets(entry):
                 continue
             if _is_available(entry) and not is_blocked(name):
@@ -385,7 +386,7 @@ class AgentToolRegistry:
         is_blocked = _operator_block_filter()
         in_toolsets = _in_toolsets(toolsets)
         seen: set[str] = set()
-        for entry in self._entries.values():
+        for entry in self.entries():
             if not in_toolsets(entry):
                 continue
             # A toolset earns its line only if something in it can actually run. With
@@ -434,7 +435,7 @@ class AgentToolRegistry:
         in_toolsets = _in_toolsets(toolsets)
 
         schemas: list[dict[str, Any]] = []
-        for name, entry in self._entries.items():
+        for name, entry in list(self._entries.items()):
             # Toolset filter
             if not in_toolsets(entry):
                 continue

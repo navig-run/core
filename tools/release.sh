@@ -13,10 +13,12 @@
 #      site snapshots (cli-reference, bay-catalog) regenerated for <version>, committed
 #   3. build wheel + sdist, `twine check`, and the REAL-INSTALL smoke (scripts/verify-install.mjs)
 #      — the gate that catches what pytest against the repo cannot; skip with --skip-verify
+#      WITHOUT --publish the script STOPS here: nothing has left this machine. The release
+#      commit stays local; rerun with --publish to ship it.
 #   4. push main, tag, push the tag
-#   5. --publish: upload to PyPI with twine (TWINE_USERNAME/TWINE_PASSWORD or ~/.pypirc).
+#   5. upload to PyPI with twine (TWINE_USERNAME/TWINE_PASSWORD or ~/.pypirc).
 #      The org's GitHub Actions is billing-blocked, so the tag workflow does NOT run here —
-#      this IS the publish path. Without --publish the exact command is printed.
+#      this IS the publish path.
 #   6. GitHub Release with the wheel + sdist ATTACHED, body from the one release-notes writer
 #      (`changelog_assemble.py --release-notes`, shared with release.yml)
 #   7. re-sync latest.json now that the asset exists (so download_url is real, not null),
@@ -176,6 +178,17 @@ else
 fi
 echo "Build artifacts validated."
 
+# ── Everything below is public. Stop here unless publishing was asked for ──────
+# A pushed tag and a GitHub Release advertise a version, and latest.json points installers at
+# it; doing that while PyPI still has the old one announced a release nobody could install.
+if [[ "$PUBLISH" != "true" ]]; then
+  echo ""
+  echo "Built and verified $TAG. NOTHING was pushed, tagged or published."
+  echo "Ship it with:"
+  echo "  bash tools/release.sh $VERSION --publish"
+  exit 0
+fi
+
 # ── Push main, tag, push the tag ───────────────────────────────────────────────
 git push origin main
 git tag -a "$TAG" -m "Release $TAG"
@@ -186,14 +199,8 @@ echo "Tag $TAG pushed to origin."
 # 3.25.0 went out this way while the org's GitHub Actions was billing-blocked. The tag
 # push above also starts release.yml, so every step from here on tolerates the workflow
 # having done it first: an already-uploaded file, an existing release, a moved main.
-if [[ "$PUBLISH" == "true" ]]; then
-  "$PYTHON" -m twine upload --skip-existing dist/*
-  echo "Published $VERSION to PyPI."
-else
-  echo ""
-  echo "NOT published. Upload the artifacts that were just verified and tagged with:"
-  echo "  cd core && $PYTHON -m twine upload dist/*"
-fi
+"$PYTHON" -m twine upload --skip-existing dist/*
+echo "Published $VERSION to PyPI."
 
 # ── GitHub Release: the one body, with the artifacts attached ─────────────────
 # Assets attached so latest.json's download_url (step 7) points at something that exists.
@@ -251,8 +258,6 @@ then :; else
   echo "         then commit + push 'chore(release): record $TAG asset in latest.json'"
 fi
 
-PUBLISHED_NOTE=""
-if [[ "$PUBLISH" == "true" ]]; then PUBLISHED_NOTE=", published to PyPI"; fi
 echo ""
-echo "Done: $TAG tagged, released${PUBLISHED_NOTE}, manifest recorded."
+echo "Done: $TAG tagged, released, published to PyPI, manifest recorded."
 echo "Next release's entries go in as fragments: changelog.d/<slug>.<kind>.md"

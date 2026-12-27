@@ -116,3 +116,37 @@ async def test_the_extension_gate_still_blocks_before_any_of_this(monkeypatch):
     )
     await _run(_cmd("anything"), "habit:out")
     assert captured == [], "a switched-off extension must write nothing"
+
+
+# ── a weekend variant replaces the base reminder on the days it covers ───────
+
+
+@pytest.mark.parametrize(
+    ("day", "variant", "enabled", "sent"),
+    [
+        ("2026-12-26", "0 10 * * 0,6", True, False),   # Saturday, variant on: base stays quiet
+        ("2026-12-26", "0 10 * * 0,6", False, True),   # paused variant: base is back
+        ("2026-12-26", "0 10 * * 0", True, True),      # variant only on Sundays
+        ("2026-12-26", None, True, True),              # base habit alone keeps its weekend
+        ("2026-12-24", "0 10 * * *", True, True),      # Thursday
+    ],
+)
+async def test_a_weekend_never_sends_both_reminders(queued, monkeypatch, day, variant, enabled, sent):
+    import types
+    from datetime import datetime as real
+
+    from navig.scheduler import cron_service as cs
+
+    class _Clock(real):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromisoformat(f"{day}T15:00:00")
+
+    monkeypatch.setattr(cs, "datetime", _Clock)
+    service = cs.CronService.__new__(cs.CronService)
+    base = types.SimpleNamespace(name="habit:out", command=_cmd("x"), enabled=True, schedule="0 15 * * *")
+    service.jobs = {"1": base}
+    if variant:
+        service.jobs["2"] = types.SimpleNamespace(name="habit:out_weekend", enabled=enabled, schedule=variant)
+    await cs.CronService._execute_job_command(service, base)
+    assert bool(queued) is sent

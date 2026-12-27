@@ -9,7 +9,157 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- Do NOT add entries here by hand: drop a fragment in changelog.d/<slug>.<kind>.md (see changelog.d/README.md) -->
 <!-- and fold them in with `npm run changelog:assemble`. Direct edits of this block collide on every rebase. -->
 <!-- This file merges by UNION (.gitattributes): two branches inserting at the same line keep both entries on rebase. -->
-<!-- Run: git log v3.37.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+<!-- Run: git log v3.38.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+
+## [3.38.0] — 2026-12-27
+
+### Added
+- **The Calendar: a year of plans in NAVIG OS and Telegram, with an agent that prepares ahead**
+  (navig-calendar 0.3.0). Import ICS files with a preview and an undo; the same agenda is in the
+  OS Calendar app, in Telegram (`/today` `/tomorrow` `/week` `/month` `/next` `/calendar`) and in
+  `navig calendar agenda`. An opt-in agent (Off · Reminders · Coach · Coach + Research) sends a
+  morning briefing, checks in only when something is still untouched, reviews the day, and catches
+  up once after downtime — inside quiet hours and a daily limit, to your private chat only.
+- **`register_watcher()` on the proactive engine.** A capability that owns its own notion of
+  "due" registers one tick instead of running its own loop; a locally imported calendar starts
+  the engine with no Google account and no mailbox, and the first source added after boot starts
+  it without a restart (`ensure_running()`).
+- **`navig.agent.proactive.agenda_coach`** — the calendar coach's reasoning. The model picks from
+  three safe actions (stay silent, suggest a step, ask a question), sees entries only as `e1`,
+  `e2` …, and its answer is validated field by field; anything else is dropped and the
+  deterministic message is sent instead.
+- **Two notification types**, `calendar_briefing` and `calendar_reminder`, so the Calendar's
+  messages can be tuned apart from everything else in Settings → Notifications.
+- **Agent tools `calendar_agenda` and `calendar_update`**: read the imported agenda and record
+  progress on one entry, through the same service the OS and Telegram use.
+- **`navig notify document FILE`** sends a Markdown document to the NAVIG OS Feed and to Telegram,
+  formatted in both, with the `.md` file attached. NAVIG OS shows its tables, checklists and links,
+  and saves the file on a click; nothing opens by itself. From a linked machine the Brain delivers
+  it, so the document is in the Feed you actually read.
+- **NAVIG OS: Sources → Connectors → Web page reader.** One click gives a workspace's agents NAVIG's page reader, and the pages they read show up under Saved sources. Before this, connecting it meant writing a source file by hand.
+- **`navig mcp serve --only web`** serves just `navig_web_fetch` and `navig_web_search`, and returns the evidence for each page read.
+- **Talk to NAVIG from Slack.** DM the NAVIG app or mention it, and the answer comes back in the thread (Socket Mode, no public URL). Only `slack.allowed_users` get an answer, and a Slack message never runs a `navig` command.
+- **A room speaker can be the assistant.** `navig assistant setup --device capsula` binds a
+  speaker and a microphone of this computer, tests both and saves nothing until you confirm. It
+  listens on push-to-talk, recognises speech locally and answers in English, French or Russian.
+  The same setup is in NAVIG OS under Settings → Brain → Speakers. A VK Capsula works as a sound
+  output only: its own microphones, ring and mute cannot be reached.
+- **`navig inbox capture` saves a note exactly once.** Give it `--id` and repeating the command
+  returns the first note. `capture-show` reads it back, `capture-undo` takes it out. With a
+  linked Brain the note is written there; a Brain older than this version says it needs an update.
+
+### Changed
+- **NAVIG Browser shows its window at once.** It used to stay hidden while Windows prepared its view.
+  Clicking a menu also no longer leaves a bright outline around the button; a thin one appears only
+  while you move with Tab or the arrow keys.
+- **NAVIG Browser has an icon of its own,** a compass in the style of the other NAVIG apps, instead
+  of the NAVIG OS one.
+- **The thinking level works on Haiku 5.5 in NAVIG OS.** Every level, "off" included, ran at medium. Opus 5.6, Sonnet 5.6 and Fable 5.2 are also in the built-in model list, and a new Claude connection starts on Opus 5.6; a default you already chose stays.
+
+### Fixed
+- **Agent: reading the tool list no longer fails while a tool is being added.** A plugin or MCP tool that registered in the middle of a turn could stop it with "dictionary changed size during iteration".
+- **NAVIG Browser no longer keeps pages alive without a tab.** Closing or parking a tab while its
+  page was still being created left that page running, unseen, until the browser ended. Opening a tab
+  again while its old page was closing could leave it loading for ever.
+- **Links opened while NAVIG Browser is still starting are no longer lost.** Their tabs came up as
+  crashed. A page the browser is started with now loads while the toolbar is still being drawn,
+  "Reload page" pressed twice loads it once, and closing a tab shows the next one sooner.
+- **An ICS or CalDAV calendar configured with `navig proactive setup` never reached the
+  watcher.** Setup writes `proactive.calendar.*`; the engine read only the legacy top-level
+  `calendar` key and only knew Google. It reads both now, and builds the ICS and CalDAV providers.
+- **An all-day entry was announced as "Coming up at 00:00".** A date-only entry from a live feed
+  is no longer treated as a meeting at midnight; a real midnight meeting still alerts.
+- **`proactive.enabled false` only took effect after a restart** for anything the engine ticks.
+  It is read on every cycle now.
+- **Claude Opus 5.6, Sonnet 5.6 and Fable 5.2 run in NAVIG OS and show their real price.** The bundled Claude engine is now 2.1.354 (was 2.1.293, which predates them). Costs for these models and for Haiku 5.5 follow Anthropic's price list; Opus 5.6 and Fable 5.2 read 25% too high, and Haiku 5.5 read $0.00. Haiku 5.5 now uses prompt caching too.
+- **`navig doctor` checks every local database again.** One large file used up the time budget and
+  the rest were skipped; small ones now go first, four at a time, and any that is skipped is named.
+- A refused decision-model login stops showing in `navig doctor` once a later call has worked.
+- **`navig doctor` stops reporting problems that are not problems.** An MCP or web server that was
+  simply stopped no longer counts as an interrupted operation, a routine cleanup no longer reads as
+  a config rescue (or hides a real one, or pages you), and a model you called once and no mode uses
+  no longer shows as degraded months later. The heartbeat no longer test-calls such a model either.
+- `navig update status` names the wheelhouse as the source when that is the channel in use.
+- **A throwaway Edge browser no longer signs in as you.** Edge put the Windows account, with its
+  passwords and history, into every fresh `navig cdp new` profile; those sessions now start
+  signed out with sync off. `navig cdp stop --port` can also close one leaked browser.
+- **`navig doctor` lists commands that crashed in the last 24 hours**, grouped by cause. A page that
+  does not load in `navig cdp` is no longer filed as a crash, so it cannot push real ones out.
+- **`navig doctor` no longer mistakes a client's SSH tunnel for a second brain.** On a machine
+  linked to a remote brain, the port, brain role, gateway and auto-start rows now describe the
+  tunnel and the client role instead of telling you to stop the connection or install a daemon.
+  A real local gateway on a client is still an error.
+- **Pressing Alt alone in NAVIG Echo or Anchor no longer loses what you type next (Windows).**
+  Windows opened a menu nobody could see, and it took the keys. Alt+Space still opens the window
+  menu.
+- **NAVIG Echo's voice no longer gets stuck or talks over you.** A cancelled answer can't start
+  playing after the next question, letting go while the microphone opens no longer leaves the orb
+  recording, the orb goes idle when the voice connection is lost, always-listening can't go deaf, the
+  wake word stops when the voice screen closes, and one foreign word no longer picks the wrong voice.
+- **Pressing Alt alone no longer freezes NAVIG OS on Windows.** Windows answered it with a menu the
+  window does not have, and the app stood still until the next key, in the app and in a page open
+  in it. Alt+Space still opens the window menu.
+- **NAVIG OS uses the connection you picked, even when Claude Code has its own API key.** An `ANTHROPIC_API_KEY` in `~/.claude/settings.json` silently replaced a Claude Max sign-in and failed with a bare "Billing Error". The error card now shows the provider's reason, the account it is about and how to fix it, fits narrow panels, and keeps its buttons after a restart. Settings → AI says when a newer model is available, and new Claude models get their real name and context window.
+- **A `navig://` link opened in NAVIG OS now acts exactly once.** On Windows and Linux, a link opened
+  while the app was running was handled twice, and again by every extra NAVIG OS window, so one
+  new-session link created several sessions and could send, and bill, its message each time.
+- **A `navig://` link that starts NAVIG OS is no longer lost while the app loads.**
+- **NAVIG OS: Explore mode allows NAVIG's own page reader.** `navig_web_fetch` was refused as a "write operation" because the source's name has two words.
+- **The model menu opens on the provider the chat uses.** It reopened on the last provider tab clicked in any chat, so a Claude chat could show only DeepSeek models and new Claude models looked missing.
+- **New NAVIG OS windows no longer flash dark in light mode.** A window opened from the app now starts
+  on the light or dark background you are using.
+- **"Out of credit" is recognised for every provider in NAVIG OS.** OpenAI, OpenRouter, DeepSeek and xAI accounts with no money left were shown as a rate limit, a sign-in problem or a raw error. They now say so, quote the provider and link to its account page. An error is also no longer taken for a server fault because a number in it contains "500".
+- **Saved sources no longer open past the window edge in NAVIG OS.** The sidebar and session
+  list now make room for them as they do for the browser, and between about 770 and 890 px
+  wide the browser column narrows to fit instead of being cut off.
+- **The floating top bar now follows light and dark mode.** It kept the theme it opened with when you
+  switched, and flashed dark the first time it opened in light mode.
+- **The floating top bar is usable as soon as it opens.** The startup logo no longer covers it for 12 seconds.
+- **An AI provider chosen without a model is now the one that answers.** NAVIG used to ignore
+  the choice and send the text to its default provider, even when the choice was a local one. It
+  now uses the chosen provider's own model, keeps the task's own settings, and stops with an error
+  instead of falling back to another provider.
+- **The opt-in web reader could miss text that a light-engine page was still loading.** With
+  navig-browser 0.4.4 the engine waits for the page's open data requests, and a page that still has one
+  open is passed to Chromium, or reported as partial where no browser is allowed.
+- **The opt-in web reader accepted half-loaded pages as complete.** A light-engine page with little
+  text that still shows a spinner, splash screen or skeleton now goes to Chromium, or is reported as
+  partial where no browser is allowed. Chromium now also waits, for at most 4 s, for scripts and data
+  requests still in flight before it takes a pause in the text as the end. `editor.swagger.io` went
+  from 387–630 characters to all 5,894. The reader (`web.read.adaptive`) stays off by default.
+- **The opt-in web reader called a slow page complete when its time ran out.** Chromium now waits up to
+  8 s, not 4 s, while the page's data is still arriving, and a page that has not finished by then is
+  reported as partial.
+- **`release.sh` without `--publish` keeps everything local.** It builds and verifies, then stops before
+  pushing, tagging or creating a GitHub release.
+- **navig.run lists only released work.** A site build keeps the committed command reference and Bay
+  catalog while they describe the released version.
+- **You decide who can trigger music links in business chats.** `navig telegram business rights music
+  owner|both|off`; the default is `owner`, like every other tool. Before, a customer's bare music link made
+  the bot reply as you.
+- **Weekend habits remind you once.** With both a habit and its weekend variant enabled, the base reminder
+  stays quiet on the days the variant covers.
+- **SMTP on a custom port can use implicit TLS** with `smtp_security: ssl`.
+- **About 80 button labels in NAVIG OS are now translated** into French and Russian, and the check that
+  missed them is stricter.
+- **The browser dock reports a dropdown the page changed back** instead of claiming it was selected.
+- **A long command keeps its host lock.** `navig run`, `navig docker …` and the other commands that
+  change a server refresh their claim until they finish. A build longer than 20 minutes used to
+  lose the host to another session while it was still running.
+- **More commands exit non-zero when they fail:** `navig memory sessions`, `memory index` and
+  `memory forget` without an ID, `navig wiki edit` with a missing editor, and an unknown
+  `navig agent remediation` action. They printed the error and exited 0.
+- **To-dos and reminders no longer fail with "database is locked".** Opening the to-do store left a write transaction open, so a running brain could block every other `navig todo` command. Every store now releases the lock when it opens, and rolls back if opening fails.
+- **`navig update push` really refuses a build older than what the host runs.** The host's
+  commit was read from the last line of an indented JSON answer, so it was never found and the
+  check never ran.
+- **`navig update rollback previous` puts your release back when the older one cannot start.** A
+  restart that failed or hung left the runtime on the release nobody had seen healthy.
+- **A plugin setting saved by one process no longer brings back a key another process removed.**
+  Plugin settings are now written under the same lock as the rest of the configuration.
+
+### Security
+- **NAVIG OS: a link from outside can no longer start an agent on its own.** A `navig://` link on a web page could open a session, send its message and choose the permission mode, `allow-all` included. An outside link now only prepares a draft: you read it and press send. Links that change a session, the clipboard or a source are refused.
 
 ## [3.37.0] — 2026-12-24
 

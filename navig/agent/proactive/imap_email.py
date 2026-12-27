@@ -37,6 +37,7 @@ class IMAPEmailProvider(EmailProvider):
         password: str,
         imap_port: int = 993,
         smtp_port: int = 465,
+        smtp_security: str = "auto",
     ):
         """
         Initialize IMAP/SMTP provider.
@@ -48,13 +49,20 @@ class IMAPEmailProvider(EmailProvider):
             password: Password or app-specific password
             imap_port: IMAP port (default: 993 for SSL)
             smtp_port: SMTP port (default: 465 for SSL)
+            smtp_security: "ssl" (implicit TLS), "starttls", or "auto" — implicit TLS
+                on 465 and STARTTLS on every other port. Name it for a server that
+                speaks implicit TLS on a custom port.
         """
+        security = str(smtp_security or "auto").strip().lower()
+        if security not in ("auto", "ssl", "starttls"):
+            raise ValueError(f"smtp_security must be auto, ssl or starttls, got {smtp_security!r}")
         self.imap_host = imap_host
         self.smtp_host = smtp_host
         self.email_address = email_address
         self.password = password
         self.imap_port = imap_port
         self.smtp_port = smtp_port
+        self.smtp_implicit_tls = security == "ssl" or (security == "auto" and smtp_port == 465)
 
     async def list_unread(self, limit: int = 10) -> list[EmailMessage]:
         """
@@ -201,13 +209,13 @@ class IMAPEmailProvider(EmailProvider):
             # Port 465 is implicit TLS (SMTP_SSL); 587/25 are plaintext ports that
             # upgrade via explicit STARTTLS. Using SMTP_SSL against a STARTTLS-only
             # port — Outlook/Office 365 submit on 587 — fails the TLS handshake, so
-            # Outlook (and any 587 provider) could never send.
-            if self.smtp_port == 465:
+            # Outlook (and any 587 provider) could never send. `smtp_security` overrides it.
+            if self.smtp_implicit_tls:
                 smtp_conn = SMTP_SSL(self.smtp_host, self.smtp_port)
             else:
                 smtp_conn = SMTP(self.smtp_host, self.smtp_port)
             with smtp_conn as smtp:
-                if self.smtp_port != 465:
+                if not self.smtp_implicit_tls:
                     smtp.starttls()
                 smtp.login(self.email_address, self.password)
                 # send_message returns a dict of recipients the server REFUSED

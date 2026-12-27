@@ -1378,7 +1378,8 @@ def space_create(
         )
 
     if summary.get("incomplete"):
-        ch.error(
+        # A warning, not an error: the space exists and is usable, so the command exits 0.
+        ch.warning(
             "This navig install is incomplete — the space was created WITHOUT some capabilities:",
             details="\n".join(summary["incomplete"]),
         )

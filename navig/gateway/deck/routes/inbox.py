@@ -576,17 +576,9 @@ async def _reindex(project_root: Path) -> None:
 
 def _unique_path(dest_dir: Path, filename: str) -> Path:
     """A non-colliding path in *dest_dir* for *filename* (basename only)."""
-    safe = Path(filename).name or "upload.bin"
-    target = dest_dir / safe
-    if not target.exists():
-        return target
-    stem, suffix = target.stem, target.suffix
-    i = 1
-    while True:
-        cand = dest_dir / f"{stem}_{i}{suffix}"
-        if not cand.exists():
-            return cand
-        i += 1
+    from navig.inbox.capture_write import unique_path
+
+    return unique_path(dest_dir, filename)
 
 
 def _upload_dest(space: str | None) -> Path:
@@ -683,65 +675,27 @@ async def handle_deck_inbox_capture(request: "web.Request") -> "web.Response":
     except capture_v1.CaptureError as exc:
         return _err(str(exc), exc.status)
     space = body.get("space") if isinstance(body, dict) else None
-    note = capture_v1.render_note(cap)
-    kind = cap.kind
-    title = cap.title
+    from navig.inbox import capture_write
 
-    slug = capture_v1.slug_for(title)
-    dest = _upload_dest(space)
     try:
-        dest.mkdir(parents=True, exist_ok=True)
-        if cap.is_v1:
-            target = dest / f"{slug}--{cap.id}.md"
-            if target.exists():
-                return _ok({"captured": True, "duplicate": True, "path": str(target), "type": kind,
-                            "space": space, "id": cap.id, "v": cap.v})
-        else:
-            target = _unique_path(dest, f"{slug}.md")
-        from navig.core.yaml_io import atomic_write_text
-
-        atomic_write_text(target, note)
+        out = await asyncio.to_thread(capture_write.write_capture, cap, _upload_dest(space))
     except Exception as exc:
         return _err(f"capture write failed: {exc}", 500)
-
-    from navig.inbox.store import InboxEvent, InboxStore
-
-    try:
-        InboxStore().insert_event(
-            InboxEvent(
-                source_path=str(target),
-                source_type="url" if cap.url else "capture",
-                filename=target.name,
-                size_bytes=len(note.encode()),
-                status="pending",
-            )
-        )
-    except Exception:  # noqa: BLE001
-        logger.debug("capture event insert failed", exc_info=True)
-
-    await _emit_inbox_event(request, "inbox_captured", {"title": title, "type": kind, "dest": str(target)})
-    out: dict[str, Any] = {"captured": True, "path": str(target), "type": kind, "space": space}
+    out["space"] = space
+    if out.get("duplicate"):
+        return _ok(out)
+    await _emit_inbox_event(
+        request, "inbox_captured", {"title": cap.title, "type": cap.kind, "dest": out["path"]}
+    )
     if cap.is_v1:
-        out.update(id=cap.id, v=cap.v, project=cap.project)
-        out["recall"] = await asyncio.to_thread(_recall_index_capture, target)
+        out["recall"] = await asyncio.to_thread(_recall_index_capture, Path(out["path"]))
     return _ok(out)
 
 
 def _recall_index_capture(path: Path) -> dict[str, Any]:
-    """Index one v1 capture into Recall now, so it is searchable at once. Only when the
-    operator turned Recall on (``navig recall enable``) — capture alone never opts in."""
-    try:
-        from navig.config import get_config_manager
-        from navig.core.coerce import coerce_bool
+    from navig.inbox.capture_write import recall_index
 
-        if not coerce_bool(get_config_manager().get("recall.read_local"), default=False):
-            return {"indexed": False, "reason": "recall is off (navig recall enable)"}
-        from navig.recall.sources.capture import ingest_file
-
-        return ingest_file(path)
-    except Exception as exc:  # noqa: BLE001 — the note is written; indexing retries on the next ingest
-        logger.warning("recall: indexing the capture failed: %s", type(exc).__name__)
-        return {"indexed": False, "error": type(exc).__name__}
+    return recall_index(path)
 
 
 async def handle_deck_extract_mode_get(request: "web.Request") -> "web.Response":

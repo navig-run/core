@@ -335,6 +335,22 @@ def _status_text(node: Any) -> str:
     return str(getattr(value, "value", value)).lower()
 
 
+def _is_this_hosts_brain(nodes: Sequence[Any], here: str) -> bool:
+    """True when the store holds this host itself as the brain node.
+
+    The brain's runtime store is the registry that decides placement, so a store read on
+    the brain IS the fleet registry; a client machine's store is not, and is never
+    equated with it.
+    """
+    for node in nodes:
+        hostname = str(_node_field(node, "hostname") or "").lower()
+        meta = _node_field(node, "metadata")
+        role = meta.get("role") if isinstance(meta, Mapping) else getattr(meta, "role", None)
+        if hostname == here and str(role or "").lower() == "brain":
+            return True
+    return False
+
+
 _REGISTER_NEXT_STEP = (
     "register the execution host through the gateway API: POST /runtime/nodes with "
     "`Authorization: Bearer $(navig config get gateway.auth.token)`, on the host that "
@@ -427,6 +443,9 @@ def probe_runtime_nodes(
                 )
             ]
 
+    here = socket.gethostname().lower()
+    brain_here = _is_this_hosts_brain(nodes, here)
+
     if not nodes:
         rows = [
             Requirement(
@@ -467,9 +486,8 @@ def probe_runtime_nodes(
             "" if online else "start the remote agent and let it advertise itself",
         ),
     ]
-    here = socket.gethostname().lower()
     elsewhere = [n for n in online if str(_node_field(n, "hostname") or "").lower() != here]
-    if fetcher is None and not elsewhere:
+    if fetcher is None and not elsewhere and not brain_here:
         # This machine's store naming only this machine says nothing about the fleet.
         rows.append(
             Requirement(
@@ -759,13 +777,38 @@ def _run(argv: list[str], timeout: float) -> tuple[int, str, str]:
 _PUBLISH_MARKERS = ("twine upload", "npm publish", "gh release create", "wrangler publish")
 
 
-def probe_release_authority(repo_root: Path, *, editor_url: str = "") -> list[Requirement]:
+def probe_release_authority(
+    repo_root: Path | None, *, editor_url: str = ""
+) -> list[Requirement]:
     """§14.1 of the brief: which mechanism actually publishes?
 
     Two live publication paths are a ``FAIL`` — a version can be published twice, or the
     wrong one can win. The check reads the two documented publishers and reports what each
     one claims, so the operator can pick exactly one.
+
+    ``None`` means there is no checkout to inspect (a wheel install run outside a
+    repository). That is ``UNKNOWN``, never "the repository has no publication path":
+    pointing this probe at site-packages produced exactly that false FAIL.
     """
+    requirements: list[Requirement] = []
+    if repo_root is None:
+        requirements.append(
+            Requirement(
+                "publication_authority",
+                Status.UNKNOWN,
+                "no repository checkout to inspect",
+                "run from the NAVIG repository, or set NAVIG_REPO to its checkout",
+            )
+        )
+        requirements.append(
+            Requirement(
+                "publication_credentials",
+                Status.UNKNOWN,
+                "publishing credentials are not readable from here by design",
+                "verify the token scope in the vault; never print the secret",
+            )
+        )
+        return requirements
     script = repo_root / "core" / "tools" / "release.sh"
     workflow = repo_root / ".github" / "workflows" / "release.yml"
 
@@ -783,7 +826,6 @@ def probe_release_authority(repo_root: Path, *, editor_url: str = "") -> list[Re
         if any(marker in text for marker in _PUBLISH_MARKERS):
             publishers.append(label)
 
-    requirements: list[Requirement] = []
     if not publishers:
         requirements.append(
             Requirement(
@@ -829,7 +871,7 @@ def probe_release_authority(repo_root: Path, *, editor_url: str = "") -> list[Re
 
 def assess(
     *,
-    repo_root: Path,
+    repo_root: Path | None,
     editor_url: str = DEFAULT_EDITOR_URL,
     hosts: Iterable[dict[str, Any]] | None = None,
     store: Any | None = None,

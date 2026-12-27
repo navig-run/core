@@ -111,3 +111,30 @@ async def test_outlook_send_uses_starttls_on_587(monkeypatch):
     assert c["host"] == "smtp.office365.com" and c["port"] == 587
     assert c["starttls"] is True  # explicit TLS negotiated before login
     assert c["login"] == ("me@outlook.com", "pw")
+
+
+async def test_implicit_tls_can_be_named_for_a_custom_port(monkeypatch):
+    """The port alone picked the TLS mode, so an implicit-TLS server off 465 could not send."""
+    monkeypatch.setattr(mod, "SMTP_SSL", _FakeSMTP)
+
+    def _plain_boom(*a, **k):
+        raise AssertionError("a plaintext connection to an implicit-TLS server")
+
+    monkeypatch.setattr(mod, "SMTP", _plain_boom, raising=False)
+    p = IMAPEmailProvider(email_address="u@corp.com", password="pw", imap_host="i", smtp_host="s",
+                          smtp_port=2465, smtp_security="ssl")
+    assert await p.send_email(["x@corp.com"], "Sub", "Body") is True
+    assert _FakeSMTP.captured["port"] == 2465
+
+
+def test_an_unknown_smtp_security_is_refused():
+    with pytest.raises(ValueError, match="smtp_security"):
+        IMAPEmailProvider(email_address="u", password="p", imap_host="i", smtp_host="s", smtp_security="none")
+
+
+def test_smtp_security_survives_the_config_round_trip():
+    from navig.agent.config import EmailAccountConfig
+
+    cfg = EmailAccountConfig(provider="imap", smtp_port=2465, smtp_security="ssl")
+    assert EmailAccountConfig.from_dict(cfg.to_dict()) == cfg
+    assert "smtp_security" not in EmailAccountConfig().to_dict()

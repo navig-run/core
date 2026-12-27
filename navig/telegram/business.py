@@ -821,14 +821,17 @@ async def handle_business_message(channel, msg: dict, *, edited: bool = False) -
         logger.warning("tiktok offer_card skipped", exc_info=True)
     # A shared bare music link (Spotify/Apple/Deezer/…) gets the same track on every
     # platform (song.link). Owner-facing enrichment; a no-op without a bare music link
-    # or when telegram.music_links.enabled is off. Same BusinessSender route as the
+    # or when telegram.music_links.enabled is off. The reply is posted AS the owner, so who
+    # may trigger it follows the per-tool rights (`business rights music owner|both|off`),
+    # like every other tool in this chat. Same BusinessSender route as the
     # TikTok card above — the two enrichment sends share one failure mode.
     try:
         from navig.telegram import music_actions
 
         bcid = msg.get("business_connection_id")
         sender = BusinessSender(channel, bcid) if bcid else channel
-        await music_actions.offer_links(sender, chat_id, message_id, text)
+        if permissions.can_use("music", is_owner=is_owner):
+            await music_actions.offer_links(sender, chat_id, message_id, text)
     except Exception:  # noqa: BLE001
         logger.warning("music offer_links skipped", exc_info=True)
     # Pro-mode auto-reply: if the owner activated a persona for this chat, answer

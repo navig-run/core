@@ -167,9 +167,12 @@ def remote_commit(server_config: dict[str, Any], remote_ops: Any) -> str | None:
     from navig.update.checker import REMOTE_VERSION_CMD
 
     r = remote_ops.execute_command(REMOTE_VERSION_CMD, server_config=server_config, timeout=60)
+    # The output is indented JSON, possibly after a notice line: parse from the first brace.
+    # Reading only the last line ("}") made this None for every host, so the guard never ran.
+    out = getattr(r, "stdout", "") or ""
     try:
-        data = json.loads((getattr(r, "stdout", "") or "").strip().splitlines()[-1])
-    except (ValueError, IndexError):
+        data, _end = json.JSONDecoder().raw_decode(out[out.index("{"):])
+    except ValueError:
         return None
     return data.get("commit") or None
 

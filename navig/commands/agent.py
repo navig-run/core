@@ -1296,6 +1296,7 @@ def agent_remediation(
         else:
             ch.error(f"Unknown action: {action}")
             ch.info("Valid actions: list, status, clear")
+            raise typer.Exit(2)
 
     except ImportError as _exc:
         ch.error("Remediation engine not available. Make sure agent components are installed.")

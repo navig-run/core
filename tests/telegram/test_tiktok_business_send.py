@@ -236,6 +236,8 @@ async def test_business_link_also_wraps_music_offer_links(cfg, monkeypatch):
     BusinessSender — raw-channel music sends fail in a business chat exactly
     like the TikTok card did (and used to be wired that way)."""
     cfg.d["telegram.business.enabled"] = True
+    # A counterparty sends this link; only the "both" policy answers one.
+    cfg.d["telegram.business.tools.music.who"] = "both"
     b.remember_connection("conn1", owner_id=999)
 
     captured: dict = {}

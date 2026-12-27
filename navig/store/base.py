@@ -134,9 +134,23 @@ class BaseStore:
     # ── Schema management ─────────────────────────────────────
 
     def _init_schema(self) -> None:
-        """Create tables if needed, then run migrations."""
-        conn = self._get_conn()
+        """Create tables if needed, then run migrations.
 
+        Never returns with a transaction open: a store that seeds rows on every open
+        would otherwise hold the write lock for as long as its process lives.
+        """
+        conn = self._get_conn()
+        try:
+            self._prepare_schema(conn)
+            if conn.in_transaction:
+                conn.commit()
+        except BaseException:
+            if conn.in_transaction:
+                conn.rollback()
+            raise
+
+    def _prepare_schema(self, conn: sqlite3.Connection) -> None:
+        """Tables, then the version stamp or the migrations. Committed by the caller."""
         # Ensure version table exists
         conn.execute(
             "CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)"

@@ -75,15 +75,22 @@ PRICE_TABLE: dict[str, tuple[float, float, float, float]] = {
     # key wins, so "claude-opus-4-8" can never fall through to "claude-opus-4".)
     # Claude 5 family — none was priced, so every turn on them read $0.00.
     # Opus 5.5's cache hit is 0.05x input, not the usual 0.1x (per the page).
+    # 5.2 / 5.5 / 5.6 audited 2026-12-25: unlisted, they were billed as the plain "-5" model.
+    "claude-fable-5-2":          (8.00,   40.00, 0.20, 10.00),
     "claude-fable-5-1":          (10.00,  50.00, 0.25, 12.50),
     "claude-fable-5":            (10.00,  50.00, 1.00, 12.50),
+    "claude-opus-5-6":           (4.00,   20.00, 0.20,  5.00),
     "claude-opus-5-5":           (4.00,   20.00, 0.20,  5.00),
     "claude-opus-5":             (5.00,   25.00, 0.50,  6.25),
+    "claude-sonnet-5-6":         (2.00,   10.00, 0.10,  2.50),
+    "claude-sonnet-5-5":         (2.00,   10.00, 0.10,  2.50),
     "claude-sonnet-5":           (2.00,   10.00, 0.20,  2.50),
     "claude-opus-4-8":           (5.00,   25.00, 0.50,  6.25),
     "claude-opus-4-7":           (5.00,   25.00, 0.50,  6.25),
     "claude-opus-4-6":           (5.00,   25.00, 0.50,  6.25),
     "claude-sonnet-4-6":         (3.00,   15.00, 0.30,  3.75),
+    # Prompts up to 100K tokens; a longer prompt costs 5x, which this table cannot express.
+    "claude-haiku-5-5":          (0.10,    0.50, 0.01,  0.125),
     "claude-haiku-4-5":          (1.00,    5.00, 0.10,  1.25),
     # Anthropic Claude — legacy
     "claude-opus-4-5":           (5.00,   25.00, 0.50,  6.25),   # was 15/75 — that is Opus 4 / 4.1

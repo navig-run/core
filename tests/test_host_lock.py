@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -629,3 +632,94 @@ def test_two_sessions_racing_a_free_host_cannot_both_claim_it(lockdir, monkeypat
     assert sorted(outcomes.values()) == ["claimed", "refused"]
     winner = next(n for n, o in outcomes.items() if o == "claimed")
     assert host_lock.read_lock("vps-1")["session_id"] == winner
+
+
+# ── a running command keeps its claim alive ──────────────────────────────────
+
+
+def _age_lock(host: str, minutes: float) -> None:
+    lock = host_lock.read_lock(host)
+    lock["updated_at"] = (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+    host_lock._atomic_write(host_lock.lock_path(host), lock)
+
+
+def _run_guarded(body, name: str = "deploy") -> None:
+    """Run ``body`` inside a real Typer command called ``name``."""
+    import typer
+    from typer.testing import CliRunner
+
+    app = typer.Typer()
+    app.command(name)(body)
+    app.command("other")(lambda: None)
+    result = CliRunner().invoke(app, [name], catch_exceptions=False)
+    assert result.exit_code == 0, result.output
+
+
+def _heartbeats() -> list[str]:
+    return [t.name for t in threading.enumerate() if t.name.startswith("host-lock-")]
+
+
+def _wait_until(check, timeout: float = 10.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return True
+        time.sleep(0.01)
+    return check()
+
+
+def test_a_command_longer_than_the_ttl_keeps_the_host(lockdir, monkeypatch):
+    """REGRESSION: a 25-minute build outlived its own 20-minute claim."""
+    monkeypatch.setattr(host_lock, "HEARTBEAT_SECONDS", 0.02)
+    seen = {}
+
+    def body() -> None:
+        host_lock.guard("prod", "navig run build")
+        _age_lock("prod", host_lock.IMPLICIT_TTL_MINUTES + 5)
+        seen["held"] = _wait_until(
+            lambda: host_lock.lock_state(host_lock.read_lock("prod"), me="session-B").state == "held"
+        )
+
+    _run_guarded(body)
+    assert seen["held"], "the running command's claim expired under it"
+    assert _wait_until(lambda: not _heartbeats()), "the heartbeat outlived its command"
+
+
+def test_the_claim_idles_out_once_the_command_ended(lockdir, monkeypatch):
+    monkeypatch.setattr(host_lock, "HEARTBEAT_SECONDS", 0.02)
+    _run_guarded(lambda: host_lock.guard("prod", "navig run ls") and None)
+    assert _wait_until(lambda: not _heartbeats())
+    _age_lock("prod", host_lock.IMPLICIT_TTL_MINUTES + 5)
+    assert host_lock.lock_state(host_lock.read_lock("prod"), me="session-B").state == "stale"
+
+
+def test_refresh_never_takes_or_recreates_a_lock(lockdir):
+    assert host_lock.refresh("prod") is False
+    assert host_lock.read_lock("prod") is None
+    host_lock.claim("prod", me="session-B")
+    before = host_lock.read_lock("prod")
+    assert host_lock.refresh("prod") is False
+    assert host_lock.read_lock("prod") == before
+
+
+def test_long_lived_hosts_get_no_heartbeat(lockdir):
+    """The daemon, MCP server and menu never "end", so a heartbeat there would jam the host."""
+    host_lock.guard("prod")  # no CLI command at all
+    assert _heartbeats() == []
+
+    async def in_loop() -> None:
+        host_lock.guard("prod")
+
+    seen = {}
+
+    def serve() -> None:
+        asyncio.run(in_loop())
+        seen["serve"] = _heartbeats()
+
+    def menu() -> None:
+        host_lock.guard("prod")
+        seen["menu"] = _heartbeats()
+
+    _run_guarded(serve, "serve")
+    _run_guarded(menu, "menu")
+    assert seen == {"serve": [], "menu": []}

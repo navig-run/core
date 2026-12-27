@@ -132,7 +132,7 @@ _FEED_MEDIA_TYPES = {
     ".mp4": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime",
     ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp",
     ".gif": "image/gif", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg",
-    ".wav": "audio/wav",
+    ".wav": "audio/wav", ".md": "text/markdown",
 }
 #: The largest file the Feed previews through the JSON bridge (base64 grows it ~4/3).
 FEED_MEDIA_MAX_BYTES = 20 * 1024 * 1024
@@ -140,8 +140,8 @@ FEED_MEDIA_MAX_BYTES = 20 * 1024 * 1024
 
 def _feed_media_roots() -> list:
     """The ONLY directories a Feed row's file may live in: NAVIG's own media
-    folders. A row is data any producer wrote — this is what stops it from turning
-    the route into a reader for any file on the brain."""
+    folders and the documents it delivered. A row is data any producer wrote — this
+    is what stops it from turning the route into a reader for any file on the brain."""
     from pathlib import Path
 
     from navig.platform.paths import media_dir
@@ -152,6 +152,9 @@ def _feed_media_roots() -> list:
             roots.append(Path(media_dir(kind)).resolve())
         except Exception:  # noqa: BLE001
             continue
+    from navig.notify.document import documents_dir
+
+    roots.append(documents_dir().resolve())
     return roots
 
 

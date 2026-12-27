@@ -14,9 +14,11 @@ capability (``navig.mcp.capability``).
     POST /api/deck/brain/data/recall/<op>         {args, scope_widened}
     POST /api/deck/brain/data/runtime/<op>        <that tool's own arguments>
     POST /api/deck/brain/data/goals/<op>          <that tool's own arguments>
+    POST /api/deck/brain/data/inbox/<op>          {capture, space} | {id, client}
     POST /api/deck/brain/data/standing-goal/list  {all}
     POST /api/deck/brain/data/standing-goal/act   {goal, action, text, later}
     POST /api/deck/brain/data/standing-goal/history {goal, limit}
+    POST /api/deck/brain/data/notify/document     {name, markdown, type, title}
 
 Responses are the same envelope the rest of the deck uses — ``{"ok": true, "data": …}`` or
 ``{"ok": false, "error": …, "code": …}`` — because the client refuses anything else. That
@@ -229,6 +231,55 @@ async def handle_runtime_op(request: web.Request) -> web.Response:
 
 async def handle_goals_op(request: web.Request) -> web.Response:
     return await _serve_tool_op(request, _GOALS_OPS, "goals")
+
+
+async def handle_inbox_op(request: web.Request) -> web.Response:
+    """Add, show or undo one capture in this Brain's inbox (``navig inbox capture``).
+
+    A refusal (no such Space, ambiguous name) is an *answer*: it travels as data with its
+    code and candidates, because the client maps an error status to "the Brain failed".
+    """
+    if (denied := _guard(request)) is not None:
+        return denied
+    from navig.inbox import capture_v1, capture_write
+
+    op = request.match_info.get("op", "")
+    if op not in capture_write.OPS:
+        return _err(f"unknown inbox operation '{op}'", 404, code="unknown_op")
+    body = await _body(request)
+
+    def _call() -> dict[str, Any]:
+        try:
+            return capture_write.run_local(op, body)
+        except capture_write.CaptureRefused as exc:
+            return {"refused": exc.code, "error": str(exc), "candidates": exc.candidates}
+        except capture_v1.CaptureError as exc:
+            return {"refused": "invalid", "error": str(exc), "candidates": []}
+
+    return await _run(_call)
+
+
+async def handle_notify_document(request: web.Request) -> web.Response:
+    """Deliver a linked machine's Markdown document to this Brain's Feed and Telegram.
+
+    The text travels, never a path: the file named by a caller is on the caller's disk.
+    """
+    if (denied := _guard(request)) is not None:
+        return denied
+    body = await _body(request)
+    name, markdown = body.get("name"), body.get("markdown")
+    if not isinstance(name, str) or not isinstance(markdown, str):
+        return _err("name and markdown must be text", 400, code="invalid")
+
+    def _call() -> dict[str, Any]:
+        from navig.notify.document import publish_document
+
+        return publish_document(
+            name, markdown,
+            type_key=str(body.get("type") or "report"), title=str(body.get("title") or ""),
+        )
+
+    return await _run(_call)
 
 
 async def handle_recall_op(request: web.Request) -> web.Response:
@@ -500,10 +551,12 @@ def register(app: web.Application) -> None:
     app.router.add_post(f"{PREFIX}/standing-goal/files", handle_standing_goal_files)
     app.router.add_post(f"{PREFIX}/standing-goal/file", handle_standing_goal_file)
     app.router.add_post(f"{PREFIX}/health", handle_health)
+    app.router.add_post(f"{PREFIX}/notify/document", handle_notify_document)
     app.router.add_post(f"{PREFIX}/memory/{{op}}", handle_memory_op)
     # Registered BEFORE the `{op}` route: aiohttp matches in registration order, and the
     # import is a different shape (a bank batch) than a forwarded tool call.
     app.router.add_post(f"{PREFIX}/recall/ingest", handle_bank_ingest)
     app.router.add_post(f"{PREFIX}/recall/{{op}}", handle_recall_op)
     app.router.add_post(f"{PREFIX}/runtime/{{op}}", handle_runtime_op)
+    app.router.add_post(f"{PREFIX}/inbox/{{op}}", handle_inbox_op)
     app.router.add_post(f"{PREFIX}/goals/{{op}}", handle_goals_op)

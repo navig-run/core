@@ -47,8 +47,16 @@ _HTTP_TIMEOUT = 15.0
 _LIGHT_TIMEOUT = 12.0
 _BROWSER_TIMEOUT = 25.0
 _SETTLE = 4.0
+#: Chromium may take this long while the page's data is still arriving. After that it is partial.
+_SETTLE_BUSY = 8.0
 #: A loaded page that still shows nothing after this long goes to the browser, if one is allowed.
 _STUCK = 0.5
+#: Chromium: scripts and data must have been quiet this long before still text means "finished".
+_QUIET = 0.25
+#: A request open longer than this is a stream or a long poll, not the page's content.
+_LONG_POLL = 2.0
+#: An address asked for more often than this is a beacon or a poll.
+_POLL_AFTER = 3
 _MAX_BYTES = 4 * 1024 * 1024
 _MAX_REDIRECTS = 5
 _CACHE_MINUTES = 15
@@ -213,10 +221,11 @@ def _settings() -> dict[str, Any]:
         return {}
 
 
-def adaptive_enabled() -> bool:
+def adaptive_enabled(default: bool = False) -> bool:
+    """``web.read.adaptive``, or ``default`` when it is not set."""
     from navig.core.coerce import coerce_bool  # noqa: PLC0415
 
-    return coerce_bool(_settings().get("adaptive"), default=False)
+    return coerce_bool(_settings().get("adaptive"), default=default)
 
 
 _engine_lock = threading.Lock()
@@ -256,6 +265,24 @@ _CHALLENGE = re.compile(
 )
 _CAPTCHA = re.compile(r"g-recaptcha|h-captcha|cf-turnstile|cf-chl", re.I)
 _NEEDS_JS = re.compile(r"javascript", re.I)
+#: A loading indicator that is drawn, not written: a spinner, a splash screen, a skeleton.
+_BUSY_CLASS = re.compile(
+    r"(?<![a-z])(splash|spinner|loader|preloader|loading|skeleton)(?![a-z])", re.I
+)
+_BUSY_LABEL = re.compile(r"^\W*loading\b", re.I)
+#: Above this much text a leftover indicator says nothing about the page as a whole.
+_BUSY_MAX_TEXT = 1000
+
+
+def _is_busy(attrs: dict[str, str]) -> bool:
+    if "hidden" in attrs or re.search(r"display\s*:\s*none", attrs.get("style", ""), re.I):
+        return False
+    return (
+        attrs.get("aria-busy") == "true"
+        or attrs.get("role") == "progressbar"
+        or bool(_BUSY_CLASS.search(attrs.get("class", "")))
+        or bool(_BUSY_LABEL.search(attrs.get("alt") or attrs.get("aria-label") or ""))
+    )
 
 
 @dataclass
@@ -281,6 +308,7 @@ class _PageParser(HTMLParser):
         self.scripts = 0
         self.password = False
         self.captcha = False
+        self.busy = False
         self.roots: list[list[int]] = []  # [depth, main length at open, chars inside]
         self.empty_root = False
 
@@ -307,9 +335,12 @@ class _PageParser(HTMLParser):
         self.captcha |= bool(_CAPTCHA.search(f"{attrs.get('class', '')} {attrs.get('src', '')}"))
         if tag not in _INLINE:
             self._emit("\n")
+        role = self._role(tag, attrs)
+        if not self.busy and not role and not any(r for _, r in self.stack):
+            self.busy = tag not in ("html", "body") and _is_busy(attrs)
         if tag in _VOID:
             return
-        self.stack.append((tag, self._role(tag, attrs)))
+        self.stack.append((tag, role))
         if attrs.get("id") in _ROOT_IDS or "-" in tag:
             self.roots.append([len(self.stack), 0])
         if tag == "a" and attrs.get("href"):
@@ -609,6 +640,41 @@ async def _run_light(
         raise
 
 
+class _InFlight:
+    """The page's open script and data requests, so that a pause in its text is not its end."""
+
+    KINDS = frozenset({"script", "xhr", "fetch"})
+
+    def __init__(self) -> None:
+        self._open: dict[Any, float] = {}
+        self._asked: dict[str, int] = {}
+        self._last = 0.0
+
+    def watch(self, page: Any) -> None:
+        page.on("request", self.began)
+        page.on("requestfinished", self.ended)
+        page.on("requestfailed", self.ended)
+
+    def began(self, request: Any) -> None:
+        if request.resource_type not in self.KINDS:
+            return
+        address = request.url.partition("?")[0]
+        self._asked[address] = self._asked.get(address, 0) + 1
+        if self._asked[address] <= _POLL_AFTER:
+            self._open[request] = time.monotonic()
+
+    def ended(self, request: Any) -> None:
+        started, now = self._open.pop(request, None), time.monotonic()
+        if started is not None and now - started < _LONG_POLL:
+            self._last = now
+
+    def quiet(self) -> bool:
+        now = time.monotonic()
+        return now - self._last >= _QUIET and all(
+            now - began >= _LONG_POLL for began in self._open.values()
+        )
+
+
 @dataclass(frozen=True)
 class _BrowserPage:
     html: str
@@ -617,6 +683,7 @@ class _BrowserPage:
     bytes_in: int
     denied: int
     screenshot: bytes | None
+    pending: bool = False  # data was still arriving when the wait ended
 
 
 async def _run_browser(
@@ -645,11 +712,17 @@ async def _run_browser(
                     document.update(url=response.url, status=response.status)
 
             page.on("response", seen)
+            traffic = _InFlight()
+            traffic.watch(page)
             await page.goto(url, wait_until="domcontentloaded")
+            limit = time.monotonic() + _SETTLE_BUSY
+            pending = True
             while time.monotonic() < end - 0.5:
                 try:
                     if await page.evaluate(READY_JS, int(_SETTLE * 1000)):
-                        break
+                        pending = not traffic.quiet()
+                        if not pending or time.monotonic() >= limit:
+                            break
                 except Exception as exc:  # noqa: BLE001 - a client redirect replaced the document
                     logger.debug("page navigated while settling: %s", type(exc).__name__)
                 await asyncio.sleep(0.1)
@@ -659,7 +732,8 @@ async def _run_browser(
                 with contextlib.suppress(Exception):
                     shot = await page.screenshot(type="jpeg", quality=60, full_page=False)
             return _BrowserPage(
-                html, final_url, document.get("status"), egress.bytes_in, egress.denied, shot
+                html, final_url, document.get("status"), egress.bytes_in, egress.denied, shot,
+                pending,
             )
         finally:
             await browser.stop()
@@ -744,10 +818,16 @@ class _Read:
 
 async def _judge(
     read: _Read, engine: str, html: str, http: int | None, final_url: str, *, cut: bool = False,
-    screenshot: bytes | None = None, retrieved_at: str = "",
+    screenshot: bytes | None = None, retrieved_at: str = "", light: bool = False, pending: bool = False,
 ) -> ReadResult | None:
     """A terminal result for this candidate, or None when a stronger reader is worth trying."""
     page = await asyncio.to_thread(assess_html, html, read.request.facts)
+    # The light engine can stop at a splash screen while a banner or advert supplies the text.
+    # Only its pages are held to this: they were a script shell a moment ago.
+    # No page counts as complete while its data is still arriving, whichever engine read it.
+    splash = page.parsed.busy and len(page.own_text) < _BUSY_MAX_TEXT
+    if page.reason == "content_ready" and (pending or (light and splash)):
+        page = dataclasses.replace(page, verdict="shell", reason="loading_marker")
     if page.verdict == "blocked":
         return read.end("blocked", page.reason, final_url=final_url, http=http, engine=engine)
     if page.verdict == "complete":
@@ -810,7 +890,9 @@ async def _light_stage(read: _Read, url: str) -> ReadResult | None:
         return None
     ended = _http_verdict(shot.status)
     result = read.end(*ended, final_url=shot.final_url, http=shot.status, engine=shot.engine) if (
-        ended) else await _judge(read, shot.engine, shot.html, shot.status, shot.final_url)
+        ended) else await _judge(
+            read, shot.engine, shot.html, shot.status, shot.final_url, light=True,
+            pending=getattr(shot, "pending", False))
     outcome = result.status if result else "insufficient"
     read.tried(shot.engine, outcome, started, shot.bytes_out)
     return dataclasses.replace(result, attempts=tuple(read.attempts)) if result else None
@@ -847,7 +929,7 @@ async def _browser_stage(read: _Read, url: str) -> ReadResult | None:
         *ended, final_url=page.final_url, http=page.status, engine="playwright"
     ) if ended else await _judge(
         read, "playwright", page.html[:_MAX_BYTES], page.status, page.final_url,
-        cut=len(page.html) > _MAX_BYTES, screenshot=page.screenshot,
+        cut=len(page.html) > _MAX_BYTES, screenshot=page.screenshot, pending=page.pending,
     )
     read.tried("playwright", result.status if result else "insufficient", started, page.bytes_in)
     return dataclasses.replace(result, attempts=tuple(read.attempts)) if result else None

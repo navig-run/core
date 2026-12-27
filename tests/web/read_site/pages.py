@@ -53,6 +53,7 @@ class Page:
     status: int = 200
     headers: dict[str, str] = field(default_factory=dict)
     ctype: str = "text/html; charset=utf-8"
+    delay: float = 0.0  # seconds before the server answers
 
 
 def _shell(script: str, *, title: str = "Fixture", before: str = "", attrs: str = "") -> str:

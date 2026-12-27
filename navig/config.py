@@ -1592,13 +1592,16 @@ class ConfigManager:
             key: Configuration key
             value: Value to set
         """
-        plugins = self.global_config.setdefault("plugins", {})
-        plugin_data = plugins.setdefault(plugin_name, {})
-        if not isinstance(plugin_data, dict):
-            plugins[plugin_name] = {}
-            plugin_data = plugins[plugin_name]
-        plugin_data[key] = value
-        self._save_global_config(self.global_config)
+        # Same lock and refresh as :meth:`set_global`: saving a stale snapshot merged with
+        # the file on disk, so a key another process had just removed came back.
+        with file_lock(self.global_config_path):
+            node = self.refresh_global_config()
+            for part in ("plugins", plugin_name):
+                if not isinstance(node.get(part), dict):
+                    node[part] = {}
+                node = node[part]
+            node[key] = value
+            self._save_global_config(self.global_config)
 
     def is_plugin_disabled(self, plugin_name: str) -> bool:
         """Check if a plugin is explicitly disabled."""

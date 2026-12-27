@@ -91,6 +91,10 @@ class ConfigIncidentReporter:
     def on_incident(self, event: str, data: dict) -> None:
         """Sync entry point, called from ``incidents.record()``. Never raises."""
         try:
+            from navig.core import incidents
+
+            if incidents.is_routine(event, data):
+                return  # housekeeping that worked: nothing for the operator to act on
             now = self._loop.time()
             if not self._throttle.allow(event, now):
                 return

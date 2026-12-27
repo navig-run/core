@@ -919,9 +919,10 @@ def cmd_edit(
 
     try:
         subprocess.run([editor_cmd, str(page_path)], check=True)
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
         ch.error(f"Editor not found: {editor_cmd}")
         ch.dim(f"File location: {page_path}")
+        raise typer.Exit(1) from exc
     except subprocess.CalledProcessError:
         pass  # Editor exited with error, but that's ok
 

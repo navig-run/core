@@ -14,9 +14,10 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import sys
 import traceback
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,9 @@ ENV_DEBUG_VAR = "NAVIG_DEBUG"
 
 # Maximum number of crash logs to retain
 _MAX_CRASH_LOGS = 10
+
+# A command word, as opposed to an argument the operator typed.
+_VERB_RE = re.compile(r"[a-z][a-z0-9-]{0,24}")
 
 
 def _write_plain_crash_notice(err_type: str, msg: str, log_path: Path | None) -> None:
@@ -197,6 +201,37 @@ class CrashHandler:
             console.print()
         except Exception:  # noqa: BLE001 — the handler must survive its own reporting
             _write_plain_crash_notice(err_type, msg, log_path)
+
+    def recent_crashes(self, hours: float = 24) -> list[dict[str, Any]]:
+        """Crashes of the last *hours*, grouped by cause, the most frequent first.
+
+        Each group has ``error``, ``command``, ``count`` and ``last``. The command is only its
+        verb words: an argument can be a message, a path or a secret.
+        """
+        since = datetime.now(timezone.utc) - timedelta(hours=hours)
+        groups: dict[tuple[str, str], dict[str, Any]] = {}
+        for path in sorted(self._get_log_dir().glob("crash-*.json")):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                when = datetime.fromisoformat(data["timestamp"])
+                if when < since:
+                    continue
+                lines = str(data.get("exception_message") or "").strip().splitlines()
+                error = str(data["exception_type"]) + (f": {lines[0][:100]}" if lines else "")
+                words: list[str] = []
+                for token in (data.get("system") or {}).get("argv", [])[1:3]:
+                    if not _VERB_RE.fullmatch(str(token)):
+                        break
+                    words.append(str(token))
+            except (OSError, ValueError, KeyError, TypeError):
+                continue  # one unreadable report must not hide the others
+            command = " ".join(["navig", *words])
+            group = groups.setdefault(
+                (error, command), {"error": error, "command": command, "count": 0, "last": when}
+            )
+            group["count"] += 1
+            group["last"] = max(group["last"], when)
+        return sorted(groups.values(), key=lambda g: (g["count"], g["last"]), reverse=True)
 
     def get_latest_crash_report(self) -> dict[str, Any] | None:
         """Return the content of the most recent crash log, or None."""
