@@ -18,11 +18,13 @@ def search(q: str, *, chat_id: int | None = None, limit: int = 50) -> list[dict]
 
 async def search_live(chat, q: str, *, limit: int = 50) -> list[dict]:
     """Live MTProto search inside one chat (covers messages not yet backfilled)."""
+    from .media import resolve_entity
     from .user_client import UserClient
 
     out: list[dict] = []
     async with UserClient() as c:
-        ent = await c.get_entity(chat)
+        # A bare id is unknown to a fresh session until its chat list has been read.
+        ent = await resolve_entity(c, chat)
         async for msg in c.iter_messages(ent, search=q, limit=limit):
             out.append({
                 "chat_id": ent.id,

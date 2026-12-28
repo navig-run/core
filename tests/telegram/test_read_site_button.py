@@ -20,6 +20,12 @@ from navig.gateway.channels.telegram_keyboards import (
     build_read_site_buttons,
 )
 
+
+@pytest.fixture(autouse=True)
+def previous_reader(monkeypatch):
+    """These tests are about the reader that ``web.read.adaptive: false`` brings back."""
+    monkeypatch.setattr("navig.tools.adaptive_read.adaptive_enabled", lambda: False)
+
 pytestmark = pytest.mark.integration
 
 

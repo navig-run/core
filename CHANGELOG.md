@@ -9,7 +9,93 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- Do NOT add entries here by hand: drop a fragment in changelog.d/<slug>.<kind>.md (see changelog.d/README.md) -->
 <!-- and fold them in with `npm run changelog:assemble`. Direct edits of this block collide on every rebase. -->
 <!-- This file merges by UNION (.gitattributes): two branches inserting at the same line keep both entries on rebase. -->
-<!-- Run: git log v3.39.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+<!-- Run: git log v3.40.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+
+## [3.40.0] — 2026-12-28
+
+### Added
+- **NAVIG Browser has a real menu and settings page:** sections for general, appearance, privacy,
+  memory, NAVIG and keys, a downloads panel, recently closed tabs, printing, full screen (F11) and
+  deleting browsing data (Ctrl+Shift+Del).
+- **A middle click in NAVIG Browser closes a tab,** and on a link opens it behind the page you read.
+- **A goal can now do the work on websites.** `navig goal grant <id> web` gives its cycles a browser
+  that signs in, fills in forms, chooses, uploads, downloads and bookmarks. It stops before the click
+  that pays, orders, sends, publishes, deletes or submits: you get one Telegram card with the values
+  and a picture, and **Approve** lets exactly that click happen once.
+- **New browser commands for the agent:** `select`, `check`, `uncheck`, `press`, `upload`, `download`,
+  `bookmark`, `wait` and `login`.
+- **One goal can work the tasks you gave the agent**, one per cycle: `navig config set
+  goals.agent_tasks_goal <goal id>`.
+- **The web page reader can read PDFs.** Papers, forms and reports now come back as text with their
+  title, address and content hash, so they can be cited and kept as saved sources. A file that is
+  scanned, locked with a password, damaged or too large is named as such instead of being guessed at.
+
+### Changed
+- **The mobile Deck now looks like NAVIG OS.** Every Deck screen uses the OS colours, cards, headers,
+  icons and controls, in dark and light. The top bar follows the OS, the five tabs stay at the
+  bottom, and small controls are easier to tap. What each screen does has not changed.
+- **One open question no longer stops a goal.** Its next cycle works on something else; it pauses only
+  when two cycles in a row are blocked without an answer. A reminder that names a day that has passed
+  is refreshed instead of sent again.
+- **A goal acts on its own default.** When it can name a sensible choice it makes it in the same cycle
+  and reports it, instead of asking and waiting for the next one.
+- **A `full` goal's browser also stops before the last click** and asks you with a card. It used to
+  submit forms by itself.
+- **os.navig.run now looks like NAVIG OS.** The connect page uses the app's own panels, cards, fields
+  and buttons, follows its light and dark mode, and fits a phone. "How to connect" lists the three
+  ways in, each with a command you can copy, in English, French and Russian.
+- **The "Add a device" page looks like NAVIG OS.** The `/install` page your main
+  computer serves on the local network now uses the app's colours, cards and buttons,
+  and follows your light or dark mode. Long commands wrap on a phone instead of
+  scrolling sideways. The install commands themselves are unchanged.
+- **Web pages are now read by the evidence-keeping reader by default.** `web_fetch`, `browser_fetch`, MCP
+  `navig_web_fetch` and Telegram's Read button fetch a page once, render it only if it is an empty
+  JavaScript shell and the tool may use a browser, and say so when a page was read only partly or sits behind a sign-in
+  or bot check, instead of returning it as if it were the page. `navig config set web.read.adaptive false`
+  brings the previous reader back.
+
+### Fixed
+- **The session briefing no longer says "clean" about checks that never ran.** When Windows stopped a
+  git command, or git took too long, the finding was dropped. The command now gets a second try, and
+  the briefing says which check has no answer.
+- **The agent's browser acts on the element it was shown.** Filling in "Name" could type into "First
+  name", a button without a label resolved to the first button on the page, and the references in a
+  page listing did not have the form the commands expect.
+- **A value typed into a web page is no longer repeated in the result.** A password used to end up in
+  the conversation and the goal's history.
+- **`navig creative index` lists every agent tool.** Outside a running agent it found only about a quarter of them, so proposals could not build on the rest.
+- **The Deck stays up when NAVIG sends an incomplete reply.** One bad notification reply used to
+  replace the whole Deck with an error page. Home, Systems, Planner, Setup and Settings now keep
+  working, a settings page that fails has a way back, and its error no longer covers the next page.
+- **The Deck's Home shows your own date.** It printed the UTC day, so around midnight it could be a
+  day off.
+- **A page that hangs no longer blocks the in-app browser of NAVIG OS.** Typing another address or
+  pressing Reload did nothing until the app was restarted; now it says that the page does not answer
+  and offers to load without it.
+- **A page opened right after NAVIG OS starts is no longer lost.** Two parts of the app could build
+  the in-app browser at the same moment, which dropped the address or left a dead window behind.
+- **NAVIG OS: one settings change is announced once.** With many workspaces, a changed model list, theme or default permission was sent to every window once per workspace, and each time the window reloaded its connections.
+- **NAVIG OS: Claude is told about the shell it really has.** Where Git Bash is installed, chats work in Bash, but Claude was still told that PowerShell was its main shell. Engine settings also no longer appear on the process command line, and two engine warnings per chat are gone from the log.
+- **Explore mode in NAVIG OS can read again on new installs.** Since the move away from the old
+  desktop shell, a fresh install never received the list of read-only actions, so Explore refused
+  harmless lookups such as reading a web page. The list is now installed at every first start. The
+  command-line client also prints why a request was refused and exits with an error; it used to stop
+  silently.
+- **One badly described tool no longer stops a whole goal.** The calendar tool's description was not
+  valid, so every provider refused any request that offered it and the goal ended with an empty answer.
+  Every tool's description is now checked by a test.
+- **A goal that runs out of steps no longer says you stopped it.** It says the run hit its own limit,
+  and it saves findings as it goes so they are not lost.
+- **`web_fetch` no longer loses characters.** Every HTML entity was dropped, so `AT&amp;T` read as "ATT",
+  "it&#39;s" as "its" and `vec&lt;int&gt;` in code as `vecint`. Code blocks now keep their indentation, plain
+  text and JSON are left as they are, and UTF-8 pages whose server names no charset are no longer garbled.
+- **The web reader handles more pages.** It no longer reports a page as empty because its `</head>` tag
+  is omitted or its wrapper is named after a cookie banner, or as blocked because an index has a sign-in form.
+  `<meta>` redirects are followed under the same address policy instead of being read as the page, and
+  thousands of unclosed tags no longer stall it.
+- **Agents can read Wikipedia again.** Wikipedia and its sister sites refuse readers that pretend to
+  be a browser, so every page came back as "access denied". NAVIG now gives those sites its own name
+  and web address. Every other site sees what it saw before.
 
 ## [3.39.0] — 2026-12-27
 
@@ -62,6 +148,13 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **The opt-in web reader no longer stops while a page is still working out its text.** Chromium's main
   thread must now be mostly idle, not just the network, and data that took over 2 s to arrive is given
   time to be drawn. An endless animation does not hold a page back.
+- **Pages in Russian, Japanese and other scripts reach agents at their real size.** NAVIG's tool
+  server escaped every non-English character into six, so a long page cost an agent about five times
+  the tokens, and NAVIG OS dropped its saved copy as too long.
+- **The web page reader keeps to the length an app can store.** It offered 50,000 characters by
+  default where 40,000 are kept, so an agent that followed the default lost the page's evidence.
+- **NAVIG OS: Saved sources no longer replaces a page an agent has started to use.** If the agent
+  took over while "Replace page" was on screen, the button still replaced it.
 
 ### Security
 - **NAVIG OS: every shell tool now follows the permission mode.** The Claude engine gained tools

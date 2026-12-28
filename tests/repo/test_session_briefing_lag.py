@@ -85,6 +85,48 @@ def test_the_lag_line_is_ascii(hook, repo: Path):
     assert hook.briefing(repo).isascii()
 
 
+@pytest.mark.parametrize("death", ["killed", "timeout"])
+def test_a_git_that_does_not_answer_is_not_reported_clean(hook, repo: Path, monkeypatch, death):
+    """Measured: Windows interrupted one git call and the briefing said "clean"."""
+    _advance_remote(repo, 2)
+    real = subprocess.run
+
+    def dying(argv, *args, **kwargs):
+        if "rev-list" not in argv:
+            return real(argv, *args, **kwargs)
+        if death == "timeout":
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+        return subprocess.CompletedProcess(argv, 0xC000013A, "", "")
+
+    monkeypatch.setattr(hook.subprocess, "run", dying)
+    text = hook.briefing(repo)
+    monkeypatch.undo()
+
+    assert "clean" not in text
+    assert "git did not answer" in text and "(rev-list)" in text
+    assert text.isascii()
+    assert "did not answer" not in hook.briefing(repo)  # one bad run does not stick
+
+
+def test_a_git_killed_once_is_asked_again(hook, repo: Path, monkeypatch):
+    _advance_remote(repo, 2)
+    real = subprocess.run
+    killed: list[str] = []
+
+    def once(argv, *args, **kwargs):
+        if "rev-list" in argv and not killed:
+            killed.append(argv[1])
+            return subprocess.CompletedProcess(argv, 0xC000013A, "", "")
+        return real(argv, *args, **kwargs)
+
+    monkeypatch.setattr(hook.subprocess, "run", once)
+    text = hook.briefing(repo)
+
+    assert killed == ["rev-list"]
+    assert "local main is 2 commit(s) behind origin/main" in text
+    assert "did not answer" not in text
+
+
 def test_no_remote_no_line(hook, tmp_path: Path):
     """A repo with no origin has no tracking ref to compare against — no line, no crash."""
     root = tmp_path / "lonely"

@@ -125,6 +125,7 @@ def _extract_text(html: str) -> str:
     _extractor = _TextExtractor()
     try:
         _extractor.feed(html)
+        _extractor.close()
         text = " ".join(_extractor._parts)
     except Exception:  # noqa: BLE001
         text = _html.unescape(re.sub(r"<[^>]+>", " ", html))

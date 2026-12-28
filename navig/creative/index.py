@@ -306,7 +306,10 @@ def _read_skills() -> tuple[list[dict[str, Any]], int]:
 
 def _read_agent_tools() -> tuple[list[dict[str, Any]], int]:
     from navig.agent.agent_tool_registry import _is_available, get_agent_tool_registry
+    from navig.agent.tools import register_all_tools
 
+    # Only a running agent has registered them all; the CLI would index a quarter of the tools.
+    register_all_tools()
     built_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     entries: list[dict[str, Any]] = []
     registry = get_agent_tool_registry()

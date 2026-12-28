@@ -5,7 +5,15 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from navig.tools.web_fetch import _MAX_CHARS, WebFetchTool
+
+
+@pytest.fixture(autouse=True)
+def previous_reader(monkeypatch):
+    """These tests are about the reader that ``web.read.adaptive: false`` brings back."""
+    monkeypatch.setattr("navig.tools.adaptive_read.adaptive_enabled", lambda: False)
 
 
 def _make_web_result(

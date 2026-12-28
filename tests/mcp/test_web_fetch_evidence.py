@@ -89,7 +89,7 @@ def test_the_kill_switch_still_wins(site, monkeypatch):
 
 
 def test_adaptive_off_keeps_the_old_result(site, monkeypatch):
-    monkeypatch.setattr(ar, "_settings", lambda: {})
+    monkeypatch.setattr(ar, "_settings", lambda: {"adaptive": "false"})
     seen = []
 
     class Result:

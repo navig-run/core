@@ -98,15 +98,37 @@ def _spawn_kwargs() -> dict:
 WORKTREE_BEHIND_WARN = 50
 
 
+#: Seconds one git command may take. The briefing is computed by the detached refresh (or
+#: `--sync`), never inside the hook's own budget, so a busy machine gets time to answer.
+GIT_TIMEOUT_S = 60
+#: Git commands that never answered during the current briefing.
+_unanswered: list[str] = []
+
+
+def _run_git(args: list[str], cwd: Path | str, **kwargs) -> subprocess.CompletedProcess | None:
+    """`git <args>`, or None when git did not answer - recorded, so the briefing says so.
+
+    A refusal is an answer (git exits 1, 128, 129). Dying is not: a signal is negative on
+    POSIX, and Windows reports an NTSTATUS (measured: 0xC000013A, interrupted, on one call
+    of a briefing that then said "clean"). A killed command gets one more try.
+    """
+    for _attempt in range(2):
+        try:
+            res = subprocess.run(
+                ["git", *args], cwd=str(cwd), capture_output=True, timeout=GIT_TIMEOUT_S,
+                **kwargs, **_spawn_kwargs()
+            )
+        except (OSError, subprocess.SubprocessError):
+            break
+        if 0 <= res.returncode <= 255:
+            return res
+    _unanswered.append(args[0])
+    return None
+
+
 def _git_rc(args: list[str], cwd: Path | str) -> tuple[int, str]:
-    try:
-        res = subprocess.run(
-            ["git", *args], cwd=str(cwd), capture_output=True, text=True, timeout=10,
-            encoding="utf-8", errors="replace", **_spawn_kwargs()
-        )
-    except (OSError, subprocess.SubprocessError):
-        return -1, ""
-    return res.returncode, res.stdout
+    res = _run_git(args, cwd, text=True, encoding="utf-8", errors="replace")
+    return (res.returncode, res.stdout) if res is not None else (-1, "")
 
 
 def _git(args: list[str], cwd: Path) -> str | None:
@@ -403,14 +425,8 @@ def _hunks_on_ref(root: Path, ref: str, sha: str, paths: list[str]) -> bool:
     def run(args: list[str], data: bytes | None = None, env: dict | None = None) -> bytes | None:
         # Bytes, not text: a text pipe writes LF as CRLF on Windows and reads CRLF back
         # as LF, and a patch changed on the way never applies.
-        try:
-            res = subprocess.run(
-                ["git", *args], cwd=str(root), input=data, capture_output=True, timeout=10,
-                env=env, **_spawn_kwargs()
-            )
-        except (OSError, subprocess.SubprocessError):
-            return None
-        return res.stdout if res.returncode == 0 else None
+        res = _run_git(args, root, input=data, env=env)
+        return res.stdout if res is not None and res.returncode == 0 else None
 
     patch = run(["diff", "--no-renames", "--full-index", "--binary", f"{sha}^", sha, "--", *paths])
     listing = run(["ls-tree", "-r", ref, "--", *paths])
@@ -426,14 +442,8 @@ def _hunks_on_ref(root: Path, ref: str, sha: str, paths: list[str]) -> bool:
 def _git_stdin(args: list[str], cwd: Path, text: str) -> str | None:
     """`git <args>` fed ``text`` on stdin -- for revision lists longer than a Windows
     command line (32 767 chars) takes. None on any failure."""
-    try:
-        res = subprocess.run(
-            ["git", *args], cwd=str(cwd), input=text, capture_output=True, text=True, timeout=10,
-            encoding="utf-8", errors="replace", **_spawn_kwargs()
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return res.stdout if res.returncode == 0 else None
+    res = _run_git(args, cwd, input=text, text=True, encoding="utf-8", errors="replace")
+    return res.stdout if res is not None and res.returncode == 0 else None
 
 
 def _patch_ids(root: Path, shas: list[str]) -> dict[str, str]:
@@ -604,6 +614,7 @@ def _is_own_lock(lock: dict, session_id: str) -> bool:
 
 def briefing(root: Path, session_id: str = "") -> str:
     lines: list[str] = []
+    _unanswered.clear()
 
     branch = (_git(["branch", "--show-current"], root) or "").strip()
     default = "main"
@@ -844,6 +855,13 @@ def briefing(root: Path, session_id: str = "") -> str:
         for line in out.splitlines():
             if line.strip():
                 lines.append(f"* stash: {line.strip()}")
+
+    if _unanswered:
+        # A check git never answered found nothing because it did not run: not "clean".
+        lines.append(
+            f"[!] git did not answer {len(_unanswered)} check(s) ({', '.join(sorted(set(_unanswered)))}) - "
+            f"this briefing may be missing something; check: navig repo stale"
+        )
 
     if not lines:
         return (

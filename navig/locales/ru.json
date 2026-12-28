@@ -13,6 +13,7 @@
     "Вернулся чисто. Ни ошибок, ни призраков. В сети и в форме."
   ],
   "boot.position": "Позиция: {value}.",
+  "boot.restarted": "🔄 NAVIG перезапустился и снова работает. От тебя ничего не нужно.",
   "boot.signal": "Сигнал: {value}%.",
   "card.close": "✕ Закрыть",
   "telegram.explore.fallbacks": [
@@ -217,6 +218,7 @@
   ],
   "habit.card.all_three": "Все три сделаны. День засчитан.",
   "habit.card.also_done": "Ещё сделано: {names}",
+  "habit.spark.mark_button": "✍️ Отметить день",
   "habit.card.close_button": "Закрыть день",
   "habit.card.closed": "{day} — день закрыт",
   "habit.card.day_score": "Оценка дня: {value}/10",
@@ -983,6 +985,9 @@
   "goal.toast.resume": "▶ Продолжаю…",
   "goal.toast.done": "✓ Отмечаю как выполненную…",
   "goal.toast.answer": "💬 Напиши ответ ниже",
+  "goal.note.blocked": "⏸ Чтобы продолжить, мне нужен твой ответ. Нажми «💬 Ответить», хватит пары слов.",
+  "goal.note.reminder": "⏸ Напоминаю: я всё ещё жду твоего ответа. Нажми «💬 Ответить», хватит пары слов.",
+  "goal.note.optional": "Я продолжаю сам. Отвечай, только если хочешь что-то изменить.",
   "goal.note.paused": "⏸ На паузе — циклов не будет, пока не продолжишь.",
   "goal.note.not_paused": "Пауза не поставлена: {why}.",
   "goal.note.resumed_at": "▶ Продолжено — следующий цикл {when}. Нажми «Запустить сейчас», чтобы начать сразу.",
@@ -1011,6 +1016,7 @@
   "goal.failed": "✗ Последний цикл не завершился: {error}",
   "goal.last_good": "Последний удачный отчёт:",
   "goal.no_report": "(нет отчёта)",
+  "goal.more_asks": "… ещё {n} — Полный отчёт",
   "goal.more_lines": "… ещё строк: {n} — Полный отчёт",
   "goal.footer.receipt": "квитанция {id}",
   "goal.footer.view": "посмотреть: {link}",

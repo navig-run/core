@@ -45,6 +45,15 @@ class TestCategoryChoice:
     def test_an_empty_yesterday_outranks_everything(self):
         assert sparks.category_for(SATURDAY, ALL_DONE, set(), 11) == "recover"
 
+    def test_a_second_empty_day_is_not_reproached_again(self):
+        assert sparks.category_for(MONDAY, set(), set(), 11, idle_days=1) == "recover"
+        assert sparks.category_for(MONDAY, set(), set(), 11, idle_days=6) == ""
+        assert sparks.category_for(SATURDAY, set(), set(), 11, idle_days=6) == "weekend"
+        category, _ = sparks.pick(
+            POOL, day=MONDAY, today_done=set(), yesterday_done=set(), hour=11, idle_days=6
+        )
+        assert category in sparks.AMBIENT
+
     def test_a_weekend_gets_its_own_bucket(self):
         assert sparks.category_for(SATURDAY, set(), {"wake"}, 11) == "weekend"
 
@@ -225,3 +234,51 @@ class TestSparkCommandShowsTheLineVerbatim:
         assert result.exit_code == 0, result.output
         assert sent and sent[0]["text"] == f"💬 {self.LINE}"
         assert self.LINE in result.output
+
+
+    def test_the_button_writes_to_the_space_that_sent_the_line(self, monkeypatch, tmp_path):
+        import navig.telegram.api as tg_api
+
+        habit_tracker.remember_target(-42, tmp_path / "other.csv", message_id=7, day="2026-08-17")
+        monkeypatch.setattr(tg_api, "_load_telegram_token", lambda: "t")
+        monkeypatch.setattr(tg_api, "_api_call", lambda *a: {"ok": True, "result": {"message_id": 9}})
+        assert self._run("--send").exit_code == 0
+        assert habit_tracker.resolve_target(-42, 9) == (tmp_path / "h.csv").resolve()
+        assert habit_tracker.last_card(-42) == (7, "2026-08-17"), "a line is not the day's card"
+
+
+class TestButtons:
+    """A line in the chat can be acted on or put away; it used to offer neither."""
+
+    def test_idle_days_counts_back_to_the_last_marked_day(self):
+        from navig.commands.habit import _idle_days
+
+        row = {"date": "2026-08-14", "habit": "wake", "completed": "yes"}
+        assert _idle_days([row], date(2026, 8, 15)) == 0
+        assert _idle_days([row], MONDAY) == 2
+        assert _idle_days([], MONDAY) == 30
+
+    async def test_mark_opens_todays_card_in_place_and_close_deletes_the_line(self, monkeypatch, tmp_path):
+        from navig.telegram import habit_actions as ha
+
+        calls: list[tuple] = []
+
+        class Channel:
+            async def _api_call(self, method, payload):
+                calls.append((method, payload))
+                return True
+
+        async def edit(channel, chat_id, message_id, card, keyboard):
+            calls.append(("edit", keyboard))
+            return True
+
+        monkeypatch.setattr(ha, "_edit_card", edit)
+        monkeypatch.setattr(habit_tracker, "resolve_target", lambda *a: tmp_path / "habits.csv")
+        monkeypatch.setattr(habit_tracker, "is_day_closed", lambda *a: False)
+        mark, close = ha.spark_keyboard("2026-08-17")["inline_keyboard"][0]
+
+        await ha.handle_callback(Channel(), mark["callback_data"], 5, 9)
+        assert calls[0][0] == "edit"
+        assert calls[0][1]["inline_keyboard"][0][0]["callback_data"].startswith("hb:t:")
+        await ha.handle_callback(Channel(), close["callback_data"], 5, 9)
+        assert calls[1] == ("deleteMessage", {"chat_id": 5, "message_id": 9})

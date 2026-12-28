@@ -45,18 +45,10 @@ def test_fetch_enabled_true_string_does_not_block(force_web_config, monkeypatch)
     """A string "true" must NOT be read as disabled — it should pass the gate."""
     force_web_config({"fetch": {"enabled": "true"}, "search": {"enabled": "true"}})
 
-    # Stub the actual fetch so we assert the gate was passed without doing network I/O.
-    import navig.tools.web as web
-
-    class _Result:
-        error = None
-        title = "ok"
-        url = "http://example.com"
-        content = "hi"
-
-    monkeypatch.setattr(web, "web_fetch", lambda *_a, **_k: _Result())
+    # Stub the actual read so we assert the gate was passed without doing network I/O.
+    monkeypatch.setattr(sysmod, "_adaptive_web_fetch", lambda *_a: {"text": "hi"})
     out = sysmod._tool_web_fetch(_Server(), {"url": "http://example.com"})
-    assert out.get("error") != "Web fetch is disabled in configuration"
+    assert out == {"text": "hi"}
 
 
 # ── end-to-end: config → get_web_config → the gate ──────────────────────────────

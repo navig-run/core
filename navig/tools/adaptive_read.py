@@ -9,8 +9,7 @@ is allowed a browser, one attempt with Playwright. It reports what happened inst
 * ``blocked``  -- policy, login, challenge, rate limit. Terminal: no other engine is tried.
 * ``failed``   -- nothing usable.
 
-Off by default (``web.read.adaptive``); with it off nothing here runs and the old routing is
-untouched. Page text is untrusted data. It can never choose an engine, a policy, a permission or
+On by default; ``web.read.adaptive: false`` restores the old routing, and nothing here runs. Page text is untrusted data. It can never choose an engine, a policy, a permission or
 another page to visit: links are returned as suggestions and nothing here follows them.
 """
 
@@ -24,9 +23,11 @@ import functools
 import hashlib
 import logging
 import re
+import socket
 import threading
 import time
 import urllib.parse
+from collections import Counter
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -202,6 +203,7 @@ _EXPLAIN = {
     "challenge": "it shows a bot check",
     "rate_limited": "the site is rate limiting requests",
     "access_denied": "the site refused access",
+    "redirect_loop": "it redirects without end",
     "http_error": "the site answered with an error",
     "not_text": "it is not a text document",
     "pdf_password": "the PDF needs a password",
@@ -215,6 +217,7 @@ _EXPLAIN = {
     "js_required": "it needs JavaScript",
     "empty_body": "it has no readable text",
     "oversized": "it is larger than the read limit",
+    "unknown_host": "cannot resolve host; check the address",
     "network_error": "the connection failed",
     "timeout": "it did not answer in time",
 }
@@ -231,16 +234,16 @@ def _settings() -> dict[str, Any]:
         web = (get_config_manager().get_global_config() or {}).get("web") or {}
         read = web.get("read") if isinstance(web, dict) else None
         return read if isinstance(read, dict) else {}
-    except Exception as exc:  # noqa: BLE001 - unreadable config means "off"
+    except Exception as exc:  # noqa: BLE001 - unreadable config means the defaults
         logger.debug("web.read config unavailable: %s", exc)
         return {}
 
 
-def adaptive_enabled(default: bool = False) -> bool:
-    """``web.read.adaptive``, or ``default`` when it is not set."""
+def adaptive_enabled() -> bool:
+    """``web.read.adaptive``: on unless the operator turned it off."""
     from navig.core.coerce import coerce_bool  # noqa: PLC0415
 
-    return coerce_bool(_settings().get("adaptive"), default=default)
+    return coerce_bool(_settings().get("adaptive"), default=True)
 
 
 _engine_lock = threading.Lock()
@@ -272,8 +275,17 @@ _HIDDEN = frozenset({"script", "style", "noscript", "template", "svg", "head"})
 _CHROME = frozenset({"nav", "footer", "aside", "dialog"})
 _INLINE = frozenset("a abbr b bdi code em i kbd mark q s small span strong sub sup u var".split())
 _ROOT_IDS = frozenset({"root", "app", "__nuxt", "__next", "main-content", "main_content"})
-_CONSENT = re.compile(r"consent|cookie|gdpr", re.I)
+_CONSENT = re.compile(r"(?<!has-)(?<!no-)(?<!with-)(?<!without-)(consent|cookie|gdpr)", re.I)
+#: Elements that may stay open in valid HTML until the next one of their kind starts.
+_REPEATS = frozenset("a dd dt li option p td th tr".split())
+#: All that a <head> may hold. Its end tag is optional: anything else is already the page.
+_HEAD_TAGS = frozenset("base head link meta noscript script style template title".split())
 _LOADING = re.compile(r"^\W*(loading|please wait|one moment)\b", re.I)
+_REDIRECTING = re.compile(r"^\W*(redirecting|you (are|will be) (being )?redirected)\b", re.I)
+_REFRESH = re.compile(r"\s*(\d+)[\d.]*\s*[;,\s]\s*(?:url\s*=\s*)?[\"']?([^\"'\s]+)", re.I)
+#: A page that sends the visitor on within this many seconds is a redirect, unless it has content.
+_REFRESH_WITHIN = 5
+_REFRESH_MAX_TEXT = 1000
 _CHALLENGE = re.compile(
     r"just a moment|checking your browser|verify (that )?you are (a )?human|are you a robot"
     r"|attention required|unusual traffic|complete the captcha", re.I,
@@ -308,15 +320,22 @@ class _Anchor:
 
 
 class _PageParser(HTMLParser):
-    """Separates the page's own text from navigation, consent banners and code."""
+    """Separates the page's own text from navigation, consent banners and code.
+
+    Counts what is open instead of searching the stack, so that the many unclosed tags of an old or
+    hostile page cost no more than closed ones.
+    """
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.stack: list[tuple[str, str]] = []  # (tag, role)
+        self.open: Counter[str] = Counter()  # open elements by tag
+        self.roles: Counter[str] = Counter()  # open elements by role
         self.parts: list[str] = []
         self.length = 0
         self.title = ""
         self.base = ""
+        self.refresh = ""
         self.anchors: list[_Anchor] = []
         self.link_chars = 0
         self.noscript = ""
@@ -324,8 +343,9 @@ class _PageParser(HTMLParser):
         self.password = False
         self.captcha = False
         self.busy = False
-        self.roots: list[list[int]] = []  # [depth, main length at open, chars inside]
+        self.roots: list[tuple[int, int]] = []  # (depth, characters seen before it opened)
         self.empty_root = False
+        self._seen = 0  # characters outside hidden elements so far
 
     def _role(self, tag: str, attrs: dict[str, str]) -> str:
         if tag in _HIDDEN:
@@ -334,69 +354,94 @@ class _PageParser(HTMLParser):
         if tag in _CHROME or attrs.get("role") in ("navigation", "dialog"):
             return "chrome"
         if tag not in ("html", "body", "main", "article") and _CONSENT.search(label):
-            return "chrome"
+            return "consent"
         return ""
 
     def _emit(self, text: str) -> None:
         self.parts.append(text)
         self.length += len(text)
 
+    def _pop(self) -> str:
+        depth, (tag, role) = len(self.stack), self.stack.pop()
+        self.open[tag] -= 1
+        self.roles[role] -= 1
+        if self.roots and self.roots[-1][0] == depth:
+            self.empty_root |= self.roots.pop()[1] == self._seen
+        if tag == "a" and self.anchors and not self.anchors[-1].end:
+            self.anchors[-1].end = self.length
+        return tag
+
+    def _leave_head(self) -> None:
+        while self.open["head"]:
+            self._pop()
+
     def handle_starttag(self, tag: str, raw: list[tuple[str, str | None]]) -> None:
         attrs = {k: v or "" for k, v in raw}
+        top = self.stack[-1][0] if self.stack else ""
+        if tag == "body" or (top == "head" and tag not in _HEAD_TAGS):
+            self._leave_head()
+        elif tag == top and tag in _REPEATS:
+            self._pop()
         if tag == "base" and not self.base:
             self.base = attrs.get("href", "")
+        if (tag == "meta" and attrs.get("http-equiv", "").lower() == "refresh"
+                and not self.refresh and not self.open["noscript"]):
+            self.refresh = attrs.get("content", "")
         self.scripts += tag == "script"
         self.password |= tag == "input" and attrs.get("type", "").lower() == "password"
         self.captcha |= bool(_CAPTCHA.search(f"{attrs.get('class', '')} {attrs.get('src', '')}"))
         if tag not in _INLINE:
             self._emit("\n")
         role = self._role(tag, attrs)
-        if not self.busy and not role and not any(r for _, r in self.stack):
+        if self.roles["consent"] and (tag in ("main", "article") or attrs.get("role") == "main"):
+            # What holds the page's main content is a wrapper named after its banner, not a banner.
+            self.stack = [(t, "" if r == "consent" else r) for t, r in self.stack]
+            self.roles[""] += self.roles.pop("consent")
+        if not self.busy and not role and not self._outside():
             self.busy = tag not in ("html", "body") and _is_busy(attrs)
         if tag in _VOID:
             return
         self.stack.append((tag, role))
+        self.open[tag] += 1
+        self.roles[role] += 1
         if attrs.get("id") in _ROOT_IDS or "-" in tag:
-            self.roots.append([len(self.stack), 0])
+            self.roots.append((len(self.stack), self._seen))
         if tag == "a" and attrs.get("href"):
             self.anchors.append(_Anchor(attrs["href"], self.length))
 
+    def _outside(self) -> bool:
+        """Inside something that is not the page's own content."""
+        return bool(self.roles["hidden"] or self.roles["chrome"] or self.roles["consent"])
+
     def handle_endtag(self, tag: str) -> None:
-        if not any(open_tag == tag for open_tag, _ in self.stack):
+        if not self.open[tag]:
             return
-        while self.stack:
-            depth, (open_tag, _role) = len(self.stack), self.stack.pop()
-            if self.roots and self.roots[-1][0] == depth:
-                self.empty_root |= self.roots.pop()[1] == 0
-            if open_tag == "a" and self.anchors and not self.anchors[-1].end:
-                self.anchors[-1].end = self.length
-            if open_tag == tag:
-                break
+        while self._pop() != tag:
+            pass
         if tag not in _INLINE:
             self._emit("\n")
 
     def handle_data(self, data: str) -> None:
-        tags = [tag for tag, _ in self.stack]
-        if "title" in tags and "svg" not in tags:
+        if self.open["title"] and not self.open["svg"]:
             self.title += data
             return
-        if "noscript" in tags:
-            self.noscript += data
-        roles = {role for _, role in self.stack}
-        if "hidden" in roles:
-            return
         size = len(data.strip())
-        for root in self.roots:
-            root[1] += size
-        if "chrome" in roles:
+        if size and self.stack and self.stack[-1][0] == "head":
+            self._leave_head()
+        if self.open["noscript"]:
+            self.noscript += data
+        if self.roles["hidden"]:
+            return
+        self._seen += size
+        if self._outside():
             return
         self._emit(data)
-        if "a" in tags:
+        if self.open["a"]:
             self.link_chars += size
 
     def finish(self) -> None:
         self.close()
-        self.empty_root |= any(root[1] == 0 for root in self.roots)
+        self.empty_root |= any(before == self._seen for _, before in self.roots)
 
 
 @dataclass(frozen=True)
@@ -427,11 +472,11 @@ def assess_html(html: str, facts: tuple[str, ...] = ()) -> Assessment:
     if prose < 600 and (_CHALLENGE.search(title) or _CHALLENGE.search(own)
                         or (page.captcha and prose < 200)):
         return verdict("blocked", "challenge")
-    if page.password and prose < 300:
+    if page.password and prose < 300 and len(own) < 1500:  # not an index with a sign-in form on it
         return verdict("blocked", "login_required")
     if facts and all(fact.lower() in own.lower() for fact in facts):
         return verdict("complete", "facts_found")
-    if len(own) < 200 and _LOADING.search(own):
+    if len(own) < 200 and (_LOADING.search(own) or (page.scripts and _REDIRECTING.search(own))):
         return verdict("shell", "loading_marker")
     if page.scripts and page.empty_root and prose < 200:
         return verdict("shell", "empty_root")
@@ -440,6 +485,22 @@ def assess_html(html: str, facts: tuple[str, ...] = ()) -> Assessment:
     if not own:
         return verdict("shell" if page.scripts else "empty", "empty_body")
     return verdict("complete", "content_ready")
+
+
+def refresh_target(html: str, final_url: str) -> str:
+    """Where a ``<meta http-equiv="refresh">`` stub sends its visitor, or ``""``."""
+    if "refresh" not in html[:16384].lower():
+        return ""
+    page = assess_html(html)
+    match = _REFRESH.match(page.parsed.refresh)
+    if not match or int(match[1]) > _REFRESH_WITHIN or len(page.own_text) > _REFRESH_MAX_TEXT:
+        return ""
+    try:
+        target = urllib.parse.urldefrag(urllib.parse.urljoin(final_url, match[2]))[0]
+    except ValueError:
+        return ""
+    same = target == urllib.parse.urldefrag(final_url)[0]
+    return target if not same and target.startswith(("http://", "https://")) else ""
 
 
 # ── evidence ─────────────────────────────────────────────────────────────────
@@ -604,6 +665,7 @@ async def _http_get(url: str, policy: SsrfPolicy) -> FetchedPage:
     import httpx  # noqa: PLC0415
 
     from navig.tools import web  # noqa: PLC0415
+    from navig.tools.html_text import decode_html  # noqa: PLC0415
     from navig.tools.pdf_text import MAX_BYTES as pdf_bytes  # noqa: PLC0415
 
     current = url
@@ -642,12 +704,7 @@ async def _http_get(url: str, policy: SsrfPolicy) -> FetchedPage:
                 head = bytes(body[:2048])
                 if not ctype:
                     ctype = "text/html" if b"<" in head else "text/plain"
-                meta = re.search(rb"charset=[\"']?([\w-]+)", head, re.I)
-                charset = response.charset_encoding or (meta[1].decode() if meta else "utf-8")
-                try:
-                    text = bytes(body).decode(charset, "replace")
-                except LookupError:
-                    text = bytes(body).decode("utf-8", "replace")
+                text = decode_html(bytes(body), response.charset_encoding)
                 return FetchedPage(
                     url, current, response.status_code, ctype, text, truncated, len(body), _now()
                 )
@@ -678,6 +735,21 @@ async def _read_pdf(read: _Read, page: FetchedPage) -> ReadResult:
         pdf.status, pdf.reason, "pdf", pdf.text, pdf.title, page.status, page.final_url,
         cut=pdf.status == "partial", retrieved_at=page.retrieved_at,
     )
+
+
+_HTML = ("text/html", "application/xhtml+xml")
+
+
+async def _follow_refresh(page: FetchedPage, policy: SsrfPolicy) -> FetchedPage:
+    """Follow the page's own ``<meta>`` redirects: checked and counted exactly like HTTP ones."""
+    for _ in range(_MAX_REDIRECTS + 1):
+        if page.status >= 400 or page.content_type not in _HTML:
+            return page
+        target = await asyncio.to_thread(refresh_target, page.text, page.final_url)
+        if not target:
+            return page
+        page = dataclasses.replace(await _http_get(target, policy), url=page.url)
+    raise _HttpFailure("redirect_loop")
 
 
 async def _run_light(
@@ -1056,6 +1128,9 @@ async def _read(read: _Read, on_status: StatusFn | None) -> ReadResult:
             fetched = await asyncio.wait_for(
                 _http_get(req.url, read.policy), read.budget.left(_HTTP_TIMEOUT)
             )
+        fetched = await asyncio.wait_for(
+            _follow_refresh(fetched, read.policy), read.budget.left(_HTTP_TIMEOUT)
+        )
     except SsrfBlockedError:
         read.tried("httpx", "policy_denied", started)
         return read.end("blocked", "policy_blocked")
@@ -1068,7 +1143,10 @@ async def _read(read: _Read, on_status: StatusFn | None) -> ReadResult:
     except ValueError:
         read.tried("httpx", "invalid_url", started)
         return read.end("failed", "invalid_url")
-    except Exception as exc:  # noqa: BLE001 - DNS, TLS, connection: all "could not reach it"
+    except socket.gaierror:
+        read.tried("httpx", "unknown_host", started)
+        return read.end("failed", "unknown_host")
+    except Exception as exc:  # noqa: BLE001 - TLS, connection: all "could not reach it"
         timed_out = "Timeout" in type(exc).__name__
         read.tried("httpx", type(exc).__name__, started)
         return read.end("failed", "timeout" if timed_out else "network_error")
@@ -1081,7 +1159,7 @@ async def _read(read: _Read, on_status: StatusFn | None) -> ReadResult:
     if fetched.raw:
         return await _read_pdf(read, fetched)
     ctype = fetched.content_type
-    if ctype not in ("text/html", "application/xhtml+xml"):
+    if ctype not in _HTML:
         if not (ctype.startswith("text/") or ctype.endswith(("json", "xml"))):
             return read.end("failed", "not_text", final_url=fetched.final_url, http=fetched.status)
         return read.deliver(

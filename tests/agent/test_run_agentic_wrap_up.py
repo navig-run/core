@@ -226,3 +226,50 @@ async def test_an_empty_reply_in_chat_costs_no_extra_call(monkeypatch):
 
     assert agent.last_run_incomplete == "empty_response"
     assert len(client.requests) == 2
+
+
+def test_the_wrap_up_notice_does_not_pose_as_the_operator() -> None:
+    """A live report told the operator THEY had stopped the tools; the repeat guard had."""
+    from navig.agent.conv.agent import ConversationalAgent
+
+    assert "not a message from the operator" in ConversationalAgent._WRAP_UP_PROMPT
+
+
+def _look_turn():
+    from navig.providers.clients import CompletionResponse, ToolCall
+
+    return CompletionResponse(
+        content="",
+        tool_calls=[ToolCall(id="call_1", name="browser_tool", arguments=json.dumps({"action": "snapshot"}))],
+        usage={"prompt_tokens": 1, "completion_tokens": 1},
+    )
+
+
+@pytest.mark.asyncio
+async def test_looking_at_a_page_again_is_not_a_loop(monkeypatch):
+    """Live: a goal re-read a page and its cycle was ended after 6 turns."""
+    from navig.agent.conv import ConversationalAgent
+
+    client = _ScriptedClient([_look_turn(), _look_turn(), _look_turn(), _text("Three events found.")])
+    _install(monkeypatch, client)
+
+    agent = ConversationalAgent()
+    reply = await agent.run_agentic(message=MESSAGE, finalize_on_exhaustion=True)
+
+    assert reply == "Three events found."
+    assert agent.last_run_incomplete is None
+
+
+@pytest.mark.asyncio
+async def test_a_browser_call_repeated_without_end_still_stops(monkeypatch):
+    from navig.agent.conv import ConversationalAgent
+    from navig.agent.conv.agent import _BROWSER_REPEATS_ALLOWED
+
+    client = _ScriptedClient([_look_turn() for _ in range(20)])
+    _install(monkeypatch, client)
+
+    agent = ConversationalAgent()
+    await agent.run_agentic(message=MESSAGE)
+
+    assert agent.last_run_incomplete == "duplicate_loop"
+    assert len(client.requests) == _BROWSER_REPEATS_ALLOWED + 2

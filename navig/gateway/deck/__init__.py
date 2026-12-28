@@ -1219,6 +1219,20 @@ def register_deck_routes(
         from navig.gateway.deck.routes.journal_entry import handle_journal_write
 
         app.router.add_post("/api/deck/journal", handle_journal_write)
+        # What the goals ask, and the answer (Mini App); the motivational lines (NAVIG OS).
+        from navig.gateway.deck.routes.goal_questions import (
+            handle_goal_answer,
+            handle_goal_questions,
+        )
+        from navig.gateway.deck.routes.spark_lines import (
+            handle_spark_lines_get,
+            handle_spark_lines_save,
+        )
+
+        app.router.add_get("/api/deck/goals/questions", handle_goal_questions)
+        app.router.add_post("/api/deck/goals/{goal_id}/answer", handle_goal_answer)
+        app.router.add_get("/api/deck/habits/lines", handle_spark_lines_get)
+        app.router.add_post("/api/deck/habits/lines", handle_spark_lines_save)
         # A TikTok link pasted in NAVIG OS: card / download / transcript into the Feed.
         from navig.gateway.deck.routes.tiktok_feed import handle_tiktok_from_os
 

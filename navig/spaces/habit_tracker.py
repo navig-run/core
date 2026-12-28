@@ -227,6 +227,22 @@ def remember_target(
     _write_state(data)
 
 
+def remember_button(chat_id: int, path: Path, message_id: int) -> None:
+    """Pin one message's taps to *path*, leaving the chat's last card (and its day) alone.
+
+    For a message that only opens the card, like a motivational line: it is not the
+    day's card, so closing the day must not edit it.
+    """
+    data = _read_state()
+    entry = _chat_state(data, chat_id)
+    cards = entry.get("cards")
+    cards = dict(cards) if isinstance(cards, dict) else {}
+    cards[str(message_id)] = str(Path(path).expanduser().resolve())
+    entry["cards"] = dict(list(cards.items())[-_MAX_CARDS:])
+    data[str(chat_id)] = entry
+    _write_state(data)
+
+
 def resolve_target(chat_id: int, message_id: int | None = None) -> Path:
     """The tracker a tap from *chat_id* belongs to; falls back to normal resolution.
 
@@ -334,8 +350,14 @@ def recent_sparks(chat_id: int) -> list[str]:
     return [str(k) for k in got] if isinstance(got, list) else []
 
 
-def remember_spark(chat_id: int, key: str) -> None:
-    """Record a sent line so it is not chosen again for a fortnight.
+def spark_file(chat_id: int) -> Path | None:
+    """The sparks.txt the last line sent to *chat_id* came from, for the editor."""
+    recorded = _chat_state(_read_state(), chat_id).get("spark_file")
+    return Path(recorded) if isinstance(recorded, str) and recorded else None
+
+
+def remember_spark(chat_id: int, key: str, source: Path | None = None) -> None:
+    """Record a sent line so it is not chosen again for a fortnight, and its file.
 
     A repeated line is worse than no line: it is the moment the thing stops
     reading as written for you and starts reading as a machine emptying a bucket.
@@ -344,6 +366,8 @@ def remember_spark(chat_id: int, key: str) -> None:
     entry = _chat_state(data, chat_id)
     seen = [k for k in entry.get("sparks", []) if isinstance(k, str) and k != key]
     entry["sparks"] = (seen + [key])[-SPARK_MEMORY:]
+    if source is not None:
+        entry["spark_file"] = str(source.expanduser().resolve())
     data[str(chat_id)] = entry
     _write_state(data)
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "navig"
-version = "3.39.0"
+version = "3.40.0"
 description = "Terminal-first infrastructure CLI with multi-host SSH management, encrypted vault, AI operator layer, and memory"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -124,8 +124,9 @@ dependencies = [
   # navig_browser.*, and `navig cdp` is its CLI. Core imports it from `do`, `gmail`, `links`,
   # `cortex`, the MCP cdp tools, the agent's browser tool and the idle-browser reaper, so it is
   # a HARD dependency — publish it before any core release that declares it. 0.4.0 has the egress
-  # proxy that every headless page read goes through.
-  "navig-browser>=0.4.2",
+  # proxy that every headless page read goes through; 0.4.6 waits for half-loaded pages, which
+  # the default web reader relies on.
+  "navig-browser>=0.4.6",
   # First-party plugins (Deck UI, navig-github, navig-social/download/generate) are intentionally
   # NOT default deps — this keeps a bare `pip install navig` lean and always
   # resolvable (no unpublished packages in the base). They ship as optional

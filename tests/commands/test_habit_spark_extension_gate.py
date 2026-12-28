@@ -25,7 +25,7 @@ def _stub_spark(monkeypatch, tmp_path):
     monkeypatch.setattr(H, "_tracker_path", lambda space: tmp_path / "habits.csv")
     monkeypatch.setattr(H, "_read_tracker", lambda path: [])
     monkeypatch.setattr(H.habit_tracker, "recent_sparks", lambda chat: [])
-    monkeypatch.setattr(H.habit_tracker, "remember_spark", lambda chat, key: None)
+    monkeypatch.setattr(H.habit_tracker, "remember_spark", lambda *a, **k: None)
     monkeypatch.setattr(api, "_load_telegram_token", lambda: "t")
     monkeypatch.setattr(api, "_api_call", lambda tok, method, payload: sent.append(payload))
     return sent

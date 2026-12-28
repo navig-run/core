@@ -75,6 +75,8 @@ _AGENTIC_CHAT_TIMEOUT: float = 35.0     # tighter timeout for short chat-feel ms
 _AGENTIC_DEFAULT_PROVIDER: str = "openrouter"
 _AGENTIC_DEFAULT_MODEL: str = "openai/gpt-4o"
 _AGENTIC_DEFAULT_TEMP: float = 0.7
+#: How often one run may repeat an identical browser call before it counts as a loop.
+_BROWSER_REPEATS_ALLOWED = 4
 _AGENTIC_DEFAULT_MAXTOK: int = 4_096
 # Tight cap for chat-feel replies. Replies to "hey" / "thanks" are 1-3
 # sentences; allocating 4096 tokens to the output budget makes the model
@@ -1272,9 +1274,11 @@ class ConversationalAgent:
             )
 
     _WRAP_UP_PROMPT = (
-        "Stop using tools. Write your final answer now from what you have already "
-        "gathered, in the format you were asked for. Say plainly what you could "
-        "not check."
+        "This run's own step limit ended it: an automatic notice, not a message from "
+        "the operator, so never report that they stopped you or did not answer. No "
+        "tools are left. Write your final answer now from what you have already "
+        "gathered, in the format you were asked for. Say plainly what you could not "
+        "check, and never list as done something you did not save."
     )
 
     async def _wrap_up_answer(
@@ -2855,7 +2859,12 @@ class ConversationalAgent:
                 break
 
             current_calls = [(tool_call.name, tool_call.arguments) for tool_call in response.tool_calls]
-            if current_calls in past_tool_calls_this_turn:
+            # A web page changes between two identical calls (look, click, look again),
+            # so browser calls get a few repeats; anything else asked twice is a loop.
+            _repeats_allowed = (
+                _BROWSER_REPEATS_ALLOWED if all(name == "browser_tool" for name, _ in current_calls) else 0
+            )
+            if past_tool_calls_this_turn.count(current_calls) > _repeats_allowed:
                 logger.warning(
                     "Duplicate tool calls detected in recent history. Breaking to prevent infinite loop."
                 )

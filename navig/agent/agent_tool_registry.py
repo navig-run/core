@@ -811,6 +811,9 @@ def _build_openai_schema(tool: BaseTool, vault_keys: list[str]) -> dict[str, Any
             # Handle enum if present
             if "enum" in param:
                 prop["enum"] = param["enum"]
+            # OpenAI rejects an array that does not say what it holds.
+            if ptype == "array":
+                prop["items"] = param.get("items") or {"type": "string"}
             properties[pname] = prop
             if param.get("required", False):
                 required.append(pname)
@@ -835,16 +838,25 @@ def _build_openai_schema(tool: BaseTool, vault_keys: list[str]) -> dict[str, Any
     elif isinstance(raw, dict):
         # Compat dict: {"key": "description"} or {"key": {"desc": "..."}}
         properties = {}
+        required = []
         for pname, pdesc in raw.items():
             if pname in vault_keys:
                 continue
             if isinstance(pdesc, str):
                 properties[pname] = {"type": "string", "description": pdesc}
             elif isinstance(pdesc, dict):
-                properties[pname] = pdesc
+                # A per-parameter ``required: True`` is not JSON Schema (there it is a
+                # list on the object). Providers reject the WHOLE request over one, so
+                # lift it to where it belongs.
+                prop = dict(pdesc)
+                if isinstance(prop.get("required"), bool) and prop.pop("required"):
+                    required.append(pname)
+                properties[pname] = prop
             else:
                 properties[pname] = {"type": "string"}
         parameters_schema = {"type": "object", "properties": properties}
+        if required:
+            parameters_schema["required"] = required
 
     else:
         # Fallback: no parameters

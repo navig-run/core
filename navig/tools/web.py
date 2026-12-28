@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .html_text import decode_html, html_to_markdown
 from .search_providers import (
     KEYLESS_PROVIDERS,
     SEARCH_CASCADE,
@@ -254,7 +255,8 @@ def _strip_tags(text: str) -> str:
     s = _Stripper()
     try:
         s.feed(text)
-        return _decode_entities(" ".join(s._parts))
+        s.close()  # without it the parser keeps back text after a last "&" or "<"
+        return " ".join(s._parts)  # already decoded: a second time would undo the page's escaping
     except Exception:  # noqa: BLE001
         return _decode_entities(re.sub(r"<[^>]+>", "", text))
 
@@ -268,108 +270,12 @@ def _normalize_whitespace(text: str) -> str:
     return text.strip()
 
 
-def html_to_markdown(html_content: str) -> dict[str, str | None]:
-    """Convert HTML to markdown-like text.
-
-    Args:
-        html_content: Raw HTML string
-
-    Returns:
-        Dict with 'text' (markdown) and 'title' (page title if found)
-    """
-    # Extract title
-    title_match = re.search(r"<title[^>]*>([\s\S]*?)</title>", html_content, re.IGNORECASE)
-    title = _normalize_whitespace(_strip_tags(title_match.group(1))) if title_match else None
-
-    text = html_content
-
-    # Remove scripts, styles, noscript using html.parser (text extraction, not a security filter)
-    from html.parser import HTMLParser as _HTMLParser
-
-    class _NoRenderStripper(_HTMLParser):
-        _SKIP = frozenset({"script", "style", "noscript"})
-
-        def __init__(self) -> None:
-            super().__init__(convert_charrefs=False)
-            self._parts: list[str] = []
-            self._skip = 0
-
-        def handle_starttag(self, tag: str, attrs: list) -> None:
-            if tag.lower() in self._SKIP:
-                self._skip += 1
-            else:
-                attr_str = "".join(f' {k}="{v}"' if v is not None else f" {k}" for k, v in attrs)
-                self._parts.append(f"<{tag}{attr_str}>")
-
-        def handle_endtag(self, tag: str) -> None:
-            if tag.lower() in self._SKIP:
-                self._skip = max(0, self._skip - 1)
-            else:
-                self._parts.append(f"</{tag}>")
-
-        def handle_data(self, data: str) -> None:
-            if not self._skip:
-                self._parts.append(data)
-
-        def handle_comment(self, data: str) -> None:
-            pass  # Drop HTML comments
-
-    _nrs = _NoRenderStripper()
-    try:
-        _nrs.feed(text)
-        text = "".join(_nrs._parts)
-    except Exception:  # noqa: BLE001
-        pass  # Keep original; downstream conversion handles any remaining tags
-
-    # Convert links
-    def convert_link(match):
-        href = match.group(1)
-        body = _normalize_whitespace(_strip_tags(match.group(2)))
-        if not body:
-            return href
-        return f"[{body}]({href})"
-
-    text = re.sub(
-        r'<a\s+[^>]*href=["\']([^"\']+)["\'][^>]*>([\s\S]*?)</a>',
-        convert_link,
-        text,
-        flags=re.IGNORECASE,
-    )
-
-    # Convert headings
-    def convert_heading(match):
-        level = int(match.group(1))
-        body = _normalize_whitespace(_strip_tags(match.group(2)))
-        prefix = "#" * min(6, max(1, level))
-        return f"\n{prefix} {body}\n"
-
-    text = re.sub(r"<h([1-6])[^>]*>([\s\S]*?)</h\1>", convert_heading, text, flags=re.IGNORECASE)
-
-    # Convert list items
-    def convert_li(match):
-        body = _normalize_whitespace(_strip_tags(match.group(1)))
-        return f"\n- {body}" if body else ""
-
-    text = re.sub(r"<li[^>]*>([\s\S]*?)</li>", convert_li, text, flags=re.IGNORECASE)
-
-    # Convert code blocks
-    text = re.sub(r"<pre[^>]*>([\s\S]*?)</pre>", r"\n```\n\1\n```\n", text, flags=re.IGNORECASE)
-    text = re.sub(r"<code[^>]*>([\s\S]*?)</code>", r"`\1`", text, flags=re.IGNORECASE)
-
-    # Convert line breaks and block elements
-    text = re.sub(r"<(br|hr)\s*/?>", "\n", text, flags=re.IGNORECASE)
-    text = re.sub(
-        r"</(p|div|section|article|header|footer|table|tr|ul|ol)>",
-        "\n",
-        text,
-        flags=re.IGNORECASE,
-    )
-
-    # Strip remaining tags
-    text = _strip_tags(text)
-    text = _normalize_whitespace(text)
-
-    return {"text": text, "title": title}
+def _is_plain(content_type: str) -> bool:
+    """Text that is not markup, so converting it as HTML would only damage it."""
+    kind = content_type.partition(";")[0].strip()
+    if kind.startswith("text/"):
+        return kind != "text/html" and not kind.endswith("xml")
+    return kind.endswith(("json", "yaml", "javascript"))
 
 
 def markdown_to_text(markdown: str) -> str:
@@ -511,10 +417,15 @@ def web_fetch(
                 error=f"HTTP error {status_code}: {response.reason}",
             )
 
-        content = response.text
+        # ``response.text`` assumes Latin-1 when the header names no charset; most such pages are UTF-8.
+        content_type = response.headers.get("content-type", "").lower()
+        charset = re.search(r"charset\s*=\s*[\"']?([\w.:-]+)", content_type)
+        content = decode_html(response.content, charset[1] if charset else None)
 
         # Extract readable content
-        if TRAFILATURA_AVAILABLE:
+        if _is_plain(content_type):
+            text, title = content.strip(), None
+        elif TRAFILATURA_AVAILABLE:
             # Use trafilatura for better extraction
             extracted = trafilatura.extract(
                 content,

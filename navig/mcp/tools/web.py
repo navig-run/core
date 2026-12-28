@@ -5,7 +5,7 @@ read pages. The ``system`` bundle has the same two tools, but beside ``navig_run
 which runs any NAVIG verb.
 
 A page read here comes back with its evidence (address, time, passage), so a client can
-keep a copy to check later. ``navig config set web.read.adaptive false`` still turns that off.
+keep a copy to check later. ``navig config set web.read.adaptive false`` turns that off.
 
 Selected by name only: the full catalogue already has these tools through ``system``.
 """
@@ -25,7 +25,7 @@ def _web_fetch(server: Any, args: dict[str, Any]) -> dict[str, Any]:
     # The result says `truncated`, so the caller knows the page went on.
     if args.get("max_chars"):
         args = {**args, "max_chars": min(int(args["max_chars"]), system._EVIDENCE_MAX_CHARS)}
-    return system._tool_web_fetch(server, args, evidence=True)
+    return system._tool_web_fetch(server, args)
 
 
 def register(server: Any) -> None:

@@ -114,19 +114,62 @@ def test_a_report_with_no_structure_is_still_a_card(board):
 # ── the card ─────────────────────────────────────────────────────────────────
 
 
+LONG_ASKS = """Enough data for the report. Writing.
+
+**Needs you**
+- **Freeze SCHEMA or keep polishing it?** The goal says one thing, `CURRENT_PHASE.md` another. Keep it.
+- **How much do you weigh today?** The last entry is 63 days old.
+- **Which driving school?** Two are left.
+- **Keep the old task list?** Eight are overdue.
+
+**Found**
+- wiki is empty
+"""
+
+
+def test_the_card_is_three_short_questions_and_not_the_report(board):
+    goal = _goal(board)
+    card, keyboard = goal_cards.digest(
+        goal, cycle=7, state="paused", why=sg.REMINDER_WHY, report=LONG_ASKS, receipt_id="0a5b18a1-cfe7"
+    )
+    html = card.classic_html()
+
+    assert "Freeze SCHEMA or keep polishing it?" in html and "Which driving school?" in html
+    assert "Keep the old task list?" not in html and "1 more — Full report" in html
+    for noise in ("CURRENT_PHASE", "Enough data", "wiki is empty", "0a5b18a1", "navig goal show", "cycle was spent"):
+        assert noise not in html
+    assert "still waiting for your answer" in html
+    assert "💬 Answer" in _buttons(keyboard) and "Full report" in _buttons(keyboard)
+
+
+async def test_answering_shows_every_question_in_full(board):
+    goal = _goal(board)
+    board.finish_pursuit_cycle(
+        goal["id"], succeeded=True, report=LONG_ASKS, receipt_id=None,
+        run_state="paused", finished_at="2026-12-20T17:00:00.000000Z",
+    )
+    prompt = await goal_cards.handle(_press("answer", goal["id"]))
+
+    assert "Keep the old task list?" in prompt.body and "The last entry is 63 days old." in prompt.body
+    assert "wiki is empty" not in prompt.body
+
+
 def test_the_card_puts_what_needs_the_operator_first_and_never_cuts_a_word(board):
     goal = _goal(board)
     card, _ = goal_cards.digest(
         goal, cycle=3, state="active", why="continuing", report=CYCLE_3, receipt_id="c3d76148-1131-46b0"
     )
     html = card.classic_html()
+    assert "Found (new vs cycle 2)" not in html and "cycle 3/200 · continuing" in html
 
-    assert html.index("Needs you") < html.index("Found (new vs cycle 2)")
-    assert "cycle 3/200 · continuing" in html
-    assert "receipt c3d76148" in html
+    full = goal_cards._build(
+        goal, cycle=3, state="active", report=CYCLE_3, receipt_id="c3d76148-1131-46b0", full=True
+    )[0].classic_html()
+    assert full.index("Needs you") < full.index("Found (new vs cycle 2)")
+    assert "receipt c3d76148" in full
     # Model markdown became markup, and the report's own "<" cannot open a tag.
-    assert "<b>Task list now visible.</b>" in html and "**" not in html
-    assert "Cycle 3 report" not in html  # the meta line already says which cycle
+    assert "<b>Task list now visible.</b>" in full and "**" not in full + html
+    assert "Cycle 3 report" not in full  # the meta line already says which cycle
     assert "&lt;on E: or V:&gt;" in html
     # Every line that is shown is shown whole.
     assert "Resolve the conflict: SCHEMA polish runs until 1 Jan 2027, the goal says freeze unshipped projects." in html
@@ -513,11 +556,11 @@ def test_the_card_speaks_the_operators_language(board, russian):
     screen = goal_cards._screen_now(goal)
     assert "цикл 1/200" in screen.body and "на паузе" in screen.body
     assert "Нужно от тебя" in screen.body and "Найдено" not in screen.body.split("Нужно от тебя")[0]
-    assert "только чтение" in screen.body
+    assert "только чтение" in goal_cards._screen_now(goal, full=True).body
 
     rich = card.rich_html()
-    assert "ждёт тебя" in rich and "напомнит вс 20 дек 18:00" in rich
-    assert "квитанция 91c0c6d7" in rich
+    assert "нужен твой ответ" in rich and "напомнит вс 20 дек 18:00" in rich
+    assert "квитанция" not in rich  # on the full report, not on the card
 
 
 def test_the_framework_close_and_back_buttons_follow_the_language(russian):

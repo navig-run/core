@@ -104,9 +104,12 @@ async def test_route_import_and_facets(lib, tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_route_send_reports_missing_telegram(lib):
+async def test_route_send_reports_missing_telegram(lib, monkeypatch):
     from navig.gateway.deck.routes import prompts as r
+    from navig.messaging import adapter_registry
 
+    # The route falls back to the process-wide registry, where another test's bot may sit.
+    monkeypatch.setattr(adapter_registry, "_registry", None)
     status, body = _b(await r.handle_send(_Req({"id": "dev/coding/debug-root-cause"}, app={})))
     assert status == 503 and "Telegram" in body["error"]
 

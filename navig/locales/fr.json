@@ -13,6 +13,7 @@
     "Revenu propre. Ni erreurs, ni fantômes. En ligne et affûté."
   ],
   "boot.position": "Position : {value}.",
+  "boot.restarted": "🔄 NAVIG a redémarré et fonctionne à nouveau. Rien à faire de votre côté.",
   "boot.signal": "Signal : {value} %.",
   "card.close": "✕ Fermer",
   "telegram.explore.fallbacks": [
@@ -217,6 +218,7 @@
   ],
   "habit.card.all_three": "Les trois sont faits. La journée compte.",
   "habit.card.also_done": "Aussi fait : {names}",
+  "habit.spark.mark_button": "✍️ Noter ma journée",
   "habit.card.close_button": "Clôturer la journée",
   "habit.card.closed": "{day} — journée close",
   "habit.card.day_score": "Note du jour : {value}/10",
@@ -983,6 +985,9 @@
   "goal.toast.resume": "▶ Reprise…",
   "goal.toast.done": "✓ Marquage comme terminé…",
   "goal.toast.answer": "💬 Écrivez votre réponse ci-dessous",
+  "goal.note.blocked": "⏸ J'ai besoin de votre réponse pour continuer. Appuyez sur 💬 Répondre, quelques mots suffisent.",
+  "goal.note.reminder": "⏸ Rappel : j'attends toujours votre réponse. Appuyez sur 💬 Répondre, quelques mots suffisent.",
+  "goal.note.optional": "Je continue de mon côté. Répondez seulement si vous voulez changer quelque chose.",
   "goal.note.paused": "⏸ En pause — aucun cycle avant la reprise.",
   "goal.note.not_paused": "Pas mis en pause : {why}.",
   "goal.note.resumed_at": "▶ Repris — prochain cycle {when}. Appuyez sur Lancer maintenant pour démarrer tout de suite.",
@@ -1011,6 +1016,7 @@
   "goal.failed": "✗ Le dernier cycle n'a pas abouti : {error}",
   "goal.last_good": "Dernier rapport valide :",
   "goal.no_report": "(aucun rapport)",
+  "goal.more_asks": "… encore {n} — Rapport complet",
   "goal.more_lines": "… {n} lignes de plus — Rapport complet",
   "goal.footer.receipt": "reçu {id}",
   "goal.footer.view": "voir : {link}",

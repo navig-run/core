@@ -99,14 +99,18 @@ def test_a_caller_without_a_credential_is_refused(request_kwargs) -> None:
     [
         {"query": {"key": API_KEY}},
         {"headers": {"Authorization": f"Bearer {API_KEY}"}},
-        {"query": {"init_data": _init_data()}},
-        {"headers": {"X-Telegram-Init-Data": _init_data()}},
+        # Callables: signed when the test runs. Signed at collection, they were older than
+        # auth_max_age by the time a long suite reached them.
+        lambda: {"query": {"init_data": _init_data()}},
+        lambda: {"headers": {"X-Telegram-Init-Data": _init_data()}},
         {"remote": "127.0.0.1"},
         {"remote": "127.0.0.1", "headers": {"Origin": "http://localhost:7432"}},
     ],
 )
 def test_a_caller_with_a_deck_credential_gets_the_stream(request_kwargs) -> None:
     _configure()
+    if callable(request_kwargs):
+        request_kwargs = request_kwargs()
     assert authorize_event_stream(_Req(**request_kwargs)) is None
 
 

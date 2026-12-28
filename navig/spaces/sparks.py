@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import hashlib
 import random
+import re
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 
@@ -169,6 +171,115 @@ def load(space: str | None = None) -> dict[str, tuple[str, ...]]:
     return parsed or BUILTIN
 
 
+# ── Editing the pool from a screen ────────────────────────────────────────────
+
+MAX_LINES = 200
+MAX_LINE_CHARS = 500
+_GROUP_ID = re.compile(r"[^\s#][^\n#]{0,39}")
+
+
+class EditConflict(ValueError):
+    """The file changed after the editor read it."""
+
+
+def _read_file(path: Path) -> str | None:
+    """The file's text, ``None`` when there is none. An unreadable file RAISES.
+
+    :func:`load` may fall back to the built-ins; an editor that did so would save them
+    over the owner's own lines.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+
+
+def _version(text: str | None) -> str:
+    return "" if text is None else hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def editor_state(path: Path) -> dict[str, object]:
+    """The pool as an editor shows it: every known group, then the owner's own ones."""
+    text = _read_file(path)
+    own = parse(text or "")
+    pool = own or BUILTIN
+    ids = [*CONTEXT_ORDER, *AMBIENT, *(k for k in pool if k not in BUILTIN)]
+    return {
+        "version": _version(text),
+        "custom": bool(own),
+        "groups": [{"id": k, "lines": list(pool.get(k, ()))} for k in ids],
+    }
+
+
+def rewrite(text: str, groups: Mapping[str, list[str]]) -> str:
+    """*text* with the lines of *groups* replaced; comments and other groups stay as they are."""
+    out: list[str] = []
+    written: set[str] = set()
+    current = "affirm"  # the same rule as parse(): lines before any heading
+
+    def put(name: str) -> None:
+        if name in groups and name not in written:
+            written.add(name)
+            out.extend(groups[name])
+            out.append("")
+
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("#"):
+            out.append(raw)
+            name = line.lstrip("#").strip().lower()
+            if name:
+                current = name
+                put(name)
+        elif current not in written and not (line and current in groups):
+            out.append(raw)
+    for name, lines in groups.items():
+        if name not in written and lines:
+            out.append(f"# {name}")
+            put(name)
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def save_groups(path: Path, groups: Mapping[str, list[str]], *, version: str) -> dict[str, object]:
+    """Store edited *groups*; ``version`` is the one :func:`editor_state` returned.
+
+    Raises :class:`EditConflict` when the file changed meanwhile and ``ValueError`` when
+    the edit is not storable.
+    """
+    from navig.core.yaml_io import atomic_write_text  # noqa: PLC0415
+
+    clean: dict[str, list[str]] = {}
+    for name, lines in groups.items():
+        key = str(name).strip().lower()
+        if not _GROUP_ID.fullmatch(key):
+            raise ValueError(f"not a group name: {name!r}")
+        # A leading "#" would turn the line into a heading of its own.
+        kept = [" ".join(str(ln).split()).lstrip("# ") for ln in lines]
+        kept = list(dict.fromkeys(ln for ln in kept if ln))
+        if len(kept) > MAX_LINES:
+            raise ValueError(f"at most {MAX_LINES} lines in one group")
+        if any(len(ln) > MAX_LINE_CHARS for ln in kept):
+            raise ValueError(f"a line can have at most {MAX_LINE_CHARS} characters")
+        clean[key] = kept
+    text = _read_file(path)
+    if _version(text) != version:
+        raise EditConflict("these lines were changed somewhere else")
+    new = rewrite(text or "", clean)
+    if not parse(new):
+        # An empty pool means "use the built-ins", which is not what clearing it says.
+        raise ValueError("keep at least one line, or turn the lines off")
+    atomic_write_text(path, new)
+    return editor_state(path)
+
+
+def enabled() -> bool:
+    """May the bot send these lines? ``habits.sparks.enabled``, on by default."""
+    from navig.config import get_config_manager  # noqa: PLC0415
+    from navig.core.coerce import coerce_bool  # noqa: PLC0415
+
+    return coerce_bool(get_config_manager().get("habits.sparks.enabled"), default=True)
+
+
 # ── Choosing one ──────────────────────────────────────────────────────────────
 
 
@@ -177,13 +288,21 @@ def category_for(
     today_done: set[str],
     yesterday_done: set[str],
     hour: int,
+    idle_days: int = 0,
 ) -> str:
     """Which bucket this moment calls for. Pure — no clock, no files, no chat.
 
     Falls through the situation-specific buckets in order and lands on an ambient
     one when the day is going fine. "Going fine" deliberately includes a day that
     is merely young: nagging about a walk at 11:00 trains you to ignore the nag.
+
+    ``idle_days`` is how many days in a row before today have nothing logged.
+    "Yesterday was a zero" is true once. After a second empty day the tracker is
+    unused, not failing: the same reproach every day says nothing, and neither does
+    "the walk is unmarked", so those days draw from the ambient lines.
     """
+    if idle_days >= 2:
+        return "weekend" if day.weekday() >= 5 else ""
     if not yesterday_done:
         return "recover"
     if day.weekday() >= 5:
@@ -202,6 +321,7 @@ def pick(
     today_done: set[str],
     yesterday_done: set[str],
     hour: int,
+    idle_days: int = 0,
     recent: list[str] | None = None,
     rng: random.Random | None = None,
 ) -> tuple[str, str]:
@@ -215,9 +335,10 @@ def pick(
     r = rng or random.Random()
     seen = set(recent or [])
 
-    wanted = category_for(day, today_done, yesterday_done, hour)
+    wanted = category_for(day, today_done, yesterday_done, hour, idle_days)
     order = ([wanted] if wanted else []) + [c for c in AMBIENT if c in pool]
-    order += [c for c in pool if c not in order]
+    # After several idle days "recover" is the last resort, not the next in line.
+    order += sorted((c for c in pool if c not in order), key=lambda c: c == "recover")
 
     for category in order:
         fresh = [ln for ln in pool.get(category, ()) if _key(ln) not in seen]

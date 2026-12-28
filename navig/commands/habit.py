@@ -953,6 +953,15 @@ def _close_day(path: Path | None, day: str, chat_id: int | None) -> None:
 
 # ── Command: streak ───────────────────────────────────────────────────────────
 
+def _idle_days(rows: list[dict[str, str]], today: date) -> int:
+    """How many days in a row before *today* have nothing marked done (at most 30)."""
+    done = {r["date"] for r in rows if _is_done(r["completed"])}
+    for back in range(1, 31):
+        if (today - timedelta(days=back)).isoformat() in done:
+            return back - 1
+    return 30
+
+
 @habit_app.command("spark")
 def habit_spark(
     send: bool = typer.Option(False, "--send", help="Send it to Telegram"),
@@ -978,7 +987,8 @@ def habit_spark(
       navig habit spark --send             # send it
       navig habit spark -c body --send     # force a category
 
-    Lines live in `sparks.txt` beside habits.csv — edit that file, not navig.
+    Edit the lines in NAVIG OS (Settings, Messaging) or in `sparks.txt` beside
+    habits.csv. Stop them: navig config set habits.sparks.enabled false
     """
     from navig.telegram import chat_tidy
 
@@ -1016,6 +1026,7 @@ def habit_spark(
             today_done=done_on(today),
             yesterday_done=done_on(yesterday),
             hour=now.hour,
+            idle_days=_idle_days(rows, today),
             recent=recent,
         )
 
@@ -1043,12 +1054,18 @@ def habit_spark(
         )
         return
 
+    if not sparks.enabled():
+        ch.warning("Nothing sent: motivational lines are off.",
+                   "Turn them on: navig config set habits.sparks.enabled true")
+        return
+
     if not target:
         ch.error("No Telegram chat id.", "Set telegram.allowed_users or pass --chat-id.")
         raise typer.Exit(1)
 
     from navig.notify.publish import publish_sync
     from navig.telegram.api import _api_call, _load_telegram_token
+    from navig.telegram.habit_actions import spark_keyboard
 
     box: dict[str, Any] = {}
 
@@ -1057,10 +1074,16 @@ def habit_spark(
         # and a spark is plain text by design — the owner writes these lines, and
         # an apostrophe or a stray < must never cost him the message.
         try:
-            _api_call(
+            box["result"] = _api_call(
                 _load_telegram_token(),
                 "sendMessage",
-                {"chat_id": int(target), "text": f"💬 {line}"},
+                {
+                    "chat_id": int(target),
+                    "text": f"💬 {line}",
+                    # A thought, not an alarm: no sound, and one tap to act on it.
+                    "disable_notification": True,
+                    "reply_markup": spark_keyboard(today.isoformat()),
+                },
             )
         except Exception as exc:
             box["error"] = exc
@@ -1077,7 +1100,11 @@ def habit_spark(
         ch.info("Filed in NAVIG OS only: Telegram is off or paused for greetings and nudges.")
         return
 
-    habit_tracker.remember_spark(int(target), sparks.key_of(line))
+    habit_tracker.remember_spark(int(target), sparks.key_of(line), sparks.sparks_path(space))
+    # Its button opens a check-in card in the gateway: that card must write to THIS space.
+    message_id = ((box.get("result") or {}).get("result") or {}).get("message_id")
+    if message_id is not None:
+        habit_tracker.remember_button(int(target), path, int(message_id))
     ch.success(f"Sent ({escape(chosen or 'ambient')}).")
     ch.dim(escape(line))
 

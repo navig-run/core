@@ -484,7 +484,11 @@ async def handle_standing_goal_act(request: web.Request) -> web.Response:
     """One operator action on a goal named by id or by words from its name."""
     if (denied := _guard(request)) is not None:
         return denied
-    body = await _body(request)
+    return await apply_goal_action(await _body(request))
+
+
+async def apply_goal_action(body: dict[str, Any]) -> web.Response:
+    """Run ``{goal, action, text, later}`` on this Brain. The caller has been checked."""
     action = str(body.get("action") or "")
     loop = asyncio.get_running_loop()
 

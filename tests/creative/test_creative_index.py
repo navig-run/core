@@ -214,3 +214,14 @@ def test_real_build_has_a_meaningful_floor(isolated_index, monkeypatch):
         assert entry["provenance"] in ("source", "runtime")
     # Every entry self-describes how to invoke it (mission §2).
     assert all(entry.get("how_to_invoke", {}).get("ref") for entry in snap["entries"])
+
+
+def test_agent_tools_are_registered_before_they_are_read(monkeypatch):
+    """`navig creative index` runs without an agent, so nobody else has registered the tools."""
+    from navig.agent import agent_tool_registry as registry
+
+    monkeypatch.setattr(registry, "_AGENT_REGISTRY", registry.AgentToolRegistry())
+    entries, count = idx._read_agent_tools()
+    names = {entry["name"] for entry in entries}
+    assert count == len(entries) >= 80
+    assert {"web_fetch", "read_file"} <= names

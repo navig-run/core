@@ -2511,6 +2511,11 @@ language — change it with `/lang`.
 you mention it at your next appointment, and nothing else. Anything you write
 about a treatment is recorded verbatim and never interpreted.
 
+**Motivational lines** (`navig habit spark`): the short lines the bot sends between reminders are
+yours. Edit them, or switch them off, in NAVIG OS under **Settings > Messaging > Motivational lines**.
+They are stored in `sparks.txt` beside `habits.csv`; `navig config set habits.sparks.enabled false`
+is the same switch.
+
 **Related Commands:** `navig habit`, `navig life`, `navig health` (that one checks
 *machines*, not you), `navig checkin`
 
@@ -5917,6 +5922,8 @@ navig block verify-receipt <receipt-id>   # prove a cycle's receipt is untampere
   SSH and no empty list. The other verbs work where the goal runs. A name always means the
   Brain's goal; goals still stored on the linked machine never run there, are named in one
   line under the list, and are reached by their full id.
+- **In the Deck** (the Telegram Mini App) a goal that asks you something is listed on Home under
+  **Needs attention**: tap it, write one answer for all its questions, and it carries on.
 - **In NAVIG OS** the Goals app's **Standing goals** section shows every goal, what the one that
   waits needs from you, and a box to answer it; Resume, Run now, Pause and Mark done are buttons.
 - **`--every`** takes `30m`, `6h`, `1d`, or any cron schedule format above.
@@ -5984,12 +5991,15 @@ navig block verify-receipt <receipt-id>   # prove a cycle's receipt is untampere
 - **How it ends:** the agent closes each cycle with `STATUS: DONE`, `STATUS: CONTINUE` or
   `STATUS: BLOCKED`. The goal finishes on DONE, stops at `--max-cycles` (default 24), or
   stops after three failed cycles in a row. Its schedule is removed automatically when it ends.
-- **When it is waiting on you** the agent reports BLOCKED. Its next cycle still runs and works on
-  something else, or takes the default it named. BLOCKED twice in a row without an answer and the
-  goal **pauses itself** instead of spending a cycle every week to say the same thing. It does not
-  go quiet: at each
-  scheduled time it re-sends its "Needs you" card (no mission, no cycle spent) until you act. When that card names a day that has
-  passed since, one cycle runs to refresh it.
+- **A goal that may write works on alone** (`workspace` or `full` grant). It makes the decisions
+  that can be undone, does the work and reports what it decided. It asks only before spending
+  money, publishing, messaging someone, deleting your data or changing a live service, and it
+  keeps working on the rest meanwhile. Answer a question only when you want to steer it.
+- **When a `readonly` or `web` goal is waiting on you** the agent reports BLOCKED. Its next cycle still
+  runs and works on something else, or takes the default it named. BLOCKED twice in a row without an
+  answer and the goal **pauses itself** instead of spending a cycle every week to say the same thing.
+  It does not go quiet: at each scheduled time it re-sends its "Needs you" card (no mission, no cycle
+  spent) until you act. When that card names a day that has passed since, one cycle runs to refresh it.
   Do what the card lists, then press **Resume** (or `navig goal resume <id>`);
   `navig goal pause <id>` stops the reminders.
 - **Changing a goal** — `navig goal edit <id>` takes `--objective`, `--title`, `--every` and
@@ -8474,6 +8484,11 @@ Generated replies pass a quality gate first (empty or one-word output, placehold
 unexplained numbers, money or promises → flagged for you). Set `mailroom.ai.fallback_model` in the
 space config to retry with a stronger local model.
 
+**Mail notifications** say what happened instead of quoting the email. Known sign-in alerts are read by
+pattern. For other automatic mail that is about to be announced, the AI reads the first email of each
+format, in any language, and the format is remembered, so the next ones need no AI. One-time-code mail is
+never sent to it. It obeys `mailroom.ai.allow_cloud`; `navig config set mailroom.ai.learn false` turns it off.
+
 **Auto-reply policies** (`navig email policy …`) — all ship off; each is enabled for one account:
 
 ```bash
@@ -9210,16 +9225,15 @@ for d in docs:
     print(f"- {d['title']}: {d['excerpt']}")
 ```
 
-**Pages drawn by JavaScript (opt-in):** with `web.read.adaptive` on, `web_fetch`, `browser_fetch`
+**Pages drawn by JavaScript:** `web_fetch`, `browser_fetch`, the MCP tool `navig_web_fetch`
 and Telegram's 🔎 Read button share one reader. It fetches the page once; only if the HTML is an empty
 JavaScript shell does it render it, first with an optional light engine and then, where the tool may
 already use a browser, with Playwright. It says so when a page was read only partly, or sits behind a
 sign-in or a bot check, instead of returning the shell as if it were the page.
 
 ```bash
-navig config set web.read.adaptive true                  # default: false
 navig config set web.read.engine_path /opt/moli/moli     # optional, Linux with bubblewrap
-navig config set web.read.adaptive false                 # back to the previous behaviour
+navig config set web.read.adaptive false                 # the previous reader (default: true)
 ```
 
 Setup, limits and measurements: `docs/dev/adaptive-web-reading.md`.

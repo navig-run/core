@@ -8,13 +8,15 @@ a card::
     cycle 3/200 · continuing · next Sun 6 Dec 18:00
 
     Needs you
-    • …
-    Found
-    • …
+    • one short question per line, three at most
 
     [ ▶ Run now ] [ ⏸ Pause ]
     [ 💬 Answer ] [ ✓ Mark done ]      (Answer: only while it asks you something)
     [ Full report ] [ Close ]
+
+The card is a status, not the report. When the goal needs the operator it shows only
+the questions; otherwise the first few findings. Everything else, with the receipt
+and the CLI command, is under **Full report** (and in NAVIG OS → Goals).
 
 The first message goes out through the notification router (so routing, quiet hours
 and the deck feed are unchanged); every press is a ``cd:goal:<action>:<goal id>``
@@ -67,9 +69,12 @@ PREFIX = "goal"
 GLYPH = "🎯"
 
 #: What the summary card carries. The rest is one press away under "Full report".
-SUMMARY_CHARS = 1400
-SECTION_ITEMS = 5
-ITEM_CHARS = 260
+SUMMARY_CHARS = 600
+SECTION_ITEMS = 3
+ITEM_CHARS = 200
+#: Questions on the summary card, and the longest one. Past three it is a report again.
+ASK_ITEMS = 3
+ASK_CHARS = 140
 
 #: Canonical report headings (the cycle prompt asks for these, in English, because
 #: code reads them) → their locale key. The card shows them translated.
@@ -285,6 +290,47 @@ def _shorten(text: str, limit: int) -> str:
     return (head[:cut] if cut > limit // 2 else head).rstrip() + "…"
 
 
+_LEADING_BOLD = re.compile(r"^(?:\*\*|__)(.+?)(?:\*\*|__)")
+_FIRST_SENTENCE = re.compile(r"^(.+?[.!?])(?=\s|$)")
+
+
+def _headline(text: str) -> str:
+    """The question itself: an item's bold lead, else its first sentence."""
+    text = text.strip()
+    match = _LEADING_BOLD.match(text) or _FIRST_SENTENCE.match(text)
+    return _shorten((match.group(1) if match else text).strip().rstrip(":"), ASK_CHARS)
+
+
+def _asks(sections: list[Section]) -> list[str]:
+    """What the report asks of the operator, one full text per item."""
+    return [
+        text
+        for section in sections
+        if section.title and _NEEDS_YOU.search(section.title)
+        for _, text in section.lines
+        if not _NOTHING.match(text)
+    ]
+
+
+_DONE_HEADINGS = ("built", "changed")
+
+
+def _done(sections: list[Section]) -> list[Section]:
+    """What the cycle did, as short lines: the news on the card of a goal that works alone."""
+    lines = [
+        ("li", _headline(text))
+        for section in sections
+        if section.title.strip().lower() in _DONE_HEADINGS
+        for _, text in section.lines
+        if not _NOTHING.match(text)
+    ]
+    return [Section(title="Built", lines=lines[:SECTION_ITEMS])] if lines else []
+
+
+def _ask_section(asks: list[str]) -> Section:
+    return Section(title="Needs you", lines=[("li", text) for text in asks])
+
+
 def _nodes(sections: list[Section], *, budget: int | None) -> tuple[list[Any], int]:
     """Card nodes for *sections*. With a *budget* (characters) it stops when full and
     returns how many lines were left out; ``None`` renders everything."""
@@ -391,6 +437,17 @@ def _footer(goal: dict[str, Any], receipt_id: str | None) -> str:
     return " · ".join(parts)
 
 
+def _summary_footer(goal: dict[str, Any]) -> str:
+    """Only where a build goal's result is; the receipt and grant are on the full report."""
+    where = _where_it_built(goal)
+    if not where:
+        return ""
+    link = _view_link(goal)
+    if link:
+        return _t("goal.footer.view", link=link)
+    return _t("goal.footer.files", where=where, id=goal.get("id"))
+
+
 def _view_link(goal: dict[str, Any]) -> str:
     """A signed link to the goal's page, when it has a page and links are on."""
     try:
@@ -456,10 +513,13 @@ def _build(
     note: str = "",
     failure: str = "",
     full: bool = False,
+    answering: bool = False,
     next_run: str | None = None,
     rows: Rows | None = None,
 ) -> tuple[Any, Screen]:
     """The ``card_doc.Card`` (first send) and its ``Screen`` twin (in-place edits).
+
+    *answering* shows every question in full: the operator is about to reply to them.
 
     *rows* replaces the state's buttons (the Answer prompt shows only Cancel).
     """
@@ -472,8 +532,22 @@ def _build(
     # A report stored before lead-ins were cut still opens with one.
     sections = _ordered(parse_report(strip_lead_in(report)))
     budget = None if full else SUMMARY_CHARS
+    unasked = 0
+    if not full:
+        asks = _asks(sections)
+        if asks and answering:
+            sections, budget = [_ask_section(asks)], None
+        elif asks:
+            unasked = max(0, len(asks) - ASK_ITEMS)
+            # A goal that carries on by itself leads with what it did, not with its questions.
+            did = _done(sections) if state == "active" else []
+            sections = [*did, _ask_section([_headline(text) for text in asks[:ASK_ITEMS]])]
+        elif any(s.title for s in sections):
+            # "Enough data for the report. Writing." is not news.
+            sections = [s for s in sections if s.title]
 
-    card = Card(title=title, glyph=GLYPH, meta=meta, footer=_footer(goal, receipt_id))
+    footer = _footer(goal, receipt_id) if full else _summary_footer(goal)
+    card = Card(title=title, glyph=GLYPH, meta=meta, footer=footer)
     lead: list[str] = []
     if note:
         card.add(Para(note, style="bold"))
@@ -491,12 +565,12 @@ def _build(
     if not sections and not failure:
         card.add(Para(_t("goal.no_report"), style="italic"))
         plain = _t("goal.no_report")
-    if hidden:
-        more = _t("goal.more_lines", n=hidden)
+    if hidden or unasked:
+        more = _t("goal.more_lines", n=hidden) if hidden else _t("goal.more_asks", n=unasked)
         card.add(Para(more, style="italic"))
         plain = f"{plain}\n\n{more}".strip()
 
-    body = "\n\n".join(part for part in [meta, *lead, plain, _footer(goal, receipt_id)] if part)
+    body = "\n\n".join(part for part in [meta, *lead, plain, footer] if part)
     # The rich twin of the body: the card's own blocks, without its title (the
     # Screen draws the title as its heading).
     rich = Card(meta=card.meta, blocks=card.blocks, footer=card.footer).rich_html()
@@ -526,7 +600,16 @@ def digest(
     next_run: str | None = None,
 ) -> tuple[Any, list[list[dict[str, str]]]]:
     """``(card, inline_keyboard)`` for one finished cycle — what the router sends."""
-    note = "" if state == "active" else _t("goal.note.state_is", state=state_label(state), why=why_text(why))
+    from navig.missions import standing_goals as sg
+
+    if state == "active":
+        note = _t("goal.note.optional") if sg.works_alone(goal) and needs_operator(report) else ""
+    elif why == sg.REMINDER_WHY:
+        note = _t("goal.note.reminder")
+    elif why == sg.BLOCKED_WHY:
+        note = _t("goal.note.blocked")
+    else:
+        note = _t("goal.note.state_is", state=state_label(state), why=why_text(why))
     if succeeded:
         shown, failure = report, ""
     else:
@@ -563,6 +646,7 @@ def _screen_now(
     *,
     note: str = "",
     full: bool = False,
+    answering: bool = False,
     rows: Rows | None = None,
 ) -> Screen:
     """The card for *goal* as it stands in the store right now."""
@@ -577,6 +661,7 @@ def _screen_now(
         note=note,
         failure=str(goal.get("last_error") or ""),
         full=full,
+        answering=answering,
         rows=rows,
     )
     return screen
@@ -693,7 +778,7 @@ async def handle(action: Action) -> Screen | None:
         # other press, a slash command or 15 minutes drop the prompt.
         await_text_reply(action, "reply")
         return _screen_now(
-            goal, note=_t("goal.note.answer_prompt"), rows=((_button("cancel", "back"),),),
+            goal, note=_t("goal.note.answer_prompt"), answering=True, rows=((_button("cancel", "back"),),),
         )
     if name == "reply":
         if not action.text:

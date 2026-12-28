@@ -9,6 +9,12 @@ import navig.tools.web_fetch as wf_mod
 from navig.tools.web_fetch import WebFetchTool
 
 
+@pytest.fixture(autouse=True)
+def _previous_reader(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These tests are about the reader that ``web.read.adaptive: false`` brings back."""
+    monkeypatch.setattr("navig.tools.adaptive_read.adaptive_enabled", lambda: False)
+
+
 def _tool() -> WebFetchTool:
     return WebFetchTool()
 

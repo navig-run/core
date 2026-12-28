@@ -446,6 +446,14 @@ def test_the_prompt_asks_for_a_bare_verdict_line():
     assert "**Needs you**" in prompt
 
 
+def test_the_prompt_tells_a_goal_to_act_on_its_own_default():
+    """A live cycle named its default for two choices, then waited a week for an answer."""
+    prompt = sg.build_prompt({"objective": "x", "max_cycles": 5}, 1)
+    assert "If you can name a default, it is not a question" in prompt
+    assert "if they do not answer" not in prompt
+    assert "Save a result worth keeping as soon as you have it" in prompt
+
+
 def test_clip_cuts_on_a_line_and_says_so():
     text = "\n".join(f"line {n} of the report" for n in range(200))
     out = sg.clip(text, 300, "cut")
@@ -981,7 +989,7 @@ async def test_a_waiting_goal_reminds_each_scheduled_time_and_spends_nothing(tmp
     assert after["cycles_run"] == 2 and after["run_state"] == "paused"
     reminder = calls["digest"][-1]
     assert "create the ANTS account" in reminder["body"] and "no cycle was spent" in reminder["body"]
-    assert reminder["data"]["tidy"] is False
+    assert "tidy" not in reminder["data"], "a repeated reminder leaves the chat the next day"
     assert any("Resume" in b["text"] for row in reminder["keyboard"] for b in row)
 
 
@@ -1337,3 +1345,42 @@ def test_the_overview_gives_screens_an_offset_aware_next_run(board, monkeypatch)
     shown = datetime.fromisoformat(sg.overview(goal)["next_run"])
     assert shown.utcoffset() is not None
     assert shown == datetime(2026, 12, 19, 10, 0).astimezone()
+
+
+# ── a goal that may write works on alone ────────────────────────────────────
+
+
+async def test_a_goal_that_may_write_keeps_going_when_it_has_a_question(tmp_path, board, calls):
+    goal = _goal(board, grant_scope="workspace")
+    sg.schedule(goal)
+    report = "**Needs you**\n- **Buy the domain?** It costs 12 euros.\n**Changed**\n- Decided: income first.\n"
+    ex = FakeExecutor(tmp_path, [("ok", report + "STATUS: BLOCKED"), ("ok", "**Found**\n- x\nSTATUS: CONTINUE")])
+
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    assert board.get_goal(goal["id"])["run_state"] == "active"
+    card = calls["digest"][0]["card"].classic_html()
+    assert card.index("Decided: income first.") < card.index("Buy the domain?")
+    assert "carrying on by myself" in card and "tidy" not in calls["digest"][0]["data"]
+
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    assert len(ex.missions) == 2, "the next cycle runs without an answer"
+
+
+async def test_a_goal_stuck_on_an_old_question_carries_on_and_one_you_paused_does_not(tmp_path, board, calls):
+    goal = _goal(board, grant_scope="workspace")
+    sg.schedule(goal)
+    board.set_pursuit_state(goal["id"], "paused")  # as a BLOCKED cycle used to leave it
+    ex = FakeExecutor(tmp_path, [("ok", "**Found**\n- x\nSTATUS: CONTINUE")] * 2)
+
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    assert board.get_goal(goal["id"])["run_state"] == "active" and len(ex.missions) == 1
+
+    sg.pause_goal(goal["id"], store=board)
+    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    assert board.get_goal(goal["id"])["run_state"] == "paused" and len(ex.missions) == 1
+
+
+def test_only_a_goal_that_may_write_is_told_to_decide_alone():
+    alone = sg.build_prompt({"title": "t", "max_cycles": 3, "grant_scope": "workspace"}, 1)
+    assert "You run on your own" in alone and "spend money" in alone and "BLOCKED" not in alone
+    assert "You run on your own" not in sg.build_prompt({"title": "t", "max_cycles": 3}, 1)

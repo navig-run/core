@@ -13,6 +13,7 @@
     "Came back clean. No errors, no ghosts. Online and sharp."
   ],
   "boot.position": "Position: {value}.",
+  "boot.restarted": "🔄 NAVIG restarted and is working again. Nothing for you to do.",
   "boot.signal": "Signal: {value}%.",
   "card.close": "✕ Close",
   "telegram.explore.fallbacks": [
@@ -217,6 +218,7 @@
   ],
   "habit.card.all_three": "All three done. The day counts.",
   "habit.card.also_done": "Also done: {names}",
+  "habit.spark.mark_button": "✍️ Mark my day",
   "habit.card.close_button": "Close the day",
   "habit.card.closed": "{day} closed",
   "habit.card.day_score": "Day score: {value}/10",
@@ -983,6 +985,9 @@
   "goal.toast.resume": "▶ Resuming…",
   "goal.toast.done": "✓ Marking it done…",
   "goal.toast.answer": "💬 Type your answer below",
+  "goal.note.blocked": "⏸ I need your answer to go on. Press 💬 Answer — a few words are enough.",
+  "goal.note.reminder": "⏸ Reminder: I'm still waiting for your answer. Press 💬 Answer — a few words are enough.",
+  "goal.note.optional": "I'm carrying on by myself. Answer only if you want to change something.",
   "goal.note.paused": "⏸ Paused — no cycles until you resume it.",
   "goal.note.not_paused": "Not paused: {why}.",
   "goal.note.resumed_at": "▶ Resumed — next cycle {when}. Press Run now to start one at once.",
@@ -1011,6 +1016,7 @@
   "goal.failed": "✗ The latest cycle did not finish: {error}",
   "goal.last_good": "Last good report:",
   "goal.no_report": "(no report)",
+  "goal.more_asks": "… {n} more — Full report",
   "goal.more_lines": "… {n} more lines — Full report",
   "goal.footer.receipt": "receipt {id}",
   "goal.footer.view": "view it: {link}",

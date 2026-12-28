@@ -50,6 +50,15 @@ NAVIG_BOOT_MESSAGES: list[str] = [
 ]
 
 
+def restart_notice() -> str:
+    """What the operator reads in Telegram after a restart: what happened, and that
+    nothing is asked of them. "Uptime: 0s. Confidence: full. Your turn." read as a
+    riddle, and "your turn" as a request."""
+    from navig.core import i18n  # noqa: PLC0415
+
+    return i18n.t("boot.restarted")
+
+
 def get_boot_message(
     *,
     location: str | None = None,

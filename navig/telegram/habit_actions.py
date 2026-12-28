@@ -329,6 +329,21 @@ def _checkin_keyboard(
     return keyboard
 
 
+def spark_keyboard(day: str) -> dict[str, Any]:
+    """Under a motivational line: open today's card in its place, or put it away."""
+    from navig.telegram import card_nav  # noqa: PLC0415
+
+    return {
+        "inline_keyboard": [[
+            {
+                "text": _t("habit.spark.mark_button"),
+                "callback_data": f"{CALLBACK_PREFIX}o:{_compact(day)}",
+            },
+            {"text": card_nav.close_label(), "callback_data": f"{CALLBACK_PREFIX}d"},
+        ]]
+    }
+
+
 def checkin_card(path: Path, day: str, morning: bool = False) -> tuple[Card, dict[str, Any]]:
     """The check-in card for *day*, as one definition both renders read.
 
@@ -902,6 +917,23 @@ async def handle_callback(
     morning = action in ("t", "s") and len(parts) >= 4 and parts[3] == "m"
 
     try:
+        if action == "d":
+            # A line that was read leaves the chat; nothing is recorded.
+            await channel._api_call(
+                "deleteMessage", {"chat_id": chat_id, "message_id": message_id}
+            )
+            return ""
+
+        if action == "o" and len(parts) >= 2:
+            # The line becomes the day's check-in card, with the same buttons.
+            day = _expand(parts[1])
+            if habit_tracker.is_day_closed(chat_id, day):
+                return f"🔒 {_t('habit.toast.day_is_closed')}"
+            card, keyboard = checkin_card(path, day)
+            if not await _edit_card(channel, chat_id, message_id, card, keyboard):
+                return f"⚠️ {_t('habit.toast.card_not_updated')}"
+            return ""
+
         if action in ("t", "s") and len(parts) >= 3:
             # An older card can outlive the close (its edit or delete failed, or it
             # is past Telegram's 48 h): a tap on it must not rewrite a finished day.

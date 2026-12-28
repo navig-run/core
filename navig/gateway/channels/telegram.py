@@ -914,14 +914,18 @@ class TelegramChannel:
                 logger.info("boot greeting already claimed by a sibling process — staying quiet")
                 return
             try:
-                from navig.boot_messages import get_boot_message
+                from navig.boot_messages import restart_notice
                 from navig.telegram import chat_tidy
 
-                boot_msg = get_boot_message()
+                boot_msg = restart_notice()
                 for user_id in self.allowed_users:
                     try:
                         with chat_tidy.routine("greeting"):
-                            await self.send_message(user_id, boot_msg, parse_mode=None)
+                            # Good to know, never worth a sound.
+                            await self._api_call(
+                                "sendMessage",
+                                {"chat_id": user_id, "text": boot_msg, "disable_notification": True},
+                            )
                     except Exception:  # noqa: BLE001
                         pass  # best-effort; failure is non-critical
             except Exception as exc:  # noqa: BLE001

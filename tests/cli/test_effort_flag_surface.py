@@ -41,8 +41,15 @@ def _cli_env(tmp_path: Path) -> dict[str, str]:
     return env
 
 
+# A guard against a hang, not a speed budget: these tests check what the CLI prints.
+# `navig --schema` builds the whole command tree (~8 s of CPU), and on a saturated box that
+# took 16-65 s of wall time. Kept under the suite's 120 s per-test timeout so a real hang
+# is still reported here, with the command that hung.
+_CLI_HANG_LIMIT_S = 110
+
+
 def _run_cli(
-    args: list[str], *, tmp_path: Path, timeout: int = 30
+    args: list[str], *, tmp_path: Path, timeout: int = _CLI_HANG_LIMIT_S
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, "-m", "navig", *args],

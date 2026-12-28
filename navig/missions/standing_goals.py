@@ -9,7 +9,14 @@ disk" --every 6h``) and NAVIG works it one CYCLE at a time:
   →  the agent's closing ``STATUS: DONE | CONTINUE | BLOCKED`` line decides what follows.
 
 A goal ends on its own: DONE when the agent says the objective is met, STOPPED when it
-reaches ``max_cycles`` or fails ``FAIL_STREAK_LIMIT`` cycles in a row. BLOCKED — nothing
+reaches ``max_cycles`` or fails ``FAIL_STREAK_LIMIT`` cycles in a row.
+
+A goal that may write (``workspace`` / ``full``) never waits: it decides what can be undone,
+does the work, says what it decided, and asks only about what it must not do alone. Its
+questions are optional reading and the next cycle runs whether or not they are answered.
+All three of the owner's goals once sat paused on questions they could have settled.
+
+For the others (``readonly`` can only look, ``web`` stops at the last click) BLOCKED — nothing
 more can happen until the operator acts — gets one more cycle to work on something else;
 a second BLOCKED in a row PAUSES it, so a goal that is only waiting does
 not spend a cycle every week repeating itself. It is WAITING, not silent: the goal keeps
@@ -129,6 +136,14 @@ def is_web(goal: dict[str, Any]) -> bool:
     return grant_of(goal) == GRANT_WEB
 
 
+def works_alone(goal: dict[str, Any]) -> bool:
+    """True when the goal can act on its own findings, so a question never stops it.
+
+    Not ``web``: its last click is the operator's, so it can really be left with nothing to do.
+    """
+    return grant_of(goal) in ("workspace", GRANT_FULL)
+
+
 def cycle_timeout_seconds(goal: dict[str, Any]) -> int:
     """Cron's timeout for one cycle of *goal*."""
     if is_web(goal):
@@ -198,7 +213,7 @@ def _grant_paragraph(grant: str) -> str:
             "moves the objective: every write is recorded against this goal. Changing "
             "files or running a command that changes state is still refused, so do not "
             "attempt one and do not retry a refused call. If meeting the objective needs "
-            "a change you cannot make, say exactly what the operator should do.\n\n"
+            "a change you cannot make, do every part you can and say what is left.\n\n"
         )
     return (
         "You hold a READ-ONLY grant: any command that changes state will be refused, so "
@@ -254,6 +269,27 @@ def _identity_notes(spaces: Any) -> list[Any]:
                 if len(found) >= _IDENTITY_NOTES_MAX:
                     break
     return found
+
+
+def _autonomy_paragraph(goal: dict[str, Any]) -> str:
+    """How a goal that may write works without waiting for the operator."""
+    if not works_alone(goal):
+        return ""
+    return (
+        "You run on your own. Nobody is waiting to answer, and you must not wait for anyone:\n"
+        "- Each cycle, finish at least one real step toward the objective. A survey of what "
+        "is missing is not a step. If a record is missing or messy, write or tidy it.\n"
+        "- When something is undecided, choose the sensible option that can be undone, act on "
+        "it, save the decision with `memory_write` so the next cycle keeps it, and report it "
+        "under Changed as \"Decided: …, because …\".\n"
+        "- Never invent facts about the operator (a weight, a date, an income). Work without "
+        "the fact.\n"
+        "- Do not do these alone, unless the objective names them: spend money, sign or accept "
+        "terms, publish, send a message to another person, delete the operator's data, or "
+        "change a live service. Prepare them completely, so that one yes is enough, and ask.\n"
+        "- A question you already asked is not asked again unless something changed. Carry on "
+        "with the next useful step.\n\n"
+    )
 
 
 def _sources_paragraph(grant: str) -> str:
@@ -486,9 +522,11 @@ def summary_line(report: str) -> str:
 _KEEP_MOVING_PARAGRAPH = (
     "Decide for yourself whatever can be changed later: when the operator's notes record a default "
     "or a preference, take it; otherwise take the sensible choice, and say in the report which you "
-    "took. Ask only for what you cannot look up, decide or undo. Every question under Needs you ends "
-    "with what you will do if they do not answer. Never propose something whose date has passed, and "
-    "check that an event still takes place before you propose it.\n\n"
+    "took. If you can name a default, it is not a question: act on it in this same cycle and write the "
+    "choice under Changed. Needs you is only for what you cannot look up, decide or undo: a sign-in, "
+    "a code, a payment, a message to a person, an official submission. Never propose something whose "
+    "date has passed, and check that an event still takes place before you propose it. Save a result "
+    "worth keeping as soon as you have it, not at the end: a cycle can run out of steps.\n\n"
 )
 
 
@@ -582,23 +620,39 @@ def build_prompt(goal: dict[str, Any], cycle: int, *, was_blocked: bool = False)
         f"{_web_actions_paragraph(goal)}"
         f"{_agent_task_paragraph(goal, cycle)}"
         f"{_KEEP_MOVING_PARAGRAPH}"
+        f"{_autonomy_paragraph(goal)}"
         f"{_sources_paragraph(grant_of(goal))}"
         "You have a limited number of tool turns. Write the report while you still have "
         "turns left: a cycle that ends without one counts as failed.\n\n"
         f"{_language_paragraph()}"
         "Finish with a short report under these headings, each on its own line and "
         "followed by short bullet points (leave out a heading that has nothing under it):\n"
-        "**Needs you** — what only the operator can do, most important first\n"
+        "**Needs you** — at most 3 questions only the operator can answer, most important first\n"
         + ("**Built** — the files you made or changed, and what each is for\n" if full else "")
         +
         "**Found** — what is true now\n"
         "**Changed** — what is different from the previous cycle\n"
         "**Checked** — where you looked\n\n"
+        "How to write Needs you — it is read on a phone, by someone who has not seen this "
+        "work and will not open a file:\n"
+        "- Start each bullet with one short question in **bold**, under 100 characters, in "
+        "everyday words, that makes sense on its own. No file names, tool names, internal "
+        "terms or quotes from the objective in the bold part.\n"
+        "- Then one or two plain sentences: why it matters, the choices, and which one you "
+        "recommend.\n"
+        "- Ask for a decision or a fact, never for a chore. Do not ask the operator to write, "
+        "file, update or find something you could do once you have their answer.\n"
+        "- Something this machine cannot reach is not a question: say so under Found.\n\n"
         "Then end with one last line, with nothing after the word: STATUS: DONE when the "
-        "objective is met, STATUS: BLOCKED when nothing more can happen until the "
-        "operator does what is under Needs you (twice in a row pauses the goal, which then only "
-        "reminds them each scheduled time — do not use it while there is still something useful to do), "
-        "STATUS: CONTINUE otherwise."
+        "objective is met, "
+        + (
+            ""
+            if works_alone(goal)
+            else "STATUS: BLOCKED when nothing more can happen until the "
+            "operator does what is under Needs you (twice in a row pauses the goal, which then only "
+            "reminds them each scheduled time — do not use it while there is still something useful to do), "
+        )
+        + "STATUS: CONTINUE otherwise."
     )
 
 
@@ -645,10 +699,11 @@ def next_state(
     if succeeded and done:
         return PURSUIT_DONE, "the objective is met"
     cycles_left = cycles < int(goal.get("max_cycles") or 0)
-    if succeeded and blocked and not was_blocked and cycles_left:
+    waits = succeeded and blocked and not works_alone(goal)
+    if waits and not was_blocked and cycles_left:
         # One unanswered question used to stop everything the goal could do without it.
         return PURSUIT_ACTIVE, BLOCKED_ONCE_WHY
-    if succeeded and blocked:
+    if waits:
         # Paused, not stopped: the goal is fine, it is the operator's move. Checked
         # before the cycle limit so a goal blocked on its last cycle is still shown
         # as waiting (resume refuses only when no cycle is left).
@@ -1217,6 +1272,14 @@ async def run_goal_cycle(
         # Its question names a day that is over ("the outing on 15 December"): sending it
         # again would be noise, so this once the goal looks at things afresh.
         goal = store.set_pursuit_state(goal_id, PURSUIT_ACTIVE) or goal
+    if goal.get("run_state") == PURSUIT_PAUSED and works_alone(goal) and find_job(goal_id) is not None:
+        # It stopped itself on a question (a pause by the operator removes the schedule):
+        # from before goals worked on alone, or its grant was widened since. Carry on.
+        resumed, why = resume_goal(goal_id, store=store)
+        if resumed is None:
+            unschedule(goal_id)
+            return f"skipped: {why}"
+        goal = store.get_goal(goal_id) or goal
     if goal.get("run_state") == PURSUIT_PAUSED:
         # Only a goal that paused itself on BLOCKED keeps its schedule, so a fire here
         # means it is waiting on the operator: remind them, spend nothing.
@@ -1556,7 +1619,10 @@ async def _digest(
         # A report that asks nothing of the operator is yesterday's news tomorrow and
         # is tidied with the other digests. One that failed, changed the goal's state
         # or lists something only the operator can do stays until they deal with it.
-        keep = (not succeeded) or state != "active"
+        # A reminder repeats a card that is still in the chat, so it goes the next day too:
+        # otherwise the same questions pile up week after week.
+        reminder = why == REMINDER_WHY
+        keep = not reminder and ((not succeeded) or state != "active")
         try:
             from navig.telegram import goal_cards
 
@@ -1565,7 +1631,10 @@ async def _digest(
                 receipt_id=receipt_id, succeeded=succeeded,
                 next_run=next_run_of(str(goal.get("id"))) if state in ("active", "paused") else None,
             )
-            keep = keep or goal_cards.needs_operator(report)
+            keep = keep or (
+                # A question that stops nothing is asked again if it still matters.
+                not reminder and not works_alone(goal) and goal_cards.needs_operator(report)
+            )
         except Exception:  # noqa: BLE001 — the plain body still carries the report
             logger.warning("goal_digest card did not build for %s", goal.get("id"), exc_info=True)
 

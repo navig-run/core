@@ -122,3 +122,12 @@ def test_the_channel_asks_before_greeting(claim_dir):
     body = src[start:start + 2000]
     assert "boot_greeting_enabled()" in body
     assert "claim_boot_greeting()" in body
+
+
+@pytest.mark.parametrize("lang", ["en", "fr", "ru"])
+def test_the_restart_notice_says_what_happened(monkeypatch, lang):
+    from navig.core import i18n
+
+    monkeypatch.setattr(i18n, "current_language", lambda: lang)
+    text = bm.restart_notice()
+    assert "NAVIG" in text and text != "boot.restarted" and "0" not in text

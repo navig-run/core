@@ -133,10 +133,12 @@ def _references(rel_path: str, public: set[str], repo: Path = _REPO) -> list[str
     target = "navig." + rel_path.removesuffix(".py").replace("/", ".")
     found: list[str] = []
     for path, package, imports in _parsed_imports(repo):
-        if path.resolve() == target_path:
+        hits = _import_hits(imports, package, target, public)
+        # Resolve only a file that matched: a disk lookup per scanned file cost ~35 s an entry.
+        if not hits or path.resolve() == target_path:
             continue
         rel = path.relative_to(repo).as_posix()
-        found += [f"{rel}: {hit}" for hit in _import_hits(imports, package, target, public)]
+        found += [f"{rel}: {hit}" for hit in hits]
     return found
 
 

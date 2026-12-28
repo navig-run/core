@@ -353,11 +353,8 @@ def _tool_run_command(server: Any, args: dict[str, Any]) -> dict[str, Any]:
         return {"error": str(e)}
 
 
-def _tool_web_fetch(server: Any, args: dict[str, Any], evidence: bool = False) -> dict[str, Any]:
-    """Fetch a URL and extract readable content.
-
-    ``evidence``: use the reader that returns evidence when ``web.read.adaptive`` is not set.
-    """
+def _tool_web_fetch(server: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """Fetch a URL and extract readable content, with its evidence unless the reader is off."""
     try:
         from navig.tools.web import get_web_config, web_fetch
 
@@ -376,7 +373,7 @@ def _tool_web_fetch(server: Any, args: dict[str, Any], evidence: bool = False) -
 
         from navig.tools import adaptive_read  # noqa: PLC0415
 
-        if adaptive_read.adaptive_enabled(default=evidence):
+        if adaptive_read.adaptive_enabled():
             return _adaptive_web_fetch(url, args, fetch_config)
 
         # Execute fetch

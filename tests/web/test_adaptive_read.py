@@ -354,6 +354,12 @@ def test_the_engine_path_is_read_from_the_global_config_only(monkeypatch):
     assert ar._light_engine()._path == "/global/moli"
 
 
+@pytest.mark.parametrize(("setting", "on"), [({}, True), ({"adaptive": "false"}, False), ({"adaptive": True}, True)])
+def test_the_reader_is_on_unless_switched_off(monkeypatch, setting, on):
+    monkeypatch.setattr(ar, "_settings", lambda: setting)
+    assert ar.adaptive_enabled() is on
+
+
 # ── concurrency and cancellation ─────────────────────────────────────────────
 
 
@@ -613,6 +619,7 @@ def test_switched_off_the_tools_never_touch_the_reader(monkeypatch, site):
         raise AssertionError("the adaptive reader ran while switched off")
 
     monkeypatch.setattr(ar, "read_page", forbidden)
+    monkeypatch.setattr(ar, "_settings", lambda: {"adaptive": "false"})
     monkeypatch.setattr("navig.tools.browser_fetch.policy_from_config", lambda: LOCAL)
     monkeypatch.setattr("navig.net.ssrf.policy_from_config", lambda: LOCAL)
     long = f"<p>{LOREM * 4}</p>"
@@ -697,3 +704,105 @@ def test_a_lost_meter_does_not_hold_the_page(clock):
     thread._cdp = Gone()
     asyncio.run(thread.sample(80))
     assert thread._cdp is None and thread.quiet()
+
+
+# ── page assessment on valid but untidy HTML ─────────────────────────────────
+
+PROSE = LOREM * 3
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        f"<!doctype html><html><head><title>T</title><body><p>{PROSE}",
+        f"<head><title>T</title><h1>x</h1><p>{PROSE}",
+        f"<head><title>T</title>{PROSE}",
+        f"<body><div class='page has-cookie-banner'><p>{PROSE}</div>",
+        f"<body><div id='cookie-wrap'><main><p>{PROSE}</main></div>",
+        "<form><input type=password></form>" + "".join(
+            f"<a href=/{i}>Thread number {i} about things</a> " for i in range(80)),
+    ],
+    ids=["open head", "no body tag", "bare text", "flagged wrapper", "wrapper with main", "index"],
+)
+def test_content_in_untidy_pages_is_found(html):
+    page = ar.assess_html(html)
+    assert page.verdict == "complete" and len(page.own_text) > 500
+
+
+@pytest.mark.parametrize("root", ["", '<div id="root"></div><script>1</script>'])
+def test_a_consent_banner_is_still_not_content(root):
+    from .read_site.pages import CONSENT
+
+    assert ar.assess_html(doc(CONSENT + root)).own_text == ""
+
+
+def test_many_unclosed_tags_are_assessed_in_linear_time():
+    started = time.monotonic()
+    page = ar.assess_html("<body>" + "<p><b>word <a href=/x>y" * 20_000)
+    assert len(page.own_text) > 100_000
+    assert time.monotonic() - started < 5  # the search through the open tags took minutes
+
+
+def test_a_script_redirect_stub_is_not_a_page():
+    page = ar.assess_html("<title>x</title><script>location='/en/'</script>Redirecting to /en/")
+    assert (page.verdict, page.reason) == ("shell", "loading_marker")
+
+
+# ── <meta> redirects ─────────────────────────────────────────────────────────
+
+
+def _stub(content: str, body: str = "Redirecting to <a href=/x>the docs</a>") -> str:
+    return f'<title>Redirecting</title><meta http-equiv="Refresh" content="{content}">{body}'
+
+
+@pytest.mark.parametrize(
+    ("html", "target"),
+    [
+        (_stub("0; url=en/"), "https://h.test/docs/en/"),
+        (_stub("0;URL='/en/#top'"), "https://h.test/en/"),
+        (_stub("0.5, https://o.test/"), "https://o.test/"),
+        (_stub("300; url=/en/"), ""),  # a page that reloads, not a redirect
+        (_stub("0"), ""),
+        (_stub("0; url=/docs/"), ""),  # itself
+        (_stub("0; url=/en/", PROSE * 5), ""),
+        (_stub("0; url=javascript:alert(1)"), ""),
+        (_stub("0; url=file:///etc/passwd"), ""),
+        (f"<noscript>{_stub('0; url=/nojs')}</noscript>", ""),
+    ],
+)
+def test_refresh_target(html, target):
+    assert ar.refresh_target(html, "https://h.test/docs/") == target
+
+
+def _read_stub(pages: dict[str, str], policy=LOCAL):
+    extra = {path: Page(path, "static", body) for path, body in pages.items()}
+    with ReadSite(extra=extra) as server:
+        url = server.url("/stub")
+        result = asyncio.run(ar.read_page(ar.ReadRequest(url, policy=policy, use_cache=False)))
+        return result, server
+
+
+def test_a_refresh_stub_is_followed_to_its_page():
+    result, server = _read_stub({"/stub": _stub("0; url=/real"), "/real": doc(f"<p>{PROSE}")})
+    assert result.ok and "ordinary prose" in result.content
+    assert result.final_url == server.url("/real") and result.url == server.url("/stub")
+
+
+def test_endless_refreshes_fail():
+    result, server = _read_stub({"/stub": _stub("0; url=/b"), "/b": _stub("0; url=/stub")})
+    assert (result.status, result.reason) == ("failed", "redirect_loop")
+    assert len(server.log) <= 8
+
+
+def test_a_refresh_to_a_denied_address_is_blocked(monkeypatch):
+    hits: list[str] = []
+    real = ar._http_get
+
+    async def http_get(url, policy):
+        hits.append(url)
+        return await real(url, LOCAL if len(hits) == 1 else SsrfPolicy())
+
+    monkeypatch.setattr(ar, "_http_get", http_get)
+    result, _ = _read_stub({"/stub": _stub("0; url=http://169.254.169.254/latest/")})
+    assert (result.status, result.reason) == ("blocked", "policy_blocked")
+    assert hits[1:] == ["http://169.254.169.254/latest/"]

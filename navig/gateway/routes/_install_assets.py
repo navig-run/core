@@ -5,10 +5,11 @@ is. Values are substituted with ``render()`` (plain ``{{name}}`` placeholders),
 never ``str.format`` — the page carries CSS and the scripts carry PowerShell /
 bash braces that ``format`` would choke on.
 
-Design (page): the NAVIG OS web connect screen (`apps/os/apps/webui/src/hosted/
-connect-screen.css`) — flat-hex tokens, azure top glow, a fading hairline grid,
-mono letter-spaced labels, 4 px radii, the inline NAVIG mark. No external
-requests at all: system font stack, inline SVG mark, server-rendered QR.
+Design (page): the NAVIG OS app's own look, as on the os.navig.run connect screen —
+a slim bar on the canvas, one raised panel, rounded cards, azure primary button. The
+base colours, type sizes and radii are copied from the app's tokens
+(`apps/os/packages/ui/src/styles/navig-tokens.css`) because this page can load nothing:
+no external requests at all, system font stack, inline SVG mark, server-rendered QR.
 
 Scripts: both delegate the install itself to the OFFICIAL installers
 (navig.run/install.ps1 · install.sh), which bring their own Python runtime and
@@ -66,134 +67,120 @@ PAGE_TEMPLATE = """\
 <title>Add a device · NAVIG</title>
 <style>
 :root{
-  --bg:#050505; --fg:#f5f5f5; --muted:#a1a1aa; --dim:#71717a;
-  --panel:#0a0a0a; --raised:#111113; --input:#141414;
-  --border:#262626; --hairline:#1a1a1a;
-  --primary:#2c8bb7; --accent:#22d3ee; --accent-ink:#071017; --ok:#4ade80;
-  --glow:rgba(44,139,183,.16); --grid:rgba(255,255,255,.035);
+  --canvas:#0e0f12; --fg:#f5f5f5; --muted:#a1a1aa;
+  --primary:#2c8bb7; --primary-ink:#071017; --ring:#22d3ee; --ok:#4ade80; --warn:#facc15;
+  --panel:color-mix(in srgb,var(--fg) 5%,var(--canvas));
+  --input:color-mix(in srgb,var(--fg) 9%,var(--panel));
+  --border:color-mix(in srgb,var(--fg) 11%,var(--panel));
+  --fill:color-mix(in srgb,var(--fg) 6%,var(--panel));
+  --chip-ink:color-mix(in oklab,var(--primary) 70%,var(--fg));
+  --shadow:0 0 0 1px color-mix(in srgb,var(--fg) 6%,transparent),0 1px 2px rgba(0,0,0,.12);
   --sans:"Geist Variable","Geist",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   --mono:"Geist Mono Variable","Geist Mono",ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
-  --r:4px;
 }
 @media (prefers-color-scheme: light){
   :root{
-    --bg:#f3f4f6; --fg:#18191c; --muted:#5b5d66; --dim:#7a7c85;
-    --panel:#ffffff; --raised:#f8f9fa; --input:#eef0f2;
-    --border:#dcdfe3; --hairline:#e7e9ec;
-    --primary:#1b6489; --accent:#155e75; --accent-ink:#ffffff; --ok:#15803d;
-    --glow:rgba(27,100,137,.12); --grid:rgba(0,0,0,.04);
+    --canvas:#f3f4f6; --fg:#18191c; --muted:#5b5d66;
+    --primary:#1b6489; --primary-ink:#fff; --ring:#155e75; --ok:#15803d; --warn:#b45309;
+    --panel:color-mix(in srgb,#fff 85%,var(--canvas)); --input:#fff;
   }
 }
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{min-height:100%}
-body{font:15px/1.6 var(--sans);color:var(--fg);
-  background:radial-gradient(ellipse 70% 45% at 50% -10%,var(--glow),transparent 70%),var(--bg);
-  -webkit-font-smoothing:antialiased}
-body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
-  background-image:linear-gradient(to right,var(--grid) 1px,transparent 1px),
-                   linear-gradient(to bottom,var(--grid) 1px,transparent 1px);
-  background-size:48px 48px;
-  -webkit-mask-image:radial-gradient(ellipse 60% 55% at 50% 30%,#000,transparent 80%);
-          mask-image:radial-gradient(ellipse 60% 55% at 50% 30%,#000,transparent 80%)}
-.top{position:relative;z-index:1;display:flex;align-items:center;gap:10px;
-  padding:14px 24px;border-bottom:1px solid var(--hairline)}
-.top .mark{width:20px;height:24px}
-.brand{font:600 13px var(--mono);letter-spacing:.18em}
-.top .where{margin-left:auto;font:12px var(--mono);color:var(--dim)}
-main{position:relative;z-index:1;width:100%;max-width:760px;margin:0 auto;padding:56px 24px 40px}
-.hero{text-align:center;margin-bottom:36px;animation:rise .8s cubic-bezier(.16,1,.3,1) both}
-.hero .mark{display:block;margin:0 auto;width:64px;height:77px;
-  filter:drop-shadow(0 8px 24px rgba(44,139,183,.35));animation:breathe 2.4s ease-in-out infinite}
-.kicker{display:flex;justify-content:center;align-items:center;gap:8px;margin:22px 0 12px;
-  font:11px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--accent)}
-.kicker::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);
-  box-shadow:0 0 10px var(--accent)}
-h1{font-size:clamp(28px,6vw,38px);font-weight:600;letter-spacing:-.02em;line-height:1.1}
-.lead{max-width:540px;margin:14px auto 0;color:var(--muted)}
-.lead b{color:var(--fg);font-weight:600}
-.chips{display:flex;justify-content:center;flex-wrap:wrap;gap:8px;margin-top:20px}
-.chip{font:12px var(--mono);color:var(--muted);border:1px solid var(--border);
-  border-radius:999px;padding:3px 10px;background:color-mix(in srgb,var(--panel) 80%,transparent)}
+body{min-height:100vh;display:flex;flex-direction:column;font:13px/1.5 var(--sans);
+  color:var(--fg);background:var(--canvas);-webkit-font-smoothing:antialiased}
+.top{display:flex;align-items:center;gap:8px;height:44px;padding:0 16px;flex:none}
+.top .mark{width:16px;height:20px}
+.brand{font-weight:600}
+.top .where{margin-left:auto;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.surface{flex:1;margin:0 6px 6px;border-radius:12px;background:var(--panel);box-shadow:var(--shadow)}
+main{width:100%;max-width:840px;margin:0 auto;padding:48px 16px 24px;display:grid;gap:16px}
+.hero{padding:0 4px;margin-bottom:8px}
+.chip{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:500;line-height:1;
+  color:var(--muted);background:var(--fill);border:1px solid var(--border);border-radius:999px;padding:4px 8px}
 .chip i{font-style:normal;color:var(--ok)}
-.card{background:color-mix(in srgb,var(--panel) 92%,transparent);border:1px solid var(--border);
-  border-radius:var(--r);padding:24px;margin-bottom:20px;
-  box-shadow:0 18px 50px rgba(0,0,0,.35),0 0 0 1px rgba(34,211,238,.04);
-  animation:rise .8s .08s cubic-bezier(.16,1,.3,1) both}
-.label{font:11px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
-.tabs{display:flex;gap:4px;padding:3px;margin:10px 0 16px;border:1px solid var(--border);
-  border-radius:var(--r);background:var(--input);width:max-content;max-width:100%}
-.tab{font:500 13px var(--sans);color:var(--muted);background:none;border:0;border-radius:3px;
-  padding:7px 14px;cursor:pointer}
+h1{margin-top:10px;font-size:28px;font-weight:600;letter-spacing:-.02em;line-height:1.2}
+.lead{max-width:35em;margin-top:10px;font-size:15px;color:var(--muted)}
+.lead b{color:var(--fg);font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+.card{min-width:0;background:var(--panel);border:1px solid var(--border);border-radius:12px;
+  padding:14px 16px 16px;box-shadow:var(--shadow)}
+.label{font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.tabs{display:flex;gap:4px;padding:4px;margin:12px 0;border-radius:8px;background:var(--fill);
+  width:max-content;max-width:100%}
+.tab{font:500 13px var(--sans);color:var(--muted);background:none;border:0;border-radius:6px;
+  min-height:30px;padding:0 14px;cursor:pointer;transition:background-color .15s,color .15s}
 .tab:hover{color:var(--fg)}
-.tab[aria-selected="true"]{background:var(--raised);color:var(--fg);
-  box-shadow:0 0 0 1px var(--border)}
-.tab:focus-visible,.copy:focus-visible{outline:none;box-shadow:0 0 0 3px rgba(34,211,238,.25)}
+.tab[aria-selected="true"]{background:var(--primary);color:var(--primary-ink)}
+.tab:focus-visible,.copy:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .panel[hidden]{display:none}
-.where-run{color:var(--muted);font-size:14px;margin-bottom:10px}
+.where-run{color:var(--muted);margin-bottom:10px}
 .where-run b{color:var(--fg);font-weight:600}
-.cmd{display:flex;align-items:stretch;border:1px solid var(--border);border-radius:var(--r);
-  background:var(--input);overflow:hidden}
-.cmd code{flex:1;min-width:0;padding:14px 16px;font:13.5px/1.5 var(--mono);color:var(--fg);
-  white-space:nowrap;overflow-x:auto;user-select:all;scrollbar-width:thin}
-.cmd code::before{content:"$ ";color:var(--primary);user-select:none}
-.copy{flex:none;min-width:104px;display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  font:600 13px var(--sans);color:var(--accent-ink);background:var(--accent);border:0;
-  border-left:1px solid var(--accent);cursor:pointer;transition:filter .15s,box-shadow .15s}
-.copy:hover{filter:brightness(1.08);box-shadow:0 0 24px rgba(34,211,238,.25)}
-.copy.done{background:var(--ok);border-color:var(--ok)}
-.hint{margin-top:10px;font-size:13px;color:var(--dim)}
-.hint kbd{font:12px var(--mono);border:1px solid var(--border);border-bottom-width:2px;
-  border-radius:3px;padding:0 5px;color:var(--muted)}
-.grid2{display:grid;grid-template-columns:1fr 220px;gap:20px;align-items:stretch}
-.steps{list-style:none;counter-reset:s;display:grid;gap:14px}
-.steps li{counter-increment:s;display:grid;grid-template-columns:28px 1fr;gap:12px;align-items:start}
-.steps li::before{content:counter(s);display:grid;place-items:center;width:28px;height:28px;
-  font:600 12px var(--mono);color:var(--accent);border:1px solid var(--border);border-radius:var(--r);
-  background:var(--input)}
+.cmd{display:flex;gap:8px}
+.cmd code{flex:1;min-width:0;padding:9px 12px;font:13px/1.5 var(--mono);color:var(--fg);
+  background:var(--input);border:1px solid var(--border);border-radius:6px;
+  overflow-wrap:anywhere;user-select:all}
+.copy{flex:none;min-width:104px;min-height:38px;padding:0 16px;font:500 13px var(--sans);
+  color:var(--primary-ink);background:var(--primary);border:0;border-radius:6px;cursor:pointer;
+  transition:background-color .15s}
+.copy:hover{background:color-mix(in srgb,var(--primary) 90%,var(--panel))}
+.copy.done{background:var(--ok)}
+.hint{margin-top:10px;color:var(--muted)}
+.hint kbd{font:11px var(--mono);border:1px solid var(--border);border-radius:4px;padding:1px 5px;
+  background:var(--fill);color:var(--fg)}
+.grid2{display:grid;grid-template-columns:1fr 220px;gap:24px;align-items:stretch}
+.steps{list-style:none;counter-reset:s;display:grid;gap:14px;margin-top:14px}
+.steps li{counter-increment:s;display:grid;grid-template-columns:24px 1fr;gap:10px;align-items:start}
+.steps li::before{content:counter(s);display:grid;place-items:center;width:24px;height:24px;
+  font-size:11px;font-weight:600;color:var(--chip-ink);border-radius:999px;
+  background:color-mix(in srgb,var(--primary) 12%,transparent);
+  border:1px solid color-mix(in srgb,var(--primary) 30%,transparent)}
 .steps b{display:block;font-weight:600}
-.steps span{color:var(--muted);font-size:14px}
-.qr{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center}
-.qr .code{width:168px;height:168px;padding:8px;background:#fff;border-radius:var(--r);
-  box-shadow:0 0 0 1px var(--border),0 10px 30px rgba(44,139,183,.18)}
+.steps span{color:var(--muted)}
+.qr{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;
+  text-align:center;border-left:1px solid var(--border);padding-left:24px}
+.qr .code{width:168px;height:168px;padding:8px;background:#fff;border-radius:8px;
+  box-shadow:0 0 0 1px var(--border)}
 .qr .code svg{display:block;width:100%;height:100%}
-.qr p{font-size:12px;color:var(--dim);max-width:190px}
-.qr .url{font:12px var(--mono);color:var(--accent);word-break:break-all}
-.feats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
-.feat{border:1px solid var(--hairline);border-radius:var(--r);padding:14px;background:var(--raised)}
-.feat b{display:block;font-size:14px;font-weight:600;margin-bottom:4px}
-.feat span{font-size:13px;color:var(--muted)}
-.after{display:grid;gap:8px;margin-top:4px}
-.after div{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;font-size:14px;color:var(--muted)}
-.after code{font:13px var(--mono);color:var(--fg);background:var(--input);border:1px solid var(--hairline);
-  border-radius:3px;padding:1px 7px}
-.mobile-note{display:none;margin-bottom:20px;border:1px solid rgba(250,204,21,.35);
-  background:rgba(250,204,21,.06);color:var(--fg);border-radius:var(--r);padding:12px 14px;font-size:14px}
+.qr p{font-size:11px;color:var(--muted);max-width:190px}
+.qr .url{font:11px var(--mono);color:var(--chip-ink);word-break:break-all}
+.feats{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
+.feat{border:1px solid var(--border);border-radius:8px;padding:12px;background:var(--fill)}
+.feat b{display:block;font-weight:600;margin-bottom:4px}
+.feat span{color:var(--muted)}
+.after-label{margin-top:20px}
+.after{display:grid;gap:8px;margin-top:10px}
+.after div{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:baseline;color:var(--muted)}
+.after code{font:11px var(--mono);color:var(--fg);background:var(--input);border:1px solid var(--border);
+  border-radius:4px;padding:2px 7px}
+.mobile-note{display:none;border:1px solid color-mix(in srgb,var(--warn) 30%,transparent);
+  background:color-mix(in srgb,var(--warn) 10%,transparent);border-radius:8px;padding:10px 12px;
+  overflow-wrap:anywhere}
 body.is-mobile .mobile-note{display:block}
-footer{position:relative;z-index:1;max-width:760px;margin:8px auto 0;padding:18px 24px 40px;
-  border-top:1px solid var(--hairline);display:flex;flex-wrap:wrap;gap:6px 18px;
-  font:12px var(--mono);color:var(--dim)}
+footer{max-width:840px;margin:0 auto;padding:0 20px 32px;display:flex;flex-wrap:wrap;gap:4px 18px;
+  font-size:11px;color:var(--muted)}
 footer .lock{color:var(--ok)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
-@keyframes breathe{0%,100%{transform:scale(1);opacity:.92}50%{transform:scale(1.05);opacity:1}}
-@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
+@media (prefers-reduced-motion: reduce){*{transition:none!important}}
 @media (max-width:680px){
-  main{padding:36px 16px 28px}
-  .grid2{grid-template-columns:1fr}
-  .feats{grid-template-columns:1fr}
+  body{font-size:15px}
+  main{padding-top:32px}
+  .grid2,.feats{grid-template-columns:1fr}
+  .qr{border-left:0;border-top:1px solid var(--border);padding:20px 0 0}
   .top .where{display:none}
+  .tabs{width:auto}
+  .tab{flex:1;min-height:44px;padding:0 8px}
   .cmd{flex-direction:column}
-  .copy{min-height:44px;border-left:0;border-top:1px solid var(--accent)}
+  .copy{min-height:44px}
 }
 </style>
 </head>
 <body>
 <header class="top">{{mark}}<span class="brand">NAVIG</span>
   <span class="where">{{hub_name}} · {{gateway_host}}</span></header>
+<div class="surface">
 <main>
   <section class="hero">
-    {{mark}}
-    <div class="kicker">Add a device</div>
+    <span class="chip">Add a device</span>
     <h1>Bring this computer into your NAVIG</h1>
     <p class="lead">One command installs NAVIG on the computer you are using right now and links
       it to <b>{{hub_name}}</b>. It runs quietly in the background — no accounts, nothing leaves
@@ -209,7 +196,7 @@ footer .lock{color:var(--ok)}
     <b>computer</b> you want to add, and run the command there.</div>
 
   <section class="card" aria-labelledby="run-h">
-    <div class="label" id="run-h">1 · Run one command</div>
+    <h2 class="label" id="run-h">1 · Run one command</h2>
     <div class="tabs" role="tablist" aria-label="Operating system">
       <button class="tab" role="tab" id="t-win" aria-controls="p-win" aria-selected="true">Windows</button>
       <button class="tab" role="tab" id="t-mac" aria-controls="p-mac" aria-selected="false">macOS</button>
@@ -239,8 +226,8 @@ footer .lock{color:var(--ok)}
   <section class="card" aria-labelledby="happen-h">
     <div class="grid2">
       <div>
-        <div class="label" id="happen-h">2 · What happens next</div>
-        <ol class="steps" style="margin-top:14px">
+        <h2 class="label" id="happen-h">2 · What happens next</h2>
+        <ol class="steps">
           <li><div><b>Installs NAVIG</b><span>Downloads the official installer with its own runtime.
             Nothing else on the computer is changed.</span></div></li>
           <li><div><b>Links to {{hub_name}}</b><span>Uses this network's shared key — you never type
@@ -258,8 +245,8 @@ footer .lock{color:var(--ok)}
   </section>
 
   <section class="card" aria-labelledby="get-h">
-    <div class="label" id="get-h">3 · What you get</div>
-    <div class="feats" style="margin-top:14px">
+    <h2 class="label" id="get-h">3 · What you get</h2>
+    <div class="feats">
       <div class="feat"><b>One NAVIG, many devices</b><span>The new computer appears next to
         {{hub_name}} and stays linked.</span></div>
       <div class="feat"><b>Private by default</b><span>Linked only on this network. No public link,
@@ -267,8 +254,8 @@ footer .lock{color:var(--ok)}
       <div class="feat"><b>Yours to shape</b><span>Add an AI provider, voice or Telegram later —
         whenever you want.</span></div>
     </div>
-    <div class="label" style="margin-top:22px">After it finishes</div>
-    <div class="after" style="margin-top:10px">
+    <div class="label after-label">After it finishes</div>
+    <div class="after">
       <div>On {{hub_name}}, see it: <code>navig mesh peers</code></div>
       <div>On the new computer, personalize it: <code>navig init</code></div>
     </div>
@@ -279,6 +266,7 @@ footer .lock{color:var(--ok)}
   <span>{{gateway_url}}</span>
   <span>Only devices on this network can open this page</span>
 </footer>
+</div>
 <script>
 (function () {
   var ua = navigator.userAgent || "";
