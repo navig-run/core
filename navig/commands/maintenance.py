@@ -14,6 +14,7 @@ from rich.table import Table
 from navig.cli.recovery import require_active_server
 from navig.config import get_config_manager
 from navig.console_helper import get_console
+from navig.core.connection import REMOTE_STEP_TIMEOUT_S
 from navig.platform import packages, sysinfo
 from navig.remote import RemoteOperations
 
@@ -37,6 +38,12 @@ def _package_manager(remote_ops, server_config, *, json_output: bool):
     if manager is None and not json_output:
         console.print(f"[red]✗ {packages.unsupported_reason(platform)}[/red]")
     return manager
+
+
+def _exit_if_failed(result_data: dict) -> None:
+    """Exit 1 when a step failed, so a script or a scheduled run can see it."""
+    if "error" in result_data or any(t.get("success") is False for t in result_data["tasks"]):
+        raise typer.Exit(1)
 
 
 def update_packages(options: dict) -> None:
@@ -115,7 +122,9 @@ def update_packages(options: dict) -> None:
                 console.print(f"[yellow][DRY RUN] Would execute: {update_cmd}[/yellow]")
             result_data["tasks"].append({"task": f"{manager.name}-update", "dry_run": True})
         else:
-            result = remote_ops.execute_command(update_cmd, server_config)
+            result = remote_ops.execute_command(
+                update_cmd, server_config, timeout=REMOTE_STEP_TIMEOUT_S
+            )
             success = result.returncode == 0
             result_data["tasks"].append(
                 {"task": f"{manager.name}-update", "success": success, "output": result.stdout}
@@ -128,7 +137,9 @@ def update_packages(options: dict) -> None:
                 if not json_output:
                     console.print("[red]✗ Failed to update package lists[/red]")
                     console.print(f"[red]{result.stderr}[/red]")
-                return
+                else:
+                    console.print(json.dumps(result_data, indent=2))
+                raise typer.Exit(1)
 
         # Check for upgradable packages
         if not json_output:
@@ -173,7 +184,9 @@ def update_packages(options: dict) -> None:
                     console=console,
                 ) as progress:
                     task = progress.add_task("Upgrading packages...", total=None)
-                    upgrade_result = remote_ops.execute_command(upgrade_cmd, server_config)
+                    upgrade_result = remote_ops.execute_command(
+                        upgrade_cmd, server_config, timeout=REMOTE_STEP_TIMEOUT_S
+                    )
                     progress.update(task, completed=True)
 
                 success = upgrade_result.returncode == 0
@@ -214,12 +227,16 @@ def update_packages(options: dict) -> None:
         if json_output:
             console.print(json.dumps(result_data, indent=2))
 
+    except typer.Exit:
+        raise
     except Exception as e:
+        result_data["error"] = str(e)
         if json_output:
-            result_data["error"] = str(e)
             console.print(json.dumps(result_data, indent=2))
         else:
             console.print(f"[red]✗ Error: {str(e)}[/red]")
+
+    _exit_if_failed(result_data)
 
 
 def clean_packages(options: dict) -> None:
@@ -303,7 +320,9 @@ def clean_packages(options: dict) -> None:
                 console.print(f"[yellow][DRY RUN] Would execute: {clean_cmd}[/yellow]")
             result_data["tasks"].append({"task": f"{manager.name}-clean", "dry_run": True})
         else:
-            result = remote_ops.execute_command(clean_cmd, server_config)
+            result = remote_ops.execute_command(
+                clean_cmd, server_config, timeout=REMOTE_STEP_TIMEOUT_S
+            )
             success = result.returncode == 0
             result_data["tasks"].append({"task": f"{manager.name}-clean", "success": success})
 
@@ -332,7 +351,9 @@ def clean_packages(options: dict) -> None:
                 console.print(f"[yellow][DRY RUN] Would execute: {autoremove_cmd}[/yellow]")
             result_data["tasks"].append({"task": "apt-autoremove", "dry_run": True})
         else:
-            result = remote_ops.execute_command(autoremove_cmd, server_config)
+            result = remote_ops.execute_command(
+                autoremove_cmd, server_config, timeout=REMOTE_STEP_TIMEOUT_S
+            )
             success = result.returncode == 0
             result_data["tasks"].append({"task": f"{manager.name}-autoremove", "success": success})
 
@@ -346,12 +367,16 @@ def clean_packages(options: dict) -> None:
         if json_output:
             console.print(json.dumps(result_data, indent=2))
 
+    except typer.Exit:
+        raise
     except Exception as e:
+        result_data["error"] = str(e)
         if json_output:
-            result_data["error"] = str(e)
             console.print(json.dumps(result_data, indent=2))
         else:
             console.print(f"[red]✗ Error: {str(e)}[/red]")
+
+    _exit_if_failed(result_data)
 
 
 def rotate_logs(options: dict) -> None:
@@ -668,44 +693,44 @@ def system_maintenance(options: dict) -> None:
         console.print()
 
     start_time = time.time()
+    failed: list[str] = []
 
-    try:
-        # Task 1: Update packages
+    # One task failing must not stop the others, and must not be reported as success.
+    for number, (title, task) in enumerate(
+        (
+            ("Package Updates", update_packages),
+            ("Package Cleanup", clean_packages),
+            ("Log Rotation", rotate_logs),
+            ("Filesystem Check", check_filesystem),
+            ("Temporary Files Cleanup", cleanup_temp),
+        ),
+        start=1,
+    ):
         if not json_output:
-            console.rule("[bold]1. Package Updates[/bold]")
-        update_packages(options)
+            console.rule(f"[bold]{number}. {title}[/bold]")
+        try:
+            task(options)
+        except typer.Exit as exc:
+            if exc.exit_code:
+                failed.append(title)
+        except Exception as e:
+            failed.append(title)
+            if json_output:
+                console.print(json.dumps({"error": str(e)}, indent=2))
+            else:
+                console.print(f"[red]✗ Error: {str(e)}[/red]")
 
-        # Task 2: Clean packages
-        if not json_output:
-            console.rule("[bold]2. Package Cleanup[/bold]")
-        clean_packages(options)
-
-        # Task 3: Rotate logs
-        if not json_output:
-            console.rule("[bold]3. Log Rotation[/bold]")
-        rotate_logs(options)
-
-        # Task 4: Check filesystem
-        if not json_output:
-            console.rule("[bold]4. Filesystem Check[/bold]")
-        check_filesystem(options)
-
-        # Task 5: Clean temporary files
-        if not json_output:
-            console.rule("[bold]5. Temporary Files Cleanup[/bold]")
-        cleanup_temp(options)
-
+    if not json_output:
         elapsed_time = time.time() - start_time
-
-        if not json_output:
-            console.print("\n[bold green]═══ System Maintenance Complete ═══[/bold green]")
-            console.print(f"Time elapsed: {elapsed_time:.1f} seconds")
-
-    except Exception as e:
-        if not json_output:
-            console.print(f"\n[red]✗ Error during maintenance: {str(e)}[/red]")
+        if failed:
+            console.print(
+                f"\n[red]✗ System maintenance finished with failures: {', '.join(failed)}[/red]"
+            )
         else:
-            console.print(json.dumps({"error": str(e)}, indent=2))
+            console.print("\n[bold green]═══ System Maintenance Complete ═══[/bold green]")
+        console.print(f"Time elapsed: {elapsed_time:.1f} seconds")
+    if failed:
+        raise typer.Exit(1)
 
 
 def system_info(options: dict) -> None:

@@ -25,6 +25,7 @@ temporary filesystem so the safety properties are demonstrated rather than asser
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -348,3 +349,62 @@ def test_restore_onto_a_host_with_no_current_deployment(tmp_path: Path) -> None:
 
     assert proc.returncode == 0, proc.stderr
     assert (target / "index.html").read_text(encoding="utf-8") == "GOOD"
+
+
+# ── which snapshots are kept, and which one is remembered ───────────────────────
+
+
+@needs_posix_shell
+def test_pruning_keeps_the_newest_snapshots_whatever_their_folder_time(tmp_path: Path) -> None:
+    """`cp -a` gives a snapshot the time of the folder it copied, so `ls -t` deleted the
+    snapshot this very deploy had just taken."""
+    base = tmp_path / "backups" / "myapp"
+    names = ["20260101_000000", "20260102_000000", "20260103_000000", "20260104_000000"]
+    for age, name in enumerate(names):  # the newest snapshot copies the longest-untouched site
+        (base / name).mkdir(parents=True)
+        stamp = 1_700_000_000 - age * 86_400
+        os.utime(base / name, (stamp, stamp))
+    (base / "notes").mkdir()  # not a snapshot: never ours to delete
+
+    remote = MagicMock()
+    remote.execute_command.side_effect = lambda script, _server, timeout=None: subprocess.run(
+        [_SH, "-c", script], capture_output=True, text=True, encoding="utf-8"
+    )
+    RollbackManager(
+        backup_cfg=BackupConfig(
+            enabled=True, remote_path=(tmp_path / "backups").as_posix(), keep_last=2
+        ),
+        deploy_target="/srv/app", app_name="myapp", server_config={"host": "h"},
+        remote_ops=remote, cache_dir=tmp_path,
+    ).prune_old_snapshots()
+
+    assert sorted(p.name for p in base.iterdir()) == [*names[2:], "notes"]
+
+
+def _at(tmp_path: Path, host: str, target: str = "/srv/app") -> RollbackManager:
+    return RollbackManager(
+        backup_cfg=BackupConfig(enabled=True), deploy_target=target, app_name="myapp",
+        server_config={"host": host}, remote_ops=MagicMock(), cache_dir=tmp_path,
+    )
+
+
+def test_each_host_and_folder_remembers_its_own_snapshot(tmp_path: Path) -> None:
+    """A staging deploy used to replace the record production's rollback needs."""
+    production = SnapshotRecord(path="/b/prod", created_at="1")
+    _at(tmp_path, "prod").save_state(production)
+    _at(tmp_path, "staging").save_state(SnapshotRecord(path="/b/staging", created_at="2"))
+    _at(tmp_path, "prod", "/srv/other").save_state(SnapshotRecord(path="/b/other", created_at="3"))
+
+    assert _at(tmp_path, "prod").load_state() == production
+    assert _at(tmp_path, "prod", "/srv/app/").load_state() == production  # same folder
+    assert _at(tmp_path, "elsewhere").load_state() is None
+
+
+def test_a_record_written_by_an_earlier_version_is_still_found(tmp_path: Path) -> None:
+    (tmp_path / "last_deploy_myapp.json").write_text(
+        '{"path": "/b/old", "created_at": "0"}', encoding="utf-8"
+    )
+    manager = _at(tmp_path, "prod")
+    assert manager.load_state().path == "/b/old"
+    manager.save_state(SnapshotRecord(path="/b/new", created_at="1"))
+    assert _at(tmp_path, "prod").load_state().path == "/b/new"

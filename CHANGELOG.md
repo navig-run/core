@@ -9,7 +9,66 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- Do NOT add entries here by hand: drop a fragment in changelog.d/<slug>.<kind>.md (see changelog.d/README.md) -->
 <!-- and fold them in with `npm run changelog:assemble`. Direct edits of this block collide on every rebase. -->
 <!-- This file merges by UNION (.gitattributes): two branches inserting at the same line keep both entries on rebase. -->
-<!-- Run: git log v3.38.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+<!-- Run: git log v3.39.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+
+## [3.39.0] — 2026-12-27
+
+### Added
+- **NAVIG Browser brings your tabs back** after a restart or a crash. Only the tab you were on loads
+  at once, so starting stays quick. "When it starts" in the menu switches it off. Addresses that may
+  hold a sign-in key, or work only once, are never saved.
+- **Site monitoring can check where a link ends up:** a `monitors.site_probes.urls` entry accepts
+  `expect_final`, the address its redirects must end on. A checkout link that falls back to an apology
+  page now raises `site_down` instead of counting as up. The alert names the host only.
+
+### Changed
+- **Ctrl+click in NAVIG Browser opens a link behind the page you are reading,** in the order you
+  clicked them, instead of pulling you away from it.
+- **NAVIG OS: a new Claude chat starts much lighter.** On a direct Anthropic connection the engine
+  loads tool descriptions when they are needed instead of sending all of them with every message, and
+  tools that only work inside Claude Code (workflows, wake-ups, plugin saving) are no longer offered.
+- **NAVIG OS: one model menu, in the chat and in Settings.** Settings → AI opens the same menu as the composer. "Use for new chats" in the chat's menu saves the model and thinking level as the default, and starred models are saved in the app's settings instead of one browser window. Claude lists show the newest model of each family first, with earlier versions behind one button.
+
+### Fixed
+- **A page that hangs no longer takes its tab with it in NAVIG Browser.** Typing another address or
+  pressing Reload did nothing; now the browser says that the page does not answer and offers to load
+  without it. A tab also no longer keeps spinning after you choose to stay on a page.
+- **NAVIG Browser does not tell a site which page you were on** when you type its address.
+- **`navig deploy` ships the project you are standing in.** With a space active it read the space's
+  `deploy.yaml` instead, so it could deploy another project; `navig deploy init` wrote its file there
+  too. The header now also names the folder it deploys from.
+- **`navig deploy` pushes the exact folder in `push.source`.** `.next` was read as `next` and
+  `../site/dist` as `site/dist`. The deploy history also records the project's own commit.
+- **A failed `navig deploy` says what failed.** Every rollback was blamed on the health check, and it
+  said "Rolled back" even when the app did not restart. Now the real cause is shown, and an incomplete
+  rollback is reported as one. `navig deploy rollback` exits 1 when the app does not come back, and
+  so does a dry run that finds the deploy would fail.
+- **`navig deploy rollback` after a failed deploy goes back one version, not two.** The failed deploy's
+  snapshot was not remembered unless the deploy had succeeded.
+- **`navig deploy` no longer deletes the snapshot it just took.** Old snapshots were pruned by folder
+  time, which a snapshot copies from the site, so a site left untouched for a while lost its newest
+  one. They are now pruned by when they were taken.
+- **`navig deploy rollback` works per host.** Deploying an app to a second host replaced the record of
+  the first one's snapshot, and the first could no longer be rolled back.
+- **A slow step no longer breaks a `navig deploy` halfway.** A command, restart or health check over
+  30 seconds crashed the deploy with the new files live and no rollback. Long steps now get up to an
+  hour, and one that still runs out of time fails cleanly and rolls back.
+- **Package upgrades and server archives are no longer cut off after 30 seconds.** `navig host maintenance`, `navig host security show --updates`, remote package installs, scaffold deploys and HestiaCP backups now get up to an hour per step, so a slow `apt upgrade` is not abandoned half-way.
+- **Large files transfer.** `navig file add` and `navig file get` stopped after 30 seconds and blamed an unreachable host, so a big file could never be copied. They now run up to an hour, and a server that stops answering is noticed within about a minute.
+- **Failed maintenance exits 1.** A failed package update, upgrade or cleanup printed a red line but exited 0; a full maintenance run now finishes its other tasks, names the ones that failed and exits 1. A failed `apt-get update` no longer leads to "System is up to date".
+- **HestiaCP backups work from Windows.** The server path was sent with backslashes. A failed archive is now reported instead of downloaded, and the temporary archive is private and always removed from the server's `/tmp`.
+- **SCHEMA tools describe themselves to agents.** `navig_schema_status` and `navig_schema_catalog` are marked read-only, and all three `navig_schema_*` MCP tools say what they return and which one to use next.
+- **NAVIG OS: the model menu shows what each model really does.** Sonnet 5 and Sonnet 5.6 run with their full 1M context, models that always think no longer offer "No Thinking", new Claude models show image support, the context line says how much is left, Enter in the search picks the best match, and black provider logos are visible in dark mode.
+- **The opt-in web reader no longer stops while a page is still working out its text.** Chromium's main
+  thread must now be mostly idle, not just the network, and data that took over 2 s to arrive is given
+  time to be drawn. An endless animation does not hold a page back.
+
+### Security
+- **NAVIG OS: every shell tool now follows the permission mode.** The Claude engine gained tools
+  that run commands (`PowerShell`, `Monitor`) which the permission rules did not know, so they ran
+  without a question in Ask mode, unchecked in Guarded mode, and even in read-only Explore. They now
+  follow the same rules as Bash, an engine tool NAVIG OS does not know asks first (and is blocked in
+  Explore), and a permission check that fails stops the call instead of letting it run.
 
 ## [3.38.0] — 2026-12-27
 

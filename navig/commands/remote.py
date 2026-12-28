@@ -756,7 +756,11 @@ def install_remote_package(package: str, options: dict[str, Any]):
 
     # Execute installation
     ch.info(f"   Using: {detected_pm['cmd']}")
-    result = remote_ops.execute_command(detected_pm["install"], host_config)
+    from navig.core.connection import REMOTE_STEP_TIMEOUT_S  # noqa: PLC0415
+
+    result = remote_ops.execute_command(
+        detected_pm["install"], host_config, timeout=REMOTE_STEP_TIMEOUT_S
+    )
 
     success, already_present = _install_verdict(
         detected_pm["cmd"],

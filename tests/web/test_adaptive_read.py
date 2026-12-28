@@ -12,6 +12,7 @@ import dataclasses
 import json
 import threading
 import time
+import types
 
 import pytest
 
@@ -632,3 +633,67 @@ def test_a_stuck_page_is_given_up_early_only_when_a_browser_comes_next(site, eng
     engines(engine, FakeBrowser(RENDERED))
     assert read(site.url("/j/root"), allow_browser=allowed).ok is allowed
     assert engine.stuck == (ar._STUCK if allowed else 0.0)
+
+
+# ── when Chromium's text counts as finished ──────────────────────────────────
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = types.SimpleNamespace(t=100.0)
+    monkeypatch.setattr(ar, "time", types.SimpleNamespace(monotonic=lambda: now.t))
+    return now
+
+
+def test_a_slow_answer_restarts_the_quiet_period(clock):
+    traffic = ar._InFlight()
+
+    class request:  # noqa: N801 - hashable, as Playwright's requests are
+        resource_type, url = "fetch", "https://a.example/data"
+
+    traffic.began(request)
+    assert not traffic.quiet()
+    clock.t += 5
+    assert traffic.quiet()  # open this long, it is taken for a stream
+    traffic.ended(request)
+    assert not traffic.quiet()  # but it did answer, and the page has yet to draw it
+    clock.t += 0.3
+    assert traffic.quiet()
+
+
+def _worked(clock, share, seconds, grow=0):
+    thread, spent = ar._MainThread(), 0.0
+    for tick in range(int(seconds * 10)):
+        thread.saw(clock.t, spent, 80 + tick * grow)
+        clock.t += 0.1
+        spent += 0.1 * share
+    thread.saw(clock.t, spent, 80 + int(seconds * 10) * grow)
+    return thread
+
+
+@pytest.mark.parametrize(("share", "seconds", "grow", "quiet"), [
+    (0.05, 1.0, 0, True),
+    (0.95, 1.0, 0, False),
+    (0.95, 3.0, 0, True),  # an animation: busy for long, with nothing to show for it
+    (0.95, 3.0, 5, False),
+], ids=["idle", "computing", "animation", "still-writing"])
+def test_main_thread_quiet(clock, share, seconds, grow, quiet):
+    assert _worked(clock, share, seconds, grow).quiet() is quiet
+
+
+def test_a_new_document_restarts_the_main_thread_meter(clock):
+    thread = _worked(clock, 0.05, 1.0)
+    clock.t += 0.1
+    thread.saw(clock.t, 0.0, 80)
+    assert not thread.quiet()
+
+
+def test_a_lost_meter_does_not_hold_the_page(clock):
+    class Gone:
+        async def send(self, *_a):
+            raise RuntimeError("target closed")
+
+    thread = _worked(clock, 0.05, 1.0)
+    thread._cdp = Gone()
+    asyncio.run(thread.sample(80))
+    assert thread._cdp is None and thread.quiet()

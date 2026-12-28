@@ -76,6 +76,8 @@ def run_on_browser_loop(coro: Awaitable[T], timeout: float = DEFAULT_CALL_TIMEOU
 class BrowserSession:
     controller: Any  # BrowserController | StealthController
     ref_map: dict[int, dict] = field(default_factory=dict)
+    #: Vault values typed into this browser: masked in everything read back from it.
+    secrets: set[str] = field(default_factory=set)
     egress: Any = None  # EgressProxy the browser was launched through; closed with it
     created_at: float = field(default_factory=time.monotonic)
     last_used: float = field(default_factory=time.monotonic)

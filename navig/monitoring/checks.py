@@ -905,11 +905,26 @@ def _netloc(url: str) -> str:
     return urlparse(url if "://" in url else f"https://{url}").netloc or str(url)
 
 
+def _lands_on(final_url: str, expected: str) -> bool:
+    """Whether *final_url* is on *expected*'s origin, under its path.
+
+    The origin is compared whole, so ``https://pay.example`` does not accept
+    ``https://pay.example.evil.test``.
+    """
+    got, want = urlparse(final_url), urlparse(expected)
+    same_origin = (got.scheme.lower(), got.netloc.lower()) == (
+        want.scheme.lower(),
+        want.netloc.lower(),
+    )
+    return same_origin and (got.path or "/").startswith(want.path or "/")
+
+
 async def collect_http(
     urls: Sequence[str],
     *,
     host: str | None = None,
     checks: Sequence[str] = ("http", "cert"),
+    expect_final: str | None = None,
 ) -> tuple[list[Sample], list[CheckFailure]]:
     """Probe each URL with ``SiteCheckTool`` → ``(samples, failures)``.
 
@@ -917,6 +932,9 @@ async def collect_http(
       the URL's own ``netloc``.
     * ``checks`` — emit the HTTP readings (``http``) and/or the certificate expiry
       (``cert``); an unreachable URL is a :class:`CheckFailure`, never a sample.
+    * ``expect_final`` — URL prefix a healthy answer must land on after redirects.
+      Landing elsewhere is a :class:`CheckFailure`; its reason names the host only,
+      because a landing URL can carry a session id.
     """
     from navig.tools.site_check import SiteCheckTool  # noqa: PLC0415 — httpx stack stays lazy
 
@@ -961,6 +979,20 @@ async def collect_http(
             redirects = _as_int(output.get("redirects"))
             if redirects is not None:
                 samples.append(Sample(label, "http.redirects", redirects, "count", ts, "http"))
+            final_url = str(output.get("final_url") or "")
+            if (
+                expect_final
+                and output.get("online")
+                and not _lands_on(final_url, expect_final)
+            ):
+                landed = urlparse(final_url).hostname or "an unknown address"
+                errors.append(
+                    CheckFailure(
+                        host=label,
+                        check="http",
+                        reason=f"landed on {landed}, expected {expect_final}",
+                    )
+                )
         if want_cert and output.get("cert_expiry"):
             samples.append(
                 Sample(label, "http.cert_expiry", str(output["cert_expiry"]), "date", ts, "http")

@@ -616,8 +616,8 @@ def _global_navig_dirs() -> set[Path]:
     return out
 
 
-def find_app_root(verbose: bool = False) -> Path | None:
-    """Walk upward from CWD to find a directory that contains ``.navig/``.
+def find_app_root(verbose: bool = False, start: Path | None = None) -> Path | None:
+    """Walk upward from *start* (default: CWD) to find a directory that contains ``.navig/``.
 
     Returns the directory containing ``.navig/``, or ``None`` if not found.
 
@@ -645,7 +645,7 @@ def find_app_root(verbose: bool = False) -> Path | None:
     test then wrote its ledger. ``None`` here resolves ``base_dir`` to ``config_dir()``,
     which for that layout is the same directory the old walk returned.
     """
-    current = Path.cwd()
+    current = start or Path.cwd()
     global_dirs = _global_navig_dirs()
     while True:
         navig_dir = current / ".navig"

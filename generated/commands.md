@@ -1,6 +1,6 @@
 # NAVIG Command Reference
 
-_Generated 2026-12-25T09:10:32.084388+00:00_
+_Generated 2026-12-27T20:40:55.042370+00:00_
 
 ## `navig action add`
 **Status:** `stable` · **Since:** 

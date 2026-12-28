@@ -181,7 +181,11 @@ def apply(
             # Extract tar
             # -C changes dir before extracting
             tar_cmd = f"tar -xzf {remote_archive_safe} -C {target_dir_safe}"
-            result = remote_ops.execute_command(tar_cmd, server_config)
+            from navig.core.connection import REMOTE_STEP_TIMEOUT_S  # noqa: PLC0415
+
+            result = remote_ops.execute_command(
+                tar_cmd, server_config, timeout=REMOTE_STEP_TIMEOUT_S
+            )
 
             if result.returncode != 0:
                 ch.error(f"Extraction failed: {result.stderr}")

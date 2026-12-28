@@ -19,6 +19,7 @@ from typing import Any
 
 import typer
 import yaml
+from rich.markup import escape
 from rich.table import Table
 
 from navig.console_helper import get_console
@@ -142,25 +143,40 @@ class _ProgressRenderer:
         )
         self._phases.append((phase_val, status, msg, elapsed))
 
-    def print_header(self, host: str, app: str) -> None:
+    def print_header(self, host: str, app: str, project_root: Path) -> None:
         tag = "[dim](DRY RUN)[/dim] " if self._dry_run else ""
         console.print()
         console.print(
             f"[bold]NAVIG Deploy[/bold] — [cyan]{app}[/cyan] → [cyan]{host}[/cyan]  {tag}"
         )
+        console.print(f"[dim]from {escape(str(project_root))}[/dim]")
         console.rule(style="dim")
 
     def print_summary(self, result: Any) -> None:
         console.rule(style="dim")
         if result.dry_run:
-            console.print("[dim]Dry run complete. No changes made.[/dim]")
+            if result.success:
+                console.print("[dim]Dry run complete. No changes made.[/dim]")
+            else:
+                console.print(
+                    f"[red]This deploy would fail:[/red] {escape(str(result.error))}\n"
+                    "[dim]Dry run, no changes made.[/dim]"
+                )
             return
 
         elapsed = f"{result.elapsed:.1f}s" if result.finished_at else "?"
 
         if result.rolled_back:
-            console.print("\n[yellow]Health check failed. Rolled back to previous state.[/yellow]")
-            console.print(f"[red]Deploy failed[/red] in {elapsed}. Exit code 1.")
+            console.print(
+                f"\n[red]Deploy failed[/red] in {elapsed}. Error: {escape(str(result.error))}"
+            )
+            if result.rollback_error:
+                console.print(
+                    "[red]The previous files are back, but the app may be down:[/red] "
+                    f"{escape(result.rollback_error)}"
+                )
+            else:
+                console.print("[yellow]Rolled back to the previous state.[/yellow]")
         elif result.success:
             snap_msg = ""
             if result.snapshot:
@@ -170,9 +186,15 @@ class _ProgressRenderer:
                 snap_msg += f"\n  Git ref: [dim]{result.git_ref}[/dim]"
             console.print(f"\n[green]Deploy complete[/green] in {elapsed}.{snap_msg}")
         else:
-            console.print(f"\n[red]Deploy failed[/red] in {elapsed}. Error: {result.error}")
+            console.print(
+                f"\n[red]Deploy failed[/red] in {elapsed}. Error: {escape(str(result.error))}"
+            )
+            if result.rollback_error:
+                console.print(
+                    f"[red]Automatic rollback did not happen:[/red] {escape(result.rollback_error)}"
+                )
             if result.snapshot:
-                console.print("  To rollback: [bold]navig deploy rollback[/bold]")
+                console.print("  To roll back: [bold]navig deploy rollback[/bold]")
 
 
 # ============================================================================
@@ -207,7 +229,7 @@ def deploy_run(
 
     if not raw_yaml and not dry_run:
         console.print(
-            "[yellow]No .navig/deploy.yaml found.[/yellow]  "
+            f"[yellow]No .navig/deploy.yaml found in {escape(str(project_root))}.[/yellow]  "
             "Run [bold]navig deploy init[/bold] to create one."
         )
         raise typer.Exit(1)
@@ -237,7 +259,7 @@ def deploy_run(
 
     # Set up progress renderer
     renderer = _ProgressRenderer(dry_run=dry_run)
-    renderer.print_header(host_name, app_name)
+    renderer.print_header(host_name, app_name, project_root)
 
     # Build and run the engine
     from navig.remote import RemoteOperations
@@ -262,7 +284,7 @@ def deploy_run(
 
     renderer.print_summary(result)
 
-    if not result.success and not dry_run:
+    if not result.success:
         raise typer.Exit(1)
 
 
@@ -334,6 +356,7 @@ def deploy_rollback(
 
     console.print(f"  [green]✓[/green]  Restored  {msg}  [dim]{elapsed:.1f}s[/dim]")
 
+    recovered = True
     if not dry_run:
         # Restart
         enriched = {**server_cfg, "_deploy_target_root": deploy_cfg.push.target}
@@ -342,21 +365,27 @@ def deploy_rollback(
             t0 = time.perf_counter()
             r_ok, r_msg = adapter.restart()
             r_elapsed = time.perf_counter() - t0
+            recovered = r_ok
             icon = "[green]✓[/green]" if r_ok else "[yellow]⚠[/yellow]"
             console.print(f"  {icon}  Restart   {r_msg}  [dim]{r_elapsed:.1f}s[/dim]")
         except Exception as exc:
-            console.print(f"  [yellow]⚠[/yellow]  Restart skipped: {exc}")
+            console.print(f"  [yellow]⚠[/yellow]  Restart failed: {escape(str(exc))}")
+            recovered = False
 
         # Health check
         checker = HealthChecker(deploy_cfg.health, server_cfg, remote_ops)
         t0 = time.perf_counter()
         h_ok, h_msg = checker.check()
         h_elapsed = time.perf_counter() - t0
+        recovered = recovered and h_ok
         icon = "[green]✓[/green]" if h_ok else "[red]✗[/red]"
         console.print(f"  {icon}  Health    {h_msg}  [dim]{h_elapsed:.1f}s[/dim]")
 
     console.print()
-    console.print("[green]Rollback complete.[/green]" if ok else "[red]Rollback failed.[/red]")
+    if not recovered:
+        console.print("[red]The previous files are back, but the app did not come up again.[/red]")
+        raise typer.Exit(1)
+    console.print("[green]Rollback complete.[/green]")
 
 
 @deploy_app.command("history")
@@ -654,7 +683,7 @@ def deploy_check(
 
     # 4. Local source
     if deploy_cfg:
-        source = project_root / deploy_cfg.push.source.lstrip("./")
+        source = deploy_cfg.push.local_path(project_root)
         _check("Local source exists", source.exists(), str(source))
 
     # 5. SSH connectivity
@@ -709,7 +738,17 @@ def deploy_check(
 
 
 def _detect_project_root(config_manager: Any) -> Path:
-    """Return the project root dir (.navig/ parent), falling back to cwd."""
+    """The project to deploy: the one the operator stands in, else the active space's.
+
+    navig moves to the active space before a command runs, so asking only the config
+    manager answered with the SPACE: `navig deploy run` typed inside one project shipped
+    another one, and `init` wrote its deploy.yaml there.
+    """
+    from navig.platform.paths import find_app_root, invocation_cwd
+
+    here = find_app_root(start=invocation_cwd())
+    if here is not None:
+        return here
     if config_manager.app_config_dir:
         return config_manager.app_config_dir.parent
     return Path.cwd()

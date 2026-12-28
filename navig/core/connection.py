@@ -15,6 +15,11 @@ from typing import TYPE_CHECKING, Any
 
 from navig.core.proc_text import decode_console_result
 
+# Limit for a remote step whose length depends on the server or the project: installing
+# packages, archiving a site, starting containers. The process-wide SSH default (30 s) is
+# for quick commands, and cutting one of these off half-way leaves the server half-changed.
+REMOTE_STEP_TIMEOUT_S = 3600
+
 if TYPE_CHECKING:
     pass
 

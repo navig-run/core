@@ -47,6 +47,8 @@ class TestToolsets:
             "remote",
             "lsp",
             "browser",
+            # Read-only file tools a `web` goal gets without write or shell access.
+            "files_read",
             "prompts",
             "search_all",
             # Mission B: in-loop planning, gateway-only questions, read-only

@@ -93,6 +93,8 @@ pynacl==1.6.2
     # via paramiko
 pyperclip==1.11.0
     # via navig (pyproject.toml)
+pypdf==7.4.2
+    # via navig (pyproject.toml)
 pyyaml==6.0.3
     # via navig (pyproject.toml)
 requests==2.32.5

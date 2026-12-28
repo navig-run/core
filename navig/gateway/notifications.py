@@ -26,6 +26,7 @@ from typing import Any
 from navig.telegram import goal_cards as _goal_cards  # noqa: F401 — registers cd:goal:*
 from navig.telegram import incident_cards as _incident_cards  # noqa: F401 — cd:inc:*
 from navig.telegram import notice_cards as _notice_cards  # noqa: F401
+from navig.telegram import web_cards as _web_cards  # noqa: F401 — cd:web:*
 
 logger = logging.getLogger(__name__)
 

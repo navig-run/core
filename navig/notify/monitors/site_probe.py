@@ -17,7 +17,10 @@ re-implements dedup.
   the reason rides in the alert body;
 * the request completed and ``online`` is false (``SiteCheckTool`` sets it true
   only for 2xx/3xx — a 4xx/5xx answers "not up"); or
-* a status code ≥ 500 was returned even when the ``online`` flag is missing.
+* a status code ≥ 500 was returned even when the ``online`` flag is missing; or
+* the entry sets ``expect_final`` and the redirects ended somewhere else. This
+  catches a page that answers 200 while the flow behind it is broken, such as a
+  checkout link that falls back to an apology page instead of the payment page.
 
 A target that produced no readings and no failure is skipped — absence of data
 is not an outage (the same rule as host_health's collector gaps).
@@ -42,6 +45,7 @@ Config (``monitors.site_probes``, **default OFF** — opt-in, same posture as
             name: example           # label for events / alert_state (default: netloc)
             cert_warn_days: 14      # days-to-expiry ≤ these → warning / expired
             cert_crit_days: 3
+            expect_final: https://pay.example.com/  # optional: where redirects must end
         poll_seconds: 600
         maintenance:                # dispatch-suppressed windows (local time);
           - {start: "02:00", end: "04:00",  # `hosts` entries match the probe
@@ -74,6 +78,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from urllib.parse import urlparse
 
 from navig.monitoring.checks import _netloc, collect_http
 from navig.notify.monitors.host_health import (
@@ -121,6 +126,7 @@ class SiteTarget:
     label: str  # event / alert_state / maintenance host key (name or netloc)
     warn_days: float
     crit_days: float
+    expect_final: str | None = None  # URL prefix the redirects must end on
 
 
 def _band_days(raw: object, default: float, name: str, index: int) -> float:
@@ -147,6 +153,23 @@ def _band_days(raw: object, default: float, name: str, index: int) -> float:
             default,
         )
         return float(default)
+    return value
+
+
+def _expect_final(raw: object, index: int) -> str | None:
+    """The optional landing check — anything but a full http(s) URL is dropped loudly."""
+    value = str(raw or "").strip()
+    if not value:
+        return None
+    parsed = urlparse(value)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        logger.warning(
+            "site probe monitor: urls entry %d expect_final is not a full http(s) URL (%r) "
+            "— the landing check is off for it",
+            index,
+            raw,
+        )
+        return None
     return value
 
 
@@ -193,7 +216,13 @@ def _targets_from(raw: object) -> list[SiteTarget]:
             )
             crit_days = warn_days
         targets.append(
-            SiteTarget(url=url, label=label, warn_days=warn_days, crit_days=crit_days)
+            SiteTarget(
+                url=url,
+                label=label,
+                warn_days=warn_days,
+                crit_days=crit_days,
+                expect_final=_expect_final(entry.get("expect_final"), index),
+            )
         )
     return targets
 
@@ -348,7 +377,10 @@ async def poll_once(state: MonitorState) -> None:
     for target in state.targets:
         try:
             samples, failures = await collect_http(
-                [target.url], host=target.label, checks=("http", "cert")
+                [target.url],
+                host=target.label,
+                checks=("http", "cert"),
+                expect_final=target.expect_final,
             )
         except Exception:  # noqa: BLE001 — one dead target must not stop the sweep
             logger.warning(

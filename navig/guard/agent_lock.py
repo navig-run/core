@@ -334,6 +334,35 @@ def _is_within(child: str, parent: Path, base: Path | None = None) -> bool:
     return c == p or c.startswith(p + os.sep)
 
 
+def _in_this_checkout(child: str, root: Path, base: Path | None = None) -> bool:
+    """Is *child* part of the MAIN checkout at *root*, rather than a repository of its own?
+
+    Being under *root* is not enough. A worktree in `.dev/worktrees` has its own HEAD, and
+    so does a clone kept in `.dev/tmp`: a commit to a clone there was refused because the
+    MAIN checkout was on another branch (2026-12-27). Only a `.git` that git itself would
+    accept counts, a file (worktree, submodule) or a directory with a HEAD: git walks past
+    an empty `.git` folder to the checkout above it, and so must the lock.
+    """
+    if not _is_within(child, root, base=base):
+        return False
+    if _is_within(child, root / ".dev" / "worktrees", base=base):
+        return False
+    try:
+        here = Path(_from_msys(child))
+        if not here.is_absolute() and base is not None:
+            here = base / here
+        here, top = here.resolve(), root.resolve()
+        for folder in (here, *here.parents):
+            if folder == top:
+                break
+            dot_git = folder / ".git"
+            if dot_git.is_file() or (dot_git / "HEAD").is_file():
+                return False
+    except OSError:
+        pass  # cannot tell: it is under root, so the lock applies
+    return True
+
+
 def _mentions_worktree_path(cmd: str, root: Path) -> bool:
     """True if the command text contains an ABSOLUTE path under <root>/.dev/worktrees.
 
@@ -870,18 +899,14 @@ def _judge_location(cmd: str, root: Path, loc: _Loc, danger_at: int) -> str:
         if base is None and not Path(_from_msys(target)).is_absolute():
             # Relative to an unknown dir: as provable as that dir itself.
             return _unresolved_location(cmd, root, ref, ref_at)
-        if not _is_within(target, root, base=base):
-            return "exempt"  # explicitly targets another checkout
-        if _is_within(target, root / ".dev" / "worktrees", base=base):
-            return "exempt"  # explicitly targets an isolated worktree
+        if not _in_this_checkout(target, root, base=base):
+            return "exempt"  # explicitly targets another checkout, clone or worktree
         return "enforce"  # -C targets THIS checkout — the lock applies
 
     if base is None:
         return _unresolved_location(cmd, root, ref, ref_at)
-    if not _is_within(str(base), root):
-        return "exempt"  # the shell is sitting in a different checkout entirely
-    if _is_within(str(base), root / ".dev" / "worktrees"):
-        return "exempt"  # running inside an isolated worktree — the sanctioned path
+    if not _in_this_checkout(str(base), root):
+        return "exempt"  # the shell is in another checkout, a clone or a worktree
     return "enforce"
 
 
@@ -894,10 +919,8 @@ def classify_tool(payload: dict, root: Path) -> str:
         target = tool_input.get("file_path") or tool_input.get("notebook_path")
         if not target:
             return "enforce"  # unknown target inside an edit tool -> be safe
-        if not _is_within(target, root):
-            return "exempt"  # outside this repo (scratchpad, other projects)
-        if _is_within(target, root / ".dev" / "worktrees"):
-            return "exempt"  # isolated worktree — the sanctioned parallel path
+        if not _in_this_checkout(target, root):
+            return "exempt"  # scratchpad, another project, a clone or a worktree
         return "enforce"
 
     if tool in SHELL_TOOLS:
@@ -1078,9 +1101,7 @@ def _acts_on_this_checkout(cmd: str, at: int, root: Path, base: Path) -> bool:
     target = _from_msys(c.group(1).strip("\"'"))
     if _SHELL_VAR.search(target):
         return False
-    return _is_within(target, root, base=base) and not _is_within(
-        target, root / ".dev" / "worktrees", base=base
-    )
+    return _in_this_checkout(target, root, base=base)
 
 
 def _inert_spans(cmd: str) -> list[tuple[int, int]]:

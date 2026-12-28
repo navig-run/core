@@ -1145,6 +1145,12 @@ class MissionGrant:
     #: The goal's own folder, when it has one: where its browser profile and
     #: screenshots live. The file and shell tools get it as their working directory.
     workspace: str | None = None
+    #: The standing goal this cycle works for ("" for any other mission): a last click
+    #: its browser stops at is put to the operator under this id.
+    goal_id: str = ""
+    #: A standing goal with the ``web`` grant: a browser and nothing that reaches this
+    #: machine — no shell at all, and files are read only where :func:`_web_refusal` says.
+    web_access: bool = False
 
 
 _HARNESS_OFF = "the DeepSeek Harness is hands-off"
@@ -1311,6 +1317,38 @@ def _decide_under_grant(
     return False, f"`{tool_name}` changes state and a mission may not do that unasked"
 
 
+#: What a web goal may never read, wherever it lies: it also reads pages that can talk back.
+_SECRET_FILE = re.compile(
+    r"(^|/)(\.env[^/]*|\.dev\.vars|\.ssh|\.browser|\.git|vault|id_[a-z0-9]+|[^/]*credentials?[^/]*"
+    r"|[^/]*\.(pem|key|p12|pfx|kdbx))(/|$)"
+)
+
+
+def _web_refusal(grant: MissionGrant, tool_name: str, parameters: dict[str, Any] | None) -> str | None:
+    """Why a ``web`` goal may not make this call, or ``None`` when this rule has no say.
+
+    A page it opens is written by strangers and may carry instructions. So the browser is
+    never combined with a shell, nor with the whole disk to read from.
+    """
+    if tool_name in _SHELL_TOOLS:
+        return "a web grant has no shell, not even for reading"
+    if tool_name not in ("read_file", "list_files"):
+        return None
+    from pathlib import Path
+
+    from navig.platform import paths
+
+    raw = str((parameters or {}).get("path") or "")
+    base = Path(grant.workspace) if grant.workspace else paths.spaces_dir()
+    target = (base / Path(raw).expanduser()).resolve()
+    if _SECRET_FILE.search(target.as_posix().lower()):
+        return "that file can hold a secret"
+    allowed = [paths.spaces_dir(), paths.workspace_dir(), *([Path(grant.workspace)] if grant.workspace else [])]
+    if any(target == root or root in target.parents for root in (r.resolve() for r in allowed)):
+        return None
+    return "a web grant reads only the operator's spaces, their profile and the goal's own folder"
+
+
 async def gate_agent_tool_call(
     tool_name: str,
     *,
@@ -1362,6 +1400,16 @@ async def gate_agent_tool_call(
                 f"not allow `{tool_name}`. Do not retry it — put what you wanted to record in "
                 "your report instead.]"
             )
+        if grant is not None and grant.web_access:
+            refused = _web_refusal(grant, tool_name, parameters)
+            if refused:
+                logger.info(
+                    "approval: tool='{}' denied under mission {} — {}", tool_name, grant.mission_id[:8], refused
+                )
+                return (
+                    f"[Denied inside mission '{grant.title or grant.mission_id[:8]}': {refused}. "
+                    "Do not retry it or work around it — carry on with the rest of the work.]"
+                )
         # The mission grant is consulted before the ordinary policy: YOLO and
         # NAVIG_ALLOW_ALL_COMMANDS are process-global and must not lift a grant.
         _level = "dangerous" if require_confirmation else "safe"

@@ -12,6 +12,8 @@ import logging
 import shlex
 from typing import Any
 
+from navig.deploy.models import REMOTE_STEP_TIMEOUT_S
+
 logger = logging.getLogger(__name__)
 
 
@@ -49,7 +51,12 @@ class ServiceAdapter(abc.ABC):
             if self._dry_run:
                 logger.info("[DRY RUN] restart: %s", cmd)
                 continue
-            result = self._remote.execute_command(cmd, self._cfg)
+            try:
+                result = self._remote.execute_command(
+                    cmd, self._cfg, timeout=REMOTE_STEP_TIMEOUT_S
+                )
+            except Exception as exc:  # timed out, connection lost: a failed restart
+                return False, str(exc)
             if result.returncode != 0:
                 return False, (result.stderr or result.stdout).strip()
 

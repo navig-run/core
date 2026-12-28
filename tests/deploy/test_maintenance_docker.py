@@ -98,9 +98,12 @@ class TestUpdatePackages:
         with patch("navig.commands.maintenance.get_config_manager", return_value=cfg), \
              patch("navig.commands.maintenance.RemoteOperations", return_value=remote), \
              patch("navig.commands.maintenance.require_active_server", req), _manager_patch():
-            _maint.update_packages({"dry_run": False, "json": False})
-        # Should return after the first real failure without raising: the probes run
-        # first, then exactly one mutating command.
+            # A failure is an exit code, not only a red line.
+            with pytest.raises(typer.Exit) as exc:
+                _maint.update_packages({"dry_run": False, "json": False})
+        assert exc.value.exit_code == 1
+        # Stops after the first real failure: the probes run first, then exactly one
+        # mutating command.
         mutating = [
             c.args[0]
             for c in remote.execute_command.call_args_list

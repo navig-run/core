@@ -26,6 +26,7 @@ tomli>=2.4.1; python_version < '3.11'
 pydantic>=2.0.0
 json-repair>=0.30.0
 readchar>=3.0
+pypdf>=7.2.0
 tldextract>=5.0.0
 navig-vault>=0.14.0
 navig-sdk>=2.17.1

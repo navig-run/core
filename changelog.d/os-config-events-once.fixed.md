@@ -1,0 +1,2 @@
+- **NAVIG OS: one settings change is announced once.** With many workspaces, a changed model list, theme or default permission was sent to every window once per workspace, and each time the window reloaded its connections.
+- **NAVIG OS: Claude is told about the shell it really has.** Where Git Bash is installed, chats work in Bash, but Claude was still told that PowerShell was its main shell. Engine settings also no longer appear on the process command line, and two engine warnings per chat are gone from the log.

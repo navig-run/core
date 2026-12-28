@@ -7,13 +7,14 @@ import subprocess
 import tarfile
 import tempfile
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from rich.table import Table
 
 from navig import console_helper as ch
 from navig.commands._db_utils import calculate_file_checksum, create_mysql_config_file
+from navig.core.connection import REMOTE_STEP_TIMEOUT_S
 from navig.core.proc_text import decode_console_result
 
 
@@ -541,18 +542,26 @@ def backup_hestia(name: str | None, options: dict[str, Any]):
 
         # Create tar archive on remote server
         tar_file = f"/tmp/hestia_{local_name}_{timestamp}.tar.gz"
-        parent_dir = str(Path(remote_path).parent)
-        dir_name = Path(remote_path).name
+        # The server's path, not this machine's: Path() turns it into backslashes on Windows.
+        parent_dir = str(PurePosixPath(remote_path).parent)
+        dir_name = PurePosixPath(remote_path).name
 
-        tar_cmd = f"cd '{parent_dir}' && tar --exclude='*.log' --exclude='*.log.*' -czf '{tar_file}' '{dir_name}'"
-        result = remote_ops.execute_command(tar_cmd, server_config)
-
+        # umask: the archive holds keys and account data, and /tmp is readable by everyone.
+        tar_cmd = f"umask 077; cd '{parent_dir}' && tar --exclude='*.log' --exclude='*.log.*' -czf '{tar_file}' '{dir_name}'"
         # Download archive
         local_dir = backup_dir / local_name
         local_dir.mkdir(parents=True, exist_ok=True)
         local_tar = local_dir / f"{local_name}.tar.gz"
 
         try:
+            result = remote_ops.execute_command(
+                tar_cmd, server_config, timeout=REMOTE_STEP_TIMEOUT_S
+            )
+            # tar exits 1 when a file changed while it was read (the archive is still
+            # complete) and 2 or more when it could not write a usable archive.
+            if result.returncode > 1:
+                raise RuntimeError((result.stderr or "tar failed on the server").strip())
+
             _run_scp_command(
                 server_config["ssh_key"],
                 server_config["user"],
@@ -595,12 +604,15 @@ def backup_hestia(name: str | None, options: dict[str, Any]):
                 }
             )
 
-            # Cleanup remote tar
-            remote_ops.execute_command(f"rm -f {tar_file}", server_config)
-
         except Exception as e:
             ch.error(f"   ✗ {desc} (failed: {str(e)})")
             results.append({"directory": remote_path, "desc": desc, "status": "failed"})
+        finally:
+            # Also after a failure, or a copy of the server's keys stays in /tmp.
+            try:
+                remote_ops.execute_command(f"rm -f {tar_file}", server_config)
+            except Exception as e:  # noqa: BLE001 — the next directory must still be saved
+                ch.warning(f"   Could not remove {tar_file} from the server: {e}")
 
     # Save metadata
     metadata = {

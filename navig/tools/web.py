@@ -60,6 +60,27 @@ DEFAULT_USER_AGENT = (
     "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 )
 
+#: Wikimedia answers 403 to a client that claims to be a browser, or gives no contact address
+#: (https://w.wiki/4wJS). Owner decision 2026-12-27: name NAVIG to these sites and no others.
+_WIKIMEDIA_DOMAINS = (
+    "wikipedia.org", "wikimedia.org", "wiktionary.org", "wikidata.org", "wikisource.org",
+    "wikibooks.org", "wikiquote.org", "wikinews.org", "wikivoyage.org", "wikiversity.org",
+    "mediawiki.org",
+)
+
+
+def user_agent_for(url: str, default: str = DEFAULT_USER_AGENT) -> str:
+    """The User-Agent a page read of ``url`` sends."""
+    from urllib.parse import urlsplit  # noqa: PLC0415
+
+    host = (urlsplit(url).hostname or "").rstrip(".")
+    if not any(host == d or host.endswith(f".{d}") for d in _WIKIMEDIA_DOMAINS):
+        return default
+    from navig import __version__  # noqa: PLC0415
+
+    return f"NAVIG/{__version__} (+https://navig.run)"
+
+
 BRAVE_SEARCH_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
 # api.duckduckgo.com is the *Instant Answer* API: it only answers "instant answer"
 # entities (mostly Wikipedia-backed), returns HTTP 202 (anti-bot) for most automated
@@ -462,7 +483,7 @@ def web_fetch(
     try:
         # Make request
         headers = {
-            "User-Agent": DEFAULT_USER_AGENT,
+            "User-Agent": user_agent_for(url),
             "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
             "Accept-Language": "en-US,en;q=0.9",
             "Accept-Encoding": "gzip, deflate",

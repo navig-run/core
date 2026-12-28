@@ -53,6 +53,7 @@ def test_navig_contacts_floor_covers_contacts_resolve() -> None:
 SECURITY_FLOORS = {
     ("aiohttp", 'python_version < "3.14"'): Version("3.14.3"),  # GHSA-cq5v-8q36-5273
     ("cryptography", ""): Version("50.0.0"),  # the >=44.0.0,<50.0.0 advisory
+    ("pypdf", ""): Version("7.2.0"),  # GHSA-vxwm-8m4v-3m2w
 }
 
 

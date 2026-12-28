@@ -19,6 +19,7 @@ from navig.deploy.adapters import build_adapter
 from navig.deploy.health import HealthChecker
 from navig.deploy.history import DeployHistory
 from navig.deploy.models import (
+    REMOTE_STEP_TIMEOUT_S,
     DeployConfig,
     DeployPhase,
     DeployResult,
@@ -140,7 +141,7 @@ class DeployEngine:
             result.phases = phases
             result.error = pr.message
             result.finished_at = datetime.now(tz=timezone.utc)
-            result = self._maybe_rollback(result, emit) if auto_rollback else result
+            result = self._recover(result, emit, auto_rollback)
             self._record_history(result)
             return result
 
@@ -151,7 +152,7 @@ class DeployEngine:
             result.phases = phases
             result.error = pr.message
             result.finished_at = datetime.now(tz=timezone.utc)
-            result = self._maybe_rollback(result, emit) if auto_rollback else result
+            result = self._recover(result, emit, auto_rollback)
             self._record_history(result)
             return result
 
@@ -162,7 +163,7 @@ class DeployEngine:
             result.phases = phases
             result.error = pr.message
             result.finished_at = datetime.now(tz=timezone.utc)
-            result = self._maybe_rollback(result, emit) if auto_rollback else result
+            result = self._recover(result, emit, auto_rollback)
             self._record_history(result)
             return result
 
@@ -173,7 +174,7 @@ class DeployEngine:
             result.phases = phases
             result.error = pr.message
             result.finished_at = datetime.now(tz=timezone.utc)
-            result = self._maybe_rollback(result, emit) if auto_rollback else result
+            result = self._recover(result, emit, auto_rollback)
             self._record_history(result)
             return result
 
@@ -244,7 +245,7 @@ class DeployEngine:
                 checks.append("disk (check skipped)")
 
         # 3. Local source exists
-        source = self._project_root / self._cfg.push.source.lstrip("./")
+        source = self._cfg.push.local_path(self._project_root)
         if not source.exists() and not dry_run:
             errors.append(f"Local source not found: {self._cfg.push.source}")
 
@@ -304,7 +305,7 @@ class DeployEngine:
         phase = DeployPhase.PUSH
         emit(phase, "start", "")
 
-        source = str(self._project_root / self._cfg.push.source.lstrip("./"))
+        source = str(self._cfg.push.local_path(self._project_root))
         target = self._cfg.push.target
         excludes = self._cfg.push.excludes
 
@@ -366,10 +367,17 @@ class DeployEngine:
 
             target_dir_safe = shlex.quote(self._cfg.push.target)
             full_cmd = f"cd {target_dir_safe} && {cmd}"
-            r = self._remote.execute_command(full_cmd, self._server)
-            if r.returncode != 0:
+            try:
+                r = self._remote.execute_command(
+                    full_cmd, self._server, timeout=REMOTE_STEP_TIMEOUT_S
+                )
+                failure = (r.stderr or r.stdout).strip() if r.returncode != 0 else None
+            except Exception as exc:
+                # The new files are already live: escaping here skipped the rollback.
+                failure = str(exc)
+            if failure is not None:
                 elapsed = time.perf_counter() - t0
-                msg = f"`{cmd}` failed: {(r.stderr or r.stdout).strip()[:200]}"
+                msg = f"`{cmd}` failed: {failure[:200]}"
                 emit(phase, "fail", msg)
                 return PhaseResult(phase=phase, success=False, message=msg, elapsed=elapsed)
 
@@ -453,35 +461,60 @@ class DeployEngine:
     # Rollback helper
     # ------------------------------------------------------------------
 
+    def _recover(
+        self, result: DeployResult, emit: ProgressCallback, auto_rollback: bool
+    ) -> DeployResult:
+        """After a failure that may have changed the server: roll back, or keep the way back.
+
+        The snapshot used to be saved only when a deploy succeeded, so after a failure that
+        was not rolled back `navig deploy rollback` restored the PREVIOUS deploy's snapshot,
+        two versions behind.
+        """
+        if auto_rollback:
+            result = self._maybe_rollback(result, emit)
+        if self._snapshot and not self._dry_run and not result.rolled_back:
+            result.snapshot = self._snapshot
+            self._rollback_mgr.save_state(self._snapshot)
+        return result
+
     def _maybe_rollback(self, result: DeployResult, emit: ProgressCallback) -> DeployResult:
-        """Execute automatic rollback and update result accordingly."""
-        if not self._rollback_mgr:
-            return result
+        """Execute automatic rollback and record on *result* how far it got."""
+        if self._dry_run or not self._rollback_mgr:
+            return result  # a dry run changed nothing, so there is nothing to undo
 
         snap = self._snapshot or self._rollback_mgr.load_state()
         if not snap:
             logger.warning("No snapshot available for rollback.")
+            result.rollback_error = "no snapshot to restore"
             return result
 
         emit(DeployPhase.BACKUP, "start", "Rolling back…")
         ok, msg = self._rollback_mgr.restore_snapshot(snap)
         if not ok:
             logger.error("Rollback restore failed: %s", msg)
+            result.rollback_error = f"restore failed: {msg}"
             return result
 
         # Restart after restore
         enriched = {**self._server, "_deploy_target_root": self._cfg.push.target}
+        problems: list[str] = []
         try:
             adapter = build_adapter(self._cfg.restart, enriched, self._remote, self._dry_run)
-            adapter.restart()
+            restarted, detail = adapter.restart()
+            if not restarted:
+                problems.append(f"restart failed: {detail}")
         except Exception as exc:
             logger.warning("Restart after rollback failed: %s", exc)
+            problems.append(f"restart failed: {exc}")
 
         # Post-rollback health check
         checker = HealthChecker(self._cfg.health, self._server, self._remote, self._dry_run)
-        checker.check()
+        healthy, detail = checker.check()
+        if not healthy:
+            problems.append(f"health check failed: {detail}")
 
         result.rolled_back = True
+        result.rollback_error = "; ".join(problems) or None
         return result
 
     # ------------------------------------------------------------------
@@ -527,12 +560,12 @@ class DeployEngine:
                 return line
         return "synced"
 
-    @staticmethod
-    def _get_git_ref() -> str | None:
-        """Try to get current HEAD git short hash."""
+    def _get_git_ref(self) -> str | None:
+        """Short hash of the PROJECT's HEAD (navig's own cwd is the active space)."""
         try:
             r = subprocess.run(
                 ["git", "rev-parse", "--short", "HEAD"],
+                cwd=str(self._project_root),
                 capture_output=True,
                 text=True,
                 timeout=5, encoding="utf-8", errors="replace",

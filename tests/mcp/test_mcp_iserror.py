@@ -9,6 +9,8 @@ them to the envelope-level `isError`.
 """
 from __future__ import annotations
 
+import json
+
 from navig.mcp_server import MCPProtocolHandler, _result_signals_error
 
 # ── the pure classifier ──────────────────────────────────────────────────────
@@ -80,3 +82,16 @@ def test_unknown_tool_still_iserror():
     h = _bare_handler()
     resp = h._handle_tools_call({"name": "nope", "arguments": {}})
     assert resp.get("isError") is True
+
+
+def test_a_result_keeps_its_characters_and_the_wire_stays_ascii():
+    """Escaped here, a Russian page reached the model at five times its size."""
+    text = "Съешь ещё этих булок. 日本語 " * 100
+    h = _bare_handler()
+    _register(h, "x", {"text": text})
+    env = h._handle_tools_call({"name": "x", "arguments": {}})
+    block = env["content"][0]["text"]
+    assert text in block and len(block) < len(text) + 50
+    assert json.loads(block) == {"text": text}
+    wire = json.dumps(env)
+    assert wire.isascii() and json.loads(wire) == env

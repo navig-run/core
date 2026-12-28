@@ -51,6 +51,36 @@ def _store() -> Any:
     return get_board_store()
 
 
+def _agent_tasks() -> list[dict[str, Any]]:
+    """Open tasks the operator delegated to the agent in ``navig tasks`` (ids ``t-…``)."""
+    try:
+        from navig_tasks.store import get_store  # noqa: PLC0415
+    except ImportError:
+        return []
+    return [t for t in get_store().list_tasks(status="open") if t.get("owner") == "agent"]
+
+
+def _finish_agent_task(task_id: str, evidence: str) -> str:
+    """Complete a delegated ``t-…`` task and keep what proves it. Raises ``ValueError``."""
+    try:
+        from navig_tasks import engine  # noqa: PLC0415
+        from navig_tasks.store import get_store  # noqa: PLC0415
+    except ImportError:
+        raise ValueError("the tasks plugin is not installed here") from None
+    store = get_store()
+    task = engine.require_task(store, task_id)
+    if task.get("owner") != "agent":
+        raise ValueError(f"{task['id']} is the operator's own task, not yours to finish")
+    if not evidence:
+        raise ValueError("say in `evidence` what shows it is finished")
+    done = engine.complete_task(store, task["id"])
+    store.add_event(
+        "task.evidence", "ok", {"title": task["title"], "evidence": evidence[:1000]},
+        project_id=task["project_id"], task_id=task["id"],
+    )
+    return str(done["title"])
+
+
 class TaskAddTool(BaseTool):
     """Put one task on the operator's real list."""
 
@@ -247,12 +277,17 @@ class TaskListTool(BaseTool):
                 space=(str(args["space"]) if args.get("space") else None),
                 include_done=coerce_bool(args.get("include_done"), default=False),
             )
+            narrowed = bool(args.get("category") or args.get("space"))
+            delegated = [] if narrowed else _agent_tasks()
         except Exception as exc:  # noqa: BLE001
             logger.exception("task_list failed")
             return ToolResult(
                 name=self.name, success=False, error=f"could not read the list: {exc}"
             )
 
+        mine = [f"- {t['id']} [given to you] {t['title']}" for t in delegated[:_LIST_LIMIT]]
+        if not todos and mine:
+            return ToolResult(name=self.name, success=True, output="\n".join(mine))
         if not todos:
             return ToolResult(name=self.name, success=True, output="The task list is empty.")
 
@@ -270,7 +305,7 @@ class TaskListTool(BaseTool):
             lines.append(
                 f"… and {len(todos) - _LIST_LIMIT} more (showing the {_LIST_LIMIT} soonest)"
             )
-        return ToolResult(name=self.name, success=True, output="\n".join(lines))
+        return ToolResult(name=self.name, success=True, output="\n".join(lines + mine))
 
 
 class TaskDoneTool(BaseTool):
@@ -284,6 +319,10 @@ class TaskDoneTool(BaseTool):
     )
     parameters: dict[str, Any] = {
         "id": {"type": "string", "description": "The task id, from task_list."},
+        "evidence": {
+            "type": "string",
+            "description": "For a task given to you (an id starting with t-): what shows it is finished.",
+        },
     }
 
     async def run(
@@ -296,6 +335,12 @@ class TaskDoneTool(BaseTool):
             )
 
         try:
+            if task_id.startswith("t-"):
+                try:
+                    title = _finish_agent_task(task_id, str(args.get("evidence") or "").strip())
+                except ValueError as exc:
+                    return ToolResult(name=self.name, success=False, error=str(exc))
+                return ToolResult(name=self.name, success=True, output=f"Done: {title}")
             store = _store()
             if store.get_todo(task_id) is None:
                 # An explicit miss, not a silent no-op: the agent must be able to tell

@@ -1515,3 +1515,51 @@ def test_abandoned_claim_file_does_not_wedge_the_lock(hook, root: Path) -> None:
     assert hook.acquire(root, "s-new") is None
     assert hook.read_lock(root)["session_id"] == "s-new"
     assert not claim.exists()
+
+
+# -- a repository kept inside the checkout is not the checkout -----------------
+
+
+def _nested_clone(root: Path, name: str = "bucket") -> Path:
+    clone = root / ".dev" / "tmp" / name
+    (clone / ".git").mkdir(parents=True)
+    (clone / ".git" / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (clone / "sub").mkdir()
+    return clone
+
+
+def test_a_clone_inside_the_checkout_has_its_own_head(hook, root: Path) -> None:
+    """Committing to a clone in `.dev/tmp` was refused over the MAIN checkout's branch."""
+    _gitdir(root, head="theirs", branches=("main", "mine", "theirs"))
+    clone = _nested_clone(root)
+    for where in (clone, clone / "sub"):
+        cmd = f'git -C "{where}" commit -m x'
+        assert hook.commit_branch_check(cmd, root, "mine", root)[0] is None, where
+        assert hook.classify_tool(_bash(cmd, cwd=str(root)), root) == "exempt", where
+        assert hook.classify_tool(_bash("git commit -m x", cwd=str(where)), root) == "exempt"
+        assert hook.classify_tool(_edit(str(where / "a.txt")), root) == "exempt"
+    relative = "git -C .dev/tmp/bucket commit -m x"
+    assert hook.commit_branch_check(relative, root, "mine", root)[0] is None
+
+
+def test_a_linked_worktree_elsewhere_in_the_checkout_is_exempt(hook, root: Path) -> None:
+    _gitdir(root, head="mine", branches=("mine",))
+    linked = root / ".claude" / "worktrees" / "x"
+    linked.mkdir(parents=True)
+    (linked / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
+    assert hook.classify_tool(_bash("git commit -m x", cwd=str(linked)), root) == "exempt"
+
+
+def test_a_folder_git_would_not_accept_stays_under_the_lock(hook, root: Path) -> None:
+    """Git walks past an empty `.git` to the checkout above, so the commit lands THERE."""
+    _gitdir(root, head="theirs", branches=("main", "mine", "theirs"))
+    decoy = root / "docs"
+    (decoy / ".git").mkdir(parents=True)
+    plain = root / "core"
+    plain.mkdir()
+    for where in (decoy, plain, root / "missing"):
+        cmd = f'git -C "{where}" commit -m x'
+        assert hook.classify_tool(_bash(cmd, cwd=str(root)), root) == "enforce", where
+        msg, _ = hook.commit_branch_check(cmd, root, "mine", root)
+        assert msg and "'theirs'" in msg, where
+        assert hook.classify_tool(_edit(str(where / "a.txt")), root) == "enforce", where

@@ -247,3 +247,43 @@ def test_an_endless_request_does_not_hold_the_page_to_the_settle_limit(monkeypat
         page = asyncio.run(ar._run_browser(site.url("/console"), SsrfPolicy(True), 55.0, False))
     assert "Ruff console" in page.html
     assert time.monotonic() - started < 40
+
+
+def test_a_slow_answer_is_drawn_before_the_page_is_read():
+    """The page is frozen while its data arrives, and draws the data a moment after that."""
+    script = ("fetch('/late').then(r=>r.text()).then(t=>setTimeout(()=>{"
+              "document.getElementById('root').innerHTML+='<p>'+t+'</p>'},150));"
+              "setTimeout(()=>{const z=Date.now();while(Date.now()-z<2300);},50);")
+    extra = {
+        "/console": Page("/console", "x", _console(script)),
+        "/late": Page("/late", "x", "Ruff quota is 83 GiB.", ctype="text/plain", delay=0.3),
+    }
+    with ReadSite(extra=extra) as site:
+        result = _read(site.url("/console"), policy=SsrfPolicy(True))
+    assert result.ok and "83 GiB" in result.content
+
+
+# Work in 60 ms pieces: the page still answers questions, but its main thread is never idle.
+_WORK = ("const z=performance.now();(function work(){const s=performance.now();"
+         "while(performance.now()-s<60);if(performance.now()-z<%s)setTimeout(work,0);"
+         "else document.getElementById('root').innerHTML+='<p>Ruff quota is 84 GiB.</p>'})();")
+
+
+def test_chromium_waits_for_text_the_page_is_still_computing():
+    """No request is open: only the busy main thread shows that the page is not finished."""
+    extra = {"/console": Page("/console", "x", _console(_WORK % 1400))}
+    with ReadSite(extra=extra) as site:
+        result = _read(site.url("/console"), policy=SsrfPolicy(True))
+    assert result.ok and "84 GiB" in result.content
+
+
+def test_a_page_that_is_always_busy_is_still_read(monkeypatch):
+    """An endless animation does not hold the page to the limit, nor make its text partial."""
+    monkeypatch.setattr(ar, "_SETTLE", 50.0)
+    monkeypatch.setattr(ar, "_SETTLE_BUSY", 50.0)
+    extra = {"/console": Page("/console", "x", _console(_WORK % "Infinity"))}
+    with ReadSite(extra=extra) as site:
+        started = time.monotonic()
+        page = asyncio.run(ar._run_browser(site.url("/console"), SsrfPolicy(True), 55.0, False))
+    assert "Ruff console" in page.html and not page.pending
+    assert time.monotonic() - started < 40

@@ -130,7 +130,7 @@ def _remote(platform: str, *, probe: dict[str, tuple[int, str]] | None = None) -
     remote.target_platform.return_value = platform
     probes = probe or {}
 
-    def execute(command: str, _config) -> SimpleNamespace:
+    def execute(command: str, _config, **_kw) -> SimpleNamespace:
         if command.startswith(("command -v ", "where.exe ")):
             code, out = probes.get(command, (1, ""))
             return SimpleNamespace(returncode=code, stdout=out, stderr="")

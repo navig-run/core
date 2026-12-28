@@ -5897,7 +5897,7 @@ navig goal pause <id>           # stop scheduling; history kept (on a waiting go
 navig goal resume <id>          # a paused goal, or one that stopped after failed cycles
 navig goal answer licence "I chose the school and enrolled"   # tell it what you did; it starts again and reads it now
 navig goal done <id>            # the goal is met: no more cycles, history kept
-navig goal grant <id>           # what its cycles may do; add `readonly`, `workspace` or `full` to change it
+navig goal grant <id>           # what its cycles may do; add `readonly`, `workspace`, `web` or `full` to change it
 navig goal build "A one-page site for my reading list"   # a goal that builds on its own (full grant); runs its first cycle now
 navig goal files <id>           # what a build goal has made (--json)
 navig goal open <id>            # open its page in your browser (--page <file>, --no-browser)
@@ -5927,9 +5927,28 @@ navig block verify-receipt <receipt-id>   # prove a cycle's receipt is untampere
   find next cycle, wiki pages, new tasks and marking a task done. It never covers files,
   state-changing commands or deleting anything, each such write is recorded in the audit log
   against the goal, and the change applies from the next cycle.
+- **Goals that use websites (`web` grant).** `navig goal grant <id> web` adds a real browser to
+  the workspace grant: a cycle can search, sign in, fill in forms, choose, tick, upload, download
+  (into the goal's folder, `downloads/`) and bookmark. There is no shell, and it reads files only
+  in your spaces, your profile and its own folder.
+  - **It stops at the last click.** The click that pays, orders, sends a message, publishes,
+    deletes or submits a form is not made. You get one Telegram card with the site, the button,
+    the amount, every value filled in and a picture of the page. **Approve** starts a cycle that
+    fills it in again and presses that button once, only if the site, the button, the amount and
+    all values are the same; anything different asks again. **Decline** is remembered. A question
+    stays open for 7 days, an approval for 24 hours. The same stop applies to `full` goals.
+  - A button without a readable label, a click by coordinates and a page script cannot be
+    checked, so they are refused on websites.
+  - It signs in with logins you saved for that site: `navig vault login add <site>`. A password is
+    typed only on the site it belongs to, and never appears in a result, a report or the card.
+    A site that wants a code or a CAPTCHA is listed under **Needs you**.
+  - A web cycle gets 30 tool turns and up to 30 minutes (`missions.goal.web_max_iterations`).
+- **Tasks you gave the agent.** `navig config set goals.agent_tasks_goal <goal id>` lets one goal
+  also work the `navig tasks` you delegated to the agent (`navig tasks delegate`), one per cycle.
+  It marks one done only with evidence, and never finishes a task of yours.
 - **Goals that build (`full` grant).** `navig goal build "<what>"` (or `--grant full`, or
   `navig goal grant <id> full`) lets a goal's cycles **write files, run commands and drive a
-  browser without asking**, including submitting forms. Use it for one goal at a time, on
+  browser without asking**, up to the last click described above. Use it for one goal at a time, on
   purpose: it can change anything the NAVIG user on that machine can.
   - The goal gets its own folder, `<data dir>/goals/<id>/`. It is the cycle's working
     directory and is kept between cycles: the next cycle is told what is already there and
@@ -5965,9 +5984,12 @@ navig block verify-receipt <receipt-id>   # prove a cycle's receipt is untampere
 - **How it ends:** the agent closes each cycle with `STATUS: DONE`, `STATUS: CONTINUE` or
   `STATUS: BLOCKED`. The goal finishes on DONE, stops at `--max-cycles` (default 24), or
   stops after three failed cycles in a row. Its schedule is removed automatically when it ends.
-- **When it is only waiting on you** the agent reports BLOCKED and the goal **pauses itself**
-  instead of spending a cycle every week to say the same thing. It does not go quiet: at each
-  scheduled time it re-sends its "Needs you" card (no mission, no cycle spent) until you act.
+- **When it is waiting on you** the agent reports BLOCKED. Its next cycle still runs and works on
+  something else, or takes the default it named. BLOCKED twice in a row without an answer and the
+  goal **pauses itself** instead of spending a cycle every week to say the same thing. It does not
+  go quiet: at each
+  scheduled time it re-sends its "Needs you" card (no mission, no cycle spent) until you act. When that card names a day that has
+  passed since, one cycle runs to refresh it.
   Do what the card lists, then press **Resume** (or `navig goal resume <id>`);
   `navig goal pause <id>` stops the reminders.
 - **Changing a goal** — `navig goal edit <id>` takes `--objective`, `--title`, `--every` and
@@ -12830,7 +12852,8 @@ an error, never an empty server.
 
 `--only web` serves `navig_web_fetch` and `navig_web_search` and nothing else, so it cannot run
 commands. Each page it reads comes back with its evidence (address, time, passage). NAVIG OS adds
-it for you: Sources → Connectors → Web page reader.
+it for you: Sources → Connectors → Web page reader. It also reads PDFs that contain text; a scanned
+or password-protected one is reported as such.
 
 ### 56.2 Automatic reading (monitor `recall_ingest`)
 

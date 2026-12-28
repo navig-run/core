@@ -100,8 +100,18 @@ def _tool_error(
         body["problems"] = problems
     return {
         "isError": True,
-        "content": [{"type": "text", "text": json.dumps(body, indent=2)}],
+        "content": [_text_block(body)],
     }
+
+
+def _text_block(value: Any) -> dict[str, str]:
+    """``value`` as JSON in an MCP text block, with its characters as they are.
+
+    The transport escapes the whole message once more and the client undoes that. Escapes
+    made here stay: every Cyrillic or Japanese character would reach the model as six
+    (``\\u0416``), and a client that limits result size would drop a page that fits.
+    """
+    return {"type": "text", "text": json.dumps(value, indent=2, ensure_ascii=False, default=str)}
 
 
 def _result_signals_error(result: Any) -> bool:
@@ -553,9 +563,7 @@ class MCPProtocolHandler:
             if isinstance(ready, list) and ready:
                 envelope: dict[str, Any] = {"content": ready}
             else:
-                envelope = {
-                    "content": [{"type": "text", "text": json.dumps(result, indent=2, default=str)}]
-                }
+                envelope = {"content": [_text_block(result)]}
 
             # Structured output: only for tools that DECLARE an outputSchema, and only in
             # the shape that schema promises (list tools wrap in {"items": [...]}). A

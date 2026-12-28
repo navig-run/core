@@ -130,6 +130,11 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
         "navig_capabilities_find",
         "navig_capabilities_command_help",
         "navig_capabilities_suggest",
+        # navig-schema — the status probe and the operation catalogue only read. navig_schema_run
+        # is NOT here: the contract has no writes today, but a run executes whatever the
+        # remote catalogue offers, which this list cannot check by reading a handler.
+        "navig_schema_catalog",
+        "navig_schema_status",
     }
 )
 
@@ -921,6 +926,19 @@ DESCRIPTION_HINTS: dict[str, str] = {
     "perplexity_write": (
         "Returns the written content with citation URLs and the thread alias; use "
         "perplexity_ask for research and analysis rather than finished copy."
+    ),
+    # ── navig-schema: status → catalog → run (operations contract v1 has no writes) ─
+    "navig_schema_catalog": (
+        "Returns each operation id with its input JSON Schema and suggested next operations; "
+        "use navig_schema_run with one of those ids, or navig_schema_status to check sign-in."
+    ),
+    "navig_schema_run": (
+        "Returns the operation's compact result envelope, or ok:false with an error category "
+        "and a suggested next step; take the suggested follow-up ids from navig_schema_catalog."
+    ),
+    "navig_schema_status": (
+        "Returns whether the SCHEMA API answers, its build, the environment and the operator's "
+        "role there; use navig_schema_catalog next to see which operations that role may run."
     ),
 }
 

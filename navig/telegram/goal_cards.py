@@ -157,6 +157,8 @@ def why_text(why: str) -> str:
     why = str(why or "")
     if why == sg.BLOCKED_WHY:
         return _t("goal.why.blocked")
+    if why == sg.BLOCKED_ONCE_WHY:
+        return _t("goal.why.blocked_once")
     if why == sg.REMINDER_WHY:
         return _t("goal.why.reminder")
     if why == "the objective is met":

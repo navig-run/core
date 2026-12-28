@@ -9,7 +9,10 @@ from __future__ import annotations
 import enum
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any
+
+from navig.core.connection import REMOTE_STEP_TIMEOUT_S as REMOTE_STEP_TIMEOUT_S
 
 # ============================================================================
 # LIFECYCLE PHASES
@@ -53,6 +56,16 @@ class PushConfig:
     source: str  # Local path (relative to project root)
     target: str  # Remote absolute path
     excludes: list[str] = field(default_factory=list)
+
+    def local_path(self, project_root: Path) -> Path:
+        """The local folder to push, always resolved against *project_root*.
+
+        This was ``source.lstrip("./")``, which strips CHARACTERS, not a prefix: `.next`
+        became `next` and `../site/dist` became `site/dist`, a different folder that
+        ``rsync --delete`` would then mirror onto the server. A leading slash still means
+        "from the project root", so ``source: /`` can never push the whole disk.
+        """
+        return project_root / self.source.lstrip("/")
 
 
 @dataclass
@@ -207,7 +220,8 @@ class DeployResult:
     finished_at: datetime | None = None
     phases: list[PhaseResult] = field(default_factory=list)
     snapshot: SnapshotRecord | None = None
-    rolled_back: bool = False
+    rolled_back: bool = False  # the previous files are back in place
+    rollback_error: str | None = None  # why the automatic rollback is incomplete
     dry_run: bool = False
     git_ref: str | None = None
     error: str | None = None
@@ -248,6 +262,7 @@ class DeployResult:
                 else None
             ),
             "rolled_back": self.rolled_back,
+            "rollback_error": self.rollback_error,
             "dry_run": self.dry_run,
             "git_ref": self.git_ref,
             "error": self.error,

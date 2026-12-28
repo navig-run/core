@@ -608,8 +608,11 @@ def test_blocked_is_a_third_verdict():
 
 async def test_a_blocked_goal_pauses_itself_and_its_card_stays(tmp_path, board, calls):
     goal = _goal(board)
-    ex = FakeExecutor(tmp_path, [("ok", "**Needs you**\n- create the ANTS account\nSTATUS: BLOCKED")])
+    ex = FakeExecutor(tmp_path, [("ok", "**Needs you**\n- create the ANTS account\nSTATUS: BLOCKED")] * 2)
 
+    first = await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    assert "works on something else" in first and board.get_goal(goal["id"])["run_state"] == "active"
+    calls["digest"].clear()
     outcome = await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
 
     after = board.get_goal(goal["id"])
@@ -966,15 +969,16 @@ def test_cli_grant_shows_and_changes_the_grant(board, calls, monkeypatch):
 async def test_a_waiting_goal_reminds_each_scheduled_time_and_spends_nothing(tmp_path, board, calls):
     goal = _goal(board)
     sg.schedule(goal)
-    ex = FakeExecutor(tmp_path, [("ok", "**Needs you**\n- create the ANTS account\nSTATUS: BLOCKED")])
-    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    ex = FakeExecutor(tmp_path, [("ok", "**Needs you**\n- create the ANTS account\nSTATUS: BLOCKED")] * 2)
+    for _ in range(2):
+        await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
     assert sg.find_job(goal["id"]) is not None  # still scheduled
 
     outcome = await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
 
     after = board.get_goal(goal["id"])
-    assert outcome.startswith("reminded") and len(ex.missions) == 1  # no second mission
-    assert after["cycles_run"] == 1 and after["run_state"] == "paused"
+    assert outcome.startswith("reminded") and len(ex.missions) == 2  # no third mission
+    assert after["cycles_run"] == 2 and after["run_state"] == "paused"
     reminder = calls["digest"][-1]
     assert "create the ANTS account" in reminder["body"] and "no cycle was spent" in reminder["body"]
     assert reminder["data"]["tidy"] is False
@@ -984,8 +988,9 @@ async def test_a_waiting_goal_reminds_each_scheduled_time_and_spends_nothing(tmp
 async def test_pausing_a_waiting_goal_stops_its_reminders(tmp_path, board, calls):
     goal = _goal(board)
     sg.schedule(goal)
-    ex = FakeExecutor(tmp_path, [("ok", "**Needs you**\n- sign in\nSTATUS: BLOCKED")])
-    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    ex = FakeExecutor(tmp_path, [("ok", "**Needs you**\n- sign in\nSTATUS: BLOCKED")] * 2)
+    for _ in range(2):
+        await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
 
     silenced, why = sg.pause_goal(goal["id"], store=board)
 
@@ -1083,8 +1088,9 @@ async def test_a_waiting_goal_shows_when_it_reminds_next_not_that_it_has_no_next
     monkeypatch.setenv("COLUMNS", "220")
     goal = _goal(board)
     sg.schedule(goal)
-    ex = FakeExecutor(tmp_path, [("ok", "**Needs you**\n- sign the form\nSTATUS: BLOCKED")])
-    await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
+    ex = FakeExecutor(tmp_path, [("ok", "**Needs you**\n- sign the form\nSTATUS: BLOCKED")] * 2)
+    for _ in range(2):  # one open question does not pause a goal; two cycles stuck on it do
+        await sg.run_goal_cycle(None, goal["id"], store=board, executor=ex)
     assert board.get_goal(goal["id"])["run_state"] == "paused"
     monkeypatch.setattr(sg, "find_job", lambda gid: {"id": "job_1", "next_run": "2026-12-19T10:00:00"})
     run = CliRunner().invoke

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "navig"
-version = "3.38.0"
+version = "3.39.0"
 description = "Terminal-first infrastructure CLI with multi-host SSH management, encrypted vault, AI operator layer, and memory"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -66,6 +66,9 @@ dependencies = [
   "pydantic>=2.0.0",
   "json-repair>=0.30.0",
   "readchar>=3.0",
+  # Reads the text of PDFs (web page reader, inbox, the `pdf` tool). Pure Python, BSD. Floor 7.2.0:
+  # the last release that fixed a published advisory (GHSA-vxwm-8m4v-3m2w, 2026-12).
+  "pypdf>=7.2.0",
   "tldextract>=5.0.0",  # registrable-domain (eTLD+1) for browser auto-login origin-binding
   # navig-vault owns the vault's leaf modules (types, SecretStr, TOTP). Unlike every other
   # navig-* package below this is a HARD dependency, not an extra: navig/vault/<mod>.py are

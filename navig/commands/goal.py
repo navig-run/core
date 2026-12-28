@@ -175,7 +175,8 @@ def goal_add(
     title: str = typer.Option("", "--title", "-t", help="Short name (default: the objective, shortened)."),
     grant: str = typer.Option("readonly", "--grant",
                               help="What each cycle may do unattended: 'readonly' (look only), "
-                                   "'workspace' (also write notes, wiki pages and tasks) or "
+                                   "'workspace' (also write notes, wiki pages and tasks), "
+                                   "'web' (also use websites; asks before it pays, sends or submits) or "
                                    "'full' (build: write files, run commands, browse)."),
     max_cycles: int = typer.Option(24, "--max-cycles", min=1, max=1000,
                                    help="Stop after this many cycles even if not done."),
@@ -852,12 +853,13 @@ def goal_edit(
 def goal_grant(
     goal_ref: str = typer.Argument(..., help=_GOAL_REF),
     grant: str = typer.Argument(
-        "", help="'readonly' (look only), 'workspace' (also write notes, wiki pages and tasks) "
-                 "or 'full' (build: write files, run commands, browse)."
+        "", help="'readonly' (look only), 'workspace' (also write notes, wiki pages and tasks), "
+                 "'web' (also use websites; asks before it pays, sends or submits) or"
+                 " 'full' (build: write files, run commands, browse)."
     ),
 ) -> None:
     """Show or change what the goal's cycles may do unattended."""
-    from navig.missions.standing_goals import GRANT_LABELS, grant_of, set_grant
+    from navig.missions.standing_goals import GRANT_LABELS, GRANTS, grant_of, set_grant
 
     goal = _resolve(goal_ref)
     if grant:
@@ -873,7 +875,7 @@ def goal_grant(
         if held == "full":
             ch.warning(_FULL_WARNING)
     else:
-        ch.info(f"{line} · change: navig goal grant {goal['id']} readonly|workspace|full")
+        ch.info(f"{line} · change: navig goal grant {goal['id']} {'|'.join(GRANTS)}")
 
 
 @goal_app.command("resume")

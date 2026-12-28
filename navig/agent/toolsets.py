@@ -25,6 +25,8 @@ NAVIG_CORE_TOOLS: frozenset[str] = frozenset({"bash_exec", "read_file", "write_f
 TOOLSETS: dict[str, list[str] | None] = {
     # Minimal safe surface for general tasks
     "core": list(NAVIG_CORE_TOOLS),
+    # Look at files, change none (a standing goal that works on websites)
+    "files_read": ["read_file", "list_files"],
     # Web retrieval only
     "search": ["search", "web_fetch", "domain_lookup"],
     # Core + search combined (good for research tasks)

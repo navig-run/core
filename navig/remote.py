@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from navig.core.coerce import coerce_bool
-from navig.core.connection import _resolve_scp_bin, _resolve_ssh_bin
+from navig.core.connection import REMOTE_STEP_TIMEOUT_S, _resolve_scp_bin, _resolve_ssh_bin
 from navig.core.proc_text import decode_console_result
 
 
@@ -33,6 +33,20 @@ def _resolve_ssh_timeout_seconds(default: int = 30) -> int:
 
 # Default SSH/SCP timeout in seconds.  Override via NAVIG_SSH_TIMEOUT env var.
 _SSH_TIMEOUT = _resolve_ssh_timeout_seconds()
+
+# A transfer takes as long as the file is big, so the quick-command default would kill
+# every large one. A server that does not answer is caught by the options below instead.
+_TRANSFER_TIMEOUT = max(_SSH_TIMEOUT, REMOTE_STEP_TIMEOUT_S)
+
+# Give up after 10 s without a connection, or about a minute without any sign of life.
+_LIVENESS_OPTS = [
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=4",
+]
 
 # Per-host Windows-target memo for the exec transfer path (`ver` probe).
 # Keyed by (host, port, user); a bool value is a completed probe result.
@@ -118,7 +132,7 @@ class RemoteOperations:
         ssh_args = [_ssh_bin, *ssh_opts]
 
         # Add other SSH options
-        ssh_args.extend(["-o", "ConnectTimeout=10"])
+        ssh_args.extend(_LIVENESS_OPTS)
         # BatchMode=yes prevents interactive prompts (host-key confirmation,
         # password) from blocking indefinitely when stdin is closed or
         # redirected — critical for background/agent-spawned deploys.
@@ -221,7 +235,7 @@ class RemoteOperations:
             opts = ["-o", "StrictHostKeyChecking=accept-new"]
         else:
             opts = ["-o", "StrictHostKeyChecking=yes"]
-        args = [_resolve_ssh_bin(), *opts, "-o", "ConnectTimeout=10", "-o", "BatchMode=yes"]
+        args = [_resolve_ssh_bin(), *opts, *_LIVENESS_OPTS, "-o", "BatchMode=yes"]
         if server_config.get("port", 22) != 22:
             args.extend(["-p", str(server_config["port"])])
         if server_config.get("ssh_key"):
@@ -262,7 +276,7 @@ class RemoteOperations:
         self, local_path: Path, remote_path: str, server_config: dict[str, Any]
     ) -> bool:
         """Upload via the scp binary (the fast native path)."""
-        scp_args = [_resolve_scp_bin()]
+        scp_args = [_resolve_scp_bin(), *_LIVENESS_OPTS]
         if coerce_bool(server_config.get("trust_new_host"), default=False):
             scp_args.extend(["-o", "StrictHostKeyChecking=accept-new"])
         else:
@@ -275,11 +289,10 @@ class RemoteOperations:
         scp_args.append(str(local_path))
         scp_args.append(f"{user}@{host}:{remote_path}")
         try:
-            result = subprocess.run(scp_args, timeout=_SSH_TIMEOUT)
+            result = subprocess.run(scp_args, timeout=_TRANSFER_TIMEOUT)
         except subprocess.TimeoutExpired as _exc:
             raise RuntimeError(
-                f"SCP upload timed out after {_SSH_TIMEOUT}s — "
-                f"host '{host}' is unreachable."
+                f"SCP upload from or to '{host}' did not finish in {_TRANSFER_TIMEOUT}s."
             ) from _exc
         return result.returncode == 0
 
@@ -398,16 +411,16 @@ class RemoteOperations:
                 self._ssh_base_args(server_config) + [decode_cmd],
                 input=payload,
                 capture_output=True,
-                timeout=_SSH_TIMEOUT,
+                timeout=_TRANSFER_TIMEOUT,
             )
         except subprocess.TimeoutExpired as _exc:
             raise RuntimeError(
-                f"Exec-channel upload timed out after {_SSH_TIMEOUT}s."
+                f"Exec-channel upload timed out after {_TRANSFER_TIMEOUT}s."
             ) from _exc
         if result.returncode != 0:
             return False
         # Integrity check — confirm the remote bytes match (best-effort).
-        verify = self.execute_command(verify_cmd, server_config)
+        verify = self.execute_command(verify_cmd, server_config, timeout=_TRANSFER_TIMEOUT)
         got = (verify.stdout or "").split()
         if got and got[0].lower() != want:
             return False
@@ -488,7 +501,7 @@ class RemoteOperations:
     def _scp_download(
         self, remote_path: str, local_path: Path, server_config: dict[str, Any]
     ) -> bool:
-        scp_args = [_resolve_scp_bin()]
+        scp_args = [_resolve_scp_bin(), *_LIVENESS_OPTS]
         if coerce_bool(server_config.get("trust_new_host"), default=False):
             scp_args.extend(["-o", "StrictHostKeyChecking=accept-new"])
         else:
@@ -501,11 +514,10 @@ class RemoteOperations:
         scp_args.append(f"{user}@{host}:{remote_path}")
         scp_args.append(str(local_path))
         try:
-            result = subprocess.run(scp_args, timeout=_SSH_TIMEOUT)
+            result = subprocess.run(scp_args, timeout=_TRANSFER_TIMEOUT)
         except subprocess.TimeoutExpired as _exc:
             raise RuntimeError(
-                f"SCP download timed out after {_SSH_TIMEOUT}s — "
-                f"host '{host}' is unreachable."
+                f"SCP download from or to '{host}' did not finish in {_TRANSFER_TIMEOUT}s."
             ) from _exc
         return result.returncode == 0
 
@@ -524,7 +536,7 @@ class RemoteOperations:
             )
         else:
             cmd = f"base64 {shlex.quote(remote_path)}"
-        result = self.execute_command(cmd, server_config)
+        result = self.execute_command(cmd, server_config, timeout=_TRANSFER_TIMEOUT)
         if result.returncode != 0:
             return False
         try:

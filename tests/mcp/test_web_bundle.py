@@ -50,3 +50,20 @@ def test_the_web_bundle_returns_evidence_unless_it_is_switched_off(monkeypatch, 
     )
     out = _serve([only])._tool_handlers["navig_web_fetch"](SimpleNamespace(_config={}), {"url": "https://a.example"})
     assert out == ({"evidence": True} if evidence else {"error": "plain reader"})
+
+
+@pytest.mark.parametrize(("asked", "read"), [(50_000, 40_000), (3_000, 3_000), (None, None)])
+def test_a_page_is_never_read_longer_than_a_client_keeps(monkeypatch, asked, read):
+    seen = {}
+    monkeypatch.setattr(system, "_tool_web_fetch", lambda _s, args, evidence: seen.update(args) or {})
+    server = _serve(["web"])
+    server._tool_handlers["navig_web_fetch"](server, {"url": "https://a.example", "max_chars": asked})
+    assert seen["max_chars"] == read
+
+
+def test_the_advertised_default_is_the_length_that_is_kept():
+    def default(only):
+        return _serve([only]).tools["navig_web_fetch"]["inputSchema"]["properties"]["max_chars"]["default"]
+
+    assert default("web") == 40_000
+    assert default("system") == 50_000  # the shared definition is not changed by the bundle

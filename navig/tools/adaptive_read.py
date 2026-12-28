@@ -46,6 +46,8 @@ StatusFn = Callable[[str], Awaitable[None]]
 _HTTP_TIMEOUT = 15.0
 _LIGHT_TIMEOUT = 12.0
 _BROWSER_TIMEOUT = 25.0
+#: A 492-page standard took 42 s; a paper of 15 pages, 2 s.
+_PDF_TIMEOUT = 40.0
 _SETTLE = 4.0
 #: Chromium may take this long while the page's data is still arriving. After that it is partial.
 _SETTLE_BUSY = 8.0
@@ -55,6 +57,11 @@ _STUCK = 0.5
 _QUIET = 0.25
 #: A request open longer than this is a stream or a long poll, not the page's content.
 _LONG_POLL = 2.0
+#: Chromium: a main thread busier than this share of the time is still building the page. Finished
+#: pages measured about 5%, unfinished ones 94-100%.
+_BUSY_SHARE = 0.75
+#: Work that has gone on this long without changing the text is an animation, not the page's content.
+_ANIMATION = 2.0
 #: An address asked for more often than this is a beacon or a poll.
 _POLL_AFTER = 3
 _MAX_BYTES = 4 * 1024 * 1024
@@ -84,6 +91,8 @@ class FetchedPage:
     truncated: bool = False
     bytes_in: int = 0
     retrieved_at: str = ""
+    #: The undecoded body, kept for a PDF only.
+    raw: bytes = field(default=b"", repr=False)
 
 
 @dataclass(frozen=True)
@@ -195,6 +204,12 @@ _EXPLAIN = {
     "access_denied": "the site refused access",
     "http_error": "the site answered with an error",
     "not_text": "it is not a text document",
+    "pdf_password": "the PDF needs a password",
+    "pdf_unreadable": "the PDF is damaged or has no readable pages",
+    "pdf_support_missing": "PDF support is not installed; run: pip install pypdf",
+    "pdf_cut": "the PDF is too long to read in full",
+    "scanned_pdf": "the PDF holds scanned pictures of pages, without text",
+    "scanned_pages": "most pages of the PDF are pictures without text",
     "empty_root": "its content is drawn by JavaScript that did not run",
     "loading_marker": "it never finished loading",
     "js_required": "it needs JavaScript",
@@ -548,6 +563,7 @@ class _Budget:
 # tool in its own thread with its own event loop. Raise only after measuring the target host.
 _LIGHT_SLOT = threading.BoundedSemaphore(1)
 _BROWSER_SLOT = threading.BoundedSemaphore(1)
+_PDF_SLOT = threading.BoundedSemaphore(2)
 _light_health = CircuitBreaker("web-read-light-engine", failure_threshold=3, recovery_timeout=300)
 
 
@@ -578,9 +594,17 @@ def _tls() -> Any:
     return httpx.create_ssl_context()
 
 
+def _is_pdf(ctype: str, body: bytes | bytearray) -> bool:
+    """By its first bytes: servers also send PDFs as octet-stream, and error pages as PDFs."""
+    return not ctype.endswith(("html", "html+xml")) and b"%PDF-" in body[:1024]
+
+
 async def _http_get(url: str, policy: SsrfPolicy) -> FetchedPage:
     """GET with every redirect hop policy-checked and the decoded body capped."""
     import httpx  # noqa: PLC0415
+
+    from navig.tools import web  # noqa: PLC0415
+    from navig.tools.pdf_text import MAX_BYTES as pdf_bytes  # noqa: PLC0415
 
     current = url
     async with httpx.AsyncClient(
@@ -589,7 +613,12 @@ async def _http_get(url: str, policy: SsrfPolicy) -> FetchedPage:
         for _ in range(_MAX_REDIRECTS + 1):
             await asyncio.to_thread(check_url, current, policy)
             async with client.stream(
-                "GET", current, headers={"User-Agent": _USER_AGENT, "Accept": "text/html,*/*;q=0.8"}
+                "GET", current,
+                headers={
+                    # Per hop: the name for one site must not follow a redirect to another.
+                    "User-Agent": web.user_agent_for(current, _USER_AGENT),
+                    "Accept": "text/html,*/*;q=0.8",
+                },
             ) as response:
                 location = response.headers.get("location")
                 if response.is_redirect and location:
@@ -600,10 +629,16 @@ async def _http_get(url: str, policy: SsrfPolicy) -> FetchedPage:
                 truncated = False
                 async for chunk in response.aiter_bytes(65536):
                     body += chunk
-                    if len(body) > _MAX_BYTES:
-                        del body[_MAX_BYTES:]
+                    cap = pdf_bytes if _is_pdf(ctype, body) else _MAX_BYTES
+                    if len(body) > cap:
+                        del body[cap:]
                         truncated = True
                         break
+                if _is_pdf(ctype, body):
+                    return FetchedPage(
+                        url, current, response.status_code, "application/pdf", "", truncated,
+                        len(body), _now(), bytes(body),
+                    )
                 head = bytes(body[:2048])
                 if not ctype:
                     ctype = "text/html" if b"<" in head else "text/plain"
@@ -617,6 +652,32 @@ async def _http_get(url: str, policy: SsrfPolicy) -> FetchedPage:
                     url, current, response.status_code, ctype, text, truncated, len(body), _now()
                 )
     raise _HttpFailure("redirect_loop")
+
+
+async def _read_pdf(read: _Read, page: FetchedPage) -> ReadResult:
+    from navig.tools.pdf_text import read_pdf  # noqa: PLC0415
+
+    def failed(reason: str) -> ReadResult:
+        return read.end("failed", reason, final_url=page.final_url, http=page.status, engine="pdf")
+
+    if page.truncated:  # its index is at the end, so a cut file cannot be opened
+        return failed("oversized")
+    started = time.monotonic()
+    try:
+        async with _slot(_PDF_SLOT, read.budget) as waited:
+            read.queue_ms += waited
+            started = time.monotonic()
+            pdf = await asyncio.to_thread(read_pdf, page.raw, read.budget.left(_PDF_TIMEOUT))
+    except asyncio.TimeoutError:
+        read.tried("pdf", "queue_timeout", started)
+        return failed("timeout")
+    read.tried("pdf", pdf.status, started)
+    if pdf.status == "failed":
+        return failed(pdf.reason)
+    return read.deliver(
+        pdf.status, pdf.reason, "pdf", pdf.text, pdf.title, page.status, page.final_url,
+        cut=pdf.status == "partial", retrieved_at=page.retrieved_at,
+    )
 
 
 async def _run_light(
@@ -664,15 +725,60 @@ class _InFlight:
             self._open[request] = time.monotonic()
 
     def ended(self, request: Any) -> None:
-        started, now = self._open.pop(request, None), time.monotonic()
-        if started is not None and now - started < _LONG_POLL:
-            self._last = now
+        # However long it took, the page still has to draw what has just arrived.
+        if self._open.pop(request, None) is not None:
+            self._last = time.monotonic()
 
     def quiet(self) -> bool:
         now = time.monotonic()
         return now - self._last >= _QUIET and all(
             now - began >= _LONG_POLL for began in self._open.values()
         )
+
+
+class _MainThread:
+    """How busy Chromium's main thread is, so that text still being computed is waited for."""
+
+    def __init__(self) -> None:
+        self._cdp: Any = None
+        self._before: tuple[float, float] | None = None
+        self._busy_at = float("-inf")
+        self._still = 0.0
+        self._size = -1
+
+    async def watch(self, page: Any) -> None:
+        try:
+            self._cdp = await page.context.new_cdp_session(page)
+            await self._cdp.send("Performance.enable")
+        except Exception as exc:  # noqa: BLE001 - without the meter, text and requests decide alone
+            logger.debug("main thread is not metered: %s", type(exc).__name__)
+            self._cdp = None
+
+    def saw(self, now: float, spent: float, size: int) -> None:
+        """Note that the thread has worked *spent* seconds in all, with *size* characters shown."""
+        if size != self._size:
+            self._size, self._still = size, now
+        if self._before is not None:
+            then, was = self._before
+            if spent < was or spent - was > _BUSY_SHARE * (now - then):  # less: a new document
+                self._busy_at = now
+        self._before = (now, spent)
+
+    async def sample(self, size: int) -> None:
+        if self._cdp is None:
+            return
+        try:
+            metrics = (await self._cdp.send("Performance.getMetrics"))["metrics"]
+        except Exception as exc:  # noqa: BLE001 - the same fallback as in watch()
+            logger.debug("main thread meter lost: %s", type(exc).__name__)
+            self._cdp = None
+            return
+        spent = next((m["value"] for m in metrics if m["name"] == "TaskDuration"), 0.0)
+        self.saw(time.monotonic(), spent, size)
+
+    def quiet(self) -> bool:
+        now = time.monotonic()
+        return now - self._busy_at >= _QUIET or now - self._still >= _ANIMATION
 
 
 @dataclass(frozen=True)
@@ -714,13 +820,17 @@ async def _run_browser(
             page.on("response", seen)
             traffic = _InFlight()
             traffic.watch(page)
+            thread = _MainThread()
+            await thread.watch(page)
             await page.goto(url, wait_until="domcontentloaded")
             limit = time.monotonic() + _SETTLE_BUSY
             pending = True
             while time.monotonic() < end - 0.5:
                 try:
-                    if await page.evaluate(READY_JS, int(_SETTLE * 1000)):
-                        pending = not traffic.quiet()
+                    settled = await page.evaluate(READY_JS, int(_SETTLE * 1000))
+                    await thread.sample(await page.evaluate("window.__navigRead?.n ?? -1"))
+                    if settled:
+                        pending = not (traffic.quiet() and thread.quiet())
                         if not pending or time.monotonic() >= limit:
                             break
                 except Exception as exc:  # noqa: BLE001 - a client redirect replaced the document
@@ -968,6 +1078,8 @@ async def _read(read: _Read, on_status: StatusFn | None) -> ReadResult:
     ended = _http_verdict(fetched.status)
     if ended:
         return read.end(*ended, final_url=fetched.final_url, http=fetched.status)
+    if fetched.raw:
+        return await _read_pdf(read, fetched)
     ctype = fetched.content_type
     if ctype not in ("text/html", "application/xhtml+xml"):
         if not (ctype.startswith("text/") or ctype.endswith(("json", "xml"))):

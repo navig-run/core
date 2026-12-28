@@ -1,6 +1,6 @@
 {
-  "navigVersion": "3.38.0",
-  "sourceCommit": "11efdd07c3f",
+  "navigVersion": "3.39.0",
+  "sourceCommit": "e17df985071",
   "generatedAt": "2026-12-27",
   "source": "local",
   "items": [
@@ -1926,7 +1926,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-browser",
       "install": "pip install navig-browser",
-      "version": "0.4.4",
+      "version": "0.4.5",
       "readme": "## Install\n\n```\npip install navig-browser\n```"
     },
     {
@@ -2591,7 +2591,7 @@
       "status": "active",
       "repository": "https://github.com/navig-run/plugins/tree/main/navig-mobile",
       "install": "pip install navig-mobile",
-      "version": "0.11.1",
+      "version": "0.11.2",
       "commands": [
         "navig android",
         "navig ios",
@@ -5179,7 +5179,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-browser",
           "install": "pip install navig-browser",
-          "version": "0.4.4",
+          "version": "0.4.5",
           "readme": "## Install\n\n```\npip install navig-browser\n```"
         },
         {
@@ -5844,7 +5844,7 @@
           "status": "active",
           "repository": "https://github.com/navig-run/plugins/tree/main/navig-mobile",
           "install": "pip install navig-mobile",
-          "version": "0.11.1",
+          "version": "0.11.2",
           "commands": [
             "navig android",
             "navig ios",

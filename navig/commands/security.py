@@ -24,6 +24,7 @@ from rich.table import Table
 from navig.cli.recovery import require_active_server
 from navig.config import get_config_manager
 from navig.console_helper import get_console
+from navig.core.connection import REMOTE_STEP_TIMEOUT_S
 from navig.remote import RemoteOperations
 
 console = get_console()
@@ -597,7 +598,15 @@ def check_security_updates(options):
         task = progress.add_task("[cyan]Updating package lists...", total=100)
 
         # Update package lists
-        remote_ops.execute_command("sudo apt-get update -qq", server_config)
+        refresh = remote_ops.execute_command(
+            "sudo apt-get update -qq", server_config, timeout=REMOTE_STEP_TIMEOUT_S
+        )
+        if refresh.returncode != 0:
+            # Going on would read the old lists and could report "System is up to date".
+            console.print("[red]✗[/red] Could not refresh the package lists; updates not checked")
+            if refresh.stderr:
+                console.print(refresh.stderr.strip(), markup=False)
+            raise typer.Exit(1)
         progress.update(task, completed=50)
 
         # Check for security updates
@@ -714,8 +723,16 @@ def security_scan(options):
     firewall_status(options)
     fail2ban_status(options)
     ssh_audit(options)
-    check_security_updates(options)
+    updates_failed: typer.Exit | None = None
+    try:
+        check_security_updates(options)
+    except typer.Exit as exc:
+        updates_failed = exc  # the connection audit still has to run
     audit_connections(options)
+
+    if updates_failed is not None:
+        console.print("\n[red]✗ Security scan incomplete: updates could not be checked[/red]")
+        raise updates_failed
 
     console.print("\n[bold cyan]═══ SECURITY SCAN COMPLETE ═══[/bold cyan]")
 

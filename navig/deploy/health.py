@@ -74,9 +74,16 @@ class HealthChecker:
 
     def _single_check(self) -> tuple[bool, str]:
         """Execute a single health check attempt on the remote host."""
-        if self._cfg.command:
-            return self._run_command_check()
-        return self._run_http_check()
+        try:
+            if self._cfg.command:
+                return self._run_command_check()
+            return self._run_http_check()
+        except Exception as exc:  # timed out, connection lost: not healthy, so roll back
+            return False, str(exc)
+
+    def _ssh_timeout(self) -> int:
+        """Let the check's own limit end first, so its answer gets back to us."""
+        return int(self._cfg.timeout_seconds) + 10
 
     def _run_http_check(self) -> tuple[bool, str]:
         """Check by running curl on the remote and inspecting HTTP status code."""
@@ -104,7 +111,7 @@ class HealthChecker:
         # --max-time: per-request timeout
         cmd = f"curl -s -o /dev/null -w '%{{http_code}}' -X {method} --max-time {timeout_safe} {url_safe}"
 
-        result = self._remote.execute_command(cmd, self._server)
+        result = self._remote.execute_command(cmd, self._server, timeout=self._ssh_timeout())
         if result.returncode != 0:
             return False, f"curl failed (exit {result.returncode})"
 
@@ -125,7 +132,9 @@ class HealthChecker:
         # Quote the command to prevent shell injection from config-sourced values.
         # This wraps the whole command string safely for sh -c execution.
         safe_cmd = shlex.quote(self._cfg.command)
-        result = self._remote.execute_command(f"sh -c {safe_cmd}", self._server)
+        result = self._remote.execute_command(
+            f"sh -c {safe_cmd}", self._server, timeout=self._ssh_timeout()
+        )
         if result.returncode == 0:
             return True, "command exit 0"
         detail = (result.stderr or result.stdout or "").strip()[:200]

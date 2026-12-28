@@ -113,10 +113,19 @@ class _SiteHandler(BaseHTTPRequestHandler):
     tests: its import hangs on Windows / Python 3.14 — see
     fixtures/mock_llm_server.py)."""
 
+    #: Where ``/checkout`` redirects — a test flips it to break the flow.
+    checkout_target = "/pay/session-secret"
+
     def log_message(self, fmt: str, *args) -> None:  # noqa: A002
         pass
 
     def do_HEAD(self) -> None:  # noqa: N802
+        if self.path.startswith("/checkout"):
+            self.send_response(302)
+            self.send_header("Location", _SiteHandler.checkout_target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/plain")
         self.send_header("Content-Length", "2")
@@ -181,7 +190,7 @@ class _FakeCollect:
         self.samples: list[Sample] = []
         self.failures: list[CheckFailure] = []
 
-    async def __call__(self, urls, *, host=None, checks=None):
+    async def __call__(self, urls, *, host=None, checks=None, expect_final=None):
         return list(self.samples), list(self.failures)
 
 
@@ -278,6 +287,66 @@ async def test_a_5xx_answer_counts_as_down(env, monkeypatch):
     assert len(env.rec.alerts) == 1
     assert env.rec.alerts[0].data["event_type"] == "site_down"
     assert env.rec.alerts[0].data["reason"] == "HTTP 503"
+
+
+async def test_a_page_that_loads_but_lands_elsewhere_counts_as_down(env, monkeypatch):
+    """A checkout that falls back to a 200 apology page is broken, not up."""
+    _allow_local_urls(monkeypatch)
+    site = _LocalSite()
+    try:
+        monkeypatch.setattr(_SiteHandler, "checkout_target", "/pay/session-secret")
+        state = m.build_state(
+            {
+                "urls": [
+                    {
+                        "url": f"{site.url}checkout",
+                        "name": "shop",
+                        "expect_final": f"{site.url}pay/",
+                    }
+                ]
+            },
+            event_queue=env.queue,
+        )
+        await m.poll_once(state)
+        await _drain(env.queue)
+        assert env.rec.alerts == [], "the payment page was reached"
+
+        monkeypatch.setattr(_SiteHandler, "checkout_target", "/buy/pending-secret?s=secret")
+        await m.poll_once(state)
+        await _drain(env.queue)
+        assert [a.data["event_type"] for a in env.rec.alerts] == ["site_down"]
+        reason = env.rec.alerts[0].data["reason"]
+        assert reason == f"landed on 127.0.0.1, expected {site.url}pay/"
+        assert "secret" not in reason, "a landing URL can carry a session id"
+
+        monkeypatch.setattr(_SiteHandler, "checkout_target", "/pay/session-secret")
+        await m.poll_once(state)
+        await _drain(env.queue)
+        assert [a.data["event_type"] for a in env.rec.alerts] == ["site_down", "site_up"]
+    finally:
+        site.stop()
+
+
+@pytest.mark.parametrize(
+    ("final", "expected", "ok"),
+    [
+        ("https://pay.example/c/1", "https://pay.example", True),
+        ("https://PAY.example/c/1", "https://pay.example/c/", True),
+        ("https://pay.example.evil.test/c/1", "https://pay.example", False),
+        ("http://pay.example/c/1", "https://pay.example/", False),
+        ("https://pay.example/buy", "https://pay.example/c/", False),
+    ],
+)
+def test_the_landing_check_compares_the_whole_origin(final, expected, ok):
+    from navig.monitoring.checks import _lands_on
+
+    assert _lands_on(final, expected) is ok
+
+
+def test_a_malformed_expect_final_is_dropped_loudly(caplog):
+    targets = m._targets_from([{"url": "https://ex.com", "expect_final": "pay.example"}])
+    assert targets[0].expect_final is None
+    assert "expect_final" in caplog.text
 
 
 # ── 2. the cert ladder: warn once, ESCALATE to expired, one tidy clear ────────

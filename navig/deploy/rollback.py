@@ -10,11 +10,13 @@ Strategy:
     removed before a replacement exists, and the snapshot is preserved so rollback can
     be run again.
   - Pruning: keep only the N most recent snapshots per app.
-  - Local state: ~/.navig/cache/last_deploy_<app>.json tracks the last snapshot.
+  - Local state: ~/.navig/cache/last_deploy_<app>_<key>.json tracks the last snapshot of
+    that app on that host and target folder.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import time
@@ -22,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from navig.core.yaml_io import atomic_write_text
-from navig.deploy.models import BackupConfig, SnapshotRecord
+from navig.deploy.models import REMOTE_STEP_TIMEOUT_S, BackupConfig, SnapshotRecord
 
 logger = logging.getLogger(__name__)
 
@@ -36,10 +38,6 @@ class RollbackManager:
     _EXIT_SETASIDE_FAILED = 4
     _EXIT_COPY_FAILED = 5
     _EXIT_SWAP_FAILED = 6
-
-    # The restore copies a whole deployment in one remote call; the process-wide SSH
-    # default (30 s) would kill a large copy mid-way.
-    _RESTORE_TIMEOUT_S = 3600
 
     def __init__(
         self,
@@ -57,7 +55,12 @@ class RollbackManager:
         self._server = server_config
         self._remote = remote_ops
         self._dry_run = dry_run
-        self._state_path = cache_dir / f"last_deploy_{app_name}.json"
+        # One record per app AND place. Keyed by app alone, a deploy to staging replaced the
+        # record of production's snapshot, and production could not be rolled back.
+        place = f"{server_config.get('host', '')}|{server_config.get('port') or 22}|{self._target}"
+        key = hashlib.sha256(place.encode("utf-8")).hexdigest()[:10]
+        self._state_path = cache_dir / f"last_deploy_{app_name}_{key}.json"
+        self._legacy_state_path = cache_dir / f"last_deploy_{app_name}.json"
 
         # Build remote snapshot base dir: e.g. /var/backups/myapp
         base = backup_cfg.remote_path.rstrip("/")
@@ -102,7 +105,7 @@ class RollbackManager:
         # incremental rsync, and to change file ownership when the deploy user differs
         # from the service user. A backup has to round-trip.
         cp_cmd = f"cp -a {target_safe} {snap_path_safe}"
-        r = self._remote.execute_command(cp_cmd, self._server)
+        r = self._remote.execute_command(cp_cmd, self._server, timeout=REMOTE_STEP_TIMEOUT_S)
         if r.returncode != 0:
             raise RuntimeError(f"Snapshot failed: {r.stderr or r.stdout}")
 
@@ -160,9 +163,10 @@ class RollbackManager:
             f'if [ -e "$st/old" ]; then mv "$st/old" {target_safe}; fi; '
             f'rm -rf "$st"; exit {self._EXIT_SWAP_FAILED}; fi'
         )
-        r = self._remote.execute_command(
-            script, self._server, timeout=self._RESTORE_TIMEOUT_S
-        )
+        try:
+            r = self._remote.execute_command(script, self._server, timeout=REMOTE_STEP_TIMEOUT_S)
+        except Exception as exc:
+            return False, f"Restore did not finish, check {self._target} on the host: {exc}"
 
         if r.returncode == self._EXIT_SNAPSHOT_MISSING:
             return False, (
@@ -211,8 +215,12 @@ class RollbackManager:
 
         snap_base_safe = shlex.quote(self._snapshot_base)
 
-        # List snapshots, sorted by name descending (timestamps sort lexicographically)
-        list_cmd = f"ls -dt {snap_base_safe}/*/ 2>/dev/null | tail -n +{keep + 1}"
+        # Newest first by NAME, the time the snapshot was taken. `ls -t` sorted by folder
+        # time, and `cp -a` gives a snapshot the time of the folder it copied: a site not
+        # touched for months made the newest snapshot look the oldest, so it was deleted.
+        list_cmd = (
+            f"ls -d {snap_base_safe}/[0-9]*/ 2>/dev/null | LC_ALL=C sort -r | tail -n +{keep + 1}"
+        )
         r = self._remote.execute_command(list_cmd, self._server)
         old = [line.strip() for line in (r.stdout or "").splitlines() if line.strip()]
         if not old:
@@ -221,7 +229,7 @@ class RollbackManager:
         for path in old:
             path_safe = shlex.quote(path)
             rm_cmd = f"rm -rf {path_safe}"
-            res = self._remote.execute_command(rm_cmd, self._server)
+            res = self._remote.execute_command(rm_cmd, self._server, timeout=REMOTE_STEP_TIMEOUT_S)
             if res.returncode == 0:
                 logger.info("Pruned old snapshot: %s", path)
             else:
@@ -232,11 +240,14 @@ class RollbackManager:
     # ------------------------------------------------------------------
 
     def _load_last_snapshot(self) -> SnapshotRecord | None:
-        if not self._state_path.exists():
+        # The app-only file is what earlier versions wrote. It may name another host's
+        # snapshot; restore checks that the folder exists before it touches anything.
+        path = self._state_path if self._state_path.exists() else self._legacy_state_path
+        if not path.exists():
             return None
         try:
-            data = json.loads(self._state_path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
             return SnapshotRecord(path=data["path"], created_at=data["created_at"])
         except Exception as exc:
-            logger.warning("Could not read deploy state file %s: %s", self._state_path, exc)
+            logger.warning("Could not read deploy state file %s: %s", path, exc)
             return None

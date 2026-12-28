@@ -11,7 +11,7 @@ from navig.deploy.adapters import (
     SystemdAdapter,
     build_adapter,
 )
-from navig.deploy.models import RestartConfig
+from navig.deploy.models import REMOTE_STEP_TIMEOUT_S, RestartConfig
 
 pytestmark = pytest.mark.integration
 
@@ -58,7 +58,7 @@ class TestSystemdAdapter:
         adapter = SystemdAdapter(service="myapp", server_config=SERVER, remote_ops=remote)
         ok, _ = adapter.restart()
         assert ok is True
-        remote.execute_command.assert_called_once_with("systemctl restart myapp", SERVER)
+        remote.execute_command.assert_called_once_with("systemctl restart myapp", SERVER, timeout=REMOTE_STEP_TIMEOUT_S)
 
     def test_restart_failure_returns_stderr(self):
         remote = MagicMock()

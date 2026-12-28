@@ -475,7 +475,8 @@ class MissionExecutor:
         cap = (mission.capability or "").lower()
         allowed = () if cap == "goal" else tuple(self._allowed_commands())
         full = self._full_access_for(mission)
-        workspace = self._workspace_for(mission) if full else None
+        web = self._web_access_for(mission)
+        workspace = self._workspace_for(mission) if full or web else None
         grant = MissionGrant(
             mission_id=mission.mission_id,
             title=mission.title or "",
@@ -489,6 +490,8 @@ class MissionExecutor:
             full_access=full,
             denied_commands=tuple(self._denied_commands()) if full else (),
             workspace=workspace,
+            goal_id=str((mission.metadata or {}).get("goal_id") or "") if cap == "goal" else "",
+            web_access=web,
         )
         with contextlib.ExitStack() as stack:
             stack.enter_context(mission_grant(grant))
@@ -527,6 +530,11 @@ class MissionExecutor:
         return (mission.metadata or {}).get("full_access") is True
 
     @staticmethod
+    def _web_access_for(mission: Mission) -> bool:
+        """True only for a standing-goal cycle whose goal holds the ``web`` grant."""
+        return (mission.capability or "").lower() == "goal" and (mission.metadata or {}).get("web_access") is True
+
+    @staticmethod
     def _workspace_for(mission: Mission) -> str | None:
         raw = (mission.metadata or {}).get("workspace")
         return str(raw) if raw and os.path.isdir(str(raw)) else None
@@ -560,17 +568,24 @@ class MissionExecutor:
     _CAPABILITY_MAX_ITERATIONS: dict[str, int] = {"goal": 16}
     #: Turn budget of a full-grant goal cycle (``missions.goal.full_max_iterations``).
     _FULL_GRANT_MAX_ITERATIONS = 40
+    #: Turn budget of a web-grant goal cycle (``missions.goal.web_max_iterations``): a form
+    #: is several looks and several fills.
+    _WEB_GRANT_MAX_ITERATIONS = 30
 
     def _max_iterations_for(self, mission: Mission) -> int:
         cap = (mission.capability or "").lower()
         raw = (self._missions_cfg().get(cap) or {}) if cap else {}
-        if self._full_access_for(mission):
-            # A cycle that builds needs room to write, run, look and fix.
-            value = raw.get("full_max_iterations") if isinstance(raw, dict) else None
-            try:
-                return max(1, int(value if value is not None else self._FULL_GRANT_MAX_ITERATIONS))
-            except (TypeError, ValueError):
-                return self._FULL_GRANT_MAX_ITERATIONS
+        for held, key, default in (
+            # A cycle that builds or browses needs room to act, look and fix.
+            (self._full_access_for(mission), "full_max_iterations", self._FULL_GRANT_MAX_ITERATIONS),
+            (self._web_access_for(mission), "web_max_iterations", self._WEB_GRANT_MAX_ITERATIONS),
+        ):
+            if held:
+                value = raw.get(key) if isinstance(raw, dict) else None
+                try:
+                    return max(1, int(value if value is not None else default))
+                except (TypeError, ValueError):
+                    return default
         value = raw.get("max_iterations") if isinstance(raw, dict) else None
         if value is None:
             value = self._CAPABILITY_MAX_ITERATIONS.get(cap, self.max_iterations)
