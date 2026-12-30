@@ -71,26 +71,7 @@ class TelegramApprovalHandler:
                 )
                 return
 
-            import html as _html
-
-            level_emoji = {"confirm": "⚠️", "dangerous": "🚨"}.get(request.level.value, "❓")
-            expires = (
-                request.expires_at.strftime("%H:%M:%S") if request.expires_at else "never"
-            )
-            # The description carries what the operator is actually deciding on
-            # (for a tool call: the tool AND its arguments — `bash_exec` with the
-            # command). Six prompts reading only "tool bash_exec" are six coin
-            # flips; the command text is the decision.
-            desc = str(getattr(request, "description", "") or "").strip()
-            detail = ""
-            if desc and desc != request.command and desc != f"Execute: {request.command}":
-                detail = f"\n<b>What:</b> {_html.escape(desc[:600])}"
-            message = (
-                f"{level_emoji} <b>Approval Required</b>\n\n"
-                f"<b>Command:</b> <code>{_html.escape(request.command)}</code>{detail}\n"
-                f"<b>Level:</b> {request.level.value}\n"
-                f"<b>Expires:</b> {expires}"
-            )
+            message = self._card_text(request)
 
             keyboard = self._approval_keyboard(request.id)
             # Tagged `system`: approval cards are day-bound noise once expired or
@@ -112,6 +93,40 @@ class TelegramApprovalHandler:
                 journal.note_card(request.id, int(chat_id), mid)
         except Exception as e:  # noqa: BLE001 - a prompt must never break the request
             logger.error("Failed to send Telegram approval request: %s", e)
+
+    @staticmethod
+    def _card_text(request: ApprovalRequest) -> str:
+        """The prompt, in the operator's language.
+
+        A tool call is shown verbatim (escaped only): that text IS the decision, and
+        reading `rm *.log *.tmp` as Markdown would hide the asterisks. A mission's
+        description is prose, so its Markdown is rendered.
+        """
+        import html
+
+        from navig.core import i18n
+
+        emoji = {"confirm": "⚠️", "dangerous": "🚨"}.get(request.level.value, "❓")
+        desc = str(getattr(request, "description", "") or "").strip()
+        if desc in (request.command, f"Execute: {request.command}"):
+            desc = ""
+        lines = [f"{emoji} <b>{html.escape(i18n.t('approval.card.title'))}</b>", ""]
+        if request.channel == "mission":
+            from navig.gateway.channels.telegram_html import md_to_html
+
+            lines.append(f"<b>{html.escape(request.command)}</b>")
+            if desc:
+                lines.append(md_to_html(desc[:600]))
+        else:
+            lines.append(f"<code>{html.escape(request.command)}</code>")
+            if desc:
+                lines.append(html.escape(desc[:600]))
+        if request.level.value == "dangerous":
+            lines += ["", html.escape(i18n.t("approval.card.dangerous"))]
+        if request.expires_at:
+            until = i18n.t("approval.card.expires", time=request.expires_at.strftime("%H:%M"))
+            lines += ["", f"<i>{html.escape(until)}</i>"]
+        return "\n".join(lines)
 
     def _resolve_chat_id(self, request: ApprovalRequest) -> int | None:
         """Where to send. `request.user_id` is "system" for mission approvals, so

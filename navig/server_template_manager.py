@@ -136,7 +136,7 @@ class ServerTemplateManager:
         self, server_name: str, template_name: str, enabled: bool = False
     ) -> bool:
         """
-        Manually initialize an template for a server (not auto-detected).
+        Manually initialize a template for a server (not auto-detected).
 
         Args:
             server_name: Name of the server
@@ -273,7 +273,7 @@ class ServerTemplateManager:
         self, server_name: str, template_name: str, key_path: str, value: Any
     ) -> bool:
         """
-        Set a custom value for an template configuration.
+        Set a custom value for a template configuration.
 
         Creates custom config file if it doesn't exist.
         Marks template as customized in server YAML.
@@ -340,7 +340,7 @@ class ServerTemplateManager:
         return True
 
     def enable_template(self, server_name: str, template_name: str) -> bool:
-        """Enable an template for a specific server."""
+        """Enable a template for a specific server."""
         try:
             server_config = self.config_manager.load_server_config(server_name)
         except FileNotFoundError:
@@ -364,7 +364,7 @@ class ServerTemplateManager:
         return True
 
     def disable_template(self, server_name: str, template_name: str) -> bool:
-        """Disable an template for a specific server."""
+        """Disable a template for a specific server."""
         try:
             server_config = self.config_manager.load_server_config(server_name)
         except FileNotFoundError:

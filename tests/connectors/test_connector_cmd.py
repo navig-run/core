@@ -421,9 +421,9 @@ class TestApiKeyConnect:
     """`navig connector connect` on an api_key connector: prompt → vault → connect."""
 
     def test_missing_key_fields_are_prompted_and_stored(self, monkeypatch):
-        from navig.connectors.cyberaigen.connector import (
-            CYBERAIGEN_BASE_URL,
-            CyberAigenConnector,
+        from navig.connectors.breach.connector import (
+            BREACH_API_BASE_URL,
+            BreachConnector,
         )
 
         stored: dict[str, str] = {}
@@ -433,29 +433,29 @@ class TestApiKeyConnect:
             lambda f, v: stored.__setitem__(f.vault_label, v),
         )
         monkeypatch.setattr(
-            "navig.connectors.cyberaigen.connector.resolve",
+            "navig.connectors.breach.connector.resolve",
             lambda f: stored.get(f.vault_label, ""),
         )
-        get_connector_registry().register(CyberAigenConnector)
+        get_connector_registry().register(BreachConnector)
 
         result = runner.invoke(
             connector_app,
-            ["connect", "cyberaigen"],
+            ["connect", "breach"],
             input="secret-token\nhttps://breach.internal/app\n",
         )
 
         assert result.exit_code == 0, result.output
-        assert stored.get("cyberaigen/token") == "secret-token"
+        assert stored.get("breach/token") == "secret-token"
         # No operator's host is baked in as a default anywhere: the URL is typed.
-        assert stored.get("cyberaigen/base_url") == "https://breach.internal/app"
-        assert stored.get("cyberaigen/base_url") != CYBERAIGEN_BASE_URL.placeholder
+        assert stored.get("breach/base_url") == "https://breach.internal/app"
+        assert stored.get("breach/base_url") != BREACH_API_BASE_URL.placeholder
         assert "connected" in result.output.lower()
 
     def test_enter_on_the_base_url_does_not_store_the_placeholder(self, monkeypatch):
         """The `.example` placeholder is a hint: Enter must not connect to it."""
-        from navig.connectors.cyberaigen.connector import (
-            CYBERAIGEN_BASE_URL,
-            CyberAigenConnector,
+        from navig.connectors.breach.connector import (
+            BREACH_API_BASE_URL,
+            BreachConnector,
         )
 
         stored: dict[str, str] = {}
@@ -464,28 +464,28 @@ class TestApiKeyConnect:
             "navig.connectors.secrets.store",
             lambda f, v: stored.__setitem__(f.vault_label, v),
         )
-        get_connector_registry().register(CyberAigenConnector)
+        get_connector_registry().register(BreachConnector)
 
         result = runner.invoke(
-            connector_app, ["connect", "cyberaigen"], input="secret-token\n\n"
+            connector_app, ["connect", "breach"], input="secret-token\n\n"
         )
 
         assert result.exit_code == 1, result.output
-        assert "cyberaigen/base_url" not in stored
-        assert CYBERAIGEN_BASE_URL.placeholder in result.output  # still shown as a hint
+        assert "breach/base_url" not in stored
+        assert BREACH_API_BASE_URL.placeholder in result.output  # still shown as a hint
 
     def test_already_configured_fields_are_not_prompted(self, monkeypatch):
         """Env/vault-present fields skip the prompt — extra input would abort, exit 0 proves it."""
-        from navig.connectors.cyberaigen.connector import CyberAigenConnector
+        from navig.connectors.breach.connector import BreachConnector
 
         monkeypatch.setattr("navig.connectors.secrets.resolve", lambda f: "preset")
         monkeypatch.setattr(
-            "navig.connectors.cyberaigen.connector.resolve",
+            "navig.connectors.breach.connector.resolve",
             lambda f: "https://example.test" if f.name == "base_url" else "preset",
         )
-        get_connector_registry().register(CyberAigenConnector)
+        get_connector_registry().register(BreachConnector)
 
-        result = runner.invoke(connector_app, ["connect", "cyberaigen"], input="")
+        result = runner.invoke(connector_app, ["connect", "breach"], input="")
 
         assert result.exit_code == 0, result.output
         assert "connected" in result.output.lower()
@@ -493,7 +493,7 @@ class TestApiKeyConnect:
     def test_reconfigure_reprompts_and_rotates_a_stored_secret(self, monkeypatch):
         """`--reconfigure` is how a saved key gets ROTATED — without it the prompt
         skips every stored field and the old vault value is untouchable from here."""
-        from navig.connectors.cyberaigen.connector import CyberAigenConnector
+        from navig.connectors.breach.connector import BreachConnector
 
         stored: dict[str, str] = {}
         monkeypatch.setattr("navig.connectors.secrets.resolve", lambda f: "preset")
@@ -502,55 +502,55 @@ class TestApiKeyConnect:
             lambda f, v: stored.__setitem__(f.vault_label, v),
         )
         monkeypatch.setattr(
-            "navig.connectors.cyberaigen.connector.resolve",
+            "navig.connectors.breach.connector.resolve",
             lambda f: stored.get(f.vault_label, "preset"),
         )
-        get_connector_registry().register(CyberAigenConnector)
+        get_connector_registry().register(BreachConnector)
 
         # prompt 1 = new token; prompt 2 = base URL (Enter keeps its current value)
         result = runner.invoke(
             connector_app,
-            ["connect", "cyberaigen", "--reconfigure"],
+            ["connect", "breach", "--reconfigure"],
             input="rotated-token\n\n",
         )
 
         assert result.exit_code == 0, result.output
-        assert stored.get("cyberaigen/token") == "rotated-token"
-        assert "New CyberAIGen API token" in result.output  # a STORED field re-prompted
+        assert stored.get("breach/token") == "rotated-token"
+        assert "New Breach API token" in result.output  # a STORED field re-prompted
         assert "connected" in result.output.lower()
 
     def test_reconfigure_refuses_to_rotate_an_environment_backed_key(self, monkeypatch):
         """The env var wins over the vault, so a vault write would be a fake rotation."""
-        from navig.connectors.cyberaigen.connector import CyberAigenConnector
+        from navig.connectors.breach.connector import BreachConnector
 
         stored: dict[str, str] = {}
-        monkeypatch.setenv("CYBERAIGEN_TOKEN", "env-token")
-        monkeypatch.delenv("CYBERAIGEN_BASE_URL", raising=False)
+        monkeypatch.setenv("BREACH_API_TOKEN", "env-token")
+        monkeypatch.delenv("BREACH_API_BASE_URL", raising=False)
         monkeypatch.setattr("navig.connectors.secrets.resolve", lambda f: "preset")
         monkeypatch.setattr(
             "navig.connectors.secrets.store",
             lambda f, v: stored.__setitem__(f.vault_label, v),
         )
         monkeypatch.setattr(
-            "navig.connectors.cyberaigen.connector.resolve",
+            "navig.connectors.breach.connector.resolve",
             lambda f: "https://example.test" if f.name == "base_url" else "env-token",
         )
-        get_connector_registry().register(CyberAigenConnector)
+        get_connector_registry().register(BreachConnector)
 
         # Only the base URL is prompted (Enter keeps it); the token is never asked for.
         result = runner.invoke(
-            connector_app, ["connect", "cyberaigen", "--reconfigure"], input="\n"
+            connector_app, ["connect", "breach", "--reconfigure"], input="\n"
         )
 
         assert result.exit_code == 0, result.output
-        assert "cyberaigen/token" not in stored
-        assert "CYBERAIGEN_TOKEN" in result.output
+        assert "breach/token" not in stored
+        assert "BREACH_API_TOKEN" in result.output
         assert "not rotated" in result.output
-        assert "New CyberAIGen API token" not in result.output
+        assert "New Breach API token" not in result.output
 
     def test_reconfigure_enter_keeps_the_current_secret(self, monkeypatch):
         """A blank answer on --reconfigure never deletes what works."""
-        from navig.connectors.cyberaigen.connector import CyberAigenConnector
+        from navig.connectors.breach.connector import BreachConnector
 
         stored: dict[str, str] = {}
         monkeypatch.setattr("navig.connectors.secrets.resolve", lambda f: "preset")
@@ -559,25 +559,25 @@ class TestApiKeyConnect:
             lambda f, v: stored.__setitem__(f.vault_label, v),
         )
         monkeypatch.setattr(
-            "navig.connectors.cyberaigen.connector.resolve",
+            "navig.connectors.breach.connector.resolve",
             lambda f: "preset",
         )
-        get_connector_registry().register(CyberAigenConnector)
+        get_connector_registry().register(BreachConnector)
 
         result = runner.invoke(
-            connector_app, ["connect", "cyberaigen", "--reconfigure"], input="\n\n"
+            connector_app, ["connect", "breach", "--reconfigure"], input="\n\n"
         )
 
         assert result.exit_code == 0, result.output
-        assert "cyberaigen/token" not in stored  # nothing was written → current kept
-        assert "Kept the existing CyberAIGen API token" in result.output
+        assert "breach/token" not in stored  # nothing was written → current kept
+        assert "Kept the existing Breach API token" in result.output
 
     def test_reconfigure_restores_the_old_key_when_connect_fails(self, monkeypatch):
         """A rotation is committed only once connect() validates it — a bad replacement
         must not leave a connector that worked a minute ago broken."""
-        from navig.connectors.cyberaigen.connector import CyberAigenConnector
+        from navig.connectors.breach.connector import BreachConnector
 
-        stored: dict[str, str] = {"cyberaigen/token": "working-token"}
+        stored: dict[str, str] = {"breach/token": "working-token"}
         monkeypatch.setattr(
             "navig.connectors.secrets.resolve",
             lambda f: stored.get(f.vault_label, "https://example.test"),
@@ -590,17 +590,17 @@ class TestApiKeyConnect:
         async def _reject(self):
             raise RuntimeError("token rejected")
 
-        monkeypatch.setattr(CyberAigenConnector, "connect", _reject)
-        get_connector_registry().register(CyberAigenConnector)
+        monkeypatch.setattr(BreachConnector, "connect", _reject)
+        get_connector_registry().register(BreachConnector)
 
         result = runner.invoke(
             connector_app,
-            ["connect", "cyberaigen", "--reconfigure"],
+            ["connect", "breach", "--reconfigure"],
             input="broken-token\n\n",
         )
 
         assert result.exit_code != 0
-        assert stored["cyberaigen/token"] == "working-token"
+        assert stored["breach/token"] == "working-token"
         assert "restored the previous" in result.output
 
     def test_deliberate_exit_inside_the_try_keeps_its_exact_code(self, monkeypatch):
@@ -608,9 +608,9 @@ class TestApiKeyConnect:
         code — the shield must not let the broad handler rewrite it — and the replaced
         key still goes back: a failed connect after ``--reconfigure`` must not leave the
         rejected replacement stored, whichever exception ends the attempt."""
-        from navig.connectors.cyberaigen.connector import CyberAigenConnector
+        from navig.connectors.breach.connector import BreachConnector
 
-        stored: dict[str, str] = {"cyberaigen/token": "working-token"}
+        stored: dict[str, str] = {"breach/token": "working-token"}
         monkeypatch.setattr(
             "navig.connectors.secrets.resolve",
             lambda f: stored.get(f.vault_label, "https://example.test"),
@@ -623,12 +623,12 @@ class TestApiKeyConnect:
         async def _deliberate_exit(self):
             raise typer.Exit(2)
 
-        monkeypatch.setattr(CyberAigenConnector, "connect", _deliberate_exit)
-        get_connector_registry().register(CyberAigenConnector)
+        monkeypatch.setattr(BreachConnector, "connect", _deliberate_exit)
+        get_connector_registry().register(BreachConnector)
 
         result = runner.invoke(
             connector_app,
-            ["connect", "cyberaigen", "--reconfigure"],
+            ["connect", "breach", "--reconfigure"],
             input="rejected-token\n\n",
         )
 
@@ -636,7 +636,7 @@ class TestApiKeyConnect:
         assert result.exit_code == 2, result.output
         # The restore still ran ON the Exit path — the shield replaces the broad
         # handler rather than skipping restoration for deliberate exits.
-        assert stored["cyberaigen/token"] == "working-token"
+        assert stored["breach/token"] == "working-token"
         assert "restored the previous" in result.output
 
 

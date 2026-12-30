@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+from datetime import datetime, timezone
 
 import pytest
 
@@ -245,10 +246,10 @@ def _session(pid, *, sid="", age_h=100.0, cwd=CWD):
             "mem_mb": 500.0, "project": "company-space", "readable": True}
 
 
-def _classify(rows, by_sid=None, by_dir=None, children=None, self_chain=frozenset(), hours=24):
+def _classify(rows, by_sid=None, by_dir=None, children=None, self_chain=frozenset(), hours=24, registry=None):
     return {r["pid"]: r for r in P.classify_claude_sessions(
         rows, hours, now=NOW, index=(by_sid or {}, by_dir or {}),
-        children=children or {}, self_chain=set(self_chain))}
+        children=children or {}, self_chain=set(self_chain), registry=registry or {})}
 
 
 def test_session_id_parsed_from_both_flag_spellings():
@@ -282,6 +283,50 @@ def test_console_host_alone_does_not_count_as_busy():
     r = _classify([_session(1, sid=SID_OLD)], by_sid={SID_OLD: NOW - 90 * H},
                   children={1: ["conhost"]})[1]
     assert r["verdict"] == "idle"
+
+
+@pytest.mark.parametrize("cmdline", [
+    [r"C:\Python313\Scripts\navig.EXE", "mcp", "serve", "--transport", "stdio", "--only", "recall"],
+    ["/usr/local/bin/navig", "mcp", "serve"],
+    ["python3.13", "-m", "navig", "mcp", "serve"],
+    ["rg", "--ant-search-server"],
+])
+def test_always_on_helpers_are_not_work(cmdline):
+    assert P.is_session_helper(cmdline)
+
+
+@pytest.mark.parametrize("cmdline", [
+    [],
+    ["navig.exe", "explore", "gallery"],
+    ["navig.exe", "mcp", "list"],
+    ["rg", "needle", "src"],
+    ["bash.exe", "-c", "navig mcp serve"],
+    ["python.exe", "-m", "pytest", "mcp", "serve"],
+])
+def test_real_work_is_never_mistaken_for_a_helper(cmdline):
+    assert not P.is_session_helper(cmdline)
+
+
+@pytest.mark.skipif(P.psutil is None, reason="psutil not installed")
+def test_live_children_drop_helpers_but_keep_tools_and_unreadable(monkeypatch):
+    # 1 = only helpers; 2 = helper + a real navig command; 3 = a child we may not read.
+    cmds = {11: ["navig.exe", "mcp", "serve"], 12: ["rg", "--ant-search-server"],
+            21: ["navig.exe", "mcp", "serve"], 22: ["navig.exe", "explore"], 31: None}
+    ppids = {10: 1, 11: 1, 12: 1, 21: 2, 22: 2, 31: 3, 91: 9}
+    names = {10: "conhost", 12: "claude", 31: "git", 91: "bash"}
+
+    class FakeProcess:
+        def __init__(self, pid):
+            self.pid = pid
+
+        def cmdline(self):
+            if cmds[self.pid] is None:
+                raise P.psutil.AccessDenied(self.pid)
+            return cmds[self.pid]
+
+    monkeypatch.setattr(P, "_process_table", lambda: {p: (names.get(p, "navig"), 0) for p in ppids})
+    monkeypatch.setattr(P.psutil, "Process", FakeProcess)
+    assert P._working_children({1, 2, 3}, ppids) == {1: ["conhost"], 2: ["navig"], 3: ["git"]}
 
 
 def test_reopened_tab_is_young_never_idle_even_if_transcript_is_old():
@@ -321,6 +366,54 @@ def test_no_id_and_unreadable_cwd_is_unknown():
 def test_own_session_is_never_idle():
     r = _classify([_session(1, sid=SID_OLD)], by_sid={SID_OLD: NOW - 90 * H}, self_chain={1})[1]
     assert r["verdict"] == "self"
+
+
+def test_a_search_server_is_not_a_session():
+    # Real case 2026-12-28: no id, C:\\ as cwd, quiet for days -- reaping it broke a live tab.
+    helper = _session(9, cwd="C:\\")
+    helper["cmdline"] = ["rg", "--ant-search-server"]
+    assert set(_classify([_session(1), helper])) == {1}
+
+
+def _record(sid, status="idle", started=NOW - 100 * H):
+    return {"sessionId": sid, "status": status, "startedAt": started * 1000}
+
+
+def test_a_cleared_tab_is_judged_on_the_conversation_it_is_on_now():
+    # Started with --resume=OLD, then /clear: OLD goes stale while the tab is in use.
+    r = _classify([_session(1, sid=SID_OLD)], by_sid={SID_OLD: NOW - 90 * H, SID_FRESH: NOW - 1 * H},
+                  registry={1: _record(SID_FRESH)})[1]
+    assert r["verdict"] == "active" and r["session_id"] == SID_FRESH
+
+
+@pytest.mark.parametrize("status", ["waiting", "busy"])
+def test_a_session_waiting_for_an_answer_or_working_is_not_idle(status):
+    r = _classify([_session(1, sid=SID_OLD)], by_sid={SID_OLD: NOW - 90 * H},
+                  registry={1: _record(SID_OLD, status)})[1]
+    assert r["verdict"] == "active" and status in r["reason"]
+
+
+def test_a_registry_record_left_by_a_recycled_pid_is_ignored():
+    created = datetime.fromtimestamp(NOW - 100 * H, tz=timezone.utc).isoformat()  # as _to_info() writes it
+    for started, verdict in ((NOW - 500 * H, "idle"), (NOW - 100 * H + 2, "active")):
+        row = {**_session(1, sid=SID_OLD), "created_at": created}
+        r = _classify([row], by_sid={SID_OLD: NOW - 90 * H},
+                      registry={1: _record(SID_OLD, "busy", started=started)})[1]
+        assert r["verdict"] == verdict
+
+
+def test_session_registry_keeps_the_newest_record_and_skips_broken_files(tmp_path):
+    for name, text in {
+        "a/7.json": '{"pid": 7, "sessionId": "old", "startedAt": 1000}',
+        "b/7.json": '{"pid": 7, "sessionId": "new", "startedAt": 2000}',
+        "b/8.json": "{broken",
+        "b/9.json": "[]",
+    }.items():
+        f = tmp_path / name.replace("/", "/sessions/")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(text, encoding="utf-8")
+    reg = P.session_registry([tmp_path / "b", tmp_path / "a", tmp_path / "missing"])
+    assert {k: v["sessionId"] for k, v in reg.items()} == {7: "new"}
 
 
 def test_threshold_is_configurable():

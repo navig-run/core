@@ -110,6 +110,9 @@ class EngineConfig:
     no_genesis: bool = False
     reset: bool = False
     jump_to_step: str | None = None
+    # Steps to run again although the artifact records them as handled. Unlike
+    # ``reset`` this keeps every other record.
+    rerun: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -170,9 +173,9 @@ class OnboardingEngine:
                     else:
                         continue  # skip steps before the jump target
 
-                # Always re-run the explicit jump target — the caller requested it
-                # deliberately, even if the artifact marks it completed.
-                is_jump_target = (
+                # Always re-run a step the caller asked for by name, even if the
+                # artifact marks it completed.
+                requested = step.id in self._config.rerun or (
                     bool(self._config.jump_to_step)
                     and step.id == self._config.jump_to_step
                 )
@@ -180,12 +183,13 @@ class OnboardingEngine:
                 # chose to skip included, or resuming at the final review re-asked all
                 # twelve optional questions. --reconfigure starts from a deleted
                 # artifact and --provider jumps, so both still ask again.
-                if not is_jump_target and self._already_handled(step.id):
+                if not requested and self._already_handled(step.id):
                     continue
 
                 t0 = time.monotonic()
-                # On reset: bypass verify so every step re-executes.
-                if self._config.reset:
+                # On reset, or for a step the caller asked for: bypass verify, or
+                # `navig init --provider` does nothing once a provider is set up.
+                if self._config.reset or requested:
                     already_done = False
                 else:
                     try:
@@ -306,6 +310,9 @@ class OnboardingEngine:
             # click.exceptions.Abort (RuntimeError subclass) is raised when
             # click/typer intercepts Ctrl+C in a prompt. Treat it like a real
             # KeyboardInterrupt so the engine's interrupt handler fires.
+            # Ctrl+D / a closed stdin arrives as the same Abort, and pausing is right
+            # there too: treating it as "no answer" would record every remaining step
+            # as skipped, and a finished setup never asks again.
             if _is_click_abort(exc):
                 raise KeyboardInterrupt from exc
             if step.on_failure == "retry":

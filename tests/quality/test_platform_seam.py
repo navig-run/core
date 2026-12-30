@@ -44,9 +44,7 @@ BASELINE: dict[str, int] = {
     "navig/cli/__init__.py": 1,
     "navig/cli/providers.py": 1,
     "navig/cli/selector.py": 1,
-    "navig/commands/app.py": 1,
     "navig/commands/flux.py": 2,
-    "navig/commands/host.py": 1,
     "navig/commands/init.py": 1,
     "navig/commands/interactive.py": 1,
     # navig/commands/config.py reached 0 (its edit_config branch went through

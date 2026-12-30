@@ -252,8 +252,8 @@ class FileHistoryStore:
                 p = Path(str(custom)).expanduser()
                 p.mkdir(parents=True, exist_ok=True)
                 return p
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("file_history.cache_dir is not usable, using the default: %r", exc)
         root = config_dir() / _DEFAULT_CACHE_DIR_NAME
         root.mkdir(parents=True, exist_ok=True)
         return root

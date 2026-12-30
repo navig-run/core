@@ -57,7 +57,7 @@ def register_local_web_commands(app: typer.Typer) -> None:
         hosts_add(ip, hostname, ctx.obj)
 
     software_app = typer.Typer(
-        help="Local software package management (list, search)",
+        help="Installed software: list, search, remove, update",
         invoke_without_command=True,
         no_args_is_help=False,
     )
@@ -92,6 +92,10 @@ def register_local_web_commands(app: typer.Typer) -> None:
         from navig.commands.local import software_search
 
         software_search(query, ctx.obj)
+
+    from navig.commands import software_change
+
+    software_change.register(software_app)
 
     local_app = typer.Typer(
         help="Local machine management (system info, security, network)",

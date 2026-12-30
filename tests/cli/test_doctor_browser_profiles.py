@@ -69,9 +69,19 @@ def test_regenerable_data_over_the_threshold_warns_and_names_vacuum(regen):
     assert "2 profile" in msg
 
 
+def test_an_orphan_that_may_hold_logins_is_offered_for_keeping_not_deleting(regen):
+    """The row told the operator to delete the profile they had signed in with that day."""
+    rows = _rows(_usage(orphans=[{"name": "play", "path": "/p/play", "bytes": 866 * MB, "holds_logins": True},
+                                 {"name": "older-plugin", "path": "/p/o", "bytes": MB}]))
+    _, ok, msg = rows[0]
+    assert ok is False
+    assert "2 may hold logins" in msg and "profile new play" in msg
+    assert "prune" not in msg
+
+
 def test_orphaned_dirs_warn_and_name_prune_with_a_real_name(regen):
-    rows = _rows(_usage(orphans=[{"name": "gaze-books", "path": "/p/gaze-books", "bytes": 221 * MB},
-                                 {"name": "promptlib", "path": "/p/promptlib", "bytes": 212 * MB}]))
+    rows = _rows(_usage(orphans=[{"name": "gaze-books", "path": "/p/gaze-books", "bytes": 221 * MB, "holds_logins": False},
+                                 {"name": "promptlib", "path": "/p/promptlib", "bytes": 212 * MB, "holds_logins": False}]))
     assert len(rows) == 1
     _, ok, msg = rows[0]
     assert ok is False

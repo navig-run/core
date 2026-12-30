@@ -676,6 +676,8 @@ async def consume_reply(
     if prompt.get("kind") != "time":
         return None  # a card is answered with its buttons
     body = (text or "").strip()
+    if "://" in body:
+        return None  # a link sent while the reply box was armed; no time has one
     if body.lower() in {"skip", "cancel", "-", "нет", "отмена", "annuler"}:
         state.drop_prompt(chat, reply_to)
         await _delete(send, chat, reply_to)

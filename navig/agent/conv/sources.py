@@ -9,6 +9,8 @@ Config keys (global ``~/.navig/config.yaml``; the OS Personalization page writes
   to the fast small model instead of the heavy one. An explicit tier always wins.
 * ``ai.sources.library`` / ``ai.sources.connectors`` — bool, default on. Read by the
   unified search tool to decide which of the user's own sources it may search.
+* ``ai.sources.private_spaces`` — bool, default off. On: the unified search may also read the
+  private folders of the user's spaces (health, journal, legal, …) and send matches to the model.
 
 Every reader is fail-safe: an unreadable or invalid value means the default.
 """
@@ -87,3 +89,9 @@ def is_simple_request(message: str) -> bool:
     except Exception as exc:  # noqa: BLE001
         logger.debug("fast-answers classification skipped: %s", exc)
         return False
+
+
+def private_spaces_enabled() -> bool:
+    from navig.core.coerce import coerce_bool
+
+    return coerce_bool(_cfg_get("ai.sources.private_spaces", False), default=False)

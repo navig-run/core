@@ -720,7 +720,8 @@ def _step_ai_provider(navig_dir: Path) -> OnboardingStep:
                 return False
             value = vault.get(f"{provider_id}/api_key")
             return bool(value)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            _log.debug("vault check for %s failed: %s", provider_id, type(exc).__name__)
             return False
 
 
@@ -922,18 +923,11 @@ def _step_ai_provider(navig_dir: Path) -> OnboardingStep:
             except (EOFError, OSError):
                 import_env_choice = "y"
             if import_env_choice in ("", "y", "yes"):
-                try:
-                    from navig.vault.core import get_vault  # noqa: PLC0415
-                    vault = get_vault()
-                    if vault is not None and env_detected_key:
-                        vault.put(
-                            f"{pid}/api_key",
-                            json.dumps({"value": env_detected_key}).encode(),
-                        )
-                        if "vault" not in existing_sources:
-                            existing_sources.append("vault")
-                except Exception:  # noqa: BLE001
-                    pass
+                if _store_secret(f"{pid}/api_key", env_detected_key):
+                    if "vault" not in existing_sources:
+                        existing_sources.append("vault")
+                else:
+                    ch.warning("  Could not save the key to the vault; using the environment one.")
 
         if not requires_key:
             # Local provider — no key needed
@@ -974,17 +968,18 @@ def _step_ai_provider(navig_dir: Path) -> OnboardingStep:
                 else:
                     return StepResult(status="skipped", output={"reason": "skipped by user"})
 
-        # Persist in vault if available, else fall back to marker file
-        try:
-            from navig.vault.core import get_vault  # noqa: PLC0415
-            vault = get_vault()
-            if vault is not None and not keep_existing_key:
-                vault.put(
-                    f"{pid}/api_key",
-                    json.dumps({"value": api_key}).encode(),
+        # A typed key lives nowhere else: if the vault refuses it, the step failed, and
+        # without the marker the next `navig init` asks again. A local provider needs no
+        # key, and one found in the environment still works from there.
+        if not keep_existing_key and not _store_secret(f"{pid}/api_key", api_key):
+            if key_source == "interactive":
+                ch.warning(f"  The {label} key was not saved: the vault did not accept it.")
+                return StepResult(
+                    status="failed",
+                    output={"provider": pid, "reason": "key not saved"},
+                    error="The API key could not be saved to the vault.",
+                    fix_hint=f"Check `navig vault status`, then run: navig vault set {pid}",
                 )
-        except Exception:  # noqa: BLE001
-            pass
 
         # ── Optional fallback provider ────────────────────────────────────
         fallback_pid = ""
@@ -1010,17 +1005,11 @@ def _step_ai_provider(navig_dir: Path) -> OnboardingStep:
                                 f"  {chosen_fb.display_name} API key (fallback)",
                                 default="",
                             ).strip()
-                            if fb_key:
-                                try:
-                                    from navig.vault.core import get_vault  # noqa: PLC0415
-                                    vfb = get_vault()
-                                    if vfb is not None:
-                                        vfb.put(
-                                            f"{fallback_pid}/api_key",
-                                            json.dumps({"value": fb_key}).encode(),
-                                        )
-                                except Exception:  # noqa: BLE001
-                                    pass
+                            if fb_key and not _store_secret(f"{fallback_pid}/api_key", fb_key):
+                                ch.warning(
+                                    "  The fallback key was not saved, so no fallback is set."
+                                )
+                                fallback_pid = ""
                 except (ValueError, IndexError):
                     fallback_pid = ""
         except KeyboardInterrupt:
@@ -1749,7 +1738,7 @@ def _step_telegram_bot(navig_dir: Path) -> OnboardingStep:
     the step — the token is preserved in at least one location.
 
     Writing the token to config.yaml in plaintext is deprecated and has been
-    removed.  Use `navig vault set telegram_bot_token <token>` to store or
+    removed.  Use `navig vault set telegram/token <token>` to store or
     update the token at any time.
     """
     marker = navig_dir / ".telegram_configured"
@@ -1781,7 +1770,7 @@ def _step_telegram_bot(navig_dir: Path) -> OnboardingStep:
         # this token is stored on THIS machine's vault/.env, so it only takes
         # effect if this machine is your brain. If you onboarded a client (e.g.
         # your laptop) and your brain lives elsewhere (a VPS / your outpost),
-        # set the token THERE instead: `navig vault set telegram_bot_token <tok>`
+        # set the token THERE instead: `navig vault set telegram/token <tok>`
         # (or run onboarding on the brain). We hint at the likely role using the
         # reachability that was just configured for this machine.
         try:
@@ -1807,7 +1796,7 @@ def _step_telegram_bot(navig_dir: Path) -> OnboardingStep:
                 "  Note: the Telegram bot runs where the NAVIG daemon runs. This "
                 "token is saved on THIS machine — if your brain is elsewhere (a "
                 "VPS / outpost), set it there with "
-                "`navig vault set telegram_bot_token <token>`."
+                "`navig vault set telegram/token <token>`."
             )
 
         try:
@@ -2159,14 +2148,14 @@ def _step_matrix(navig_dir: Path) -> OnboardingStep:
 
         default_room_id = typer.prompt("  Default room ID (e.g. !abc:matrix.org)").strip()
 
-        # Persist token to vault
-        try:
-            from navig.vault.core import get_vault  # type: ignore[import]
-
-            vault = get_vault()
-            vault.put("matrix/access_token", json.dumps({"value": access_token}).encode())
-        except Exception:  # noqa: BLE001
-            pass
+        if not _store_secret("matrix/access_token", access_token):
+            typer.echo("  ✗ The access token was not saved: the vault did not accept it.", err=True)
+            return StepResult(
+                status="failed",
+                output={"reason": "access token not saved"},
+                error="The Matrix access token could not be saved to the vault.",
+                fix_hint="Check `navig vault status`, then run 'navig init' again.",
+            )
 
         # Persist config
         try:
@@ -2521,6 +2510,22 @@ _PHASE_GROUPS: list[tuple[str, list[str]]] = [
 ]
 
 
+def _store_secret(label: str, value: str) -> bool:
+    """Save *value* in the vault under *label*. False (and a log line) when it was not saved."""
+    try:
+        from navig.vault.core import get_vault  # noqa: PLC0415
+
+        vault = get_vault()
+        if vault is None:
+            _log.warning("onboarding: no vault available, %s not saved", label)
+            return False
+        vault.put(label, json.dumps({"value": value}).encode())
+        return True
+    except Exception as exc:  # noqa: BLE001
+        _log.warning("onboarding: %s not saved to the vault: %s", label, type(exc).__name__)
+        return False
+
+
 def _step_review(navig_dir: Path, step_titles: dict[str, str] | None = None) -> OnboardingStep:
     """Show onboarding summary and let the user revisit any step."""
     artifact = navig_dir / "onboarding.json"
@@ -2571,7 +2576,9 @@ def _step_review(navig_dir: Path, step_titles: dict[str, str] | None = None) -> 
         if typer.confirm("  All settings look good?", default=True):
             return StepResult(status="completed", output={})
 
-        # Show the valid step IDs so the user can make an informed choice.
+        # Show the valid step IDs so the user can make an informed choice. Without a
+        # readable summary, the registry's own list is what a choice is checked against.
+        known_ids = known_ids or list(_step_titles)
         if known_ids:
             ch.dim("  Valid step IDs: " + ", ".join(known_ids))
 

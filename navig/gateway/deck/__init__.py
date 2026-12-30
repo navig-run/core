@@ -1180,6 +1180,7 @@ def register_deck_routes(
             handle_notify_briefing_now,
             handle_notify_explain,
             handle_notify_feed_archive,
+            handle_notify_feed_delete,
             handle_notify_feed_groups,
             handle_notify_feed_list,
             handle_notify_feed_media,
@@ -1206,6 +1207,7 @@ def register_deck_routes(
         app.router.add_post("/api/deck/notify/feed/read-all", handle_notify_feed_read_all)
         app.router.add_post("/api/deck/notify/feed/{id}/read", handle_notify_feed_read)
         app.router.add_post("/api/deck/notify/feed/{id}/archive", handle_notify_feed_archive)
+        app.router.add_post("/api/deck/notify/feed/{id}/delete", handle_notify_feed_delete)
         app.router.add_get("/api/deck/notify/feed/{id}/media/{n}", handle_notify_feed_media)
         # The weigh-in without Telegram: log a weight from the Feed / NAVIG OS.
         from navig.gateway.deck.routes.weigh import handle_health_weigh_in

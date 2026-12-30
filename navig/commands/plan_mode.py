@@ -367,7 +367,9 @@ def _run_plan_wizard(goal: str, effort: str | None, skip_interview: bool) -> Non
             tf.write(plan_md)
             tmp_path = tf.name
         editor = os.environ.get("EDITOR", "notepad" if os.name == "nt" else "vi")
-        subprocess.run([editor, tmp_path])
+        from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+        subprocess.run([*editor_argv(editor), tmp_path])
         plan_md = Path(tmp_path).read_text(encoding="utf-8")
         Path(tmp_path).unlink(missing_ok=True)
 

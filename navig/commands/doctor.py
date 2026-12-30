@@ -708,6 +708,27 @@ def _size_or_zero(path: Path) -> int:
         return 0
 
 
+def _read_ahead(path: Path, deadline: float) -> int:
+    """Read *path* once, front to back, until *deadline*; the bytes read.
+
+    ``quick_check`` visits pages in b-tree order, which is scattered over the file. On a
+    store the system has not cached, every page is then its own disk seek: a healthy 301 MB
+    audit.db took 8.5 s and never fitted the budget, so it was reported as skipped on every
+    run. Reading the same file in order takes 0.8 s from disk, and the check 0.9 s after
+    that (measured 2026-12-28). Best-effort: what cannot be read here, the check reports.
+    """
+    import time
+
+    done = 0
+    try:
+        with open(path, "rb", buffering=0) as handle:
+            while time.monotonic() < deadline and (chunk := handle.read(4 << 20)):
+                done += len(chunk)
+    except OSError:
+        pass
+    return done
+
+
 def _scan_database(path: Path, deadline: float) -> dict[str, Any]:
     """Look at one store, giving up at *deadline*: ``state`` is checked, unreadable or skipped."""
     import sqlite3
@@ -717,6 +738,7 @@ def _scan_database(path: Path, deadline: float) -> dict[str, Any]:
     if remaining <= 0:
         return {"state": "skipped"}
     con = None
+    _read_ahead(path, deadline)
     try:
         # mode=ro: doctor must never create, migrate or write a live store.
         # busy_timeout: these are the operator's LIVE stores, so the daemon may hold a
@@ -3108,13 +3130,16 @@ def _judge_release(
     pending_fragments: int = 0,
     pypi_error: str | None = None,
     tools: str = "tools",
+    behind_tag: bool = False,
 ) -> list[CheckResult]:
     """Three rows from the four facts. Pure, so every disagreement shape is pinned.
 
     ``tag`` and ``pypi`` are plain ``X.Y.Z`` (or None); ``pypi_error`` says why PyPI could
     not be read, which is a WARN — never a tick over an unknown. ``tools`` is the release
     tools dir relative to the checkout root (``core/tools`` in the monorepo), so the printed
-    fix runs from where the operator stands.
+    fix runs from where the operator stands. ``behind_tag`` means git confirmed the newest
+    tag is NOT in this checkout's history: the release was made from later commits, so the
+    checkout is out of date and nothing about the release is wrong.
     """
     rows: list[CheckResult] = []
 
@@ -3149,6 +3174,15 @@ def _judge_release(
         )
     elif tag == tree:
         rows.append(_check("Release · tag", True, f"v{tree} tagged"))
+    elif behind_tag and _semver_key(tag) > _semver_key(tree):
+        rows.append(
+            _check(
+                "Release · tag",
+                False,
+                f"this checkout ({tree}) is older than release v{tag} — git pull --ff-only",
+                warn=True,
+            )
+        )
     elif _semver_key(tag) < _semver_key(tree):
         rows.append(
             _check(
@@ -3197,6 +3231,10 @@ def _judge_release(
                 f"PyPI has {pypi}, tree is {tree} — unreleased: bash {tools}/release.sh {tree} --publish{pending}",
                 warn=True,
             )
+        )
+    elif behind_tag and tag is not None and _semver_key(pypi) <= _semver_key(tag):
+        rows.append(
+            _check("Release · PyPI", True, f"{pypi} published (this checkout is older){pending}")
         )
     else:
         rows.append(
@@ -3360,6 +3398,23 @@ def _newest_local_tag(root: Path) -> str | None:
     return None
 
 
+def _checkout_lacks_tag(root: Path, tag: str | None) -> bool:
+    """True only when git says the commit ``v<tag>`` names is not in HEAD's history."""
+    import subprocess  # noqa: PLC0415
+
+    if tag is None:
+        return False
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(root), "merge-base", "--is-ancestor", f"v{tag}^{{commit}}", "HEAD"],
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return res.returncode == 1  # 0 = contained, anything above 1 = git could not tell
+
+
 def _pending_changelog(core_dir: Path) -> tuple[int, int]:
     """``(entries in [Unreleased], fragments in changelog.d)`` — what the next release folds."""
     entries = 0
@@ -3458,6 +3513,7 @@ def check_release() -> list[tuple[str, bool, str]]:
             pending_fragments=fragments,
             pypi_error=pypi_error,
             tools="core/tools" if core_dir != root else "tools",
+            behind_tag=_checkout_lacks_tag(root, tag),
         )
     )
     deps = [(n, f, *_pypi_latest(n)) for n, f in _hard_first_party_deps(text)]
@@ -3535,12 +3591,14 @@ def check_browser_profiles() -> list[tuple[str, bool, str]]:
     command into a light that comes on.
 
     Two rows, each only when there is something to reclaim: regenerable data (the model,
-    caches — `vacuum` keeps every login) and orphaned dirs no profile points at (`prune`).
+    caches — `vacuum` keeps every login) and orphaned dirs no profile points at. Those can hold
+    logins, so the row offers to keep them (`profile new` adopts the dir) and names `prune`
+    only for one with nothing saved in it.
     Returns [] when the store is lean, so the section stays quiet on a healthy machine.
     """
     try:
         from navig.browser import cdp_actions
-        from navig.commands.cdp import _fmt_bytes
+        from navig.commands.cdp import _fmt_bytes, _shell_arg
 
         usage = cdp_actions.profile_usage()
         reclaimable = [r for r in usage["named"] if not r.get("real") and not r.get("running")]
@@ -3564,12 +3622,26 @@ def check_browser_profiles() -> list[tuple[str, bool, str]]:
             )
         )
     if orphans:
+        # An older navig-browser sends no `holds_logins`: unknown counts as "holds some".
+        keep = [o for o in orphans if o.get("holds_logins", True)]
+        empty = [o for o in orphans if not o.get("holds_logins", True)]
+        advice = []
+        if keep:
+            advice.append(
+                f"{len(keep)} may hold logins, keep one with: "
+                f"navig cdp profile new {_shell_arg(keep[0]['name'])}"
+            )
+        if empty:
+            advice.append(
+                f"{len(empty)} without logins, delete one with: "
+                f"navig cdp profile prune {_shell_arg(empty[0]['name'])}"
+            )
         results.append(
             _check(
                 "Orphaned profile dirs",
                 False,
                 f"{len(orphans)} dir(s) no profile points at ({_fmt_bytes(orphan_bytes)}) — "
-                f"navig cdp profile prune {orphans[0]['name']}",
+                + "; ".join(advice),
                 warn=True,
             )
         )
@@ -4628,6 +4700,23 @@ def discover_packaged_anchor() -> tuple[dict | None, str | None]:
             )
     return None, None
 
+
+
+def check_claude_config() -> list[tuple[str, bool, str]]:
+    """Duplicate keys in ~/.claude.json; no row when Claude Code is not used here."""
+    from navig import claude_config
+
+    path = claude_config.config_path()
+    if not path.is_file():
+        return []
+    try:
+        found = claude_config.check(path)
+    except claude_config.ClaudeConfigError as exc:
+        return [_check("Claude Code config", False, str(exc)[:160], warn=True)]
+    detail = "no duplicate keys" if not found else (
+        f"{len(found)} duplicate key(s) - fix: navig doctor claude-json --fix"
+    )
+    return [_check("Claude Code config", not found, detail, warn=bool(found))]
 
 
 def check_desktop_apps() -> list[tuple[str, bool, str]]:
@@ -5780,6 +5869,9 @@ def _collect_sections(
     if config_health_results:
         secs.append(("Config Health", config_health_results))
 
+    claude_config_results = check_claude_config()
+    if claude_config_results:  # only where Claude Code keeps its settings
+        secs.append(("Claude Code", claude_config_results))
     approval_results = check_pending_approvals()
     if approval_results:  # silent when nothing is waiting
         secs.append(("Approvals", approval_results))
@@ -6504,6 +6596,47 @@ def migrate_packs(
             f"\n  {migrated} pack(s) migrated to ~/.navig/plugins/. "
             "See them with `navig plugin list`."
         )
+
+
+@doctor_app.command("claude-json")
+def claude_json_cmd(
+    fix: bool = typer.Option(False, "--fix", help="Back up and merge duplicates (default: report)"),
+    json_output: bool = typer.Option(False, "--json", help="JSON output"),
+):
+    """Find duplicate keys in ~/.claude.json that silently hide project history."""
+    import json as _json
+
+    from navig import claude_config
+    from navig import console_helper as ch
+
+    path = claude_config.config_path()
+    if not path.is_file():
+        print(_json.dumps({"duplicates": []}) if json_output else f"no {path}")
+        return
+    try:
+        found = claude_config.check(path)
+        result = claude_config.fix(path) if fix else None
+    except (claude_config.ClaudeConfigError, OSError) as exc:
+        ch.error(str(exc))
+        raise typer.Exit(1) from exc
+    if json_output:
+        print(_json.dumps({"duplicates": found, "result": result}, indent=2))
+    elif not found:
+        ch.success(f"No duplicate keys in {path}")
+    else:
+        table = ch.Table(box=None, show_header=True, padding=(0, 2))
+        table.add_column("Times", no_wrap=True, justify="right")
+        table.add_column("Where", no_wrap=True)
+        table.add_column("Spellings")
+        for item in found:
+            table.add_row(str(item["count"]), item["path"], " | ".join(item["spellings"]))
+        ch.console.print(table)
+        if result:
+            ch.success(f"Merged {result['fixed']} duplicate(s). Backup: {result['backup']}")
+        else:
+            ch.info("close Claude Code, then: navig doctor claude-json --fix")
+    if found and not fix:
+        raise typer.Exit(1)
 
 
 @doctor_app.command("clean-path")

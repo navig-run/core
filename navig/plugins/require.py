@@ -26,7 +26,7 @@ import importlib.util
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-__all__ = ["PluginRequired", "install_hint", "requires_plugin"]
+__all__ = ["PluginRequired", "command_import_error", "install_hint", "requires_plugin"]
 
 
 def install_hint(plugin: str) -> str:
@@ -59,6 +59,21 @@ def _plugin_is_absent(plugin: str, exc: ImportError) -> bool:
         return importlib.util.find_spec(package) is None
     except (ImportError, ValueError):
         return True
+
+
+def command_import_error(
+    exc: ImportError, *, plugin: str, module: str, capability: str
+) -> ImportError:
+    """The error a ``navig.commands.<x>`` shim raises when *module* did not import.
+
+    :class:`PluginRequired` only when *module* itself (or a parent package of it) is what
+    could not be found. Anything else means the plugin IS installed and one of its own
+    imports failed: advising an install there hides the real cause, so *exc* comes back.
+    """
+    missing = getattr(exc, "name", None)
+    if missing and f"{module}.".startswith(f"{missing}."):
+        return PluginRequired(plugin, capability)
+    return exc
 
 
 @contextmanager

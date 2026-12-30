@@ -100,3 +100,11 @@ def test_web_fetch_reads_utf8_when_the_header_names_no_charset(monkeypatch):
 def test_web_fetch_leaves_plain_text_alone(monkeypatch):
     body = "def f():\n    return a<b  and c&amp;d\n"
     assert _fetch(monkeypatch, body.encode(), "text/plain; charset=utf-8").text == body.strip()
+
+
+def test_a_long_run_of_backticks_is_fenced_in_one_pass():
+    run = "`" * 200_000
+    started = time.perf_counter()
+    text = md(f"<pre>{run}</pre>")
+    assert time.perf_counter() - started < 5  # took over 30 s when the fence grew one by one
+    assert text == f"{run}`\n{run}\n{run}`"

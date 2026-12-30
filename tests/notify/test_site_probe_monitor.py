@@ -343,6 +343,40 @@ def test_the_landing_check_compares_the_whole_origin(final, expected, ok):
     assert _lands_on(final, expected) is ok
 
 
+async def test_a_url_with_its_own_interval_is_probed_less_often(env, monkeypatch):
+    """A checkout probe opens a payment session, so it must not run on every poll."""
+    probed: list[str] = []
+
+    async def _collect(urls, *, host=None, checks=None, expect_final=None):
+        probed.append(host)
+        return _online_samples(host), []
+
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(m, "collect_http", _collect)
+    monkeypatch.setattr(m, "_monotonic", lambda: clock["t"])
+    state = m.build_state(
+        {
+            "urls": [
+                {"url": "https://ex.com", "name": "site"},
+                {"url": "https://ex.com/checkout", "name": "shop", "poll_seconds": 3600},
+            ]
+        },
+        event_queue=env.queue,
+    )
+    for _ in range(7):  # t = 0, 600, … 3600 s
+        await m.poll_once(state)
+        clock["t"] += 600
+    assert probed.count("site") == 7
+    assert probed.count("shop") == 2, "the first poll, then one hour later"
+
+
+@pytest.mark.parametrize("raw", ["hourly", 0, -5, "nan", "inf"])
+def test_an_unusable_interval_is_dropped_loudly(raw, caplog):
+    targets = m._targets_from([{"url": "https://ex.com", "poll_seconds": raw}])
+    assert targets[0].poll_s is None
+    assert "poll_seconds" in caplog.text
+
+
 def test_a_malformed_expect_final_is_dropped_loudly(caplog):
     targets = m._targets_from([{"url": "https://ex.com", "expect_final": "pay.example"}])
     assert targets[0].expect_final is None

@@ -170,7 +170,7 @@ class _FakeRegistry:
         self._c = connector
 
     def get(self, connector_id):
-        assert connector_id == "cyberaigen"
+        assert connector_id == "breach"
         return self._c
 
 

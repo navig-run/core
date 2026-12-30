@@ -1,6 +1,6 @@
-"""The CyberAigen connector — contract, masking, and error-path honesty.
+"""The breach connector — contract, masking, and error-path honesty.
 
-All network calls are mocked — no token, no live CyberAIGen, no credits spent.
+All network calls are mocked — no token, no live breach API, no credits spent.
 The important promises: passwords are masked on the generic ``search()`` surface
 while ``check()`` stays full-fidelity for the monitor/CLI, and every non-200
 maps to a typed connector error instead of a parsed-looking dict.
@@ -13,8 +13,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from navig.connectors.cyberaigen.connector import (
-    CyberAigenConnector,
+from navig.connectors.breach.connector import (
+    BreachConnector,
     mask_password,
 )
 from navig.connectors.errors import ConnectorAPIError, ConnectorAuthError
@@ -24,21 +24,21 @@ from navig.connectors.types import Action, ActionType, ConnectorDomain, Connecto
 
 
 def test_manifest_identity():
-    assert CyberAigenConnector.manifest.id == "cyberaigen"
-    assert CyberAigenConnector.manifest.requires_oauth is False
-    assert CyberAigenConnector.manifest.auth_mode == "api_key"
-    assert CyberAigenConnector.manifest.domain == ConnectorDomain.AUTH
+    assert BreachConnector.manifest.id == "breach"
+    assert BreachConnector.manifest.requires_oauth is False
+    assert BreachConnector.manifest.auth_mode == "api_key"
+    assert BreachConnector.manifest.domain == ConnectorDomain.AUTH
 
 
 def test_manifest_key_fields_cover_token_and_base_url():
-    names = [f.name for f in CyberAigenConnector.manifest.key_fields]
+    names = [f.name for f in BreachConnector.manifest.key_fields]
     assert names == ["token", "base_url"]
 
 
 def test_manifest_is_read_only():
-    assert CyberAigenConnector.manifest.can_search is True
-    assert CyberAigenConnector.manifest.can_fetch is False
-    assert CyberAigenConnector.manifest.can_act is False
+    assert BreachConnector.manifest.can_search is True
+    assert BreachConnector.manifest.can_fetch is False
+    assert BreachConnector.manifest.can_act is False
 
 
 # ── masking ──────────────────────────────────────────────────────────────────
@@ -56,10 +56,10 @@ def test_mask_password_keeps_only_edges():
 
 def test_connect_without_a_token_fails_loudly(monkeypatch):
     monkeypatch.setattr(
-        "navig.connectors.cyberaigen.connector.resolve", lambda field: ""
+        "navig.connectors.breach.connector.resolve", lambda field: ""
     )
-    conn = CyberAigenConnector()
-    with pytest.raises(ConnectorAuthError, match="cyberaigen/token"):
+    conn = BreachConnector()
+    with pytest.raises(ConnectorAuthError, match="breach/token"):
         import asyncio
 
         asyncio.run(conn.connect())
@@ -70,10 +70,10 @@ def test_connect_requires_the_operators_own_base_url(monkeypatch):
     """No shipped default endpoint: token alone must NOT connect — every user
     points the connector at their own deployment (vault/env)."""
     monkeypatch.setattr(
-        "navig.connectors.cyberaigen.connector.resolve",
+        "navig.connectors.breach.connector.resolve",
         lambda field: "secret-token" if field.name == "token" else "",
     )
-    conn = CyberAigenConnector()
+    conn = BreachConnector()
     import asyncio
 
     with pytest.raises(ValueError, match="base URL not found"):
@@ -84,10 +84,10 @@ def test_connect_requires_the_operators_own_base_url(monkeypatch):
 def test_connect_reads_token_and_base_url(monkeypatch):
     values = {"token": "secret-token", "base_url": "https://breach.example.test/app"}
     monkeypatch.setattr(
-        "navig.connectors.cyberaigen.connector.resolve",
+        "navig.connectors.breach.connector.resolve",
         lambda field: values.get(field.name, ""),
     )
-    conn = CyberAigenConnector()
+    conn = BreachConnector()
     import asyncio
 
     asyncio.run(conn.connect())
@@ -97,7 +97,7 @@ def test_connect_reads_token_and_base_url(monkeypatch):
 
 
 def test_scrub_endpoint_removes_every_url():
-    from navig.connectors.cyberaigen.connector import scrub_endpoint
+    from navig.connectors.breach.connector import scrub_endpoint
 
     dirty = "Failed for url: http://127.0.0.1:8800/api/v1/check and https://x.y/z?q=1"
     clean = scrub_endpoint(dirty)
@@ -134,14 +134,14 @@ def _client_returning(status_code: int, payload=None, text: str = ""):
     return _FakeAsyncClient(resp)
 
 
-def _connected(monkeypatch, token: str = "tok") -> CyberAigenConnector:
+def _connected(monkeypatch, token: str = "tok") -> BreachConnector:
     monkeypatch.setattr(
-        "navig.connectors.cyberaigen.connector.resolve",
+        "navig.connectors.breach.connector.resolve",
         lambda field: token
         if field.name == "token"
         else "https://breach.example.test/app",
     )
-    conn = CyberAigenConnector()
+    conn = BreachConnector()
     import asyncio
 
     asyncio.run(conn.connect())
@@ -246,7 +246,7 @@ def test_search_masks_passwords_but_check_does_not(monkeypatch):
 
 
 def test_act_and_fetch_are_honestly_unsupported():
-    conn = CyberAigenConnector()
+    conn = BreachConnector()
     import asyncio
 
     result = asyncio.run(conn.act(Action(action_type=ActionType.SEND, params={})))
@@ -256,7 +256,7 @@ def test_act_and_fetch_are_honestly_unsupported():
 
 def test_health_check_accepts_the_expected_401():
     with patch("httpx.AsyncClient", return_value=_client_returning(401, {"message": "Unauthenticated."})):
-        conn = CyberAigenConnector()
+        conn = BreachConnector()
         conn._base_url = "https://breach.example.test/app"
         import asyncio
 
@@ -295,7 +295,7 @@ def test_check_transport_errors_never_carry_the_endpoint(monkeypatch):
 
 def test_health_check_reports_a_500_as_unhealthy():
     with patch("httpx.AsyncClient", return_value=_client_returning(500, {})):
-        conn = CyberAigenConnector()
+        conn = BreachConnector()
         import asyncio
 
         status = asyncio.run(conn.health_check())
@@ -310,7 +310,7 @@ def test_health_check_reports_a_connection_failure_as_unhealthy():
     client.post = AsyncMock(side_effect=httpx.ConnectError("refused"))
 
     with patch("httpx.AsyncClient", return_value=client):
-        conn = CyberAigenConnector()
+        conn = BreachConnector()
         import asyncio
 
         status = asyncio.run(conn.health_check())

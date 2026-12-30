@@ -106,12 +106,17 @@ KNOWN_ORPHANED: set[str] = set()
 def _external_groups() -> dict[str, click.Group]:
     """{group: its click Group} for every external command map entry that loads."""
     from navig.cli import registration as reg
+    from navig.commands import links_alias
 
     groups: dict[str, click.Group] = {}
     for name, (mod_path, attr) in reg._EXTERNAL_CMD_MAP.items():
         try:
             group = typer.main.get_command(getattr(importlib.import_module(mod_path), attr))
         except Exception:  # pragma: no cover — an uninstalled optional dep
+            continue
+        # `navig links` without navig-bookmarks answers EVERY subcommand with the install
+        # hint, so its empty command list says nothing about which hints are valid.
+        if isinstance(group, links_alias._MissingPluginGroup):
             continue
         if is_group(group):
             groups[name] = group

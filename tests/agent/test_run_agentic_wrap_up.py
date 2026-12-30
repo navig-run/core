@@ -54,6 +54,12 @@ class _Registry:
         self.dispatched.append((name, args))
         return "company-space: 12 reports, revenue snapshot 2026-12-06"
 
+    def get_entry(self, name):
+        """The real browser tool's declarations; the scripted tools declare nothing."""
+        from navig.agent.tools.browser_tools import BrowserTool
+
+        return SimpleNamespace(tool_ref=BrowserTool()) if name == BrowserTool.name else None
+
 
 class _ScriptedClient:
     """Serves one scripted response per ``complete()`` call and records requests."""
@@ -263,7 +269,7 @@ async def test_looking_at_a_page_again_is_not_a_loop(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_browser_call_repeated_without_end_still_stops(monkeypatch):
     from navig.agent.conv import ConversationalAgent
-    from navig.agent.conv.agent import _BROWSER_REPEATS_ALLOWED
+    from navig.agent.tools.browser_tools import BrowserTool
 
     client = _ScriptedClient([_look_turn() for _ in range(20)])
     _install(monkeypatch, client)
@@ -272,4 +278,4 @@ async def test_a_browser_call_repeated_without_end_still_stops(monkeypatch):
     await agent.run_agentic(message=MESSAGE)
 
     assert agent.last_run_incomplete == "duplicate_loop"
-    assert len(client.requests) == _BROWSER_REPEATS_ALLOWED + 2
+    assert len(client.requests) == BrowserTool.repeats_allowed + 2

@@ -1,6 +1,6 @@
 # NAVIG Command Reference
 
-_Generated 2026-12-27T20:40:55.042370+00:00_
+_Generated 2026-12-29T16:24:57.002398+00:00_
 
 ## `navig action add`
 **Status:** `stable` · **Since:** 
@@ -1130,6 +1130,14 @@ Skill id, running server, dispatch backend, tunnel — one table.
 navig alexa status
 ```
 
+## `navig alexa tell`
+**Status:** `stable` · **Since:** 
+Give Alexa a command in words, in the language your Echo speaks.
+**Examples:**
+```sh
+navig alexa tell
+```
+
 ## `navig alexa test`
 **Status:** `stable` · **Since:** 
 Run one utterance through the handler locally and print the Alexa response JSON.
@@ -1224,6 +1232,22 @@ Run one utterance through the handler locally and print the Dialogs response.
 **Examples:**
 ```sh
 navig alice test
+```
+
+## `navig android brightness`
+**Status:** `stable` · **Since:** 
+Read or set the panel brightness setting (no effect on a TV's HDMI output).
+**Examples:**
+```sh
+navig android brightness
+```
+
+## `navig android clear`
+**Status:** `stable` · **Since:** 
+Erase one app's data and cache (pm clear) — sign-ins and settings are lost.
+**Examples:**
+```sh
+navig android clear
 ```
 
 ## `navig android connect`
@@ -1384,6 +1408,14 @@ Force-stop an app.
 **Examples:**
 ```sh
 navig android stop
+```
+
+## `navig android tcpip`
+**Status:** `stable` · **Since:** 
+Switch a USB-connected device to wireless ADB and connect to it.
+**Examples:**
+```sh
+navig android tcpip
 ```
 
 ## `navig android wake`
@@ -2114,6 +2146,22 @@ navig audio loop
 navig audio loudness
 ```
 
+## `navig audio lyrics find`
+**Status:** `stable` · **Since:** 
+Listen to recordings (locally, cached) and report which share phrases with a lyric.
+**Examples:**
+```sh
+navig audio lyrics find
+```
+
+## `navig audio lyrics transcribe`
+**Status:** `stable` · **Since:** 
+Write <track>.transcript.md with each line marked by how far it can be trusted.
+**Examples:**
+```sh
+navig audio lyrics transcribe
+```
+
 ## `navig audio master`
 **Status:** `stable` · **Since:** 
 🎚️ Mix a vocal over a beat and master it — a finished song at a measured loudness.
@@ -2128,6 +2176,14 @@ navig audio master
 **Examples:**
 ```sh
 navig audio match
+```
+
+## `navig audio merge`
+**Status:** `stable` · **Since:** 
+📚 Join split audio (audiobook chapters) losslessly, in natural order. Parts are kept.
+**Examples:**
+```sh
+navig audio merge
 ```
 
 ## `navig audio plan`
@@ -2688,6 +2744,70 @@ Record one or more measurements for a day.
 **Examples:**
 ```sh
 navig body log
+```
+
+## `navig body meds add`
+**Status:** `stable` · **Since:** 
+Add a medicine.
+**Examples:**
+```sh
+navig body meds add
+```
+
+## `navig body meds expiring`
+**Status:** `stable` · **Since:** 
+Show what has expired or is about to.
+**Examples:**
+```sh
+navig body meds expiring
+```
+
+## `navig body meds find`
+**Status:** `stable` · **Since:** 
+Search by name or symptom. Expired matches are listed apart.
+**Examples:**
+```sh
+navig body meds find
+```
+
+## `navig body meds info`
+**Status:** `stable` · **Since:** 
+Show everything recorded for one medicine.
+**Examples:**
+```sh
+navig body meds info
+```
+
+## `navig body meds list`
+**Status:** `stable` · **Since:** 
+List everything, soonest to expire first.
+**Examples:**
+```sh
+navig body meds list
+```
+
+## `navig body meds remove`
+**Status:** `stable` · **Since:** 
+Delete an entry.
+**Examples:**
+```sh
+navig body meds remove
+```
+
+## `navig body meds stats`
+**Status:** `stable` · **Since:** 
+Count entries by expiry state.
+**Examples:**
+```sh
+navig body meds stats
+```
+
+## `navig body meds use`
+**Status:** `stable` · **Since:** 
+Take from the stock of one medicine.
+**Examples:**
+```sh
+navig body meds use
 ```
 
 ## `navig body today`
@@ -3386,6 +3506,14 @@ Disconnect NAVIG's session but LEAVE the browser open (port stays on).
 navig cdp detach
 ```
 
+## `navig cdp do`
+**Status:** `stable` · **Since:** 
+Have NAVIG do something in a NAVIG Browser window of its own, live, beside yours.
+**Examples:**
+```sh
+navig cdp do
+```
+
 ## `navig cdp download`
 **Status:** `stable` · **Since:** 
 Capture a file download from the page and save it (with its SHA-256).
@@ -3648,6 +3776,46 @@ Type text into the focused element.
 **Examples:**
 ```sh
 navig cdp type
+```
+
+## `navig cdp userscript disable`
+**Status:** `stable` · **Since:** 
+Switch a script off (its code and data stay).
+**Examples:**
+```sh
+navig cdp userscript disable
+```
+
+## `navig cdp userscript enable`
+**Status:** `stable` · **Since:** 
+Switch a script on.
+**Examples:**
+```sh
+navig cdp userscript enable
+```
+
+## `navig cdp userscript export`
+**Status:** `stable` · **Since:** 
+Save scripts' code to files.
+**Examples:**
+```sh
+navig cdp userscript export
+```
+
+## `navig cdp userscript install`
+**Status:** `stable` · **Since:** 
+Open Tampermonkey's install page for a file; you press Install there.
+**Examples:**
+```sh
+navig cdp userscript install
+```
+
+## `navig cdp userscript list`
+**Status:** `stable` · **Since:** 
+Installed scripts: on or off, version, name.
+**Examples:**
+```sh
+navig cdp userscript list
 ```
 
 ## `navig cdp vitals`
@@ -5066,6 +5234,198 @@ Show mode, index freshness, scan pace, proposals and publish policy.
 navig creative status
 ```
 
+## `navig credsearch`
+**Status:** `stable` · **Since:** 
+Run navig credsearch
+**Examples:**
+```sh
+navig credsearch
+```
+
+## `navig credsearch add`
+**Status:** `stable` · **Since:** 
+Import files, archives or whole directories into the encrypted corpus.
+**Examples:**
+```sh
+navig credsearch add
+```
+
+## `navig credsearch backup`
+**Status:** `stable` · **Since:** 
+Consistent, encrypted, verified copy of the container (VACUUM INTO).
+**Examples:**
+```sh
+navig credsearch backup
+```
+
+## `navig credsearch check`
+**Status:** `stable` · **Since:** 
+Is this identity, domain or credential present — and how exposed is it?
+**Examples:**
+```sh
+navig credsearch check
+```
+
+## `navig credsearch compact`
+**Status:** `stable` · **Since:** 
+Recompress, vacuum, rebuild the Bloom filter — then prove the data is equivalent.
+**Examples:**
+```sh
+navig credsearch compact
+```
+
+## `navig credsearch doctor`
+**Status:** `stable` · **Since:** 
+Diagnose driver, cipher, key sources, permissions, archive backends, config.
+**Examples:**
+```sh
+navig credsearch doctor
+```
+
+## `navig credsearch exposure`
+**Status:** `stable` · **Since:** 
+Aggregated defensive intelligence: counts, reuse, timeline, remediation order.
+**Examples:**
+```sh
+navig credsearch exposure
+```
+
+## `navig credsearch init`
+**Status:** `stable` · **Since:** 
+Create a new encrypted container and apply the schema.
+**Examples:**
+```sh
+navig credsearch init
+```
+
+## `navig credsearch jobs list`
+**Status:** `stable` · **Since:** 
+Every import job with its progress and failure reason.
+**Examples:**
+```sh
+navig credsearch jobs list
+```
+
+## `navig credsearch jobs resume`
+**Status:** `stable` · **Since:** 
+Resume an interrupted job from its last verified checkpoint.
+**Examples:**
+```sh
+navig credsearch jobs resume
+```
+
+## `navig credsearch jobs show`
+**Status:** `stable` · **Since:** 
+One job: its counters and its checkpoints.
+**Examples:**
+```sh
+navig credsearch jobs show
+```
+
+## `navig credsearch key rotate`
+**Status:** `stable` · **Since:** 
+Rekey the container. Separate from `lock`: the key itself changes.
+**Examples:**
+```sh
+navig credsearch key rotate
+```
+
+## `navig credsearch lock`
+**Status:** `stable` · **Since:** 
+Close the container cleanly and (by default) forget its key.
+**Examples:**
+```sh
+navig credsearch lock
+```
+
+## `navig credsearch rebuild-bloom`
+**Status:** `stable` · **Since:** 
+Build the persistent Bloom filter used for fast negative lookups.
+**Examples:**
+```sh
+navig credsearch rebuild-bloom
+```
+
+## `navig credsearch report`
+**Status:** `stable` · **Since:** 
+Write a redacted report for a client, an incident, or the record.
+**Examples:**
+```sh
+navig credsearch report
+```
+
+## `navig credsearch search`
+**Status:** `stable` · **Since:** 
+Structured search over the indexed corpus. Every term is a bound parameter.
+**Examples:**
+```sh
+navig credsearch search
+```
+
+## `navig credsearch sources classify`
+**Status:** `stable` · **Since:** 
+Show why a source was classified the way it was (recorded evidence).
+**Examples:**
+```sh
+navig credsearch sources classify
+```
+
+## `navig credsearch sources list`
+**Status:** `stable` · **Since:** 
+The breach library, filtered.
+**Examples:**
+```sh
+navig credsearch sources list
+```
+
+## `navig credsearch sources show`
+**Status:** `stable` · **Since:** 
+One source: classification, confidence, evidence, tags, counts.
+**Examples:**
+```sh
+navig credsearch sources show
+```
+
+## `navig credsearch sources tag`
+**Status:** `stable` · **Since:** 
+Add or remove a manual tag on a source. Manual tags win over auto-classification.
+**Examples:**
+```sh
+navig credsearch sources tag
+```
+
+## `navig credsearch stats`
+**Status:** `stable` · **Since:** 
+Corpus statistics: what was imported, what it contains, how it is classified.
+**Examples:**
+```sh
+navig credsearch stats
+```
+
+## `navig credsearch status`
+**Status:** `stable` · **Since:** 
+Container status: location, encryption, counts, storage, last import.
+**Examples:**
+```sh
+navig credsearch status
+```
+
+## `navig credsearch unlock`
+**Status:** `stable` · **Since:** 
+Verify a passphrase and (optionally) store it for later commands.
+**Examples:**
+```sh
+navig credsearch unlock
+```
+
+## `navig credsearch verify`
+**Status:** `stable` · **Since:** 
+Encrypted-DB integrity, referential integrity, FTS consistency, sidecars.
+**Examples:**
+```sh
+navig credsearch verify
+```
+
 ## `navig cron`
 **Status:** `stable` · **Since:** 
 Run navig cron
@@ -5672,12 +6032,92 @@ List registered dev domains and their live status.
 navig devhost list
 ```
 
+## `navig devhost preview deploy`
+**Status:** `stable` · **Since:** 
+Build a commit and switch the preview to it; a build that does not answer is switched back.
+**Examples:**
+```sh
+navig devhost preview deploy
+```
+
+## `navig devhost preview history`
+**Status:** `stable` · **Since:** 
+Deploys of one app, newest first.
+**Examples:**
+```sh
+navig devhost preview history
+```
+
+## `navig devhost preview rollback`
+**Status:** `stable` · **Since:** 
+Serve the good build deployed before the live one.
+**Examples:**
+```sh
+navig devhost preview rollback
+```
+
+## `navig devhost preview status`
+**Status:** `stable` · **Since:** 
+The live build of each app and whether it answers.
+**Examples:**
+```sh
+navig devhost preview status
+```
+
 ## `navig devhost remove`
 **Status:** `stable` · **Since:** 
 Remove a dev domain: hosts entry + cert + registry record.
 **Examples:**
 ```sh
 navig devhost remove
+```
+
+## `navig devhost server doctor`
+**Status:** `stable` · **Since:** 
+Check systemd, units, listeners, time boxes and memory.
+**Examples:**
+```sh
+navig devhost server doctor
+```
+
+## `navig devhost server down`
+**Status:** `stable` · **Since:** 
+Stop an app's units.
+**Examples:**
+```sh
+navig devhost server down
+```
+
+## `navig devhost server logs`
+**Status:** `stable` · **Since:** 
+The running unit's journal.
+**Examples:**
+```sh
+navig devhost server logs
+```
+
+## `navig devhost server reap`
+**Status:** `stable` · **Since:** 
+Stop servers past their time box (run it from a timer).
+**Examples:**
+```sh
+navig devhost server reap
+```
+
+## `navig devhost server status`
+**Status:** `stable` · **Since:** 
+What runs, on which port, using how much memory, for how much longer.
+**Examples:**
+```sh
+navig devhost server status
+```
+
+## `navig devhost server up`
+**Status:** `stable` · **Since:** 
+Start a dev server and wait until it listens.
+**Examples:**
+```sh
+navig devhost server up
 ```
 
 ## `navig devhost status`
@@ -5742,6 +6182,14 @@ Send an HTTP request and read the full response (the repeater).
 **Examples:**
 ```sh
 navig devnet http
+```
+
+## `navig devnet qualify`
+**Status:** `stable` · **Since:** 
+Rank public websites by observed gaps: HTTPS, certificate, headers, legal pages, speed.
+**Examples:**
+```sh
+navig devnet qualify
 ```
 
 ## `navig devnet ssl`
@@ -6000,6 +6448,70 @@ Which Discord identities are set up, and whether their tokens still work.
 navig discord status
 ```
 
+## `navig disk`
+**Status:** `stable` · **Since:** 
+Disks, volumes and free space at a glance (SMART on NVMe).
+**Examples:**
+```sh
+navig disk
+```
+
+## `navig disk health`
+**Status:** `stable` · **Since:** 
+Full SMART report: temperature, wear, power-on hours, errors, verdict.
+**Examples:**
+```sh
+navig disk health
+```
+
+## `navig disk list`
+**Status:** `stable` · **Since:** 
+Physical disks only (model, size, bus, health, SMART verdict).
+**Examples:**
+```sh
+navig disk list
+```
+
+## `navig disk move`
+**Status:** `stable` · **Since:** 
+Move a file or folder; the original goes only after the copy is verified.
+**Examples:**
+```sh
+navig disk move
+```
+
+## `navig disk restore`
+**Status:** `stable` · **Since:** 
+Put a moved or trashed item back; with no argument, list what can be restored.
+**Examples:**
+```sh
+navig disk restore
+```
+
+## `navig disk trash`
+**Status:** `stable` · **Since:** 
+Move to a recoverable trash on the same volume, with a restore log.
+**Examples:**
+```sh
+navig disk trash
+```
+
+## `navig disk tree`
+**Status:** `stable` · **Since:** 
+Size of each folder below PATH; --exact gives the real, hard-link-aware total.
+**Examples:**
+```sh
+navig disk tree
+```
+
+## `navig disk volumes`
+**Status:** `stable` · **Since:** 
+Volumes with size, free space and used percentage (busiest first).
+**Examples:**
+```sh
+navig disk volumes
+```
+
 ## `navig dispatch send`
 **Status:** `stable` · **Since:** 
 Send a message through the unified messaging layer.
@@ -6022,6 +6534,54 @@ List active conversation threads.
 **Examples:**
 ```sh
 navig dispatch threads
+```
+
+## `navig display`
+**Status:** `stable` · **Since:** 
+Show every monitor and its current brightness.
+**Examples:**
+```sh
+navig display
+```
+
+## `navig display bright`
+**Status:** `stable` · **Since:** 
+Make monitors brighter — an exact level, a step, or the default 20-point step.
+**Examples:**
+```sh
+navig display bright
+```
+
+## `navig display dim`
+**Status:** `stable` · **Since:** 
+Make monitors darker — an exact level, a step, or the default 20-point step.
+**Examples:**
+```sh
+navig display dim
+```
+
+## `navig display list`
+**Status:** `stable` · **Since:** 
+List connected monitors and their brightness.
+**Examples:**
+```sh
+navig display list
+```
+
+## `navig display restore`
+**Status:** `stable` · **Since:** 
+Put back the brightness saved before the first change.
+**Examples:**
+```sh
+navig display restore
+```
+
+## `navig display set`
+**Status:** `stable` · **Since:** 
+Set every selected monitor to an exact brightness.
+**Examples:**
+```sh
+navig display set
 ```
 
 ## `navig distribution adapters`
@@ -6856,6 +7416,14 @@ Run self-diagnostics on the NAVIG installation.
 navig doctor
 ```
 
+## `navig doctor claude-json`
+**Status:** `stable` · **Since:** 
+Find duplicate keys in ~/.claude.json that silently hide project history.
+**Examples:**
+```sh
+navig doctor claude-json
+```
+
 ## `navig doctor clean-path`
 **Status:** `stable` · **Since:** 
 Prune non-existent and duplicate directories from the persistent user PATH (Windows).
@@ -6878,6 +7446,46 @@ Report whether NAVIG can develop, test, build and publish with this workstation 
 **Examples:**
 ```sh
 navig doctor remote-dev
+```
+
+## `navig domain-audit audit`
+**Status:** `stable` · **Since:** 
+Run a full passive audit and store it.
+**Examples:**
+```sh
+navig domain-audit audit
+```
+
+## `navig domain-audit explain`
+**Status:** `stable` · **Since:** 
+Print the scoring rubric: weights and the reason each criterion exists.
+**Examples:**
+```sh
+navig domain-audit explain
+```
+
+## `navig domain-audit history`
+**Status:** `stable` · **Since:** 
+Score over time for one domain.
+**Examples:**
+```sh
+navig domain-audit history
+```
+
+## `navig domain-audit score`
+**Status:** `stable` · **Since:** 
+Recompute the rubric from a stored run (pure, no network).
+**Examples:**
+```sh
+navig domain-audit score
+```
+
+## `navig domain-audit show`
+**Status:** `stable` · **Since:** 
+Read back the latest stored audit (no network).
+**Examples:**
+```sh
+navig domain-audit show
 ```
 
 ## `navig download analyse`
@@ -7872,6 +8480,86 @@ Generate and refine a new automation workflow (YAML).
 navig evolve workflow
 ```
 
+## `navig exif copy`
+**Status:** `stable` · **Since:** 
+Copy every tag from one file onto another.
+**Examples:**
+```sh
+navig exif copy
+```
+
+## `navig exif erase`
+**Status:** `stable` · **Since:** 
+Erase selected metadata families (all, gps, exif, xmp, author, dates).
+**Examples:**
+```sh
+navig exif erase
+```
+
+## `navig exif export`
+**Status:** `stable` · **Since:** 
+Dump every tag as JSON (the 'export catalogue' side of an editor).
+**Examples:**
+```sh
+navig exif export
+```
+
+## `navig exif fix`
+**Status:** `stable` · **Since:** 
+Batch-clean a folder (dry run unless --apply).
+**Examples:**
+```sh
+navig exif fix
+```
+
+## `navig exif read`
+**Status:** `stable` · **Since:** 
+Read every metadata tag (not just the risky ones) — the viewer.
+**Examples:**
+```sh
+navig exif read
+```
+
+## `navig exif rules`
+**Status:** `stable` · **Since:** 
+Show the share-safety policy presets.
+**Examples:**
+```sh
+navig exif rules
+```
+
+## `navig exif scan`
+**Status:** `stable` · **Since:** 
+Report metadata that can identify place, device or author.
+**Examples:**
+```sh
+navig exif scan
+```
+
+## `navig exif set`
+**Status:** `stable` · **Since:** 
+Write or replace metadata tags (the editor).
+**Examples:**
+```sh
+navig exif set
+```
+
+## `navig exif status`
+**Status:** `stable` · **Since:** 
+Which metadata back-end is active on this machine.
+**Examples:**
+```sh
+navig exif status
+```
+
+## `navig exif strip`
+**Status:** `stable` · **Since:** 
+Write metadata-free copies (or clean in place). Never deletes the source.
+**Examples:**
+```sh
+navig exif strip
+```
+
 ## `navig explore`
 **Status:** `stable` · **Since:** 
 Explore & organize any folder in a local web UI.
@@ -7936,6 +8624,38 @@ navig explore dedup
 navig explore gallery
 ```
 
+## `navig explore images convert`
+**Status:** `stable` · **Since:** 
+Write converted copies; metadata is kept unless --strip-metadata.
+**Examples:**
+```sh
+navig explore images convert
+```
+
+## `navig explore images optimize`
+**Status:** `stable` · **Since:** 
+Write smaller copies with identical pixels and metadata.
+**Examples:**
+```sh
+navig explore images optimize
+```
+
+## `navig explore integrity repair`
+**Status:** `stable` · **Since:** 
+Recover embedded JPEGs, fused videos and wrong extensions as copies; originals are only read.
+**Examples:**
+```sh
+navig explore integrity repair
+```
+
+## `navig explore integrity scan`
+**Status:** `stable` · **Since:** 
+Check photos and videos. Exit 1 when something is damaged. Read-only apart from the resume log.
+**Examples:**
+```sh
+navig explore integrity scan
+```
+
 ## `navig explore merge-episode`
 **Status:** `stable` · **Since:** 
 🎬 Merge an episode's clips into one lossless RAW file (MPEG-TS concat; skips corrupt clips).
@@ -7944,12 +8664,52 @@ navig explore gallery
 navig explore merge-episode
 ```
 
+## `navig explore ocr`
+**Status:** `stable` · **Since:** 
+🔤 Read the text in pictures with the local Tesseract.
+**Examples:**
+```sh
+navig explore ocr
+```
+
 ## `navig explore open`
 **Status:** `stable` · **Since:** 
 🔎 Browse & organize a folder in the local web UI (the default for `navig explore <folder>`).
 **Examples:**
 ```sh
 navig explore open
+```
+
+## `navig explore pdf compress`
+**Status:** `stable` · **Since:** 
+Lossless compression into a new file; nothing is written when it would not shrink.
+**Examples:**
+```sh
+navig explore pdf compress
+```
+
+## `navig explore pdf from-images`
+**Status:** `stable` · **Since:** 
+One page per image, natural name order.
+**Examples:**
+```sh
+navig explore pdf from-images
+```
+
+## `navig explore pdf merge`
+**Status:** `stable` · **Since:** 
+Join PDFs in natural name order.
+**Examples:**
+```sh
+navig explore pdf merge
+```
+
+## `navig explore pdf split`
+**Status:** `stable` · **Since:** 
+One PDF per page.
+**Examples:**
+```sh
+navig explore pdf split
 ```
 
 ## `navig explore photos arrange`
@@ -9232,6 +9992,14 @@ Print one template: source, prompt, motion (side effects), layout.
 navig generate style show
 ```
 
+## `navig generate symmetry`
+**Status:** `stable` · **Since:** 
+🪞 Symmetrical pictures from your photos: mirrors, kaleidoscopes, planets, tunnels. Local.
+**Examples:**
+```sh
+navig generate symmetry
+```
+
 ## `navig generate tiktok analyse`
 **Status:** `stable` · **Since:** 
 AI markdown briefing of a post (description + best comments combined).
@@ -10464,12 +11232,36 @@ Add (or replace) one device in the inventory.
 navig home add
 ```
 
+## `navig home census`
+**Status:** `stable` · **Since:** 
+Every device: inventory, router leases and ARP merged into one table.
+**Examples:**
+```sh
+navig home census
+```
+
 ## `navig home climate`
 **Status:** `stable` · **Since:** 
 Set one climate field: temp <n>, mode <m>, fan <f>.
 **Examples:**
 ```sh
 navig home climate
+```
+
+## `navig home connect`
+**Status:** `stable` · **Since:** 
+Connect a brand and add its devices. Secrets are asked for, never typed as options.
+**Examples:**
+```sh
+navig home connect
+```
+
+## `navig home find`
+**Status:** `stable` · **Since:** 
+Find home devices on every network this machine is on, and add the ready ones.
+**Examples:**
+```sh
+navig home find
 ```
 
 ## `navig home import`
@@ -10624,6 +11416,22 @@ SSIDs, bands, security and subnets the Livebox serves — never a key.
 navig home router networks
 ```
 
+## `navig home router status`
+**Status:** `stable` · **Since:** 
+Router model, firmware, uptime and internet link.
+**Examples:**
+```sh
+navig home router status
+```
+
+## `navig home router wifi-key`
+**Status:** `stable` · **Since:** 
+Your own router's Wi-Fi keys, masked unless --reveal.
+**Examples:**
+```sh
+navig home router wifi-key
+```
+
 ## `navig home scan`
 **Status:** `stable` · **Since:** 
 Discover every reachable LAN, read-only: never writes the inventory.
@@ -10634,7 +11442,7 @@ navig home scan
 
 ## `navig home scene list`
 **Status:** `stable` · **Since:** 
-Scenes defined in ~/.navig/home/scenes.yaml.
+Your scenes, and the ready-made ones for your devices.
 **Examples:**
 ```sh
 navig home scene list
@@ -10736,6 +11544,14 @@ Poll the house and announce meaningful changes. Ctrl+C stops it.
 navig home watch
 ```
 
+## `navig home why`
+**Status:** `stable` · **Since:** 
+What each source says about one address.
+**Examples:**
+```sh
+navig home why
+```
+
 ## `navig home wifi adapters`
 **Status:** `stable` · **Since:** 
 List wireless interfaces and say honestly whether monitor mode is possible.
@@ -10782,6 +11598,38 @@ Classify nearby devices from probe/beacon IEs with tshark (evidence + confidence
 **Examples:**
 ```sh
 navig home wifi fingerprint
+```
+
+## `navig home wifi guest devices`
+**Status:** `stable` · **Since:** 
+Ping-sweep the attached guest subnet: address, MAC, vendor, name.
+**Examples:**
+```sh
+navig home wifi guest devices
+```
+
+## `navig home wifi guest down`
+**Status:** `stable` · **Since:** 
+Remove the guest interface, its firewall rules and its boot service from the host.
+**Examples:**
+```sh
+navig home wifi guest down
+```
+
+## `navig home wifi guest status`
+**Status:** `stable` · **Since:** 
+Is the guest interface attached, firewalled and kept across reboots?
+**Examples:**
+```sh
+navig home wifi guest status
+```
+
+## `navig home wifi guest up`
+**Status:** `stable` · **Since:** 
+Attach the interface, firewalled; the host's default route is not changed.
+**Examples:**
+```sh
+navig home wifi guest up
 ```
 
 ## `navig home wifi heatmap`
@@ -11619,12 +12467,36 @@ Pull (or list) iOS crash reports.
 navig ios crashlogs
 ```
 
+## `navig ios devmode`
+**Status:** `stable` · **Since:** 
+Developer Mode: show it, or enable it (enabling reboots the device).
+**Examples:**
+```sh
+navig ios devmode
+```
+
 ## `navig ios dfu`
 **Status:** `stable` · **Since:** 
 Guide entering DFU mode (button timing is physical — can't be automated).
 **Examples:**
 ```sh
 navig ios dfu
+```
+
+## `navig ios health`
+**Status:** `stable` · **Since:** 
+Battery wear: cycles, design vs full-charge capacity, health %.
+**Examples:**
+```sh
+navig ios health
+```
+
+## `navig ios info`
+**Status:** `stable` · **Since:** 
+Your paired iPhone/iPad: model, iOS build, activation (identifiers masked).
+**Examples:**
+```sh
+navig ios info
 ```
 
 ## `navig ios instruments`
@@ -11653,7 +12525,7 @@ navig ios recovery
 
 ## `navig ios syslog`
 **Status:** `stable` · **Since:** 
-Stream live iOS syslog (Ctrl-C to stop).
+Stream live iOS syslog, or capture a bounded slice with --seconds.
 **Examples:**
 ```sh
 navig ios syslog
@@ -11713,6 +12585,198 @@ Kill processes by group, by name, or by exact PID (cross-platform).
 **Examples:**
 ```sh
 navig kill
+```
+
+## `navig leaks`
+**Status:** `stable` · **Since:** 
+Run navig leaks
+**Examples:**
+```sh
+navig leaks
+```
+
+## `navig leaks add`
+**Status:** `stable` · **Since:** 
+Import files, archives or whole directories into the encrypted corpus.
+**Examples:**
+```sh
+navig leaks add
+```
+
+## `navig leaks backup`
+**Status:** `stable` · **Since:** 
+Consistent, encrypted, verified copy of the container (VACUUM INTO).
+**Examples:**
+```sh
+navig leaks backup
+```
+
+## `navig leaks check`
+**Status:** `stable` · **Since:** 
+Is this identity, domain or credential present — and how exposed is it?
+**Examples:**
+```sh
+navig leaks check
+```
+
+## `navig leaks compact`
+**Status:** `stable` · **Since:** 
+Recompress, vacuum, rebuild the Bloom filter — then prove the data is equivalent.
+**Examples:**
+```sh
+navig leaks compact
+```
+
+## `navig leaks doctor`
+**Status:** `stable` · **Since:** 
+Diagnose driver, cipher, key sources, permissions, archive backends, config.
+**Examples:**
+```sh
+navig leaks doctor
+```
+
+## `navig leaks exposure`
+**Status:** `stable` · **Since:** 
+Aggregated defensive intelligence: counts, reuse, timeline, remediation order.
+**Examples:**
+```sh
+navig leaks exposure
+```
+
+## `navig leaks init`
+**Status:** `stable` · **Since:** 
+Create a new encrypted container and apply the schema.
+**Examples:**
+```sh
+navig leaks init
+```
+
+## `navig leaks jobs list`
+**Status:** `stable` · **Since:** 
+Every import job with its progress and failure reason.
+**Examples:**
+```sh
+navig leaks jobs list
+```
+
+## `navig leaks jobs resume`
+**Status:** `stable` · **Since:** 
+Resume an interrupted job from its last verified checkpoint.
+**Examples:**
+```sh
+navig leaks jobs resume
+```
+
+## `navig leaks jobs show`
+**Status:** `stable` · **Since:** 
+One job: its counters and its checkpoints.
+**Examples:**
+```sh
+navig leaks jobs show
+```
+
+## `navig leaks key rotate`
+**Status:** `stable` · **Since:** 
+Rekey the container. Separate from `lock`: the key itself changes.
+**Examples:**
+```sh
+navig leaks key rotate
+```
+
+## `navig leaks lock`
+**Status:** `stable` · **Since:** 
+Close the container cleanly and (by default) forget its key.
+**Examples:**
+```sh
+navig leaks lock
+```
+
+## `navig leaks rebuild-bloom`
+**Status:** `stable` · **Since:** 
+Build the persistent Bloom filter used for fast negative lookups.
+**Examples:**
+```sh
+navig leaks rebuild-bloom
+```
+
+## `navig leaks report`
+**Status:** `stable` · **Since:** 
+Write a redacted report for a client, an incident, or the record.
+**Examples:**
+```sh
+navig leaks report
+```
+
+## `navig leaks search`
+**Status:** `stable` · **Since:** 
+Structured search over the indexed corpus. Every term is a bound parameter.
+**Examples:**
+```sh
+navig leaks search
+```
+
+## `navig leaks sources classify`
+**Status:** `stable` · **Since:** 
+Show why a source was classified the way it was (recorded evidence).
+**Examples:**
+```sh
+navig leaks sources classify
+```
+
+## `navig leaks sources list`
+**Status:** `stable` · **Since:** 
+The breach library, filtered.
+**Examples:**
+```sh
+navig leaks sources list
+```
+
+## `navig leaks sources show`
+**Status:** `stable` · **Since:** 
+One source: classification, confidence, evidence, tags, counts.
+**Examples:**
+```sh
+navig leaks sources show
+```
+
+## `navig leaks sources tag`
+**Status:** `stable` · **Since:** 
+Add or remove a manual tag on a source. Manual tags win over auto-classification.
+**Examples:**
+```sh
+navig leaks sources tag
+```
+
+## `navig leaks stats`
+**Status:** `stable` · **Since:** 
+Corpus statistics: what was imported, what it contains, how it is classified.
+**Examples:**
+```sh
+navig leaks stats
+```
+
+## `navig leaks status`
+**Status:** `stable` · **Since:** 
+Container status: location, encryption, counts, storage, last import.
+**Examples:**
+```sh
+navig leaks status
+```
+
+## `navig leaks unlock`
+**Status:** `stable` · **Since:** 
+Verify a passphrase and (optionally) store it for later commands.
+**Examples:**
+```sh
+navig leaks unlock
+```
+
+## `navig leaks verify`
+**Status:** `stable` · **Since:** 
+Encrypted-DB integrity, referential integrity, FTS consistency, sidecars.
+**Examples:**
+```sh
+navig leaks verify
 ```
 
 ## `navig ledger`
@@ -11945,6 +13009,38 @@ Compare the deployed edge to the version bundled in this navig release.
 **Examples:**
 ```sh
 navig lighthouse version
+```
+
+## `navig lights ble brightness`
+**Status:** `stable` · **Since:** 
+Send the brightness frame (the scale varies between models).
+**Examples:**
+```sh
+navig lights ble brightness
+```
+
+## `navig lights ble off`
+**Status:** `stable` · **Since:** 
+Send the power-off frame.
+**Examples:**
+```sh
+navig lights ble off
+```
+
+## `navig lights ble on`
+**Status:** `stable` · **Since:** 
+Send the power-on frame.
+**Examples:**
+```sh
+navig lights ble on
+```
+
+## `navig lights ble scan`
+**Status:** `stable` · **Since:** 
+Bluetooth LE devices the host can hear.
+**Examples:**
+```sh
+navig lights ble scan
 ```
 
 ## `navig lights brightness`
@@ -13171,6 +14267,22 @@ Claim a queued mission for this node, run it, and finish it with a receipt.
 navig missions work
 ```
 
+## `navig mobile android brightness`
+**Status:** `stable` · **Since:** 
+Read or set the panel brightness setting (no effect on a TV's HDMI output).
+**Examples:**
+```sh
+navig mobile android brightness
+```
+
+## `navig mobile android clear`
+**Status:** `stable` · **Since:** 
+Erase one app's data and cache (pm clear) — sign-ins and settings are lost.
+**Examples:**
+```sh
+navig mobile android clear
+```
+
 ## `navig mobile android connect`
 **Status:** `stable` · **Since:** 
 adb connect over TCP/IP.
@@ -13331,6 +14443,14 @@ Force-stop an app.
 navig mobile android stop
 ```
 
+## `navig mobile android tcpip`
+**Status:** `stable` · **Since:** 
+Switch a USB-connected device to wireless ADB and connect to it.
+**Examples:**
+```sh
+navig mobile android tcpip
+```
+
 ## `navig mobile android wake`
 **Status:** `stable` · **Since:** 
 Wake the screen (KEYCODE_WAKEUP) — a sleeping TV/phone screenshots black.
@@ -13451,12 +14571,36 @@ Pull (or list) iOS crash reports.
 navig mobile ios crashlogs
 ```
 
+## `navig mobile ios devmode`
+**Status:** `stable` · **Since:** 
+Developer Mode: show it, or enable it (enabling reboots the device).
+**Examples:**
+```sh
+navig mobile ios devmode
+```
+
 ## `navig mobile ios dfu`
 **Status:** `stable` · **Since:** 
 Guide entering DFU mode (button timing is physical — can't be automated).
 **Examples:**
 ```sh
 navig mobile ios dfu
+```
+
+## `navig mobile ios health`
+**Status:** `stable` · **Since:** 
+Battery wear: cycles, design vs full-charge capacity, health %.
+**Examples:**
+```sh
+navig mobile ios health
+```
+
+## `navig mobile ios info`
+**Status:** `stable` · **Since:** 
+Your paired iPhone/iPad: model, iOS build, activation (identifiers masked).
+**Examples:**
+```sh
+navig mobile ios info
 ```
 
 ## `navig mobile ios instruments`
@@ -13485,7 +14629,7 @@ navig mobile ios recovery
 
 ## `navig mobile ios syslog`
 **Status:** `stable` · **Since:** 
-Stream live iOS syslog (Ctrl-C to stop).
+Stream live iOS syslog, or capture a bounded slice with --seconds.
 **Examples:**
 ```sh
 navig mobile ios syslog
@@ -14107,6 +15251,14 @@ Configure the `msstore` CLI from credentials in the vault (or env).
 navig mstore auth
 ```
 
+## `navig mstore competitors`
+**Status:** `stable` · **Since:** 
+What the Store returns for a search: ratings, price, release date. Public pages only.
+**Examples:**
+```sh
+navig mstore competitors
+```
+
 ## `navig mstore configure`
 **Status:** `stable` · **Since:** 
 Write the Store identity (store/identity.json) for an app -- interactive.
@@ -14147,6 +15299,14 @@ Explain how `navig mstore` relates to the menu and the block.
 navig mstore info
 ```
 
+## `navig mstore listing audit`
+**Status:** `stable` · **Since:** 
+Rank apps by the money a weak listing puts at stake. Reads public pages; changes nothing.
+**Examples:**
+```sh
+navig mstore listing audit
+```
+
 ## `navig mstore open`
 **Status:** `stable` · **Since:** 
 Open the Microsoft Partner Center dashboard in a browser.
@@ -14161,6 +15321,14 @@ Build the MSIX by driving the app's scripts/create-msix.ps1.
 **Examples:**
 ```sh
 navig mstore package
+```
+
+## `navig mstore prices`
+**Status:** `stable` · **Since:** 
+The price each market's buyers see, per product. Public pages only.
+**Examples:**
+```sh
+navig mstore prices
 ```
 
 ## `navig mstore publish`
@@ -14201,6 +15369,14 @@ Show the current submission status via the Microsoft Store Developer CLI.
 **Examples:**
 ```sh
 navig mstore status
+```
+
+## `navig mstore window`
+**Status:** `stable` · **Since:** 
+Conversion of a window against the recorded baseline, with a fixed verdict.
+**Examples:**
+```sh
+navig mstore window
 ```
 
 ## `navig music attach`
@@ -14665,6 +15841,14 @@ Send a Markdown file to NAVIG OS and Telegram; nothing opens on this screen.
 **Examples:**
 ```sh
 navig notify document
+```
+
+## `navig notify gate`
+**Status:** `stable` · **Since:** 
+Can a site outage be noticed and reported right now? Exit 1 when it cannot. Changes nothing.
+**Examples:**
+```sh
+navig notify gate
 ```
 
 ## `navig notify incident`
@@ -16067,6 +17251,22 @@ Execute the plan: copy, verify by hash, then quarantine the source.
 navig paperwork apply
 ```
 
+## `navig paperwork declarations`
+**Status:** `stable` · **Since:** 
+Income declarations: what to declare to URSSAF, France Travail and CAF, checked against the bank.
+**Examples:**
+```sh
+navig paperwork declarations
+```
+
+## `navig paperwork declared`
+**Status:** `stable` · **Since:** 
+Record what you declared, so it is checked against the bank from now on. Submits nothing.
+**Examples:**
+```sh
+navig paperwork declared
+```
+
 ## `navig paperwork echeances`
 **Status:** `stable` · **Since:** 
 The deadline radar: what is overdue or due soon, from filed letters and recurrent renewals.
@@ -16115,12 +17315,28 @@ Extract, classify and deduplicate documents into a reviewable plan.
 navig paperwork scan
 ```
 
+## `navig paperwork spend`
+**Status:** `stable` · **Since:** 
+Supplier-invoice totals by vendor and period. Reads only; writes nothing without --out.
+**Examples:**
+```sh
+navig paperwork spend
+```
+
 ## `navig paperwork undo`
 **Status:** `stable` · **Since:** 
 Reverse an apply, restoring every source from the quarantine.
 **Examples:**
 ```sh
 navig paperwork undo
+```
+
+## `navig paperwork unpaid`
+**Status:** `stable` · **Since:** 
+Invoices not recorded as paid, oldest first. Reads the register and changes nothing.
+**Examples:**
+```sh
+navig paperwork unpaid
 ```
 
 ## `navig paths`
@@ -16267,6 +17483,14 @@ Hash cracking (John the Ripper). Local — no network gate.
 navig pentest john
 ```
 
+## `navig pentest leaks`
+**Status:** `stable` · **Since:** 
+Recent ransomware leak-site claims from the public ransomware.live feed.
+**Examples:**
+```sh
+navig pentest leaks
+```
+
 ## `navig pentest nikto`
 **Status:** `stable` · **Since:** 
 Web server vulnerability scan (nikto). GATED.
@@ -16281,6 +17505,14 @@ Run nuclei template checks. GATED — requires an authorized engagement.
 **Examples:**
 ```sh
 navig pentest nuclei
+```
+
+## `navig pentest onion-search`
+**Status:** `stable` · **Since:** 
+Text search on an onion index through local Tor. Lists links, opens none.
+**Examples:**
+```sh
+navig pentest onion-search
 ```
 
 ## `navig pentest osint`
@@ -17251,6 +18483,102 @@ Test configured proactive sources.
 navig proactive test
 ```
 
+## `navig proc audit`
+**Status:** `stable` · **Since:** 
+Unsigned processes, risky locations, listening ports, startup gaps.
+**Examples:**
+```sh
+navig proc audit
+```
+
+## `navig proc capture`
+**Status:** `stable` · **Since:** 
+Live process, network, file and registry events — the Procmon replacement.
+**Examples:**
+```sh
+navig proc capture
+```
+
+## `navig proc diff`
+**Status:** `stable` · **Since:** 
+What changed between two snapshots.
+**Examples:**
+```sh
+navig proc diff
+```
+
+## `navig proc explain`
+**Status:** `stable` · **Since:** 
+Everything known about one process: path, chain, signature, connections.
+**Examples:**
+```sh
+navig proc explain
+```
+
+## `navig proc ports`
+**Status:** `stable` · **Since:** 
+Live TCP/UDP connections and the process that owns each.
+**Examples:**
+```sh
+navig proc ports
+```
+
+## `navig proc reap`
+**Status:** `stable` · **Since:** 
+Stop leftover wrappers: matching processes with no child and no CPU activity.
+**Examples:**
+```sh
+navig proc reap
+```
+
+## `navig proc snapshot`
+**Status:** `stable` · **Since:** 
+Write a diffable snapshot of processes, connections and startup.
+**Examples:**
+```sh
+navig proc snapshot
+```
+
+## `navig proc startup`
+**Status:** `stable` · **Since:** 
+Autostart inventory: Run keys, Startup folders, services, scheduled tasks.
+**Examples:**
+```sh
+navig proc startup
+```
+
+## `navig proc status`
+**Status:** `stable` · **Since:** 
+Which collection backends are available on this machine.
+**Examples:**
+```sh
+navig proc status
+```
+
+## `navig proc top`
+**Status:** `stable` · **Since:** 
+Process table with CPU, memory, threads and owner.
+**Examples:**
+```sh
+navig proc top
+```
+
+## `navig proc trend`
+**Status:** `stable` · **Since:** 
+What has been growing on this machine, and which program is doing it.
+**Examples:**
+```sh
+navig proc trend
+```
+
+## `navig proc watch`
+**Status:** `stable` · **Since:** 
+Live process + network activity (Procmon-lite, no file/registry).
+**Examples:**
+```sh
+navig proc watch
+```
+
 ## `navig procs`
 **Status:** `stable` · **Since:** 
 Show which project each process belongs to, with memory and owner (read-only).
@@ -18035,6 +19363,14 @@ Show who holds the main-checkout agent lock.
 navig repo lock status
 ```
 
+## `navig repo maintain`
+**Status:** `stable` · **Since:** 
+Bundle a repository, verify and copy the bundle, then compact it safely.
+**Examples:**
+```sh
+navig repo maintain
+```
+
 ## `navig repo new`
 **Status:** `stable` · **Since:** 
 Create an isolated worktree under .dev/worktrees/ for a parallel session.
@@ -18517,7 +19853,7 @@ navig server-template
 
 ## `navig server-template disable`
 **Status:** `stable` · **Since:** 
-Disable an template for a specific server.
+Disable a template for a specific server.
 **Examples:**
 ```sh
 navig server-template disable
@@ -18525,7 +19861,7 @@ navig server-template disable
 
 ## `navig server-template enable`
 **Status:** `stable` · **Since:** 
-Enable an template for a specific server.
+Enable a template for a specific server.
 **Examples:**
 ```sh
 navig server-template enable
@@ -18533,7 +19869,7 @@ navig server-template enable
 
 ## `navig server-template init`
 **Status:** `stable` · **Since:** 
-Manually initialize an template for a server.
+Manually initialize a template for a server.
 **Examples:**
 ```sh
 navig server-template init
@@ -18657,6 +19993,14 @@ Every Claude Code session mounted in VS Code, with its working state.
 **Examples:**
 ```sh
 navig sessions list
+```
+
+## `navig sessions repath`
+**Status:** `stable` · **Since:** 
+Make AI chat history follow a project folder that moved.
+**Examples:**
+```sh
+navig sessions repath
 ```
 
 ## `navig settings`
@@ -19235,12 +20579,28 @@ List installed software packages.
 navig software list
 ```
 
+## `navig software remove`
+**Status:** `stable` · **Since:** 
+Uninstall programs silently. A name that fits several programs removes nothing.
+**Examples:**
+```sh
+navig software remove
+```
+
 ## `navig software search`
 **Status:** `stable` · **Since:** 
 Search installed packages by name.
 **Examples:**
 ```sh
 navig software search
+```
+
+## `navig software update`
+**Status:** `stable` · **Since:** 
+Upgrade through winget. Without --apply it lists the pending upgrades.
+**Examples:**
+```sh
+navig software update
 ```
 
 ## `navig space`
@@ -19475,12 +20835,28 @@ Give a space a new id — manifest, registry and the active-space pointer togeth
 navig space rename
 ```
 
+## `navig space search`
+**Status:** `stable` · **Since:** 
+Search the documents of every space at once, from anywhere.
+**Examples:**
+```sh
+navig space search
+```
+
 ## `navig space switch`
 **Status:** `stable` · **Since:** 
 Activate a space — binds the agent's working directory to the workshop.
 **Examples:**
 ```sh
 navig space switch
+```
+
+## `navig space sync`
+**Status:** `stable` · **Since:** 
+Sync a space both ways with the machine that owns it (over SSH).
+**Examples:**
+```sh
+navig space sync
 ```
 
 ## `navig space unfold`
@@ -19915,12 +21291,108 @@ Re-read the registry and check that the change is still in place.
 navig system context-menu verify
 ```
 
+## `navig system freeze arm`
+**Status:** `stable` · **Since:** 
+Make the next hard freeze diagnosable: keyboard crash dump plus capture at boot.
+**Examples:**
+```sh
+navig system freeze arm
+```
+
+## `navig system freeze capture`
+**Status:** `stable` · **Since:** 
+Write a report of shutdowns, hardware errors, dumps and recent system errors.
+**Examples:**
+```sh
+navig system freeze capture
+```
+
 ## `navig system info`
 **Status:** `stable` · **Since:** 
 Show detailed system information.
 **Examples:**
 ```sh
 navig system info
+```
+
+## `navig system junk`
+**Status:** `stable` · **Since:** 
+Measure temporary files and caches, and delete them with --apply.
+**Examples:**
+```sh
+navig system junk
+```
+
+## `navig system perf`
+**Status:** `stable` · **Since:** 
+Show the speed settings and what each one is now. Changes nothing.
+**Examples:**
+```sh
+navig system perf
+```
+
+## `navig system perf apply`
+**Status:** `stable` · **Since:** 
+Switch the speed settings on. The old values are kept for 'revert'.
+**Examples:**
+```sh
+navig system perf apply
+```
+
+## `navig system perf revert`
+**Status:** `stable` · **Since:** 
+Put back exactly what 'apply' changed.
+**Examples:**
+```sh
+navig system perf revert
+```
+
+## `navig system startup`
+**Status:** `stable` · **Since:** 
+See and choose which programs start with Windows.
+**Examples:**
+```sh
+navig system startup
+```
+
+## `navig system startup list`
+**Status:** `stable` · **Since:** 
+List programs that start with Windows.
+**Examples:**
+```sh
+navig system startup list
+```
+
+## `navig system startup off`
+**Status:** `stable` · **Since:** 
+Stop programs from starting with Windows (undo with 'on').
+**Examples:**
+```sh
+navig system startup off
+```
+
+## `navig system startup on`
+**Status:** `stable` · **Since:** 
+Let programs start with Windows again.
+**Examples:**
+```sh
+navig system startup on
+```
+
+## `navig system tuneup`
+**Status:** `stable` · **Since:** 
+Check this PC: memory, disk, updates, start-up programs and junk. Changes nothing.
+**Examples:**
+```sh
+navig system tuneup
+```
+
+## `navig system updates`
+**Status:** `stable` · **Since:** 
+List programs with a newer version, and install them with --apply (Windows).
+**Examples:**
+```sh
+navig system updates
 ```
 
 ## `navig tailscale ip`
@@ -22403,6 +23875,14 @@ navig video captions
 navig video color-match
 ```
 
+## `navig video convert`
+**Status:** `stable` · **Since:** 
+Write a copy in another container; the source is left alone.
+**Examples:**
+```sh
+navig video convert
+```
+
 ## `navig video cut`
 **Status:** `stable` · **Since:** 
 🎬 Render an EDL — the editable timeline — into its outputs.
@@ -22475,6 +23955,14 @@ navig video recap
 navig video reframe
 ```
 
+## `navig video shrink`
+**Status:** `stable` · **Since:** 
+🗜 Re-encode to HEVC when it saves space; duration, streams and a full decode are checked.
+**Examples:**
+```sh
+navig video shrink
+```
+
 ## `navig video stabilize`
 **Status:** `stable` · **Since:** 
 🧘 Steadier picture (and no flicker), measured before and after.
@@ -22497,6 +23985,14 @@ navig video status
 **Examples:**
 ```sh
 navig video take
+```
+
+## `navig video thumb`
+**Status:** `stable` · **Since:** 
+Grab one frame as a JPEG.
+**Examples:**
+```sh
+navig video thumb
 ```
 
 ## `navig video tighten`

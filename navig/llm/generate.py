@@ -1606,9 +1606,11 @@ def _call_direct_openai_compat(
     endpoint = f"{url.rstrip('/')}/chat/completions"
     resp = httpx.post(endpoint, json=payload, headers=headers, timeout=timeout)
     if resp.status_code != 200:
+        from navig.providers.clients import describe_request_body  # noqa: PLC0415
+
         logger.warning(
-            "Direct call to %s returned %d. Payload preview: %s",
-            provider, resp.status_code, str(payload)[:500],
+            "Direct call to %s returned %d. Request: %s",
+            provider, resp.status_code, describe_request_body(payload),
         )
     resp.raise_for_status()
     data = resp.json()

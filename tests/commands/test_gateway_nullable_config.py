@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from typer.testing import CliRunner
 
 import navig.commands.gateway as gwmod
@@ -29,7 +30,10 @@ class _Resp:
         return self._body
 
 
-def test_gateway_status_tolerates_null_and_scalar_sections(monkeypatch):
+@pytest.mark.parametrize(
+    ("token", "detail"), [("", "bot_token missing"), ("1:test", "users=0  groups=0")]
+)
+def test_gateway_status_tolerates_null_and_scalar_sections(monkeypatch, token, detail):
     class _CM:
         def get_global_config(self):
             return {
@@ -48,10 +52,10 @@ def test_gateway_status_tolerates_null_and_scalar_sections(monkeypatch):
 
     import navig.config as config_mod
     import navig.gateway_client as gwc
-    import navig.vault.resolver as resolver
+    import navig.messaging.secrets as secrets
 
     monkeypatch.setattr(config_mod, "get_config_manager", lambda: _CM())
-    monkeypatch.setattr(resolver, "resolve_secret", lambda *_a, **_k: "")
+    monkeypatch.setattr(secrets, "resolve_telegram_bot_token", lambda *_a, **_k: token)
 
     def _no_net(*_a, **_k):
         raise OSError("offline in tests")
@@ -65,7 +69,8 @@ def test_gateway_status_tolerates_null_and_scalar_sections(monkeypatch):
     assert res.exit_code == 0, res.output
     rows = {r["channel"]: r for r in json.loads(res.output)}
     assert rows["Discord"]["configured"] is False
-    assert rows["Telegram"]["detail"] == "bot_token missing"
+    assert rows["Telegram"]["configured"] is bool(token)
+    assert rows["Telegram"]["detail"] == detail
     assert rows["WhatsApp"]["configured"] is False
 
 

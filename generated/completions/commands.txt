@@ -139,6 +139,7 @@ navig alexa serve
 navig alexa setup
 navig alexa speak
 navig alexa status
+navig alexa tell
 navig alexa test
 navig alice model
 navig alice serve
@@ -151,6 +152,8 @@ navig alice station speak
 navig alice station status
 navig alice status
 navig alice test
+navig android brightness
+navig android clear
 navig android connect
 navig android current
 navig android disable
@@ -171,6 +174,7 @@ navig android reboot
 navig android shell
 navig android sideload
 navig android stop
+navig android tcpip
 navig android wake
 navig antivirus extensions
 navig antivirus recover-profiles
@@ -262,8 +266,11 @@ navig audio isolate
 navig audio level-speakers
 navig audio loop
 navig audio loudness
+navig audio lyrics find
+navig audio lyrics transcribe
 navig audio master
 navig audio match
+navig audio merge
 navig audio plan
 navig audio podcast-edit
 navig audio publish
@@ -334,6 +341,14 @@ navig body cadence
 navig body checkin
 navig body export
 navig body log
+navig body meds add
+navig body meds expiring
+navig body meds find
+navig body meds info
+navig body meds list
+navig body meds remove
+navig body meds stats
+navig body meds use
 navig body today
 navig body trend
 navig bookmarks add
@@ -421,6 +436,7 @@ navig card subtask add
 navig card subtask done
 navig cdp click
 navig cdp detach
+navig cdp do
 navig cdp download
 navig cdp eval
 navig cdp inject
@@ -454,6 +470,11 @@ navig cdp switch
 navig cdp tabs
 navig cdp targets
 navig cdp type
+navig cdp userscript disable
+navig cdp userscript enable
+navig cdp userscript export
+navig cdp userscript install
+navig cdp userscript list
 navig cdp vitals
 navig chats
 navig chats export
@@ -631,6 +652,30 @@ navig creative publish-disable
 navig creative publish-enable
 navig creative show
 navig creative status
+navig credsearch
+navig credsearch add
+navig credsearch backup
+navig credsearch check
+navig credsearch compact
+navig credsearch doctor
+navig credsearch exposure
+navig credsearch init
+navig credsearch jobs list
+navig credsearch jobs resume
+navig credsearch jobs show
+navig credsearch key rotate
+navig credsearch lock
+navig credsearch rebuild-bloom
+navig credsearch report
+navig credsearch search
+navig credsearch sources classify
+navig credsearch sources list
+navig credsearch sources show
+navig credsearch sources tag
+navig credsearch stats
+navig credsearch status
+navig credsearch unlock
+navig credsearch verify
 navig cron
 navig cron add
 navig cron disable
@@ -706,7 +751,17 @@ navig dev
 navig devhost add
 navig devhost doctor
 navig devhost list
+navig devhost preview deploy
+navig devhost preview history
+navig devhost preview rollback
+navig devhost preview status
 navig devhost remove
+navig devhost server doctor
+navig devhost server down
+navig devhost server logs
+navig devhost server reap
+navig devhost server status
+navig devhost server up
 navig devhost status
 navig devhost up
 navig devnet api
@@ -715,6 +770,7 @@ navig devnet diff
 navig devnet dns
 navig devnet history
 navig devnet http
+navig devnet qualify
 navig devnet ssl
 navig devnet whois
 navig discord bot invite
@@ -747,9 +803,23 @@ navig discord servers
 navig discord settings
 navig discord setup
 navig discord status
+navig disk
+navig disk health
+navig disk list
+navig disk move
+navig disk restore
+navig disk trash
+navig disk tree
+navig disk volumes
 navig dispatch send
 navig dispatch status
 navig dispatch threads
+navig display
+navig display bright
+navig display dim
+navig display list
+navig display restore
+navig display set
 navig distribution adapters
 navig distribution analytics
 navig distribution broadcast approve
@@ -854,9 +924,15 @@ navig docker stats
 navig docker stop
 navig docs
 navig doctor
+navig doctor claude-json
 navig doctor clean-path
 navig doctor migrate-packs
 navig doctor remote-dev
+navig domain-audit audit
+navig domain-audit explain
+navig domain-audit history
+navig domain-audit score
+navig domain-audit show
 navig download analyse
 navig download batch
 navig download comments
@@ -981,6 +1057,16 @@ navig evolve skill
 navig evolve status
 navig evolve sweep
 navig evolve workflow
+navig exif copy
+navig exif erase
+navig exif export
+navig exif fix
+navig exif read
+navig exif rules
+navig exif scan
+navig exif set
+navig exif status
+navig exif strip
 navig explore
 navig explore audio-ingest
 navig explore audio-ingest-undo
@@ -989,8 +1075,17 @@ navig explore audio-undo
 navig explore collect
 navig explore dedup
 navig explore gallery
+navig explore images convert
+navig explore images optimize
+navig explore integrity repair
+navig explore integrity scan
 navig explore merge-episode
+navig explore ocr
 navig explore open
+navig explore pdf compress
+navig explore pdf from-images
+navig explore pdf merge
+navig explore pdf split
 navig explore photos arrange
 navig explore photos arrange-remove
 navig explore photos classes
@@ -1151,6 +1246,7 @@ navig generate style export
 navig generate style list
 navig generate style render
 navig generate style show
+navig generate symmetry
 navig generate tiktok analyse
 navig generate tiktok batch
 navig generate tiktok comments
@@ -1305,7 +1401,10 @@ navig history show
 navig history stats
 navig history undo
 navig home add
+navig home census
 navig home climate
+navig home connect
+navig home find
 navig home import
 navig home lg devices
 navig home lg login
@@ -1325,6 +1424,8 @@ navig home router devices
 navig home router import
 navig home router login
 navig home router networks
+navig home router status
+navig home router wifi-key
 navig home scan
 navig home scene list
 navig home scene run
@@ -1339,12 +1440,17 @@ navig home wake run
 navig home wake schedule
 navig home wake test
 navig home watch
+navig home why
 navig home wifi adapters
 navig home wifi analytics
 navig home wifi capture
 navig home wifi channels
 navig home wifi doctor
 navig home wifi fingerprint
+navig home wifi guest devices
+navig home wifi guest down
+navig home wifi guest status
+navig home wifi guest up
 navig home wifi heatmap
 navig home wifi heatmap sample
 navig home wifi history
@@ -1449,7 +1555,10 @@ navig install update
 navig install upgrade
 navig instructions audit
 navig ios crashlogs
+navig ios devmode
 navig ios dfu
+navig ios health
+navig ios info
 navig ios instruments
 navig ios pcap
 navig ios recovery
@@ -1461,6 +1570,30 @@ navig kg routines
 navig kg search
 navig kg status
 navig kill
+navig leaks
+navig leaks add
+navig leaks backup
+navig leaks check
+navig leaks compact
+navig leaks doctor
+navig leaks exposure
+navig leaks init
+navig leaks jobs list
+navig leaks jobs resume
+navig leaks jobs show
+navig leaks key rotate
+navig leaks lock
+navig leaks rebuild-bloom
+navig leaks report
+navig leaks search
+navig leaks sources classify
+navig leaks sources list
+navig leaks sources show
+navig leaks sources tag
+navig leaks stats
+navig leaks status
+navig leaks unlock
+navig leaks verify
 navig ledger
 navig ledger reap
 navig ledger show
@@ -1490,6 +1623,10 @@ navig lighthouse redeploy
 navig lighthouse status
 navig lighthouse url
 navig lighthouse version
+navig lights ble brightness
+navig lights ble off
+navig lights ble on
+navig lights ble scan
 navig lights brightness
 navig lights color
 navig lights discover
@@ -1643,6 +1780,8 @@ navig miniapp status
 navig miniapp unregister
 navig miniapp version
 navig missions work
+navig mobile android brightness
+navig mobile android clear
 navig mobile android connect
 navig mobile android current
 navig mobile android disable
@@ -1663,6 +1802,7 @@ navig mobile android reboot
 navig mobile android shell
 navig mobile android sideload
 navig mobile android stop
+navig mobile android tcpip
 navig mobile android wake
 navig mobile apps
 navig mobile backup
@@ -1678,7 +1818,10 @@ navig mobile forensics
 navig mobile fs
 navig mobile info
 navig mobile ios crashlogs
+navig mobile ios devmode
 navig mobile ios dfu
+navig mobile ios health
+navig mobile ios info
 navig mobile ios instruments
 navig mobile ios pcap
 navig mobile ios recovery
@@ -1760,18 +1903,22 @@ navig mstore addon status
 navig mstore addon submission-delete
 navig mstore addon submit
 navig mstore auth
+navig mstore competitors
 navig mstore configure
 navig mstore creds
 navig mstore doctor
 navig mstore funnel
 navig mstore info
+navig mstore listing audit
 navig mstore open
 navig mstore package
+navig mstore prices
 navig mstore publish
 navig mstore sales
 navig mstore show
 navig mstore signing
 navig mstore status
+navig mstore window
 navig music attach
 navig music autoplay
 navig music capabilities
@@ -1830,6 +1977,7 @@ navig notes share status
 navig notes show
 navig notes status
 navig notify document
+navig notify gate
 navig notify incident
 navig notify preview
 navig notify pushover call
@@ -2005,13 +2153,17 @@ navig output-style off
 navig output-style show
 navig output-style use
 navig paperwork apply
+navig paperwork declarations
+navig paperwork declared
 navig paperwork echeances
 navig paperwork handoff
 navig paperwork index
 navig paperwork reply
 navig paperwork review
 navig paperwork scan
+navig paperwork spend
 navig paperwork undo
+navig paperwork unpaid
 navig paths
 navig pentest amass
 navig pentest binwalk
@@ -2030,8 +2182,10 @@ navig pentest hashcat
 navig pentest hashid
 navig pentest hydra
 navig pentest john
+navig pentest leaks
 navig pentest nikto
 navig pentest nuclei
+navig pentest onion-search
 navig pentest osint
 navig pentest ports
 navig pentest probe
@@ -2153,6 +2307,18 @@ navig proactive setup
 navig proactive start
 navig proactive status
 navig proactive test
+navig proc audit
+navig proc capture
+navig proc diff
+navig proc explain
+navig proc ports
+navig proc reap
+navig proc snapshot
+navig proc startup
+navig proc status
+navig proc top
+navig proc trend
+navig proc watch
 navig procs
 navig profile list
 navig profile pin-clear
@@ -2251,6 +2417,7 @@ navig repo lock
 navig repo lock check
 navig repo lock release
 navig repo lock status
+navig repo maintain
 navig repo new
 navig repo prune
 navig repo remove
@@ -2329,6 +2496,7 @@ navig service stop
 navig service uninstall
 navig sessions finish
 navig sessions list
+navig sessions repath
 navig settings
 navig setup
 navig setup apply
@@ -2401,7 +2569,9 @@ navig social track
 navig social upload
 navig software
 navig software list
+navig software remove
 navig software search
+navig software update
 navig space
 navig space audit
 navig space books
@@ -2431,7 +2601,9 @@ navig space parent
 navig space register
 navig space related
 navig space rename
+navig space search
 navig space switch
+navig space sync
 navig space unfold
 navig space unlink
 navig space use
@@ -2486,7 +2658,19 @@ navig system context-menu status
 navig system context-menu tools
 navig system context-menu unhide
 navig system context-menu verify
+navig system freeze arm
+navig system freeze capture
 navig system info
+navig system junk
+navig system perf
+navig system perf apply
+navig system perf revert
+navig system startup
+navig system startup list
+navig system startup off
+navig system startup on
+navig system tuneup
+navig system updates
 navig tailscale ip
 navig tailscale ping
 navig tailscale status
@@ -2797,6 +2981,7 @@ navig video beat-cut
 navig video broll
 navig video captions
 navig video color-match
+navig video convert
 navig video cut
 navig video doctor
 navig video export-check
@@ -2806,9 +2991,11 @@ navig video lipsync
 navig video parity
 navig video recap
 navig video reframe
+navig video shrink
 navig video stabilize
 navig video status
 navig video take
+navig video thumb
 navig video tighten
 navig video variant
 navig vm console

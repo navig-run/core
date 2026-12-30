@@ -305,7 +305,7 @@ def _prompt_api_key_fields(connector, *, force: bool = False) -> list[tuple]:
 
     The deck's Connect form renders the same ``key_fields``; without this the CLI
     could only ever connect an api_key connector whose key was ALREADY in the
-    environment — `navig connector connect cyberaigen` would fail with "token not
+    environment — `navig connector connect breach` would fail with "token not
     found" and nothing to type it into. Fields that already resolve (env or vault)
     are left alone — unless *force* (``--reconfigure``), which re-prompts every
     field so a stored key can be ROTATED: a secret's prompt accepts Enter to keep

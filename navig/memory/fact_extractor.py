@@ -542,7 +542,7 @@ class FactExtractor:
                 "Extracted %d fact(s) from turn [%s]: %s",
                 len(result.facts),
                 result.method,
-                [f.content[:50] for f in result.facts],
+                sorted({f.category for f in result.facts}),
             )
 
         return result

@@ -403,7 +403,7 @@ class TelegramVoiceBot:
                 )
                 return
 
-            logger.info("Transcript: %r", transcript[:120])
+            logger.info("Transcript: %d characters", len(transcript))
 
             # Echo the transcript as a subtle confirmation
             await msg.reply_text(f"🎤 <i>{transcript}</i>", parse_mode="HTML")

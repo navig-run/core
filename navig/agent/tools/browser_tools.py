@@ -945,6 +945,8 @@ class BrowserTool(BaseTool):
     owner_only = True
     #: One persistent browser per chat — see `_execute(key, …)` / `get_or_open(key)`.
     needs_session = True
+    #: A web page changes between two identical calls (look, click, look again).
+    repeats_allowed = 4
     description = (
         "Drive a real headless browser to read/act on live websites. ONE `command` "
         "arg — a string (batch with `;`) or array. Commands:\n"

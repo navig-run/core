@@ -416,7 +416,7 @@ class ProactiveEngine:
                     trigger_hook(
                         "proactive:engagement",
                         action=result.action.value,
-                        context=result.metadata,
+                        context={**(result.metadata or {}), "priority": result.priority},
                         messages=[result.message],
                     )
                 )

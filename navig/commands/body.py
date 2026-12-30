@@ -3,7 +3,8 @@
 The counterpart to ``navig habit``: habits are things you *do*, body metrics are
 things you *measure*. They live in different files, and in this operator's setup
 in different spaces — the growth space keeps the discipline, the health space
-keeps the numbers and the medicine.
+keeps the numbers and the medicine. ``navig body meds`` is that medicine inventory,
+stored through :mod:`navig.spaces.med_inventory`.
 
 **Why this is not ``navig health``:** that name is already an alias for
 ``navig stack``, which runs cross-service *system* health checks. Two different
@@ -18,15 +19,20 @@ unusual it says so neutrally and points at a real appointment.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, NoReturn
 
 import typer
+from rich.markup import escape
 
 from navig import console_helper as ch
+from navig.console_helper import Table
 from navig.platform.paths import resolve_user_path
 from navig.spaces import body_metrics as bm
+from navig.spaces import med_inventory as mi
 
 body_app = typer.Typer(
     name="body",
@@ -801,3 +807,347 @@ def _default_chat_id() -> int | None:
         return int(allowed[0]) if allowed else None
     except Exception:  # noqa: BLE001
         return None
+
+
+# ── medicine inventory (navig body meds) ──────────────────────────────────────
+
+meds_app = typer.Typer(
+    name="meds",
+    help=f"Medicine inventory — what is at home and when it expires. {mi.DISCLAIMER}",
+    no_args_is_help=True,
+)
+body_app.add_typer(meds_app, name="meds")
+
+_SPACE_HELP = "Space name, folder or inventory.json path"
+_JSON_HELP = "Machine-readable output"
+
+
+@contextmanager
+def _meds_errors(as_json: bool) -> Iterator[None]:
+    try:
+        yield
+    except (mi.InventoryError, OSError) as exc:
+        _fail(str(exc) if as_json else escape(str(exc)), as_json)
+
+
+def _load_meds(space: str | None, as_json: bool) -> tuple[Path, list[dict[str, Any]]]:
+    with _meds_errors(as_json):
+        path = mi.inventory_path(space)
+        return path, mi.read_inventory(path)
+
+
+def _meds_name(item: dict[str, Any]) -> str:
+    name = item.get("brand") or item.get("ingredient") or item.get("id") or "?"
+    ingredient = item.get("ingredient")
+    sub = " ".join(
+        str(part)
+        for part in (ingredient if ingredient != item.get("brand") else "", item.get("strength"))
+        if part
+    )
+    text = f"{name} ({sub})" if sub else str(name)
+    return escape(text + (" [example]" if item.get("example") else ""))
+
+
+def _meds_badge(status: dict[str, Any]) -> str:
+    state, days = status["state"], status["days"]
+    if state == "expired":
+        return f"[red]✗ expired {abs(days)}d ago[/red]"
+    if state == "soon":
+        when = f"expires in {days}d" if days else "expires today"
+        return f"[yellow]● {when}[/yellow]"
+    if state == "ok":
+        return f"[green]● ok, {days}d left[/green]"
+    return "[dim]○ no expiry date[/dim]"
+
+
+def _meds_stock(item: dict[str, Any]) -> str:
+    quantity = item.get("quantity")
+    if quantity is None:
+        return "[dim]—[/dim]"
+    return escape(f"{quantity} {item.get('unit') or ''}".strip())
+
+
+def _meds_label(item: dict[str, Any]) -> str:
+    """The recorded label text, verbatim."""
+    lines = []
+    if uses := mi.as_list(item.get("for")):
+        lines.append(f"[cyan]for[/cyan] {escape(', '.join(uses))}")
+    if item.get("dose"):
+        lines.append(f"[cyan]label dose[/cyan] {escape(str(item['dose']))}")
+    if warnings := mi.as_list(item.get("warnings")):
+        lines.append(f"[red]warn[/red] {escape('; '.join(warnings))}")
+    if item.get("rx"):
+        lines.append("[yellow]prescription[/yellow]")
+    if item.get("location"):
+        lines.append(f"[cyan]at[/cyan] {escape(str(item['location']))}")
+    return "\n".join(lines)
+
+
+def _meds_table(rows: list[tuple[dict, dict]], *, detailed: bool = False) -> None:
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("ID", style="cyan", no_wrap=True)
+    table.add_column("Name", no_wrap=True, max_width=32)
+    table.add_column("Expiry", no_wrap=True)
+    table.add_column("Stock", no_wrap=True)
+    if detailed:
+        table.add_column("Label")
+    else:
+        table.add_column("Location", no_wrap=True, max_width=18)
+        table.add_column("For")
+    for item, status in rows:
+        cells = [
+            escape(str(item.get("id") or "")),
+            _meds_name(item),
+            _meds_badge(status),
+            _meds_stock(item),
+        ]
+        if detailed:
+            cells.append(_meds_label(item))
+        else:
+            cells.append(escape(str(item.get("location") or "")))
+            cells.append(escape(", ".join(mi.as_list(item.get("for")))))
+        table.add_row(*cells)
+    ch.console.print(table)
+
+
+def _meds_json_rows(rows: list[tuple[dict, dict]]) -> list[dict[str, Any]]:
+    return [{"item": item, "status": status} for item, status in rows]
+
+
+@meds_app.command("list")
+def meds_list(
+    space: str | None = typer.Option(None, "--space", help=_SPACE_HELP),
+    as_json: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """List everything, soonest to expire first."""
+    path, items = _load_meds(space, as_json)
+    rows = mi.by_expiry(items)
+    if as_json:
+        ch.emit_json({"ok": True, "path": str(path), "items": _meds_json_rows(rows)})
+        return
+    if not rows:
+        ch.warning(f"The inventory is empty: {escape(str(path))}")
+        ch.dim("  Add one with: navig body meds add --name <brand> --for <symptoms>")
+        return
+    _meds_table(rows)
+    ch.dim(f"{len(rows)} item(s) · details: navig body meds info <id>")
+
+
+meds_app.command("ls", hidden=True)(meds_list)
+
+
+@meds_app.command("find")
+def meds_find(
+    query: list[str] = typer.Argument(..., help="A name or a symptom"),
+    space: str | None = typer.Option(None, "--space", help=_SPACE_HELP),
+    as_json: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """Search by name or symptom. Expired matches are listed apart."""
+    text = " ".join(query)
+    path, items = _load_meds(space, as_json)
+    synonyms, problem = mi.load_synonyms(path)
+    results = mi.search(items, text, synonyms=synonyms)
+    usable = [r for r in results if r["status"]["state"] != "expired"]
+    expired = [r for r in results if r["status"]["state"] == "expired"]
+
+    if as_json:
+        ch.emit_json(
+            {
+                "ok": True,
+                "path": str(path),
+                "query": text,
+                "matches": usable,
+                "expired": expired,
+                "warning": problem,
+                "disclaimer": mi.DISCLAIMER,
+            }
+        )
+        return
+
+    if problem:
+        ch.warning(escape(problem))
+    if not results:
+        ch.warning(f'Nothing in your inventory matches "{escape(text)}".')
+        ch.dim(f"  {escape(str(path))}")
+    elif usable:
+        ch.console.print(f'For "{escape(text)}" you have:')
+        _meds_table([(r["item"], r["status"]) for r in usable], detailed=True)
+    else:
+        ch.warning("Everything that matches is EXPIRED — replace it before use.")
+    if expired:
+        ch.console.print("[red]Expired matches (do not use, replace these):[/red]")
+        _meds_table([(r["item"], r["status"]) for r in expired], detailed=True)
+    ch.dim(mi.DISCLAIMER)
+
+
+meds_app.command("search", hidden=True)(meds_find)
+
+
+@meds_app.command("info")
+def meds_info(
+    item_id: str = typer.Argument(..., metavar="ID"),
+    space: str | None = typer.Option(None, "--space", help=_SPACE_HELP),
+    as_json: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """Show everything recorded for one medicine."""
+    path, items = _load_meds(space, as_json)
+    with _meds_errors(as_json):
+        item = mi.get_item(items, item_id)
+    status = mi.expiry_status(item)
+    if as_json:
+        ch.emit_json(
+            {
+                "ok": True,
+                "path": str(path),
+                "item": item,
+                "status": status,
+                "disclaimer": mi.DISCLAIMER,
+            }
+        )
+        return
+
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("Field", style="cyan", no_wrap=True)
+    table.add_column("Value")
+    table.add_row("name", _meds_name(item))
+    table.add_row("status", _meds_badge(status))
+    for key, value in item.items():
+        if value in ("", None, [], False):
+            continue
+        label = "label dose" if key == "dose" else key
+        shown = "; ".join(mi.as_list(value)) if isinstance(value, list) else str(value)
+        table.add_row(escape(label), escape(shown))
+    ch.console.print(table)
+    ch.dim(mi.DISCLAIMER)
+
+
+@meds_app.command("expiring")
+def meds_expiring(
+    days: int = typer.Option(mi.SOON_DAYS, "--days", "-d", min=0, help="Look this far ahead"),
+    space: str | None = typer.Option(None, "--space", help=_SPACE_HELP),
+    as_json: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """Show what has expired or is about to."""
+    path, items = _load_meds(space, as_json)
+    rows = mi.expiring(items, days)
+    if as_json:
+        ch.emit_json(
+            {"ok": True, "path": str(path), "days": days, "items": _meds_json_rows(rows)}
+        )
+        return
+    if not rows:
+        ch.success(f"Nothing expired or expiring within {days} days.")
+        ch.dim(f"  {escape(str(path))}")
+        return
+    _meds_table(rows)
+    ch.dim(f"{len(rows)} item(s) need attention · remove one: navig body meds remove <id>")
+
+
+@meds_app.command("stats")
+def meds_stats(
+    space: str | None = typer.Option(None, "--space", help=_SPACE_HELP),
+    as_json: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """Count entries by expiry state."""
+    path, items = _load_meds(space, as_json)
+    totals = mi.counts(items)
+    if as_json:
+        ch.emit_json({"ok": True, "path": str(path), "total": len(items), **totals})
+        return
+    table = Table(box=None, show_header=True, padding=(0, 2))
+    table.add_column("State", no_wrap=True)
+    table.add_column("Items", justify="right", no_wrap=True)
+    table.add_row("[green]● ok[/green]", str(totals["ok"]))
+    table.add_row(f"[yellow]● expiring within {mi.SOON_DAYS}d[/yellow]", str(totals["soon"]))
+    table.add_row("[red]✗ expired[/red]", str(totals["expired"]))
+    table.add_row("[dim]○ no expiry date[/dim]", str(totals["unknown"]))
+    table.add_row("total", str(len(items)))
+    ch.console.print(table)
+    ch.dim("See what needs attention: navig body meds expiring")
+
+
+def _split(value: str) -> list[str]:
+    return [part.strip() for part in value.split(",") if part.strip()]
+
+
+@meds_app.command("add")
+def meds_add(
+    brand: str = typer.Option("", "--name", "--brand", help="Brand name"),
+    ingredient: str = typer.Option("", "--ingredient", "--active", help="Active ingredient"),
+    strength: str = typer.Option("", "--strength", help="Strength as on the box"),
+    form: str = typer.Option("", "--form", help="Tablet, syrup, spray, ..."),
+    uses: str = typer.Option("", "--for", help="Comma-separated symptoms it is for"),
+    dose: str = typer.Option("", "--dose", help="Dose text copied from the label"),
+    expiry: str = typer.Option("", "--expiry", help="YYYY, YYYY-MM or YYYY-MM-DD"),
+    qty: float | None = typer.Option(None, "--qty", help="Units in stock"),
+    unit: str = typer.Option("", "--unit", help="What is counted, e.g. tablets"),
+    location: str = typer.Option("", "--location", "--loc", help="Where it is kept"),
+    rx: bool = typer.Option(False, "--rx", help="Prescription medicine"),
+    warn: str = typer.Option("", "--warn", help="Comma-separated warnings"),
+    photo: str = typer.Option("", "--photo", help="Label photo path"),
+    notes: str = typer.Option("", "--notes", help="Free-text notes"),
+    item_id: str | None = typer.Option(None, "--id", help="Set the id yourself"),
+    space: str | None = typer.Option(None, "--space", help=_SPACE_HELP),
+    as_json: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """Add a medicine."""
+    fields = {
+        "brand": brand,
+        "ingredient": ingredient,
+        "form": form,
+        "strength": strength,
+        "for": _split(uses),
+        "dose": dose,
+        "expiry": expiry,
+        "quantity": qty,
+        "unit": unit,
+        "location": location,
+        "rx": rx,
+        "warnings": _split(warn),
+        "photo": photo,
+        "notes": notes,
+    }
+    with _meds_errors(as_json):
+        path = mi.inventory_path(space)
+        item = mi.add_item(path, fields, item_id)
+    if as_json:
+        ch.emit_json({"ok": True, "path": str(path), "item": item})
+        return
+    ch.success(f"Added {escape(item['id'])}.")
+    ch.dim(f"  {escape(str(path))}")
+
+
+@meds_app.command("use")
+def meds_use(
+    item_id: str = typer.Argument(..., metavar="ID"),
+    qty: float = typer.Option(1, "--qty", help="How many to take off the stock"),
+    space: str | None = typer.Option(None, "--space", help=_SPACE_HELP),
+    as_json: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """Take from the stock of one medicine."""
+    with _meds_errors(as_json):
+        path = mi.inventory_path(space)
+        item = mi.use_item(path, item_id, qty)
+    if as_json:
+        ch.emit_json({"ok": True, "path": str(path), "item": item})
+        return
+    ch.success(f"{escape(item_id)}: {item['quantity']} left.")
+
+
+@meds_app.command("remove")
+def meds_remove(
+    item_id: str = typer.Argument(..., metavar="ID"),
+    space: str | None = typer.Option(None, "--space", help=_SPACE_HELP),
+    as_json: bool = typer.Option(False, "--json", help=_JSON_HELP),
+) -> None:
+    """Delete an entry."""
+    with _meds_errors(as_json):
+        path = mi.inventory_path(space)
+        removed = mi.remove_item(path, item_id)
+    if as_json:
+        ch.emit_json({"ok": True, "path": str(path), "removed": removed})
+        return
+    ch.success(f"Removed {escape(item_id)}.")
+
+
+meds_app.command("rm", hidden=True)(meds_remove)

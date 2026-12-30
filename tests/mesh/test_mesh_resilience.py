@@ -245,6 +245,18 @@ class TestRoutingProtocolOptimisation(unittest.TestCase):
         self.reg.record_probe_success("peer-X", 10.0)
         self.assertFalse(self.reg._peers["peer-X"].circuit_open)
 
+    def test_an_outage_is_logged_once_and_its_end_once(self):
+        with patch("navig.mesh.registry.logger") as log:
+            for _ in range(CIRCUIT_OPEN_AFTER_FAILURES + 20):
+                self.reg.record_probe_failure("peer-X")
+            self.assertEqual(log.warning.call_count, 1)
+            self.reg.record_probe_success("peer-X", 10.0)
+            self.reg.record_probe_success("peer-X", 10.0)
+            self.assertEqual(log.info.call_count, 1)
+            for _ in range(CIRCUIT_OPEN_AFTER_FAILURES):
+                self.reg.record_probe_failure("peer-X")
+            self.assertEqual(log.warning.call_count, 2)
+
     def test_circuit_open_peer_sorted_last(self):
         for _i in range(CIRCUIT_OPEN_AFTER_FAILURES):
             self.reg.record_probe_failure("peer-X")

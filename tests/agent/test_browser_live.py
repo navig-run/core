@@ -82,6 +82,8 @@ def _run(grant, folder, command):
     grant = ap.MissionGrant(mission_id="m", goal_id=grant.goal_id, web_access=True, workspace=str(folder))
     with ap.mission_grant(grant):
         res = asyncio.run(BrowserTool().run({"command": command if isinstance(command, str) else "; ".join(command), "_session_id": "live"}))
+    if not res.success and "Executable doesn't exist" in str(res.error):
+        pytest.skip("Playwright Chromium is not installed (playwright install chromium)")
     assert res.success, res.error
     return str(res.output["result"])
 

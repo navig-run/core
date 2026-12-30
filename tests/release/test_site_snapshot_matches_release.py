@@ -89,3 +89,31 @@ def test_the_schema_version_is_not_mistaken_for_the_freshness_signal() -> None:
     d = _load(SNAPSHOTS["cli-reference"])
     assert "navigVersion" in d and "sourceVersion" in d
     assert d["navigVersion"] != "1.0.0" or d["sourceVersion"] != "1.0.0"
+
+
+CATEGORIES = REPO / "web" / "www" / "content" / "command-categories.json"
+MANIFEST = REPO / "core" / "generated" / "commands.json"
+BUILDER = REPO / "web" / "www" / "scripts" / "build-cli-reference.mjs"
+
+
+def test_every_command_group_has_a_category_on_the_site() -> None:
+    """navig.run/commands files each group under a category page.
+
+    A group nobody placed lands in "More". Measured on 3.40.0: 64 groups and 1,022 of the
+    2,887 commands had drifted there, because nothing asked for a category when a plugin
+    added a group.
+    """
+    placed = [g for c in _load(CATEGORIES)["categories"] for g in c["groups"]]
+    assert len(placed) > 150, f"only {len(placed)} groups read from {CATEGORIES.name}"
+    twice = sorted({g for g in placed if placed.count(g) > 1})
+    assert not twice, f"{CATEGORIES.name} lists these groups in two categories: {twice}"
+
+    groups = {c["path"].split()[1] for c in _load(MANIFEST)["commands"]}
+    # Groups the page leaves out because they are a second name for another group.
+    skipped = BUILDER.read_text(encoding="utf-8").split("const DEPRECATED_ALIASES = new Set([")[1]
+    dropped = {g for g in groups if f"'{g}'" in skipped.split("]);")[0]}
+    missing = sorted(groups - set(placed) - dropped)
+    assert not missing, (
+        f"new command group(s) without a category on navig.run/commands: {missing}. Add each "
+        f"name to the `groups` of the best category in web/www/content/{CATEGORIES.name}."
+    )

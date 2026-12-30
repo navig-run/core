@@ -27,7 +27,7 @@ _MOVED = {
         "Works on any machine with",
         "no Python needed'",
     ),
-    "app/buy/page.tsx": ("secure checkout", "Pick your NAVIG Harbor tier"),
+    "app/buy/page.tsx": ("secure checkout", "Choose a NAVIG Harbor plan"),
     "app/clients/page.tsx": ("NAVIG for every coding client", "One loopback endpoint"),
 }
 

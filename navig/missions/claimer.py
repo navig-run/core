@@ -201,6 +201,18 @@ class StoreTransport:
         return receipt.receipt_id
 
 
+class BrainUnreachable(RuntimeError):
+    """The brain did not answer: it is down, restarting, or out of reach.
+
+    A state to wait out, not a fault of this node or of the mission.
+    """
+
+
+#: Waits between attempts to deliver a finished mission's result. A brain restart takes
+#: 20 to 60 seconds, and work that was done must not be lost to it.
+COMPLETE_RETRY_DELAYS = (2.0, 5.0, 15.0, 30.0)
+
+
 class HttpTransport:
     """Drive a remote brain over the runtime API it already exposes.
 
@@ -257,9 +269,32 @@ class HttpTransport:
                     raise
         raise AssertionError("unreachable")  # pragma: no cover
 
+    async def _reach(self, send: Callable[..., Any], *request: Any):
+        """*send* a request; a brain that is away is :class:`BrainUnreachable`."""
+        import aiohttp
+
+        try:
+            status, body = await send(*request)
+        except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as exc:
+            detail = str(exc) or type(exc).__name__
+            raise BrainUnreachable(f"{self._base} did not answer: {detail}") from exc
+        if status in (502, 503, 504):  # a proxy or a gateway that is still starting
+            raise BrainUnreachable(f"{self._base} is not ready: HTTP {status}")
+        return status, body
+
+    async def _deliver(self, *request: Any):
+        """Post a result, waiting out a brain that restarts. Needs a claim token, for the
+        same reason as :meth:`_request_retrying`."""
+        for wait in COMPLETE_RETRY_DELAYS:
+            try:
+                return await self._reach(self._request_retrying, *request)
+            except BrainUnreachable:
+                await asyncio.sleep(wait)
+        return await self._reach(self._request_retrying, *request)
+
     async def list_queued(self, node_id: str) -> list[Mission]:
-        status, body = await self._request(
-            "GET", f"/runtime/missions?node_id={node_id}&status=queued"
+        status, body = await self._reach(
+            self._request, "GET", f"/runtime/missions?node_id={node_id}&status=queued"
         )
         if status != 200:
             raise RuntimeError(f"listing missions failed: HTTP {status}: {body[:200]}")
@@ -271,7 +306,8 @@ class HttpTransport:
 
     async def claim(self, mission_id: str) -> bool:
         token = uuid.uuid4().hex
-        status, _ = await self._request_retrying(
+        status, _ = await self._reach(
+            self._request_retrying,
             "POST",
             f"/runtime/missions/{mission_id}/advance",
             {"action": "start", "claim_token": token, "claimant": self._node_id},
@@ -322,7 +358,7 @@ class HttpTransport:
         claim_token = self._claims.pop(mission_id, "")
         if claim_token:
             payload["claim_token"] = claim_token
-        send = self._request_retrying if claim_token else self._request
+        send = self._deliver if claim_token else self._request
         status, body = await send("POST", f"/runtime/missions/{mission_id}/complete", payload)
         if status == 409:
             raise ClaimLost(f"completing {mission_id} refused: {body[:200]}")
@@ -478,6 +514,9 @@ class MissionClaimer:
         a crash and not a success — the outcome says so and nothing else is written."""
         try:
             outcome.receipt_id = await self._transport.complete(outcome.mission_id, **report)
+        except BrainUnreachable as exc:
+            outcome.succeeded = False
+            outcome.error = f"the result was not delivered: {exc}"
         except ClaimLost as exc:
             outcome.succeeded = False
             outcome.error = f"claim lost before completion: {exc}"

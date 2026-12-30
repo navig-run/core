@@ -128,7 +128,7 @@ def _register_classes() -> None:
         ("navig.connectors.supabase.connector", "SupabaseConnector", "Supabase"),
         ("navig.connectors.gcp_translate.connector", "GcpTranslateConnector", "GCP Translate"),
         # Security — password-leak / breach lookups (powers `navig vault breach`)
-        ("navig.connectors.cyberaigen.connector", "CyberAigenConnector", "CyberAIGen"),
+        ("navig.connectors.breach.connector", "BreachConnector", "Breach check"),
         # Commerce/finance connectors (partner_center, paddle, stripe, bank) ship in the
         # private `navig-harbor` plugin and self-register via ConnectorRegistry on enable —
         # they are intentionally NOT listed here (public core stays free of business code).

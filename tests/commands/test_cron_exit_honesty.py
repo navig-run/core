@@ -17,6 +17,7 @@ everywhere would satisfy the failure half.
 
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -217,6 +218,62 @@ def test_list_shows_the_job_id_rich_markup_used_to_eat():
     assert "nightly" in res.output
     # The enabled/disabled distinction survives too.
     assert "●" in res.output and "○" in res.output
+
+
+_UUID = "f02368b4-dd5d-48ec-827f-5f2147e00001"
+_LONG_ID_JOBS = {
+    "jobs": [
+        {"id": "job_64", "name": "habit:review", "schedule": "0 10 1,10,20 * *",
+         "next_run": "2027-01-01T10:00:00.123456", "enabled": True},
+        {"id": _UUID, "name": "morning [mail] brief", "schedule": "40 8 * * *",
+         "next_run": "2026-12-30T08:40:00", "enabled": True},
+    ]
+}
+
+
+@pytest.mark.parametrize("width", ["80", "100", "170"])
+def test_list_says_what_each_job_is_on_a_narrow_terminal(width):
+    """One generated 36-character id pushed the Name column off an 80-column screen."""
+    from io import StringIO
+
+    from navig import console_helper
+
+    console_helper._ensure_rich()
+
+    out = StringIO()
+    with _patch_request(return_value=_response(payload=_LONG_ID_JOBS)), patch.object(
+        console_helper, "console", console_helper._SafeConsole(file=out, width=int(width))
+    ):
+        res = runner.invoke(cron_app, ["list"])
+    assert res.exit_code == 0, res.output
+    text = out.getvalue()
+    assert "habit:review" in text
+    assert "[mail]" in text  # not read as a style
+    assert "f02368b4 " in text and _UUID not in text
+    assert "2027-01-01 10:00 " in text
+    assert "0 10 1,10,20 * *" in text
+
+
+def test_list_json_keeps_the_full_ids():
+    with _patch_request(return_value=_response(payload=_LONG_ID_JOBS)):
+        res = runner.invoke(cron_app, ["list", "--json"])
+    assert [j["id"] for j in json.loads(res.output)] == ["job_64", _UUID]
+
+
+@pytest.mark.parametrize("verb", ["enable", "disable", "remove"])
+def test_the_short_id_from_the_list_works(verb):
+    with _patch_request(return_value=_response(payload=_LONG_ID_JOBS)) as req:
+        res = runner.invoke(cron_app, [verb, "f02368b4"])
+    assert res.exit_code == 0, res.output
+    assert f"/cron/jobs/{_UUID}" in str(req.call_args)
+
+
+def test_a_short_id_shared_by_two_jobs_is_refused():
+    twins = {"jobs": [{"id": _UUID}, {"id": _UUID[:-1] + "2"}]}
+    with _patch_request(return_value=_response(payload=twins)) as req:
+        res = runner.invoke(cron_app, ["remove", "f02368b4"])
+    assert res.exit_code == 2
+    assert req.call_count == 1  # only the lookup
 
 
 # ── `cron add --exec --timeout`: a local program, with room to finish ──

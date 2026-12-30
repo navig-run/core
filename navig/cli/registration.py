@@ -557,7 +557,7 @@ def _register_external_commands(
     # ------------------------------------------------------------------
     if target in _EXTERNAL_CMD_MAP:
         if not _space_gated_builtin(target, _space_disabled_module_ids()):
-            _try_register_one(target_app, target, already)
+            _try_register_one(target_app, target, already, requested=True)
         return
 
     # ------------------------------------------------------------------
@@ -633,8 +633,15 @@ def _try_register_one(
     target_app: typer.Typer,  # type: ignore[name-defined]
     cmd_name: str,
     already: set[str],
+    *,
+    requested: bool = False,
 ) -> None:
-    """Register a single external command if not already registered."""
+    """Register a single external command if not already registered.
+
+    A command whose optional plugin is not installed is simply absent while the whole
+    surface is being registered. When the operator typed it (*requested*), the
+    ``PluginRequired`` goes on to ``navig.main``, which prints how to install it.
+    """
     if cmd_name in already:
         return
     import importlib
@@ -649,6 +656,13 @@ def _try_register_one(
         )
         already.add(cmd_name)
     except Exception as exc:
+        from navig.plugins.require import PluginRequired
+
+        if isinstance(exc, PluginRequired):
+            if requested:
+                raise
+            logger.debug("[navig] command '%s' not available: %s", cmd_name, exc)
+            return
         logger.warning(
             "[navig] command '%s' unavailable (registration failed: %s)",
             cmd_name,

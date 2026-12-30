@@ -117,6 +117,30 @@ def _is_installed_tree(path: Path) -> bool:
         return False
 
 
+def installed_build(path: Path) -> dict[str, str]:
+    """``{"version", "commit", "built_at"}`` of a prebuilt tree; a value it does not record is ``""``.
+
+    The version stays the same for months, so the commit and date are what tell an old
+    server from a current one. Trees built before the stamp existed have neither.
+    """
+    import json
+
+    try:
+        manifest = json.loads((path / "launch.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = {}
+    if not isinstance(manifest, dict):
+        manifest = {}
+    build = manifest.get("build")
+    if not isinstance(build, dict):
+        build = {}
+    return {
+        "version": str(manifest.get("version") or ""),
+        "commit": str(build.get("commit") or ""),
+        "built_at": str(build.get("builtAt") or ""),
+    }
+
+
 def _stdout_is_the_journal() -> bool:
     """True when stdout IS the systemd journal (``JOURNAL_STREAM``'s documented test).
 
@@ -582,17 +606,22 @@ def probe(port: int, timeout: float = 2.0) -> dict[str, object]:
 @app.command("status")
 def status(
     port: int = typer.Option(DEFAULT_PORT, "--port", "-p", help="Port to check"),
+    directory: str = typer.Option("", "--dir", help="The checkout or server install to describe"),
     as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
 ) -> None:
     """Is the web server up, and is it set up?"""
-    os_dir = find_os_dir()
+    os_dir = find_os_dir(directory)
+    installed = find_installed_server(directory) if os_dir is None else None
+    source = os_dir or installed
+    build = installed_build(installed) if installed else None
     stored = load_credentials()
     result = probe(port)
 
     payload = {
         "port": port,
         "url": f"http://127.0.0.1:{port}",
-        "source": str(os_dir) if os_dir else None,
+        "source": str(source) if source else None,
+        "build": build,
         "credentials_stored": bool(stored.get("token") and stored.get("password")),
         **result,
     }
@@ -611,7 +640,14 @@ def status(
     else:
         table.add_row("Server", f"[dim]○ not running[/dim] · {result.get('error', '')}")
         table.add_row("Address", f"[dim]http://127.0.0.1:{port}[/dim]")
-    table.add_row("Source", str(os_dir) if os_dir else "[yellow]apps/os not found[/yellow]")
+    table.add_row("Source", str(source) if source else "[yellow]apps/os not found[/yellow]")
+    if build:
+        detail = (
+            f"{build['commit'][:10]} · {build['built_at'][:10]}"
+            if build["commit"]
+            else "[yellow]date unknown, built before 2026-12-28[/yellow]"
+        )
+        table.add_row("Build", f"{build['version'] or '?'} · {detail}")
     table.add_row(
         "Credentials",
         "[green]stored[/green]" if payload["credentials_stored"] else "[dim]none yet[/dim]",

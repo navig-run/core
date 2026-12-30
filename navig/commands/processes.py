@@ -12,6 +12,7 @@ the CLI, Deck REST routes, and tests.
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import math
 import os
@@ -884,9 +885,48 @@ def summarize_by_project(rows: list[ProcInfo]) -> list[dict[str, Any]]:
 #: Default idle threshold, in hours.
 CLAUDE_IDLE_HOURS = 24.0
 
-#: A session's only child when nothing is running (its console host). Any other
-#: child (bash.exe, cmd.exe, …) means a tool call is in flight.
+#: Child names that never mean work: the console host. Any other child (bash.exe,
+#: cmd.exe, …) means a tool call is in flight, unless is_session_helper() knows it.
 _IDLE_CHILDREN = frozenset({"conhost"})
+
+
+def is_session_helper(cmdline: list[str]) -> bool:
+    """True for a process Claude Code keeps alive as long as the session itself.
+
+    navig's own MCP server (`navig mcp serve …`) and Claude's search server
+    (claude.exe running as `rg --ant-search-server`). Counting them as a running tool
+    made every session "active" once navig-recall was configured: on 2026-12-28, 43 of
+    79 sessions had no other child, 15 of them untouched for over a day. Matched on the
+    command line, never the name: `navig explore` or a real `rg` search is work.
+    """
+    if not cmdline:
+        return False  # unreadable: assume it is work
+    if "--ant-search-server" in cmdline[1:]:
+        return True
+    args = cmdline[1:]
+    program = re.split(r"[\\/]", cmdline[0])[-1].lower().removesuffix(".exe")
+    if re.fullmatch(r"python[\d.]*w?|py", program) and args[:2] == ["-m", "navig"]:
+        program, args = "navig", args[2:]
+    return program == "navig" and args[:2] == ["mcp", "serve"]
+
+
+def _working_children(pids: set[int], ppids: dict[int, int]) -> dict[int, list[str]]:
+    """session pid -> names of its children, minus the session's own helpers."""
+    names = _process_table()
+    out: dict[int, list[str]] = {}
+    for pid, ppid in ppids.items():
+        if ppid not in pids:
+            continue
+        name = names.get(pid, ("", 0))[0]
+        if name not in _IDLE_CHILDREN:
+            try:
+                if is_session_helper(psutil.Process(pid).cmdline()):
+                    continue
+            except (psutil.Error, OSError):
+                pass  # cannot tell what it runs: leave it counted as work
+        out.setdefault(ppid, []).append(name)
+    return out
+
 
 _SESSION_ID_RE = re.compile(r"--(?:resume|session-id)[= ]([0-9a-fA-F]{8}-[0-9a-fA-F-]{27})")
 
@@ -940,6 +980,31 @@ def transcript_index(
     return by_sid, by_dir
 
 
+def session_registry(config_dirs: list[Path]) -> dict[int, dict[str, Any]]:
+    """pid -> Claude Code's own record of that session (<config>/sessions/<pid>.json).
+
+    It names the conversation the tab is on NOW, which the command line does not once
+    the tab was cleared or never had an id, and whether it is waiting for an answer.
+    """
+    out: dict[int, dict[str, Any]] = {}
+    for root in config_dirs:
+        for f in (root / "sessions").glob("*.json"):
+            try:
+                rec = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            pid = rec.get("pid") if isinstance(rec, dict) else None
+            if isinstance(pid, int) and _started(rec) >= _started(out.get(pid, {})):
+                out[pid] = rec
+    return out
+
+
+def _started(rec: dict[str, Any]) -> float:
+    """When a registry record's session started, in epoch seconds (0 = not recorded)."""
+    ms = rec.get("startedAt")
+    return ms / 1000 if isinstance(ms, (int, float)) else 0.0
+
+
 def _ancestors(pid: int, ppids: dict[int, int]) -> set[int]:
     out: set[int] = set()
     cur = pid
@@ -969,16 +1034,21 @@ def classify_claude_sessions(
     index: tuple[dict[str, float], dict[str, list[tuple[str, float]]]] | None = None,
     children: dict[int, list[str]] | None = None,
     self_chain: set[int] | None = None,
+    registry: dict[int, dict[str, Any]] | None = None,
 ) -> list[ProcInfo]:
     """Add session_id, idle_h, verdict ('idle' | 'active' | 'young' | 'unknown') and
     reason to each described claude.exe row. Only 'idle' is ever safe to reap.
+    Rows that are a session's helper (claude.exe as its search server) are dropped:
+    judged alone they read as idle, and reaping one breaks a session in use.
 
     'young' = open for less than the threshold, so not judged. It used to be
     reported as 'active' with the reason "opened 19.8h ago": a claim of activity
     resting on age alone, which on 2026-10-10 labelled 79 of 84 sessions active.
 
-    idle needs ALL of: no child but its console host (no tool running), the
-    process itself older than the threshold (a just-reopened tab is fresh), and
+    idle needs ALL of: no child but its console host and helpers (no tool running,
+    see is_session_helper), not marked working or waiting for an answer in
+    session_registry(), the process itself older than the threshold (a just-reopened
+    tab is fresh), and
       * a --resume/--session-id transcript untouched for the threshold, or
       * without an id: no transcript in its project written within the threshold
         that no other live session owns (one would be this session's).
@@ -990,15 +1060,25 @@ def classify_claude_sessions(
     if children is None or self_chain is None:
         ppids = _ppid_map() if _psutil_available() else {}
         if children is None:
-            names = _process_table()
-            children = {}
-            for pid, ppid in ppids.items():
-                children.setdefault(ppid, []).append(names.get(pid, ("", 0))[0])
+            children = _working_children({r["pid"] for r in rows}, ppids)
         if self_chain is None:
             self_chain = _ancestors(os.getpid(), ppids)
 
+    if registry is None:
+        registry = session_registry(claude_config_dirs())
+
+    rows = [r for r in rows if not is_session_helper(r.get("cmdline") or [])]
+    status: dict[int, str] = {}
     for r in rows:
         r["session_id"] = session_id_of(r.get("cmdline") or [])
+        rec = registry.get(r["pid"], {})
+        # A record older than the process belongs to a previous owner of this pid.
+        created = r.get("created_at")
+        if rec and (not created or _started(rec) >= datetime.fromisoformat(created).timestamp() - 5):
+            status[r["pid"]] = str(rec.get("status") or "")
+            current = str(rec.get("sessionId") or "").lower()
+            if current and (r["session_id"] or current in by_sid):
+                r["session_id"] = current
     claimed = {r["session_id"] for r in rows if r["session_id"]}
 
     for r in rows:
@@ -1010,6 +1090,9 @@ def classify_claude_sessions(
             continue
         if busy:
             r["verdict"], r["reason"] = "active", f"tool running ({', '.join(busy)})"
+            continue
+        if status.get(r["pid"], "") not in ("", "idle"):
+            r["verdict"], r["reason"] = "active", f"Claude reports it as {status[r['pid']]}"
             continue
         if age_s < limit_s:
             reason = f"opened {age_s / 3600:.1f}h ago (under {idle_hours:g}h)"

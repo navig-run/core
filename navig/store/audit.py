@@ -8,13 +8,16 @@ Features:
 - Append-only event log with structured JSON details
 - Partial index on failures for fast error dashboards
 - Keyset pagination (no OFFSET)
-- Configurable retention (default 90 days)
+- Retention: rows past ``retention.audit_days`` (default 90) move to a compressed archive
+  (:meth:`AuditStore.archive_older_than`, run by :mod:`navig.agent.retention`)
 """
 
 from __future__ import annotations
 
+import gzip
 import json
 import logging
+import os
 import sqlite3
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -384,6 +387,67 @@ class AuditStore(BaseStore):
             (self._cutoff(days=days),),
         )
         return cursor.rowcount
+
+    def oldest_timestamp(self) -> str | None:
+        """Timestamp of the oldest event, or None when the log is empty. Index-only."""
+        row = self._read_one("SELECT MIN(timestamp) FROM audit_events")
+        return row[0] if row else None
+
+    def has_older_than(self, days: float) -> bool:
+        oldest = self.oldest_timestamp()
+        return oldest is not None and oldest < self._cutoff(days=days)
+
+    def archive_older_than(
+        self, days: int, dest_dir: Path, *, batch: int = 1000
+    ) -> tuple[int, Path | None]:
+        """Move events older than *days* into one ``audit-*.jsonl.gz``. Returns (count, file).
+
+        The archive is written, flushed to disk and read back BEFORE any row is deleted, so a
+        full disk or a crash leaves the log whole. A crash between the two steps archives the
+        same rows twice (each line keeps its ``id``); it never loses one.
+
+        Rows are deleted in short transactions: every `navig` command writes its own audit row
+        inside a one-second exit budget, and one long delete would make them drop it.
+        """
+        cutoff = self._cutoff(days=days)
+        dest_dir = Path(dest_dir)
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        # The pid keeps two processes sweeping in the same second off each other's file.
+        final = dest_dir / f"audit-{cutoff[:10]}-{stamp}-{os.getpid()}.jsonl.gz"
+        partial = final.with_name(final.name + ".partial")
+
+        ids: list[int] = []
+        try:
+            fd = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+            with os.fdopen(fd, "wb") as raw:
+                with gzip.GzipFile(fileobj=raw, mode="wb", filename="") as out:
+                    rows = self._get_conn().execute(
+                        "SELECT * FROM audit_events WHERE timestamp < ? ORDER BY timestamp, id",
+                        (cutoff,),
+                    )
+                    for row in rows:
+                        out.write(json.dumps(dict(row), ensure_ascii=False).encode("utf-8") + b"\n")
+                        ids.append(row["id"])
+                raw.flush()
+                os.fsync(raw.fileno())
+            if not ids:
+                partial.unlink()
+                return 0, None
+            with gzip.open(partial, "rt", encoding="utf-8") as check:
+                if [json.loads(line)["id"] for line in check] != ids:
+                    raise OSError(f"audit archive {partial.name} did not read back as written")
+            os.replace(partial, final)
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            raise
+
+        for start in range(0, len(ids), batch):
+            self._write_many(
+                "DELETE FROM audit_events WHERE id = ?",
+                [(i,) for i in ids[start : start + batch]],
+            )
+        return len(ids), final
 
 # ── Module-level singleton ────────────────────────────────────
 

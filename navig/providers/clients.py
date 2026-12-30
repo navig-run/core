@@ -127,6 +127,31 @@ _OPENAI_REASONING_MODEL_RE = re.compile(r"^(?:o\d|gpt-5)", re.IGNORECASE)
 _OPENAI_TEMPERATURE_OK_RE = re.compile(r"^gpt-5-chat", re.IGNORECASE)
 
 
+def describe_request_body(body: dict[str, Any]) -> str:
+    """The shape of a request for a log line: everything but what it says.
+
+    Strict backends reject a request for its structure (a field, a role, a tool schema), so
+    that is what a failure needs. The messages hold the operator's conversation, memory and
+    system prompt, and must never reach a log file.
+    """
+    messages = body.get("messages") or []
+    shape = ", ".join(
+        f"{m.get('role', '?')}:{len(str(m.get('content') or ''))}" for m in messages[-8:]
+    )
+    earlier = f"{len(messages) - 8} earlier, " if len(messages) > 8 else ""
+    options = " ".join(
+        f"{key}={value}"
+        for key, value in body.items()
+        if key not in {"model", "messages"} and isinstance(value, (bool, int, float))
+    )
+    parts = [f"model={body.get('model')}", f"messages=[{earlier}{shape}] (role:chars)", options]
+    if tools := body.get("tools"):
+        parts.append(f"tools={len(tools)}")
+    if other := sorted(k for k, v in body.items() if k not in {"model", "messages", "tools"} and not isinstance(v, (bool, int, float))):
+        parts.append(f"also={','.join(other)}")
+    return " ".join(p for p in parts if p)
+
+
 def _sanitize_openai_body(body: dict[str, Any], provider_name: str) -> dict[str, Any]:
     """Scrub an OpenAI-compatible request body for backends with strict deserializers.
 
@@ -626,8 +651,13 @@ class BaseProviderClient(ABC):
             if isinstance(data, list) and len(data) > 0:
                 data = data[0]
             if isinstance(data, dict):
-                message = data.get("error", {}).get("message", response_body)
-                error_type = data.get("error", {}).get("type")
+                error = data.get("error", {})
+                if isinstance(error, str) and error:
+                    # xAI: {"code": "permission-denied", "error": "<the sentence>"}
+                    message, error_type = error, data.get("code")
+                else:
+                    message = error.get("message", response_body)
+                    error_type = error.get("type")
             else:
                 message = response_body
                 error_type = None
@@ -648,7 +678,11 @@ class BaseProviderClient(ABC):
         elif status_code == 429:
             error_type = "rate_limit"
             retryable = True
-        elif status_code == 402 or "billing" in message.lower():
+        elif (
+            status_code == 402
+            or "billing" in message.lower()
+            or (status_code == 403 and "credits" in message.lower())
+        ):
             error_type = "billing"
         elif status_code >= 500:
             error_type = "server_error"
@@ -703,16 +737,9 @@ class OpenAIClient(BaseProviderClient):
             )
 
             if response.status_code != 200:
-                # Log the payload (lightly redacted) so we can diagnose strict
-                # backends. Truncate to avoid flooding logs on big prompts.
-                import json as _json
-                try:
-                    body_preview = _json.dumps(body, ensure_ascii=False)[:600]
-                except Exception:
-                    body_preview = "<unserializable>"
                 logger.warning(
-                    "Provider %s returned HTTP %d. Sent body: %s",
-                    self.name, response.status_code, body_preview,
+                    "Provider %s returned HTTP %d. Request: %s",
+                    self.name, response.status_code, describe_request_body(body),
                 )
                 raise self._parse_error(response.status_code, response.text)
 

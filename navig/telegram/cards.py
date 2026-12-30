@@ -5,9 +5,8 @@ two messages, and the chat keeps both. This module is the house answer:
 
 * one message per thing the operator has to look at, edited in place;
 * navigation that always works — **Open** (or View) expands, **Back** returns,
-  **Close** collapses the card to one closed line and drops the keyboard (Telegram
-  cannot reliably delete a message for both sides, so collapsing is the house
-  behaviour);
+  **Close** deletes the card (what it said stays in the Feed) and folds it to one line
+  only when Telegram refuses, for example after 48 hours;
 * a small registry so a plugin owns the *content* and core owns the *plumbing*::
 
       from navig.telegram.cards import register_card_action
@@ -566,8 +565,17 @@ async def close_card(
     channel: Any = None,
     text: str | None = None,
 ) -> bool:
-    """Collapse the card to one line and drop its keyboard."""
+    """Delete the card, or leave the one line *text* in its place when given.
+
+    What it said stays in the NAVIG OS Feed. A card Telegram no longer lets a bot delete
+    (older than 48 hours) is folded to one line.
+    """
     if text is None:
+        try:
+            if await _api(channel, "deleteMessage", {"chat_id": chat_id, "message_id": message_id}):
+                return True
+        except Exception:  # noqa: BLE001 — folded below instead
+            logger.debug("card %s/%s not deleted", chat_id, message_id, exc_info=True)
         text = _say("tg.cards.closed", CLOSED_TEXT)
     payload: dict[str, Any] = {
         "chat_id": chat_id,

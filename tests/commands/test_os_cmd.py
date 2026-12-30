@@ -529,6 +529,41 @@ def _make_installed_tree(root: Path) -> Path:
 
 
 class TestInstalledServer:
+    @pytest.fixture
+    def _down(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(os_cmd, "probe", lambda _port: {"reachable": False, "error": "refused"})
+        monkeypatch.setattr(os_cmd, "load_credentials", dict)
+
+    def test_status_names_the_build_of_an_installed_server(self, tmp_path: Path, _down: None) -> None:
+        """The version alone hid a server that was two months old."""
+        tree = _make_installed_tree(tmp_path)
+        (tree / "launch.json").write_text(
+            json.dumps({
+                "version": "0.10.5",
+                "build": {"commit": "a" * 40, "builtAt": "2026-12-28T10:00:00.000Z"},
+            }),
+            encoding="utf-8",
+        )
+        shown = runner.invoke(os_cmd.app, ["status", "--dir", str(tree)], env={"COLUMNS": "200"})
+        assert shown.exit_code == 0, shown.output
+        assert "0.10.5 · aaaaaaaaaa · 2026-12-28" in shown.output
+
+        payload = json.loads(
+            runner.invoke(os_cmd.app, ["status", "--json", "--dir", str(tree)]).output
+        )
+        assert payload["source"] == str(tree.resolve())
+        assert payload["build"]["commit"] == "a" * 40
+
+    @pytest.mark.parametrize("manifest", ['{"version": "0.10.4"}', "[]", "{broken", '{"build": 3}'])
+    def test_status_says_when_the_build_is_not_recorded(
+        self, tmp_path: Path, _down: None, manifest: str,
+    ) -> None:
+        tree = _make_installed_tree(tmp_path)
+        (tree / "launch.json").write_text(manifest, encoding="utf-8")
+        shown = runner.invoke(os_cmd.app, ["status", "--dir", str(tree)], env={"COLUMNS": "200"})
+        assert shown.exit_code == 0, shown.output
+        assert "date unknown" in shown.output
+
     def test_finds_the_packaged_tree(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         tree = _make_installed_tree(tmp_path)
         monkeypatch.delenv("NAVIG_OS_DIR", raising=False)

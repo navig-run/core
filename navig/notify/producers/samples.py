@@ -56,6 +56,9 @@ _SAMPLES: dict[str, tuple[str, str, str, str]] = {
     "recall_ingest": ("config_incident", "[Test] Recall reading",
                       "A sample notice that Recall's background reading failed several passes in a row.",
                       "normal"),
+    # The sync itself says nothing; Test sends a message whose read state it then carries.
+    "telegram_read_sync": ("custom", "[Test] Telegram read sync",
+                           "A sample message: read it in one place and it is read in the other.", "low"),
     "site_probes": ("system_alert", "[Test] Site uptime & certs",
                     "A sample site-down / certificate-expiry alert (with its paired all-clear).", "normal"),
     # The creative scan dispatches through navig.creative.signals._default_dispatch,

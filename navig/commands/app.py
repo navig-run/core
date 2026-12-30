@@ -6,7 +6,6 @@ Manage apps on remote hosts. Each host can have multiple apps.
 
 import os
 import platform
-import shlex
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -708,14 +707,9 @@ def edit_app(options: dict[str, Any]) -> None:
         ch.dim("Editing individual app file.\n")
 
     try:
-        # Open editor - use shlex.split for safe argument parsing
-        if platform.system() == "Windows" and editor == "notepad":
-            subprocess.run([editor, str(config_file)], check=True)
-        else:
-            # Safely split editor command and add file path
-            editor_cmd = shlex.split(editor)
-            editor_cmd.append(str(config_file))
-            subprocess.run(editor_cmd, check=True)
+        from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+        subprocess.run([*editor_argv(editor), str(config_file)], check=True)
 
         ch.success("✓ Configuration file closed")
         ch.dim("Changes will take effect immediately.")

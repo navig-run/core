@@ -515,7 +515,9 @@ def _read_from_editor() -> str | None:
         ch.dim("Save and close the editor to execute the command")
 
         # Open editor
-        result = subprocess.run([editor, temp_path])
+        from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+        result = subprocess.run([*editor_argv(editor), temp_path])
         if result.returncode != 0:
             ch.error(f"Editor exited with code {result.returncode}")
             return None

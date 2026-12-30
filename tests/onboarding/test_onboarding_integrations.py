@@ -593,3 +593,61 @@ def test_web_search_provider_with_api_key_returns_completed(monkeypatch, tmp_pat
 
     assert result.status == "completed"
     assert result.output.get("provider") == "brave"
+
+
+def test_matrix_step_skips_when_no_token_entered(monkeypatch, tmp_path: Path) -> None:
+    step = next(step for step in _registry(tmp_path) if step.id == "matrix")
+    answers = iter(["https://matrix.org", ""])
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("typer.prompt", lambda *args, **kwargs: next(answers))
+
+    result = step.run()
+
+    assert result.status == "skipped"
+    assert result.output["reason"] == "no access token provided"
+    assert (tmp_path / ".matrix_configured").read_text(encoding="utf-8") == "skipped"
+
+
+class _RefusingVault:
+    def get_secret(self, _label):
+        return ""
+
+    def put(self, label, _payload):
+        raise RuntimeError(f"vault locked: {label}")
+
+
+def test_matrix_step_fails_when_the_token_is_not_saved(monkeypatch, tmp_path: Path, caplog) -> None:
+    step = next(step for step in _registry(tmp_path) if step.id == "matrix")
+    answers = iter(["https://matrix.org", "matrix-secret", "!room:matrix.org"])
+
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("typer.confirm", lambda *args, **kwargs: True)
+    monkeypatch.setattr("typer.prompt", lambda *args, **kwargs: next(answers))
+    monkeypatch.setattr("navig.vault.core.get_vault", _RefusingVault)
+    monkeypatch.setattr(
+        "navig.onboarding.validators.validate_matrix",
+        lambda *_a: type("V", (), {"ok": True, "errors": [], "info": {}})(),
+    )
+
+    result = step.run()
+
+    assert result.status == "failed"
+    assert "matrix-secret" not in str(result)
+    assert not (tmp_path / ".matrix_configured").exists(), "the next run must ask again"
+
+
+def test_web_search_step_takes_tavily_from_the_environment(monkeypatch, tmp_path: Path) -> None:
+    fake_vault = _FakeVault()
+    step = next(step for step in _registry(tmp_path) if step.id == "web-search-provider")
+    monkeypatch.setenv("NAVIG_WEB_SEARCH_PROVIDER", "tavily")
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test")
+    monkeypatch.setattr("navig.vault.core.get_vault", lambda: fake_vault)
+
+    result = step.run()
+
+    assert result.status == "completed"
+    assert result.output == {"provider": "tavily", "keySource": "environment"}
+    assert fake_vault.secrets["web/tavily_api_key"] == "tvly-test"
+    config = yaml.safe_load((tmp_path / "config.yaml").read_text(encoding="utf-8"))
+    assert config["web"]["search"]["provider"] == "tavily"

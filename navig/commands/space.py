@@ -1416,6 +1416,14 @@ def space_doctor(
         help="Check a space as shipped in the registry: its manifest and everything it lists. "
              "Skips the links and wiring that `navig space install` adds.",
     ),
+    contents: bool = typer.Option(
+        False, "--contents",
+        help="Also check what is inside: ids agree, record files parse, archived files are "
+             "still there, declared skills exist, document links lead somewhere. Read-only.",
+    ),
+    every: bool = typer.Option(
+        False, "--all", help="The --contents check for every registered space, one line each.",
+    ),
 ) -> None:
     """Check a space and report what's present vs missing — then let you pick the next step.
 
@@ -1426,8 +1434,16 @@ def space_doctor(
 
     Non-interactive shortcuts: ``--fix`` (repair), ``--agents`` (wire assistants), ``--json``
     (machine output, exit ≠0 while anything is missing), ``--no-interactive`` (print & exit),
-    ``--published`` (check the folder as the registry ships it, before install).
+    ``--published`` (check the folder as the registry ships it, before install),
+    ``--contents`` (also check what is inside), ``--all`` (that check for every space).
     """
+    if every:
+        if target or fix or agents or update or published:
+            ch.error("--all checks every space and only reads.",
+                     details="Use it alone, or with --contents or --json.")
+            raise typer.Exit(2)
+        _doctor_all(as_json)
+        return
     if published and (fix or agents or update):
         ch.error("--published only reads.", details="Drop --fix, --agents or --update.")
         raise typer.Exit(2)
@@ -1467,6 +1483,15 @@ def space_doctor(
         diag = diagnose_published(space_path, name)
     else:
         diag = _diagnose_space(space_path, name)
+    if contents:
+        from navig.spaces import registry as _registry  # noqa: PLC0415
+        from navig.spaces.contents import content_groups, tally  # noqa: PLC0415
+
+        entry = _registry.entry_for(space_path) or {}
+        groups = content_groups(space_path, registry_id=entry.get("id"))
+        diag["groups"] += groups
+        for status, count in tally(groups).items():
+            diag[status] += count
 
     if as_json:
         import json  # noqa: PLC0415
@@ -1476,7 +1501,7 @@ def space_doctor(
 
     # Interactive next-step menu — only in a real terminal, and only when no one-shot flag ran.
     interactive = (
-        not (fix or agents or update or as_json or no_interactive or published)
+        not (fix or agents or update or as_json or no_interactive or published or contents)
         and _stdin_is_tty()
     )
     _render_doctor(diag, fixed=fix, show_actions=not interactive)
@@ -1485,6 +1510,40 @@ def space_doctor(
         return
 
     if diag["missing"]:
+        raise typer.Exit(1)
+
+
+def _doctor_all(as_json: bool) -> None:
+    """One line per registered space; exits 1 when any of them has something broken."""
+    from navig.spaces.contents import check_all  # noqa: PLC0415
+
+    results = check_all()
+    if as_json:
+        import json  # noqa: PLC0415
+
+        typer.echo(json.dumps(results, indent=2))
+    elif not results:
+        ch.info("No spaces are registered yet.", details="Create one with `navig space init`.")
+    else:
+        from rich.markup import escape as rich_escape  # noqa: PLC0415
+
+        from navig.console_helper import Table  # noqa: PLC0415
+
+        table = Table(box=None, show_header=True, padding=(0, 2))
+        table.add_column("", no_wrap=True)
+        table.add_column("Space", no_wrap=True)
+        table.add_column("Broken", justify="right", no_wrap=True)
+        table.add_column("Warnings", justify="right", no_wrap=True)
+        table.add_column("First finding")
+        for row in results:
+            findings = [c for g in row["groups"] for c in g["checks"] if c["status"] != "ok"]
+            findings.sort(key=lambda c: c["status"] != "missing")
+            first = f"{findings[0]['label'].strip()}: {findings[0]['detail']}" if findings else "—"
+            mark = "[red]✗[/red]" if row["missing"] else "[yellow]●[/yellow]" if row["warn"] else "[green]●[/green]"
+            table.add_row(mark, row["space"], str(row["missing"]), str(row["warn"]), rich_escape(first))
+        ch.console.print(table)
+        ch.console.print("[dim]Everything found in one space: navig space doctor <space> --contents -y[/dim]")
+    if any(row["missing"] for row in results):
         raise typer.Exit(1)
 
 
@@ -2220,6 +2279,8 @@ def _render_doctor(diag: dict, *, fixed: bool, show_actions: bool = True) -> Non
     ``show_actions=False`` drops the static "Next actions" block — used in interactive mode,
     where the live menu supersedes it.
     """
+    from rich.markup import escape as rich_escape  # noqa: PLC0415
+
     cons = ch.console
     sym = {
         "ok": (ch._safe_symbol("✓", "+"), "green"),
@@ -2237,8 +2298,8 @@ def _render_doctor(diag: dict, *, fixed: bool, show_actions: bool = True) -> Non
         cons.print(f"[bright_cyan]{group['name']}[/]")
         for c in group["checks"]:
             glyph, color = sym[c["status"]]
-            detail = f"  [dim]{c['detail']}[/dim]" if c["detail"] else ""
-            cons.print(f"  [{color}]{glyph}[/] {c['label']:<{width}}{detail}")
+            detail = f"  [dim]{rich_escape(c['detail'])}[/dim]" if c["detail"] else ""
+            cons.print(f"  [{color}]{glyph}[/] {rich_escape(c['label']):<{width}}{detail}")
         cons.print("")
 
     ok_n, warn_n, miss_n = diag["ok"], diag["warn"], diag["missing"]
@@ -2259,11 +2320,13 @@ def _render_doctor(diag: dict, *, fixed: bool, show_actions: bool = True) -> Non
     need_fix = any(c.get("action") == "fix" for c in checks)
     need_conf = any(c.get("action") == "configure" for c in checks)
     manual = [c for c in checks if c.get("action") == "manual"]
-    if need_fix or need_conf or manual:
+    review = sum(1 for c in checks if c.get("action") == "review")
+    if need_fix or need_conf or manual or review:
         cons.print("\n[bright_cyan]Next actions[/]")
         n = 1
         if need_fix:
-            what = f"add {miss_n} missing item(s)" if miss_n else "reconcile links & registry"
+            to_add = sum(1 for c in checks if c["status"] == "missing" and c.get("action") == "fix")
+            what = f"add {to_add} missing item(s)" if to_add else "reconcile links & registry"
             cons.print(f"  [bold]{n}.[/] [cyan]navig space doctor --fix[/]"
                        f"   [dim]{arrow} {what} — additive, never overwrites[/]")
             n += 1
@@ -2274,6 +2337,10 @@ def _render_doctor(diag: dict, *, fixed: bool, show_actions: bool = True) -> Non
         if manual:
             cons.print(f"  [bold]{n}.[/] [yellow]resolve {len(manual)} path conflict(s) by hand[/]"
                        f"   [dim]{arrow} a file sits where a folder belongs — nothing was touched[/]")
+            n += 1
+        if review:
+            cons.print(f"  [bold]{n}.[/] [yellow]correct {review} content finding(s) by hand[/]"
+                       f"   [dim]{arrow} --fix never changes your documents or records[/]")
     elif miss_n == 0:
         cons.print(f"[dim]{arrow} drop files in ./.inbox and run /inbox to distil them.[/dim]")
 
@@ -3274,5 +3341,17 @@ try:  # pragma: no cover - registration glue
     from navig.commands.space_media import media_app as _media_app
 
     space_app.add_typer(_media_app, name="media")
+except Exception:  # noqa: BLE001
+    pass
+
+
+# `navig space search` / `navig space sync` — every space readable from anywhere, and one
+# space kept identical on two machines.
+try:  # pragma: no cover - registration glue
+    from navig.commands.space_find import space_search as _space_search
+    from navig.commands.space_find import space_sync as _space_sync
+
+    space_app.command("search")(_space_search)
+    space_app.command("sync")(_space_sync)
 except Exception:  # noqa: BLE001
     pass

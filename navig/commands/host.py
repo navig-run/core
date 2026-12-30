@@ -6,7 +6,6 @@ NAVIG tracks every asset. Every host. Every operation.
 
 import os
 import platform
-import shlex
 import sys
 from pathlib import Path
 from typing import Any
@@ -838,14 +837,9 @@ def edit_host(options: dict[str, Any]) -> None:
     ch.info(f"Opening {host_file} in {editor}...")
 
     try:
-        # Open editor - use shlex.split for safe argument parsing
-        if platform.system() == "Windows" and editor == "notepad":
-            subprocess.run([editor, str(host_file)], check=True)
-        else:
-            # Safely split editor command and add file path
-            editor_cmd = shlex.split(editor)
-            editor_cmd.append(str(host_file))
-            subprocess.run(editor_cmd, check=True)
+        from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+        subprocess.run([*editor_argv(editor), str(host_file)], check=True)
 
         ch.success("✓ Configuration file closed")
         ch.dim("Changes will take effect immediately.")

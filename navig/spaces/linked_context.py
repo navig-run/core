@@ -65,6 +65,10 @@ DENY_BASENAMES = (
     "secrets.*",
 )
 
+#: The person's own life. Another Space sees these only when its link names the folder
+#: (``health/ops/**``), never through a broad glob such as the ``*.md`` default.
+PRIVATE_SEGMENTS = frozenset({"health", "medical", "journal", "self", "legal", "paperwork", "social-circle"})
+
 #: When a link carries no ``include`` globs, this default keeps the edge useful
 #: (knowledge surfaces) without swinging the whole folder open. Deny still applies.
 DEFAULT_INCLUDE = (
@@ -125,6 +129,18 @@ def is_denied(rel: str) -> bool:
         return True
     name = parts[-1] if parts else ""
     return any(fnmatch.fnmatch(name.lower(), pat) for pat in DENY_BASENAMES)
+
+
+def is_private(rel: str) -> bool:
+    return any(part.lower() in PRIVATE_SEGMENTS for part in PurePosixPath(rel).parts[:-1])
+
+
+def withheld_from_link(rel: str, include: tuple[str, ...]) -> bool:
+    """True when *rel* is private and no matching include pattern spells its folder out."""
+    private = {p.lower() for p in PurePosixPath(rel).parts[:-1]} & PRIVATE_SEGMENTS
+    return bool(private) and not any(
+        fnmatch.fnmatch(rel, pat) and private <= {p.lower() for p in PurePosixPath(pat).parts} for pat in include
+    )
 
 
 def _matches(rel: str, patterns: tuple[str, ...]) -> bool:
@@ -194,6 +210,8 @@ def collect_candidates(
             if is_denied(rel):
                 continue
             if not _matches(rel, include):
+                continue
+            if withheld_from_link(rel, include):
                 continue
             if exclude and _matches(rel, exclude):
                 continue

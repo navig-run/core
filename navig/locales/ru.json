@@ -150,6 +150,9 @@
   "deletions.off.note": "Оповещения об удалении выключены. Запись сохраняется — посмотреть: `navig telegram business deleted`, включить снова: `navig telegram business deletions mode digest`.",
   "deletions.resend_failed": "⚠️ Не удалось переотправить {failed} из {total} удалённых файлов ({kinds}) — Telegram больше не отдаёт этот file id. Сводка выше — всё, что сохранилось.",
   "deletions.toast.off": "Оповещения об удалении выключены",
+  "approval.card.dangerous": "Это может изменить или удалить данные.",
+  "approval.card.expires": "Без ответа до {time} — не делаю.",
+  "approval.card.title": "Можно это сделать?",
   "engagement.checkin": [
     "Короткая проверка — нужна помощь?",
     "Я на месте. Позови, если что.",

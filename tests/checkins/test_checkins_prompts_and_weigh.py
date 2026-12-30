@@ -72,6 +72,10 @@ async def test_an_unreadable_time_keeps_the_question_open(ci_env, tg, add_pills)
         None, CHAT, 55, "this morning", send=tg, now=at(2026, 10, 8, 9, 0)
     )
     assert out and state.get_prompt(CHAT, 55) is not None
+    # a link sent while the reply box was armed is a message, not a time
+    link = "https://en.wikipedia.org/wiki/Web_scraping"
+    assert await engine.consume_reply(None, CHAT, 55, link, send=tg) is None
+    assert state.get_prompt(CHAT, 55) is not None
 
 
 @pytest.mark.asyncio

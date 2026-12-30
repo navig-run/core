@@ -792,6 +792,11 @@ class NavigGateway:
         # Housekeeping before anything is reachable: prune session/tool-spillover files past
         # their retention windows (retention.<days> knobs). No-op under pytest; never raises.
         self._run_startup_retention()
+        # Off the loop: the first archive of a large audit log takes seconds.
+        from navig.agent.retention import run_audit_retention  # noqa: PLC0415
+        from navig.core.background import spawn  # noqa: PLC0415
+
+        spawn(asyncio.to_thread(run_audit_retention, config=self.config_manager))
 
         # Narrator: a styled, TTY-only "boot story" so the operator can read
         # what's coming up at a glance. Silent when piped/cron/file — the
@@ -1630,10 +1635,10 @@ class NavigGateway:
             return False
 
     def _wire_mission_triggers(self) -> None:
-        """Bridge heartbeat issues + proactive suggestions → Missions.
+        """Bridge heartbeat issues → Missions, and proactive suggestions → Telegram.
 
-        Each handler re-checks the master flag, so wiring is harmless when the
-        flag is off. Called from `_init_autonomous_modules`, which runs after the
+        The heartbeat handler re-checks the master flag, so wiring is harmless when
+        the flag is off. Called from `_init_autonomous_modules`, which runs after the
         heartbeat runner is constructed."""
         try:
             if self.heartbeat_runner is not None:
@@ -1645,7 +1650,7 @@ class NavigGateway:
 
             register_hook("proactive:engagement", self._on_proactive_suggestion)
         except Exception as e:  # noqa: BLE001
-            logger.debug("proactive→mission bridge not wired: %s", e)
+            logger.debug("proactive→Telegram bridge not wired: %s", e)
 
     @staticmethod
     def _remediate_signature(issue_texts: list[str]) -> str:
@@ -1822,24 +1827,35 @@ class NavigGateway:
             logger.warning("Failed to create remediate mission: %s", e)
 
     async def _on_proactive_suggestion(self, event) -> None:
-        """Proactive engagement opportunity → enqueue a mission (flag-gated)."""
-        if not self._missions_autonomous_enabled() or not self.mission_executor:
+        """Proactive suggestion → the ordinary Telegram card, never an approval.
+
+        A suggestion is a message (a tip, a greeting), not work. It used to become a
+        mission, and a mission without its own autonomy asks first, so a tip arrived
+        as "Approval Required" with the agent's prompt inside.
+        """
+        channel = (getattr(self, "channels", None) or {}).get("telegram")
+        notifier = getattr(channel, "_notifier", None)
+        messages = getattr(event, "messages", None) or []
+        if notifier is None or not messages:
+            logger.debug("Proactive suggestion not delivered: no Telegram notifier or no text")
             return
         try:
-            from navig.contracts.mission import Mission
+            from navig.agent.proactive.engagement import EngagementAction, EngagementResult
 
-            ctx = getattr(event, "context", None) or {}
-            msgs = getattr(event, "messages", None) or []
-            suggestion = msgs[0] if msgs else getattr(event, "action", "")
-            mission = Mission(
-                title="Proactive engagement",
-                capability="proactive",
-                payload={"suggestion": suggestion, "context": ctx},
+            metadata = dict(getattr(event, "context", None) or {})
+            priority = int(metadata.pop("priority", 5))
+            card = notifier.engagement_notification(
+                EngagementResult(
+                    action=EngagementAction(event.action),
+                    message=messages[0],
+                    priority=priority,
+                    metadata=metadata,
+                )
             )
-            await self.mission_executor.submit(mission)
-            logger.info("Proactive suggestion → mission %s", mission.mission_id[:8])
+            if card is not None and not await notifier.send(card):
+                logger.warning("Proactive suggestion was not delivered: %s", event.action)
         except Exception as e:  # noqa: BLE001
-            logger.warning("Failed to create proactive mission: %s", e)
+            logger.warning("Failed to deliver proactive suggestion: %s", e)
 
     async def _on_brain_ownership_lost(self, reason: str) -> None:
         """Another machine took the Brain over: stand down every singleton that would
@@ -3634,7 +3650,8 @@ class NavigGateway:
     #: Toggleable opt-in producers surfaced in the deck "Monitors" card.
     MONITOR_KEYS = ("webcam", "resources", "self_errors", "connectivity", "config_incidents",
                     "browser_reaper", "pushover_escalation", "host_checks", "breach",
-                    "site_probes", "lens_updates", "release_updates", "recall_ingest", "creative_scan")
+                    "site_probes", "lens_updates", "release_updates", "recall_ingest", "creative_scan",
+                    "telegram_read_sync")
 
     #: Monitors that default ON (started at boot unless explicitly disabled). The rest are
     #: opt-in. config_incidents is the one exception because a MISSED config-rescue event —
@@ -3651,8 +3668,11 @@ class NavigGateway:
     #: creative_scan is ON for the same shape of reason: it is idle unless Creative Agent
     #: Mode is on (Standard skips without reading history) and it only PROPOSES — nothing
     #: is built, published or notified without the operator.
+    #: telegram_read_sync is ON because it is idle without the operator's own Telegram
+    #: login, and with one a message read on the phone must not stay unread here.
     MONITORS_DEFAULT_ON = frozenset(
-        {"config_incidents", "pushover_escalation", "lens_updates", "release_updates", "creative_scan"}
+        {"config_incidents", "pushover_escalation", "lens_updates", "release_updates", "creative_scan",
+         "telegram_read_sync"}
     )
 
     def _init_notify_monitors(self) -> None:
@@ -3773,6 +3793,10 @@ class NavigGateway:
             from navig.notify.monitors.creative_scan import run_creative_scan_monitor
 
             self._spawn_monitor_task(name, run_creative_scan_monitor())
+        elif name == "telegram_read_sync":
+            from navig.notify.telegram_sync import run_read_sync
+
+            self._spawn_monitor_task(name, run_read_sync())
         elif name == "connectivity":
             # Driven by the uplink listener + a live config check — nothing to spawn.
             self._monitor_tasks[name] = "live"

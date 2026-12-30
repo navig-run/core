@@ -321,3 +321,129 @@ def test_runner_progress_uses_fraction_when_no_jump() -> None:
         f"Expected '/5' fraction in progress output for normal run.\nGot: {output!r}"
     )
     assert "%" in output, f"Expected '%' in progress output for normal run.\nGot: {output!r}"
+
+
+# ── 5. A step asked for by name runs even when its own check says "done" ─────
+
+
+def test_jump_target_runs_when_its_verify_says_it_is_done(tmp_path: Path) -> None:
+    """`navig init --provider` on a machine with a provider: the marker file exists."""
+    ran: list[str] = []
+
+    def _track(sid: str):
+        return lambda: ran.append(sid) or StepResult(status="completed", output={})
+
+    steps = [
+        OnboardingStep(id=sid, title=sid, run=_track(sid), verify=lambda: True, on_failure="skip")
+        for sid in ("ai-provider", "ssh")
+    ]
+    OnboardingEngine(_make_config(tmp_path, jump_to_step="ai-provider"), steps).run()
+    assert ran == ["ai-provider"], "only the step that was asked for bypasses its check"
+
+
+# ── 6. Ctrl+C / Ctrl+D at a prompt pauses setup ──────────────────────────────
+
+
+@pytest.mark.parametrize("cause", [KeyboardInterrupt, EOFError])
+@pytest.mark.parametrize("on_failure", ["skip", "abort", "retry"])
+def test_abort_at_a_prompt_pauses_and_is_asked_again(
+    tmp_path: Path, monkeypatch, cause, on_failure
+) -> None:
+    import typer
+
+    monkeypatch.setattr("time.sleep", lambda _s: None)
+    ran: list[str] = []
+
+    def _abort() -> StepResult:
+        try:
+            raise cause
+        except (KeyboardInterrupt, EOFError):
+            raise typer.Abort() from None  # what a Typer prompt does
+
+    def _steps(run):
+        return [
+            _step("first"),
+            OnboardingStep(id="ask", title="Ask", run=run, on_failure=on_failure),
+            OnboardingStep(
+                id="last",
+                title="Last",
+                run=lambda: ran.append("last") or StepResult(status="completed", output={}),
+            ),
+        ]
+
+    state = OnboardingEngine(_make_config(tmp_path), _steps(_abort)).run()
+    assert state.interrupted_at and not state.completed_at
+    assert [r.id for r in state.steps] == ["first"]
+    assert ran == []
+
+    answered = lambda: ran.append("ask") or StepResult(status="completed", output={})  # noqa: E731
+    state = OnboardingEngine(_make_config(tmp_path), _steps(answered)).run()
+    assert ran == ["ask", "last"], "the next run resumes at the question that was left"
+    assert state.completed_at
+
+
+# ── 7. Revisiting a step from the review keeps every other record ────────────
+
+
+def _run_wizard(tmp_path: Path, steps: list[OnboardingStep], **kwargs):
+    from navig.onboarding import runner
+
+    with (
+        patch.object(runner, "config_dir", return_value=tmp_path),
+        patch.object(runner, "load_or_create", return_value=MagicMock()),
+        patch.object(runner, "build_step_registry", return_value=steps),
+        patch.object(runner, "_get_console", return_value=None),
+        patch("sys.stdout", io.StringIO()) as out,
+    ):
+        return runner.run_engine_onboarding(show_banner=False, **kwargs), out.getvalue()
+
+
+def _wizard(answers: list[str], ran: list[str]) -> list[OnboardingStep]:
+    todo = iter(answers)
+
+    def _track(sid: str):
+        return lambda: ran.append(sid) or StepResult(status="completed", output={"n": len(ran)})
+
+    def _review() -> StepResult:
+        ran.append("review")
+        target = next(todo, "")
+        return StepResult(
+            status="skipped" if target else "completed", output={"jumpTo": target} if target else {}
+        )
+
+    return [
+        *(OnboardingStep(id=s, title=s, run=_track(s), verify=lambda: False) for s in "abc"),
+        OnboardingStep(id="extra", title="extra", run=_track("extra"), tier="optional"),
+        OnboardingStep(id="review", title="review", run=_review, tier="optional"),
+    ]
+
+
+def test_revisit_runs_that_step_and_keeps_the_other_records(tmp_path: Path) -> None:
+    ran: list[str] = []
+    state, _ = _run_wizard(tmp_path, _wizard(["b"], ran), include_optional=False)
+
+    assert ran == ["a", "b", "c", "review", "b", "review"]
+    saved = json.loads((tmp_path / "onboarding.json").read_text(encoding="utf-8"))
+    assert {s["id"] for s in saved["steps"]} == {"a", "b", "c", "review"}
+    assert {s.id: s.output for s in state.steps}["review"] == {}, "the request was served"
+
+
+def test_revisit_of_an_unknown_step_changes_nothing(tmp_path: Path) -> None:
+    ran: list[str] = []
+    state, out = _run_wizard(tmp_path, _wizard(["nope"], ran), include_optional=False)
+
+    assert ran == ["a", "b", "c", "review"]
+    assert {s.id for s in state.steps} == {"a", "b", "c", "review"}
+    assert "Unknown step: nope" in out
+
+
+def test_an_old_revisit_request_is_not_replayed(tmp_path: Path) -> None:
+    ran: list[str] = []
+    _write_artifact(tmp_path, ["a", "b", "c", "extra", "review"])
+    path = tmp_path / "onboarding.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["steps"][-1]["output"] = {"jumpTo": "c"}
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    _run_wizard(tmp_path, _wizard([], ran), jump_to_step="a")
+    assert ran == ["a"]

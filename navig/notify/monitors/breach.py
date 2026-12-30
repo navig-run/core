@@ -1,14 +1,14 @@
-"""Breach monitor — the opt-in scan of vault emails against CyberAIGen.
+"""Breach monitor — the opt-in scan of vault emails against a breach API.
 
 Watches every email username stored in the vault's website logins and, once a
-cycle, asks the CyberAIGen connector whether any of them turned up in leak
+cycle, asks the breach connector whether any of them turned up in leak
 dumps. New records raise ONE ``breach_alert`` notification per cycle (masked
 passwords, counts, a pointer to the CLI) — the full record list never travels
 through a notification; it is ``navig vault breach list``.
 
 Opt-in twice over: the monitor only starts when ``monitors.breach.enabled`` is
-on, and it cannot do anything until the operator has connected a CyberAIGen
-token (``cyberaigen/token`` in the vault). No vault identifier leaves the
+on, and it cannot do anything until the operator has connected a breach API
+token (``breach/token`` in the vault). No vault identifier leaves the
 machine before both are true.
 
 State (findings + already-notified fingerprints + cursor) lives in the VAULT
@@ -57,7 +57,7 @@ def mask_password(value: Any) -> str:
     and last character kept, at most 8 asterisks between; ``Hashed`` /
     ``Encrypted`` are API labels and pass through unchanged).
     """
-    from navig.connectors.cyberaigen.connector import mask_password as _mask
+    from navig.connectors.breach.connector import mask_password as _mask
 
     return _mask(value)
 
@@ -291,10 +291,10 @@ async def scan_once(
     pending: dict[str, set[str]] = {}
     error: str | None = None
     connector = None
-    from navig.connectors.cyberaigen.connector import scrub_endpoint
+    from navig.connectors.breach.connector import scrub_endpoint
 
     try:
-        connector = get_connector_registry().get("cyberaigen")
+        connector = get_connector_registry().get("breach")
         await connector.connect()
     except Exception as exc:  # noqa: BLE001 — not registered / not configured / auth broken
         # Transport/config exceptions can embed the endpoint URL; it must never
@@ -397,7 +397,7 @@ async def scan_once(
                     "Breach check failing",
                     f"The breach monitor has failed {state['failures']} cycles in a row.\n"
                     f"Last error: {error}\n"
-                    "Check the token (navig vault breach status) and CyberAIGen service health.",
+                    "Check the token (navig vault breach status) and the breach API's health.",
                     priority="high",
                     data={"source": "breach"},
                 )

@@ -47,6 +47,7 @@ def _stub(rows, status="ok"):
 @pytest.fixture
 def stubs(monkeypatch):
     monkeypatch.setattr(sa, "_connectors", _stub([{"source": "connector:gmail", "title": "Invoice #12", "snippet": "", "ref": "m1"}]))
+    monkeypatch.setattr(sa, "_spaces", _stub([{"source": "space:company", "title": "Invoices", "snippet": "", "ref": "p:1"}]))
     monkeypatch.setattr(sa, "_wiki", _stub([{"source": "wiki", "title": "Invoicing", "snippet": "", "ref": "w"}]))
     monkeypatch.setattr(sa, "_cabinet", _stub([], "locked — unlock the Cabinet to include it"))
     monkeypatch.setattr(sa, "_past_chats", _stub([{"source": "past-chat", "title": "user", "snippet": "invoice", "ref": "s"}]))
@@ -61,7 +62,7 @@ def _run(**kw):
 
 def test_merges_sources_and_reports_every_one(cfg, stubs):
     out = _run()
-    assert {r["source"] for r in out["results"]} == {"connector:gmail", "wiki", "past-chat"}
+    assert {r["source"] for r in out["results"]} == {"connector:gmail", "space:company", "wiki", "past-chat"}
     assert out["sources"]["cabinet"].startswith("locked")
     assert out["sources"]["recall"] == "not installed"
     assert out["sources"]["wiki"].startswith("ok")

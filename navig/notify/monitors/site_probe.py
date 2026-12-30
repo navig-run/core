@@ -46,6 +46,7 @@ Config (``monitors.site_probes``, **default OFF** — opt-in, same posture as
             cert_warn_days: 14      # days-to-expiry ≤ these → warning / expired
             cert_crit_days: 3
             expect_final: https://pay.example.com/  # optional: where redirects must end
+            poll_seconds: 3600      # optional: probe this URL less often than the rest
         poll_seconds: 600
         maintenance:                # dispatch-suppressed windows (local time);
           - {start: "02:00", end: "04:00",  # `hosts` entries match the probe
@@ -75,6 +76,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -127,6 +130,7 @@ class SiteTarget:
     warn_days: float
     crit_days: float
     expect_final: str | None = None  # URL prefix the redirects must end on
+    poll_s: float | None = None  # own interval; None → probed on every poll
 
 
 def _band_days(raw: object, default: float, name: str, index: int) -> float:
@@ -166,6 +170,25 @@ def _expect_final(raw: object, index: int) -> str | None:
         logger.warning(
             "site probe monitor: urls entry %d expect_final is not a full http(s) URL (%r) "
             "— the landing check is off for it",
+            index,
+            raw,
+        )
+        return None
+    return value
+
+
+def _own_poll_s(raw: object, index: int) -> float | None:
+    """The optional per-URL interval — a malformed value falls back loudly."""
+    if raw is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = 0.0
+    if not (math.isfinite(value) and value > 0):
+        logger.warning(
+            "site probe monitor: urls entry %d has an unusable poll_seconds (%r) "
+            "— probed on every poll",
             index,
             raw,
         )
@@ -222,6 +245,7 @@ def _targets_from(raw: object) -> list[SiteTarget]:
                 warn_days=warn_days,
                 crit_days=crit_days,
                 expect_final=_expect_final(entry.get("expect_final"), index),
+                poll_s=_own_poll_s(entry.get("poll_seconds"), index),
             )
         )
     return targets
@@ -230,6 +254,11 @@ def _targets_from(raw: object) -> list[SiteTarget]:
 def _now() -> datetime:
     """Local wall clock — the only clock maintenance windows are expressed against."""
     return datetime.now()
+
+
+def _monotonic() -> float:
+    """The clock per-URL intervals are measured on (a wall-clock change must not skip one)."""
+    return time.monotonic()
 
 
 # ── state ──────────────────────────────────────────────────────────────────────
@@ -254,6 +283,8 @@ class MonitorState:
     #: fallback). The bridge must be installed on it for events to notify.
     queue: object | None = None
     poll_s: float = DEFAULT_POLL_S
+    #: Label → monotonic time of its next probe, for targets with their own interval.
+    next_due: dict[str, float] = field(default_factory=dict)
     #: Lazy ``TriggerManager`` for the edge feed — cloned from host_health:
     #: built on first edge, and latched unavailable after a construction failure
     #: so a broken trigger store is logged once instead of once per poll.
@@ -372,9 +403,19 @@ def _expiry_date(text: str) -> date | None:
 
 
 async def poll_once(state: MonitorState) -> None:
-    """Probe every configured URL once and settle the resulting edges."""
+    """Probe every due URL once and settle the resulting edges.
+
+    A target with its own ``poll_seconds`` is skipped until that long after its last
+    probe. It is only looked at once per poll, so it can run less often than the
+    monitor's ``poll_seconds``, never more often.
+    """
     now = _now()
     for target in state.targets:
+        if target.poll_s is not None:
+            tick = _monotonic()
+            if tick < state.next_due.get(target.label, tick):
+                continue
+            state.next_due[target.label] = tick + target.poll_s
         try:
             samples, failures = await collect_http(
                 [target.url],

@@ -61,6 +61,11 @@ class BaseTool(ABC):
     #: the agent loop, per the registry-driven law: tools self-register, no hardcoded lists.
     needs_session: bool = False
 
+    #: How often one run may repeat an identical call before the agent calls it a loop.
+    #: Zero for a tool whose answer cannot change between two equal calls; a tool that
+    #: looks at something live (a web page) declares a few.
+    repeats_allowed: int = 0
+
     def get_meta(self) -> dict[str, Any]:
         """
         Exports the tool definition aligning strictly

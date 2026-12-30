@@ -150,6 +150,9 @@
   "deletions.off.note": "Alertes de suppression désactivées. L'enregistrement est conservé — listez-le avec `navig telegram business deleted`, ou réactivez-les avec `navig telegram business deletions mode digest`.",
   "deletions.resend_failed": "⚠️ Impossible de renvoyer {failed} sur {total} fichier(s) supprimé(s) ({kinds}) — Telegram ne sert plus cet identifiant de fichier. Le résumé ci-dessus est tout ce qui subsiste.",
   "deletions.toast.off": "Alertes de suppression désactivées",
+  "approval.card.dangerous": "Cela peut modifier ou supprimer des données.",
+  "approval.card.expires": "Sans réponse avant {time}, je ne le fais pas.",
+  "approval.card.title": "Puis-je le faire ?",
   "engagement.checkin": [
     "Petit point — besoin d'aide ?",
     "Toujours là. Appelle si besoin.",

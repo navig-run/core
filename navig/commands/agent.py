@@ -783,7 +783,9 @@ def agent_config_cmd(
     if edit:
         # Open in default editor
         editor = os.environ.get("EDITOR", "nano" if sys.platform != "win32" else "notepad")
-        subprocess.run([editor, str(config_path)])
+        from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+        subprocess.run([*editor_argv(editor), str(config_path)])
         return
 
     if show:
@@ -1810,7 +1812,9 @@ NAVIG stands for "No Admin Visible In Graveyard" — I keep your systems alive a
             except FileNotFoundError:
                 subprocess.run(["notepad", str(user_soul)], check=True)
         elif editor:
-            subprocess.run([editor, str(user_soul)])
+            from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+            subprocess.run([*editor_argv(editor), str(user_soul)])
         else:
             # Try common editors
             for ed in ["code", "nano", "vim", "vi"]:

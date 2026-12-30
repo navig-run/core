@@ -13,8 +13,10 @@ import sys as _sys
 try:
     import navig_ahk.commands.ahk as _impl
 except ImportError as exc:  # pragma: no cover - exercised only on a broken install
-    raise ImportError(
-        "`navig ahk` requires the navig-ahk package. Install it with: pip install navig-ahk"
-    ) from exc
+    from navig.plugins.require import command_import_error as _command_import_error
+
+    raise _command_import_error(
+        exc, plugin="navig-ahk", module="navig_ahk.commands.ahk", capability="`navig ahk`"
+    )
 
 _sys.modules[__name__] = _impl

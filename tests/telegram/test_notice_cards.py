@@ -14,7 +14,7 @@ from datetime import datetime
 import pytest
 
 from navig.telegram import cards, notice_cards
-from navig.telegram.cards import CLOSED_TEXT, Screen
+from navig.telegram.cards import Screen
 
 
 class FakeChannel:
@@ -199,15 +199,13 @@ def test_view_shows_the_host_check_time_and_failing_checks():
         (_outpost, "nop"),
     ],
 )
-def test_close_collapses_every_one_of_them_in_place(builder, prefix):
+def test_close_deletes_every_one_of_them(builder, prefix):
     _screen, context = builder()
     channel = FakeChannel()
     data = cards.encode(prefix, "close", context.key)
 
     assert asyncio.run(cards.dispatch(channel, _cq(data), data)) is True
-    payload = channel.payload("editMessageText")
-    assert payload["text"] == CLOSED_TEXT
-    assert payload["reply_markup"] == {"inline_keyboard": []}
+    assert "message_id" in channel.payload("deleteMessage")
 
 
 def test_a_pruned_card_answers_honestly_instead_of_failing_silently():

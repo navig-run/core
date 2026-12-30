@@ -111,7 +111,9 @@ def edit_script(
         raise typer.Exit(2)
 
     editor = os.environ.get("EDITOR", "notepad" if sys.platform == "win32" else "nano")
-    subprocess.run([editor, str(script_path)])
+    from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+    subprocess.run([*editor_argv(editor), str(script_path)])
 
 
 @script_app.command("new")

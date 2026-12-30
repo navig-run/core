@@ -405,14 +405,9 @@ def test_committed_manifest_reflects_this_tree_not_a_drifted_installed_plugin():
 # Installed on a developer machine, tracked in no commit: legitimate at runtime, absent
 # from this repository's command surface, therefore absent from the committed manifest.
 _UNTRACKED_PLUGIN_MODULES = (
-    "navig_display",
-    # navig_signing left this list when the feat/windows-signing merge committed the plugin.
-    "navig_leaks",
-    "navig_disk",
-    "navig_exif",
+    # navig_signing and the six plugins rescued in dc6e63c576a (disk, display, domain-audit,
+    # exif, leaks, proc) left this list when the tree committed them.
     "navig_flipper",
-    "navig_proc",
-    "navig_domain_audit",
 )
 
 

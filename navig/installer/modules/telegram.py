@@ -10,7 +10,7 @@ operator profile continues without error.  Telegram is always optional.
 
 The token is stored only in the vault (primary) and .env (legacy daemon
 loader).  Writing the token to config.yaml in plaintext is deprecated and
-has been removed.  Use `navig vault set telegram_bot_token <token>` to
+has been removed.  Use `navig vault set telegram/token <token>` to
 store or update the token at any time.
 """
 

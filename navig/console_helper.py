@@ -77,6 +77,12 @@ def _make_safe_console(base):
             except (OSError, ValueError):
                 _drop_buffer(self)
 
+        def print(self, *objects, **kwargs):
+            # Here and not in our Table: most commands build Rich's own Table.
+            from navig.console_table import fit
+
+            super().print(*(fit(o) for o in objects), **kwargs)
+
     return SafeConsole
 
 

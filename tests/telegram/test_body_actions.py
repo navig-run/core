@@ -710,3 +710,22 @@ async def test_a_finishing_note_whose_receipt_fails_is_not_claimed(metrics):
         channel, chat_id=CHAT, text="appetite a bit lower", reply_to_message_id=prompt_id
     )
     assert bm.claim_weekly_done(CHAT, DAY) is True, "the week is still unannounced"
+
+
+@pytest.mark.parametrize("kind", ["weigh", "note"])
+def test_a_link_is_not_an_answer(metrics, kind):
+    """2026-12-28: a link sent for reading went out as a reply to the weigh-in and was swallowed."""
+    _arm(metrics, kind)
+    assert ba.consume_reply(CHAT, "https://en.wikipedia.org/wiki/Web_scraping") is None
+    assert bm.pending_prompt(CHAT) is not None  # the question stays open
+
+
+def test_a_question_with_a_link_is_not_a_weight(metrics):
+    _arm(metrics)
+    assert ba.consume_reply(CHAT, "read this: https://example.com/87") is None
+
+
+def test_a_note_may_mention_a_link(metrics):
+    _arm(metrics, "note")
+    assert ba.consume_reply(CHAT, "new dose, see https://example.com")
+    assert bm.pending_prompt(CHAT) is None

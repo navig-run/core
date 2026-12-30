@@ -1,9 +1,8 @@
 # win_perf_tuner
 
-Windows system performance tuner — power plan, NTFS metadata cache, kernel paging, GPU HAGS, visual effects. Targets: all | power | kernel | gpu | fx. All changes are reversible.
+A few Windows speed settings: power plan, file-system cache, kernel paging, GPU scheduling, animations.
+The command is `navig system perf`; the settings live in `navig/platform/perf_tuner.py`.
 
-## Structure
-
-- `schema.json`: Interface
-- `tool.py`: CLI
-- worker.py: Background
+- `schema.json`: interface
+- `tool.py`: one call per process
+- `worker.py`: JSON lines in, JSON lines out

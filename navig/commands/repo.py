@@ -56,18 +56,17 @@ LOCK_TTL_MINUTES = 60  # keep in sync with .claude/hooks/agent_lock.py
 LOCK_RELPATH = Path(".dev") / "agent.lock"
 WORKTREES_RELDIR = Path(".dev") / "worktrees"  # sanctioned worktrees home
 _GIT_TIMEOUT = 15  # seconds; local plumbing (queries) should be instant
-# `git worktree remove` is not a query — it physically deletes the checkout. A
-# JS worktree carries node_modules + build output (tens of thousands of files),
-# which blows far past the query budget on Windows, where an AV scanner walks
-# every one. Sized for a real project tree, not for plumbing.
-_GIT_DELETE_TIMEOUT = 300
+# The `git status` that decides whether a worktree may be deleted walks the whole checkout,
+# so it can blow far past the query budget on a busy Windows disk. A timeout here refuses
+# the removal; it never lets one through.
+_GIT_CLEAN_CHECK_TIMEOUT = 300
 # `git worktree add` is not a query either — it CHECKS OUT the whole tree (13.6k files
 # here). Measured 7.6-8.2 s on this machine with other sessions' gates running, and it
 # went past 15 s under heavier load: the query budget killed it mid-checkout, `navig repo
 # new` printed "timed out after 15s", and the worktree then finished populating anyway
 # (the checkout is git's CHILD process, which a bare timeout kill never reached) — with
 # git's own "initializing" lock left behind, so `navig repo remove` refused it hours
-# later. Sized like the delete: for a real tree.
+# later. Sized for a real tree.
 _GIT_CHECKOUT_TIMEOUT = 300
 # The executable `_git` runs. A seam for the timeout test: a batch/shell shim that
 # spawns a child holding the inherited pipes is the exact shape of `worktree add`'s
@@ -1013,6 +1012,72 @@ def _require_root(repo: str | None = None) -> Path:
     return root
 
 
+@repo_app.command("maintain")
+def maintain_cmd(
+    paths: list[str] = typer.Argument(None, help="Repositories (default: current directory)."),
+    apply: bool = typer.Option(False, "--apply", help="Do it (default: report only)."),
+    copy_to: str = typer.Option(
+        None, "--copy-to", help="Second place for the bundle: a folder or host:path (ssh)."
+    ),
+    dest: str = typer.Option(None, "--dest", help="Bundle folder (default: navig backups/git)."),
+    keep: int = typer.Option(4, "--keep", min=1, help="Bundles kept per repository."),
+    local_only: bool = typer.Option(
+        False, "--local-only", help="Compact even without a --copy-to copy."
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Bundle a repository, verify and copy the bundle, then compact it safely.
+
+    Exit 0 all good, 1 failed or in use, 2 bundle made but the copy failed.
+    """
+    from rich.markup import escape
+
+    from navig import console_helper as ch
+    from navig import repo_maintain
+    from navig.platform.paths import config_dir, resolve_user_path
+
+    folder = Path(resolve_user_path(dest)) if dest else config_dir() / "backups" / "git"
+    if copy_to and not repo_maintain._REMOTE.match(copy_to):
+        copy_to = str(resolve_user_path(copy_to))
+    targets = [Path(resolve_user_path(p)) for p in paths] if paths else [_require_root(None)]
+    # One repository failing never stops the next.
+    results = [
+        repo_maintain.maintain(
+            target, apply=apply, dest=folder, copy_to=copy_to, keep=keep, local_only=local_only
+        )
+        for target in targets
+    ]
+    if json_out:
+        typer.echo(json.dumps({"applied": apply, "repos": results}, indent=2))
+    else:
+        table = ch.Table(box=None, show_header=True, padding=(0, 2))
+        for name in ("Repository", "Status", "Refs", "Size"):
+            table.add_column(name, no_wrap=True)
+        table.add_column("Notes")
+        for item in results:
+            info = item.get("report") or {}
+            notes = list(item["notes"])
+            if not apply and info.get("busy"):
+                notes += [f"in use: {reason}" for reason in info["busy"]]
+            if item.get("copy"):
+                notes.append(f"copy verified: {item['copy']}")
+            elif item.get("bundle"):
+                notes.append(f"bundle: {item['bundle']}")
+            table.add_row(
+                escape(item.get("name") or item["path"]),
+                item["status"],
+                str(info.get("refs", "-")),
+                f"{info['size_kib'] / 1024:.1f} MiB" if info.get("size_kib") is not None else "-",
+                escape("; ".join(notes)),
+            )
+        ch.console.print(table)
+        if not apply:
+            ch.info("report only - add --apply --copy-to <folder or host:path>")
+    code = 1 if any(r["code"] == 1 for r in results) else max(r["code"] for r in results)
+    if code:
+        raise typer.Exit(code)
+
+
 @repo_app.command("conflicts")
 def conflicts_cmd(
     repo: str = typer.Option(None, "--repo", help="Target repo (default: current directory)"),
@@ -1511,18 +1576,23 @@ def _rmtree_force(
     import stat
     import time
 
+    from navig.platform.capabilities import is_windows  # noqa: PLC0415
+
     def _clear_ro(func, p, *_):  # onexc/onerror hook: chmod +w then retry the op
         os.chmod(p, stat.S_IWRITE)
         func(p)
 
+    target = os.path.abspath(path)
+    if is_windows() and not target.startswith("\\\\"):
+        target = "\\\\?\\" + target  # nested node_modules pass the 260-character limit
     sleeps = _rmtree_backoff(attempts, base_delay, max_delay)
     last: str | None = None
     for i in range(max(1, attempts)):
         try:
             try:
-                shutil.rmtree(path, onexc=lambda f, p, e: _clear_ro(f, p))  # py >= 3.12
+                shutil.rmtree(target, onexc=lambda f, p, e: _clear_ro(f, p))  # py >= 3.12
             except TypeError:
-                shutil.rmtree(path, onerror=lambda f, p, e: _clear_ro(f, p))  # py < 3.12
+                shutil.rmtree(target, onerror=lambda f, p, e: _clear_ro(f, p))  # py < 3.12
             return None
         except OSError as exc:
             last = getattr(exc, "strerror", None) or str(exc)
@@ -2810,13 +2880,63 @@ def live_processes_in(wt_dir: Path, *, skip_pids: set[int] | None = None) -> lis
     return found
 
 
+def _unsaved_work(wt_dir: Path) -> tuple[str, str | None] | None:
+    """Why this worktree may not be deleted without ``--force`` as ``(why, hint)``, or None.
+
+    The same two questions ``git worktree remove`` asks: modified or untracked files, and
+    submodules (their state cannot be judged from here). A check that fails or times out
+    is a refusal: "could not ask" never means "clean".
+    """
+    st = _git(
+        ["status", "--porcelain", "--ignore-submodules=none"],
+        wt_dir,
+        timeout=_GIT_CLEAN_CHECK_TIMEOUT,
+    )
+    index = _git(["ls-files", "--stage"], wt_dir, timeout=_GIT_CLEAN_CHECK_TIMEOUT)
+    for res in (st, index):
+        if res.returncode != 0:
+            why = (res.stderr or res.stdout).strip()[:300] or f"git exited {res.returncode}"
+            return (
+                f"could not verify it has no uncommitted work ({why})",
+                "Nothing was deleted. Re-run once git responds.",
+            )
+    if st.stdout.strip():
+        return (
+            "it contains modified or untracked files",
+            "Add --force to discard the worktree's uncommitted changes.",
+        )
+    if any(line.startswith("160000 ") for line in index.stdout.splitlines()):
+        return "it contains submodules", "Add --force to delete them with the worktree."
+    return None
+
+
+def _is_unfinished_removal(root: Path, wt_dir: Path) -> bool:
+    """A folder under ``.dev/worktrees/`` git no longer tracks and nothing could be lost from:
+    what a removal that was interrupted after unregistering leaves. Same rule as ``prune``."""
+    base = os.path.normcase(str((root / WORKTREES_RELDIR).resolve()))
+    return (
+        wt_dir.is_dir()
+        and os.path.normcase(str(wt_dir.resolve().parent)) == base
+        and _orphan_live_worktree(wt_dir) is None
+    )
+
+
 def remove_worktree(root: Path, wt_dir: Path, *, force: bool = False) -> dict:
     """Unregister a worktree and delete its folder — the mechanics behind ``navig repo
     remove``, shared with ``navig repo sweep`` so there is ONE remover.
 
     Returns ``{"removed": bool, "refused": str | None, "leftover_error": str | None,
     "hint": str | None}``. Never raises for a refusal; never removes a dirty worktree
-    without *force* (git's own refusal is the guard for uncommitted work).
+    without *force*.
+
+    **An interrupted removal is finished by running it again.** This used to run ``git
+    worktree remove`` under a 300 s limit, and with a full node_modules on a busy disk
+    that was too short: git was killed halfway with its ``.git`` marker already deleted,
+    the folder stayed registered, and every later run was refused because the marker was
+    gone (2026-12-28: twice in one session, seven more in the ledger). Now the questions
+    are asked first, the marker goes next, and only then the files, with no time limit.
+    From the moment the marker is gone the checks have passed, so a folder without one is
+    a removal to finish.
 
     A lock git left behind is not a lock anyone holds. ``git worktree add`` locks the
     worktree with the reason "initializing" for the length of the checkout and clears it
@@ -2830,8 +2950,17 @@ def remove_worktree(root: Path, wt_dir: Path, *, force: bool = False) -> dict:
     changes" for a refusal that has nothing to do with them.
     """
     key = os.path.normcase(str(wt_dir.resolve()))
-    by_key = {os.path.normcase(str(Path(w["path"]).resolve())): w for w in list_worktrees(root)}
-    if key not in by_key:
+    listed = list_worktrees(root, strict=True)
+    if listed is None:
+        # Absence from a listing we could not get proves nothing.
+        return {
+            "removed": False,
+            "refused": "could not verify which worktrees are registered (listing them failed)",
+            "leftover_error": None,
+            "hint": "Nothing was deleted. Re-run once git responds: git worktree list",
+        }
+    by_key = {os.path.normcase(str(Path(w["path"]).resolve())): w for w in listed}
+    if key not in by_key and not _is_unfinished_removal(root, wt_dir):
         return {
             "removed": False,
             "refused": "not a registered worktree",
@@ -2839,7 +2968,7 @@ def remove_worktree(root: Path, wt_dir: Path, *, force: bool = False) -> dict:
             "hint": "List them: git worktree list  ·  clean orphaned dirs: navig repo prune",
         }
 
-    lock = by_key[key].get("locked")
+    lock = by_key[key].get("locked") if key in by_key else None
     if lock == "initializing":
         if not force and not add_looks_dead(wt_dir):
             return {
@@ -2878,40 +3007,35 @@ def remove_worktree(root: Path, wt_dir: Path, *, force: bool = False) -> dict:
                              "Stop them (or let that session finish), then re-run — "
                              "or add --force if you are certain they are yours and disposable.")}
 
-    res = _git(
-        ["worktree", "remove", *(["--force"] if force else []), str(wt_dir)],
-        root,
-        timeout=_GIT_DELETE_TIMEOUT,
-    )
-    listed_after = list_worktrees(root, strict=True)
-    if listed_after is None and res.returncode != 0:
-        # git refused (or never ran) AND the check of whether it unregistered the worktree
-        # failed: absence from a listing we could not get proves nothing. Deleting here
-        # would bypass git's dirty-worktree guard and destroy uncommitted work.
+    marker = wt_dir / ".git"
+    if marker.is_dir():
         return {
             "removed": False,
-            "refused": ("could not verify the worktree was unregistered "
-                        f"(git worktree remove exited {res.returncode}; listing it failed)"),
+            "refused": "it is a repository of its own (or the main checkout), not a linked worktree",
             "leftover_error": None,
-            "hint": "Nothing was deleted. Re-run once git responds: git worktree list",
+            "hint": None,
         }
-    reg_after = {os.path.normcase(str(Path(w["path"]).resolve())) for w in listed_after or []}
-    if key in reg_after:  # still registered → git refused
-        why = (res.stderr or res.stdout).strip()[:300]
-        hint = (
-            "Add --force to discard the worktree's uncommitted changes."
-            if "modified or untracked" in why
-            else None
-        )
-        return {
-            "removed": False,
-            "refused": why or "git worktree remove refused",
-            "leftover_error": None,
-            "hint": hint,
-        }
+    if marker.exists():
+        unsaved = None if force else _unsaved_work(wt_dir)
+        if unsaved:
+            return {
+                "removed": False,
+                "refused": unsaved[0],
+                "leftover_error": None,
+                "hint": unsaved[1],
+            }
+        try:
+            marker.unlink()
+        except OSError as exc:
+            return {
+                "removed": False,
+                "refused": f"its .git file could not be deleted ({exc.strerror or exc})",
+                "leftover_error": None,
+                "hint": "Nothing was deleted. Something holds the file open; re-run in a moment.",
+            }
 
     leftover = _rmtree_force(wt_dir) if wt_dir.exists() else None
-    _git(["worktree", "prune"], root)  # tidy dangling metadata
+    _git(["worktree", "prune"], root)  # the marker is gone: this unregisters it
     # One logical identity: a worktree never owns a spaces.json row (the registry
     # write layer refuses new ones), but LEGACY rows exist — drop the removed path's
     # row without tombstoning it, so a future worktree with the same slug can
@@ -2947,9 +3071,10 @@ def remove_cmd(
     ``git worktree remove`` frequently can't delete the folder on Windows (an
     antivirus / indexer briefly holds the fresh checkout), so it unregisters the
     worktree but leaves an orphaned directory behind — the whole reason the pile
-    grows. This unregisters it (git refuses a *dirty* worktree without
-    ``--force``, so uncommitted work is protected) then retries the physical
-    delete with backoff, so a finished worktree does not leak an orphan.
+    grows. This refuses a *dirty* worktree without ``--force``, so uncommitted
+    work is protected, then deletes the folder, retrying with backoff.
+
+    Interrupted halfway? Run the same command again: it carries on.
     """
     from navig import console_helper as ch
 

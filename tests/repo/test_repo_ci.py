@@ -24,9 +24,12 @@ def _iso(ts: float) -> str:
 
 @pytest.fixture(autouse=True)
 def _private_ci_state(tmp_path, monkeypatch):
-    """Every test reads and writes ONLY its own CI + lane dirs."""
+    """Every test reads and writes ONLY its own CI + lane dirs, at the DEFAULT lane counts: a
+    machine that sets its own limit (a runner's .env, a PC held to 3) must not change them."""
     monkeypatch.setenv("NAVIG_CI_DIR", str(tmp_path / "ci"))
     monkeypatch.setenv("NAVIG_SLOT_DIR", str(tmp_path / "slots"))
+    for kind in ("SLOTS", "OVERFLOW", "EXPRESS", "PUSH"):
+        monkeypatch.delenv(f"NAVIG_HEAVY_{kind}", raising=False)
     return tmp_path
 
 

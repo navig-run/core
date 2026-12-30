@@ -351,7 +351,9 @@ def _edit_in_editor(initial: str) -> str | None:
         fh.write(initial)
         tmp = Path(fh.name)
     try:
-        result = subprocess.run([*editor.split(), str(tmp)], check=False)
+        from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+        result = subprocess.run([*editor_argv(editor), str(tmp)], check=False)
         if result.returncode != 0:
             return None
         return tmp.read_text(encoding="utf-8")
@@ -383,7 +385,10 @@ def prompts_edit(name: str = typer.Argument(..., help="Prompt id or name")):
     _prompts_dir().mkdir(parents=True, exist_ok=True)
     target = _prompts_dir() / f"{name}.md"
     editor = os.environ.get("EDITOR", "notepad" if os.name == "nt" else "nano")
-    os.execlp(editor, editor, str(target))
+    from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+    argv = [*editor_argv(editor), str(target)]
+    os.execlp(argv[0], *argv)
 
 
 @prompts_app.command("fav")

@@ -38,7 +38,12 @@ key                          default meaning
 ``retention.enabled``        true    master switch for the boot sweep
 ``retention.sessions_days``  30      age window for session files (clamped to >= 1 day)
 ``retention.spillover_days`` 14      age window for tool-spillover files (>= 1 day)
+``retention.audit_days``     90      age window for ``audit.db`` events (>= 1 day)
 ===========================  ======  ===============================================
+
+:func:`run_audit_retention` does the same for ``audit.db``: events past the window move into
+``<config_dir>/archive/audit/*.jsonl.gz``. It is separate because it also runs from
+``navig guard sweep``, on a machine that has no gateway to boot.
 """
 
 from __future__ import annotations
@@ -56,6 +61,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_SESSIONS_DAYS = 30
 DEFAULT_SPILLOVER_DAYS = 14
+DEFAULT_AUDIT_DAYS = 90
+#: Let this much pile up past the window first: one archive a week, not one an hour.
+AUDIT_SLACK_DAYS = 7
 
 #: Set to ``1`` to run the sweep inside the test suite (the default is a no-op there).
 FORCE_ENV = "NAVIG_RETENTION_FORCE"
@@ -300,6 +308,59 @@ def run_retention(
         _write_manifest(report)
         _record_incident(report)
         logger.info("Local retention: %s", report.summary())
+    return report
+
+
+@dataclass
+class AuditRetentionReport:
+    archived: int = 0
+    archive: str = ""
+    skipped_reason: str = ""
+    error: str = ""
+
+
+def run_audit_retention(
+    *,
+    db_path: Path | None = None,
+    archive_dir: Path | None = None,
+    config: object = None,
+    force: bool = False,
+) -> AuditRetentionReport:
+    """Move ``audit.db`` events past ``retention.audit_days`` into a compressed archive.
+
+    Never raises. Cheap to call often: until a week has built up past the window it costs one
+    indexed read.
+    """
+    if not force and _under_pytest() and not _forced():
+        return AuditRetentionReport(skipped_reason="pytest")
+    if not _enabled(config):
+        return AuditRetentionReport(skipped_reason="retention.enabled is false")
+
+    from navig.core import incidents  # noqa: PLC0415
+    from navig.platform.paths import config_dir  # noqa: PLC0415
+    from navig.store.audit import AuditStore  # noqa: PLC0415
+
+    days = _window_days(config, "retention.audit_days", DEFAULT_AUDIT_DAYS)
+    db = Path(db_path) if db_path is not None else config_dir() / "audit.db"
+    dest = Path(archive_dir) if archive_dir is not None else config_dir() / "archive" / "audit"
+    if not db.is_file():
+        return AuditRetentionReport(skipped_reason="no audit log")
+    try:
+        store = AuditStore(db)
+        if not store.has_older_than(days + AUDIT_SLACK_DAYS):
+            return AuditRetentionReport(skipped_reason="nothing old enough")
+        count, path = store.archive_older_than(days, dest)
+    except Exception as exc:  # noqa: BLE001 — housekeeping must never break its caller
+        logger.warning("Audit retention failed: %s", exc)
+        incidents.record(incidents.RETENTION_SWEPT, audit_events=0, failed=1, error=str(exc)[:200])
+        return AuditRetentionReport(error=str(exc))
+
+    report = AuditRetentionReport(archived=count, archive=str(path or ""))
+    if count:
+        incidents.record(
+            incidents.RETENTION_SWEPT, audit_events=count, failed=0, archive=report.archive
+        )
+        logger.info("Audit retention: archived %d event(s) to %s", count, report.archive)
     return report
 
 

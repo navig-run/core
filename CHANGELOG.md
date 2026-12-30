@@ -9,7 +9,278 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 <!-- Do NOT add entries here by hand: drop a fragment in changelog.d/<slug>.<kind>.md (see changelog.d/README.md) -->
 <!-- and fold them in with `npm run changelog:assemble`. Direct edits of this block collide on every rebase. -->
 <!-- This file merges by UNION (.gitattributes): two branches inserting at the same line keep both entries on rebase. -->
-<!-- Run: git log v3.40.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+<!-- Run: git log v3.41.0..HEAD --pretty="- %s (%h)" to auto-generate draft entries. -->
+
+## [3.41.0] — 2026-12-29
+
+### Added
+- **`navig body meds` keeps the medicine inventory a space owns.** `list`, `find` (by symptom or
+  name), `info`, `expiring`, `stats`, `add`, `use` and `remove` over
+  `pharmacy/data/inventory.json`. Unknown fields are preserved and an unreadable file is never
+  overwritten. A personal organizer, not medical advice: it never computes or suggests a dose.
+- **NAVIG Browser does whole tasks for you, live, in a window of its own.** Press "Do it for me" in the
+  side panel or run `navig cdp do "<task>"`. It works beside your window, signed in where you are, with
+  passwords from your vault, and leaves your mouse and keyboard alone. It asks you only before it buys
+  something or sends a message, and shows what would go. Windows only.
+- **NAVIG Browser splits the screen, and has a panel on both sides.** Drag a tab to an edge of the page to put
+  them side by side or one above the other, up to eight. Lines between them can be dragged. Saved pages and the
+  pages you read are on the left, Ask on the right; drag a panel by its name to move it across.
+- **Check a prospect's website in one step.** `navig devnet qualify` looks at a list of public websites and ranks them by what is missing: HTTPS, a healthy certificate, security headers, legal and privacy pages, speed.
+- **Move and delete files safely.** `navig disk move`, `trash` and `restore` move files safely (the original is removed only after a verified copy, and every move can be undone), and `navig disk tree --exact` shows real folder sizes with hard-linked files counted once.
+- **Project history hidden by duplicate keys comes back.** `navig doctor` now warns when `~/.claude.json` holds duplicate keys that silently hide project history; `navig doctor claude-json --fix` backs the file up and merges them.
+- **A queued email can be edited from the Feed and from Mailroom**: recipient, subject, text and send
+  time. The send time is kept when only the text changes.
+- **Mail notifications in the Feed have their own actions**: read the email, draft a reply, archive it
+  with Undo, or open the mailbox. Needs navig-email 0.4.14.
+- **The Feed and Telegram stay in step.** A message you read in Telegram is marked read in NAVIG OS,
+  and one you read in NAVIG OS is marked read in Telegram. Pressing a button on a message or
+  replying to it counts as reading it. This uses your own Telegram login (`navig telegram login`)
+  and can be switched off under Monitors ("Telegram read sync"). Groups are never marked read for
+  you, because their members would see it.
+- **Delete a notification, or mark it unread.** Each message in the Feed and in the bell has its own
+  buttons, and the Delete key works too. Deleting also removes the Telegram message, with five
+  seconds to undo. Telegram lets a bot delete only messages from the last 48 hours; NAVIG OS says so
+  when an older copy stays there.
+- **Answer a goal's question in the Deck.** The Mini App's Home lists a goal that waits for you, or
+  that asks an optional question, under "Needs attention". Tap it to read the questions, write one
+  answer and send it. If sending fails, your text stays.
+- **Edit the motivational lines in NAVIG OS.** Settings > Messaging > Motivational lines shows each
+  group by when it is sent, saves to the space's own `sparks.txt`, and has a switch that stops the
+  lines (`habits.sparks.enabled`).
+- **A Home app in NAVIG OS.** Your lamps, TV, speakers, vacuum and appliances by room, each
+  with its real state and its own controls. Scenes for leaving, the night and a movie are ready
+  to run or change, and new devices and accounts are connected from the same place.
+- **Talk to your home.** "I'm leaving. Lights off, and start the vacuum" now works in chat.
+  Starting a washer, dryer or dishwasher asks you first.
+- **Connect your home accounts once.** `navig home connect` links Alexa, Smart Life and Tuya,
+  VeSync (Levoit) and LG ThinQ, checks the details, and adds their devices. New devices of a
+  connected brand are added by themselves.
+- **Echo speakers and TVs are home devices now.** `navig home` sets their volume and playback,
+  opens an app on a Fire TV or Android TV, and speaks on your Echos.
+- **`navig alexa tell "start the vacuum"`** gives Alexa a command in words, and
+  `navig alexa login --browser` signs in on Amazon's own page.
+- **Tuya robot vacuums start, pause and dock** with the values the device itself publishes.
+- **NAVIG finds home devices by itself.** `navig home find` looks at every home network the
+  machine is on, adds the devices that need nothing, and lists the others with the one thing
+  each still needs. `--auto` keeps looking in the background and posts one Feed message about
+  new devices. It recognises Govee, Tuya, WiZ, Hue, LG, Amazon and Android TV devices.
+- **The guest Wi-Fi stays connected.** `navig home wifi guest up --persist` joins again at
+  every boot and when the Wi-Fi drops. `--host local` runs it on the machine NAVIG is on.
+- **An email that asks for something is shown as the task and its deadline**, on Telegram and in the Feed.
+  Both offer the same actions: read the whole email, add it to the calendar, draft a reply, archive it, open
+  the mailbox, and choose what that sender may notify about. Needs navig-email 0.4.16.
+- **Know how your Store pages are doing.** `navig mstore` can now audit Store pages (including near-black screenshots), show what a Store search returns and what each market pays, break the funnel down by month, and judge a conversion window against a baseline.
+- **Know whether an outage would reach you.** `navig notify gate` answers whether a site outage would be noticed and reported right now: gateway running, an alert channel that works, site checks on and frequent enough. It exits 1 when not.
+- **`navig os status` says how old an installed NAVIG OS server is.** Server packages now record the
+  commit and date they were built from, and the status shows both. It also finds an installed server
+  (`--dir` names one) instead of reporting "apps/os not found".
+- **See what you paid your suppliers.** `navig paperwork spend` shows what you paid your suppliers, by vendor and by year, quarter or month. It takes a total only when the invoice names it and lists the files it could not count.
+- **See which invoices are still owed.** `navig paperwork unpaid` lists open invoices with their age,
+  and names documents that never reached the register.
+- **A site probe can have its own interval.** Set `poll_seconds` on an entry in
+  `monitors.site_probes.urls` to check that URL less often than the rest, for example an hourly
+  check of a checkout link that opens a payment session each time.
+- **Clean up leftover background processes.** `navig proc reap --match <pattern>` finds leftover background processes that have finished their work (no child, no activity) and stops them when you add `--apply`.
+- **See what is slowly eating your memory.** `navig proc trend` compares samples taken over hours
+  and names the programs that keep growing; `navig proc trend Telegram` answers whether one
+  program is leaking. `navig proc trend --sample` on a schedule records them.
+- **Back up and compact a repository.** `navig repo maintain` backs a repository up into a verified bundle, copies it to another folder or machine, and then compacts it safely. It leaves a repository that is in use alone and keeps only the newest bundles.
+- **Six first-party plugins are now part of the repository:** `navig disk` (drive health),
+  `navig display` (monitor brightness), `navig domain-audit` (passive domain audit), `navig exif`
+  (view and erase file metadata), `navig leaks` (encrypted offline breach-exposure index; legacy
+  name `navig credsearch`) and `navig proc` (process, port and startup monitor).
+- **Keep your AI chat history when a project moves.** `navig sessions repath` keeps your Claude Code and editor chat history when you move a project folder. It shows what would change before doing anything.
+- **Uninstall and update Windows programs.** `navig software remove` uninstalls Windows programs silently and `navig software update` upgrades them through winget. Both preview first; a name that fits several programs removes nothing.
+- **`navig space doctor --contents` checks what is inside a space**: ids agree, record files parse,
+  archived files are still there, declared agents and skills exist, and links in the documents lead
+  somewhere. `navig space doctor --all` runs it on every space, one line each.
+- **The space check reads record files too.** `navig space doctor --contents` also reads `data/*.jsonl` record files, and names ids that are used twice in a store.
+- **Search every space at once.** `navig space search <words>` finds documents in all your spaces
+  from any folder, and the assistant's `search_all` now does the same, so a question about health
+  or the company is answered without opening that space first. Private folders (health, journal,
+  legal, …) reach the assistant only after `navig config set ai.sources.private_spaces true`.
+- **Keep a space identical on two machines.** `navig space sync <space> --host <ssh name>` copies
+  changes both ways. Trackers merge row by row, the host wins other conflicts, and every replaced
+  or deleted version is kept in `.backup/sync/`. Links are left alone on both sides.
+- **Find out why the computer froze.** `navig system freeze capture` writes a report of unexpected shutdowns, hardware errors and crash dumps, and `navig system freeze arm` sets Windows up to capture the next hard freeze (preview by default).
+- **`navig system perf` shows a few Windows speed settings and can change them** — power plan,
+  file-system cache, graphics scheduling and animations. `navig system perf apply` asks first and
+  keeps the old values, and `navig system perf revert` puts exactly those back.
+- **`navig system tuneup` checks how your PC is doing** — memory, disk, waiting updates, start-up
+  programs and junk, each with the command that fixes it. `navig system updates --apply` updates
+  your programs (Windows), `navig system junk --apply` clears temporary files and caches, and
+  `navig system startup off <name>` stops a program from starting with Windows. Downloads, the
+  desktop and documents are never touched.
+
+### Changed
+- **NAVIG Browser: a shorter menu, like NAVIG OS's own** The ⋯ menu is one narrow column with quiet icons. What can be done with a page is in its "This page" submenu; saved and read pages are in the left panel, and memory, Lenses and deleting data in the settings.
+- **NAVIG Browser: every menu looks the same** The menus of a tab and of a workspace have the same quiet icons, and the row you are on is easy to see. "Save with proof" in the left panel is a quiet button.
+- **Deck: clearer Home and dock.** The bar above the tabs now names the request that is waiting, and appears only when there is one. "Run" is now "What's next?" on Home. The setup card no longer shows once NAVIG is in use, and can be dismissed. More groups its single rows together, and the page no longer scrolls out from under the dock in Telegram Desktop.
+- **A brief or report no longer comes twice in Telegram.** Its `.md` file is attached only when the text
+  is too long for one message; NAVIG OS always keeps the file.
+- **The Feed is one column with its own icons.** Every kind of message has one line icon in place of
+  an emoji, and a title no longer repeats a picture beside it. A message opens in place, under its
+  own title, so half the page is no longer kept empty for it.
+- **The Feed works like a mailbox.** A message you read stays where it is, dimmed, until you archive
+  or delete it. The sections are Inbox, Unread and Archive; you can tick several messages and
+  read, archive or delete them together, with Undo.
+- **Queued email opens in the Feed.** A mailroom message shows the full email: read it, delay it,
+  send it now or stop it from being sent, and open every queued email from there.
+- **NAVIG notification settings are split into tabs:** Overview, Each kind, Routing, Channels and
+  Automatic.
+- **Goals that may write no longer stop to wait for an answer.** With a `workspace` or `full` grant a
+  goal decides what can be undone, does the work, reports its decisions and keeps its schedule. It
+  asks only before money, publishing, messages to people, deletions and live services. A goal that
+  had paused itself on a question carries on at its next scheduled time; one you paused stays paused.
+- **The NAVIG OS session list has a new look:** a one-line preview under each title, plain date headings and full-width rows. A switch next to the filter shows the sessions as tiles. The button that hides the sidebar moved from the top bar to the bottom of the left rail.
+- **NAVIG OS: the left bar holds your spaces.** Home, Business, Finance, Health, Social and
+  Systems to start with, plus any workspace you add. Choosing one switches the window to it, and each opens on its own dashboard:
+  your day, how the work is going and who owes you, what you have and what is coming, how you
+  are doing, what goes out next, whether everything is up. New cards for unpaid invoices,
+  balance, cash flow, upcoming charges, taxes, transactions, weight, habits, check-ins, the post
+  queue, published posts, networks, servers, alerts and the next seven days; Customize adds, removes and moves them per space. Apps and Library are now sections
+  of one sidebar list instead of separate areas.
+- **What's New in NAVIG OS is always up to date.** It reads the releases straight from GitHub, so a
+  new one appears without updating the app. Pick a release on the left, read what changed as short
+  headlines, and open the ones you care about. Offline, it shows the last copy and says so.
+- **The notifications bell in NAVIG OS matches the other header buttons.** It is a plain icon with a
+  small count, and it stays in place when there is nothing new.
+- **The services list shows real icons instead of emoji.** "Connect your services" in setup and
+  Settings draws each service's own brand mark, and a plain symbol for a service with no brand.
+- **The breach-lookup connector is now called "Breach check".** Its id is `breach`
+  (`navig connector connect breach`), and its settings are `breach/token` and `breach/base_url`
+  in the vault, or `BREACH_API_TOKEN` and `BREACH_API_BASE_URL`. Credentials saved under the old
+  name are not read any more: connect it once again.
+- **Telegram messages from goals, restarts and habit lines are short and say what to do.** A goal
+  card shows at most three questions and its buttons; the rest is under Full report, and pressing
+  Answer shows each question in full. Goals are told to ask in plain words, only for decisions. A
+  goal reminder leaves the chat the next day. After a restart NAVIG says so plainly, without a
+  sound. Habit lines arrive silently with **Mark my day** and **Close**, and stop repeating
+  "yesterday was a zero" once the tracker has been empty for two days.
+- **Close removes a Telegram card.** The message is deleted and stays, read, in NAVIG OS; it used to
+  leave "✓ Closed" in the chat. When Telegram refuses to delete it, the card still folds to one line.
+
+### Fixed
+- **A page the agent opened in your browser can no longer reach a blocked address after the agent
+  leaves.** What it was still loading is now stopped first; your own tabs keep loading.
+- **The audit log no longer grows for ever.** It promised to keep 90 days, but nothing ever ran the
+  cleanup. Older entries now move to a compressed file in `~/.navig/archive/audit/`, and leave the
+  database only after that file has been read back. The gateway does it at start, `navig guard sweep`
+  on a PC without one. `retention.audit_days` changes the window.
+- **The NAVIG Browser icon matches the other NAVIG icons** and is drawn for small sizes too.
+- **Taskbar icons of NAVIG OS and NAVIG Browser are sharp.** Windows was given the 16-pixel picture
+  and stretched it.
+- **A goal may look at the same web page more than once.** Re-reading a page after a click or a scroll
+  was taken for an endless loop, and it ended the cycle after a few steps.
+- **`navig config set` no longer prints a key back on screen**, and says so when the vault copy was not updated.
+- **Telegram replies work again when the bot runs as its own worker process**; every AI reply failed there.
+- **Setup keeps what you already did when you go back to one step.** Revisiting a step from the review erased the other records, and a mistyped step marked setup finished. `navig init --provider` now asks again on a machine that already has a provider.
+- **Setup says when a key could not be saved** instead of reporting the step as done.
+- **The command shown for storing a Telegram token now stores it where NAVIG reads it** (`navig vault set telegram/token`).
+- **An editor with options works everywhere** (`EDITOR="code -w"`), and VS Code's `code` command starts on Windows.
+- **`navig cron list` says what each job is on any terminal width.** One long generated ID pushed the Name
+  column off the screen. The ID is now shown as its first 8 characters, which `cron run`, `enable`, `disable`
+  and `remove` accept, and `--json` prints the full ones.
+- **The Daily briefing on the dashboard no longer stays days old.** The page showed the previous briefing
+  while a new one was being written and never came back for it. An open window now also refreshes its cards
+  every 15 minutes.
+- **Echo and Anchor taskbar icons are sharp.** Windows was given the 16-pixel picture and stretched it.
+- **The Deck stays readable when NAVIG's answer is incomplete.** Notifications, Telegram, Discord, Persona, Fallbacks and Plan & Packs show what went wrong with a way to retry instead of a crash.
+- **A plan that couldn't be checked is no longer shown as "Free".** The Deck says it couldn't check, and a plan it already confirmed stays.
+- **Deck messages no longer cover Approve and the tabs on phones.** Requests that stall now stop with an error instead of loading forever, and an old shortcut no longer opens a blank page.
+- **`navig doctor` checks big databases too.** A 300 MB audit log never fitted the time limit and was
+  reported as skipped on every run. The check now takes about two seconds.
+- **`navig doctor` no longer suggests deleting a leftover browser profile that may hold your logins.**
+  It shows how to keep it instead.
+- **Email › Inbox and Compose in NAVIG OS work with every connected mailbox.** They said "Not connected"
+  on mailboxes linked with an app password. The Inbox now lists all mailboxes together, newest first, and
+  opens an email in place to read, answer, archive or put in the calendar. A new email is checked in the
+  outbox before it goes out.
+- **Clearing the send time of a scheduled email in NAVIG OS takes it off the schedule.** It used to say
+  saved and still send the email at the old time.
+- **Cleaned photos no longer replace each other.** `navig exif` picks a free name when a cleaned or
+  edited copy already exists, keeps photos upright and in their colours, and without ExifTool
+  refuses multi-page or animated pictures instead of keeping only the first page.
+- **`navig telegram search --live --chat <id>` finds a chat by its number.** It failed with "could
+  not find the input entity" unless that chat was already known to the session.
+- **Govee lamps report their real state.** NAVIG now reads on, off, brightness and colour over
+  the local network instead of only sending commands.
+- **Failed AI calls no longer copy your conversation into the log.** When a provider refused a request,
+  the first 600 characters of it, system prompt and messages included, went into `gateway.log`. The log
+  now records the shape of the request (model, roles, lengths, number of tools) and none of its text.
+  Slow Telegram replies, voice transcripts, unanswered questions and unreadable WhatsApp messages are
+  logged by length too, and facts learned about you by category.
+- **A command whose plugin is missing tells you how to install it.** `navig matrix` without its plugin
+  answered "No such command 'matrix'. Did you mean? navig matrix".
+- **`navig doctor` stops reporting closed views as lost work,** and tells an out-of-date checkout to
+  pull instead of calling the release broken.
+- **xAI errors are readable,** and an account out of credits is given a long rest instead of being
+  retried every minute.
+- **Lighthouse 1.9.1 runs a patched web framework** (hono 4.13.28, six published advisories). Run
+  `navig lighthouse redeploy` to update your edge.
+- **`navig body meds` finds the medicine cabinet from any space.** With another space active it said
+  the inventory was empty, and `add` would have started a second one there. It now uses the one
+  registered space that has an inventory, and asks for `--space` when several do.
+- **A computer that is switched off is reported once, not every 23 seconds.** The log now says when a mesh
+  machine stops answering and when it answers again.
+- **A mission that finishes while the brain restarts keeps its result.** The worker lost it and stopped
+  with a traceback. It now delivers the result again for about a minute, and says so if it could not.
+- **The missions worker waits while NAVIG restarts.** `navig missions work --loop` crashed when it started
+  before the gateway answered, so every update left a crash report.
+- **Lists stay readable in a narrow terminal.** At 80 columns `navig todo list` and `navig tasks list` showed
+  ids, dates and states but not the task itself, and cut the ids. When a list does not fit, its spacing
+  tightens, and then each row's text, and any column that still has no room, moves to a line below. Lists
+  that fit look the same.
+- **NAVIG OS no longer fills each workspace's event log with clock ticks.** It wrote one line a minute
+  per workspace, for as long as it ran: 58 MB in two months on a server nobody used. Real events are
+  still logged.
+- **The first message of a chat in NAVIG OS starts sooner.** Every message read all installed skills from
+  disk, which took most of a second and more on a busy computer. Now only a message that names a skill does.
+- **The NAVIG logo in NAVIG OS sits exactly above the left bar's icons.** It used to stand a few
+  pixels off their line.
+- **NAVIG OS:** a chat turn that ends without a reply and without an error now says so and offers Retry; before, your message just sat there. An expired sign-in no longer writes the same model-refresh warning to the log every hour.
+- **NAVIG OS:** errors in older chats get their buttons back (Retry, Switch connection) and today's clearer wording in place of "Your account has a billing issue". A request the provider rejects shows one error card, not two.
+- **Built-in plugin commands no longer vanish.** Two copies of navig on one machine shared a cached
+  plugin list, so `navig mini` could be missing from one of them until something else changed.
+- **Tips and greetings no longer arrive as "Approval Required"** — a proactive suggestion was
+  turned into a mission, which asked for permission and showed the agent's prompt. It is now
+  the ordinary card. The "shall I run a health check?" question is gone: the heartbeat already
+  checks on its own. Real approval requests are now formatted and in your language.
+- **A plugin with a misspelled PyPI classifier is caught before the upload.** The plugin
+  publisher now checks every classifier in the built wheel, in the dry run too, and prints the
+  server's whole reason when an upload fails, never the token. `navig-youtube-music` carried one
+  (`Os Independent`), which is why PyPI refused it.
+- **`navig fetch` uses the new reader.** It printed the raw bytes of a PDF; now it prints its text, and
+  it exits 1 with the reason when a page could not be read in full. Board research uses it too.
+- **A page whose text is still inside its script is no longer called complete.** The reader returned the
+  menu and footer as if they were the page; now it renders the page, or says that only part was read.
+- **A link sent to the bot while it is asking for your weight is read, not taken as the answer.** The
+  same goes for the weekly note and the time of a check-in. The question stays open.
+- **`navig repo remove` no longer stops halfway on a big folder.** The delete had a 5-minute limit; it has
+  none now. If it is interrupted, run the same command again and it carries on.
+- **Telegram read sync only matches notifications sent to your own account**, and an unknown message sent
+  in the same second as a read one stays unread.
+- **Two people saving the motivational lines at once can no longer overwrite each other**: the second is
+  told the lines changed.
+- **A goal whose report says "Needs you: None" no longer shows a question** in the Deck.
+- **The web reader follows a page's refresh link from the page's own base address**, and code blocks with
+  very long runs of backticks no longer slow it down.
+- **`navig doctor` no longer reports a restarted service as an interrupted operation.** The missions
+  worker (`missions work --loop`) and the devhost relay (`devhost up`) run until they are stopped, so
+  an update that restarts them is not a failure. A one-off `missions work` is still tracked.
+- **Accents no longer hide documents.** `navig space search` now finds accented words when you type them without accents (and the other way round).
+- **NAVIG OS setup sees a Telegram bot you already have.** The setup screen and `navig gateway status`
+  could say "Not set up" while the bot was running, because they looked for its token in fewer places
+  than the bot does.
+
+### Security
+- **Home account details are kept in the NAVIG vault.** They used to come only from environment
+  variables or the plain config file, which still work.
+- **`navig home wifi guest up` now firewalls the guest network.** Devices there can answer
+  this host but can no longer open a connection to it, or to its Docker containers. It needs
+  `nft` on that host and refuses to attach without it.
+- **A linked space no longer sees private folders by accident.** Health, journal, legal and similar
+  folders are shared across spaces only when the link names that folder.
 
 ## [3.40.0] — 2026-12-28
 
@@ -2899,7 +3170,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`navig config-backup inspect` survives a host or app YAML with invalid UTF-8**, and the
   text output now flags an unreadable app configuration as it already did for hosts.
 - **`navig connector connect` never stores a field's placeholder.** Pressing Enter on a
-  required URL prompt (Supabase, CyberAIGen) now exits 1; the example is shown as a hint.
+  required URL prompt (Supabase, breach check) now exits 1; the example is shown as a hint.
 - **`navig context init` asks git whether `.navig/` is ignored**, so an anchored `/.navig/`
   rule or a comment no longer leaves a subdirectory's `.navig/` trackable.
 - **`navig contribute scan --dry-run` no longer requires a GitHub token**; only the real
@@ -3095,7 +3366,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   is migrated on save and removed on disconnect, so Disconnect sticks. A named `--account`
   lookup never resolves to the fallback row. A link whose signed-in identity cannot be
   verified is refused instead of overwriting the default account.
-- **CyberAIGen transport errors no longer chain the raw request URL** into logged tracebacks.
+- **Breach-check transport errors no longer chain the raw request URL** into logged tracebacks.
 - **Supabase `act` dispatches the standard create/update/delete action types** that the Deck
   route and the MCP tool send without `params.op`.
 - **Runtime receipts:** two concurrent `navig receipt record` runs both persist, and every
@@ -5037,8 +5308,8 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **A join no longer corrupts the hub's mesh registry:** a ping carrying `localhost` is resolved to the caller's address, and a node never files its own record as a peer (it listed itself in `navig mesh peers` and on disk); the bash join's ping-back now expands its URL (it was single-quoted).
 - **First run is shorter and asks the right machine the right questions:** `navig config …` never triggers the setup wizard; a device that joined an existing NAVIG (`onboarding.role: node`) is never handed the brain wizard; the automatic first run keeps essentials + recommended steps and lists optional integrations under "Add later" (`navig init --reconfigure`); the welcome no longer tells every machine it must be "the brain"; the Nerd Font install is opt-in (`[y/N]`) and says it also changes VS Code and Windows Terminal fonts. `navig flux install` no longer prints the mesh token.
 - **Breach connector: your own API, your own URL — and endpoints never enter history.**
-  `base_url` no longer ships with any default: `navig connector connect cyberaigen`
-  now prompts for it (vault `cyberaigen/base_url`, env `CYBERAIGEN_BASE_URL`) like
+  `base_url` no longer ships with any default: `navig connector connect breach`
+  now prompts for it (vault `breach/base_url`, env `BREACH_API_BASE_URL`) like
   every other connector credential, so any user points the breach check at their own
   deployment. Transport errors are scrubbed before they can reach state, logs or the
   failure notification — an endpoint URL is no longer written to history anywhere
@@ -6245,10 +6516,10 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   deck route and NAVIG Desktop card surface it, and when an SSO session expires,
   `navig cdp login` says explicitly that agent-side automation still works: the cookie
   session was never the only channel. New helpers: `navig.vault.detect_api_ref`.
-- **`navig vault breach` — opt-in pwned-email checks for vault logins (CyberAIGen).**
+- **`navig vault breach` — opt-in pwned-email checks for vault logins.**
   New `navig vault breach check|list|status` commands scan every email username stored
-  as a website login against leak dumps through the new CyberAIGen connector
-  (`navig connector connect cyberaigen`, token from `php artisan token:create`).
+  as a website login against leak dumps through the new breach connector
+  (`navig connector connect breach`, token from `php artisan token:create`).
   Findings live encrypted in the vault; the CLI shows them with masked passwords
   (`--reveal` to unmask, `--json` for scripts). The companion monitor
   (`monitors.breach.enabled`, off by default) re-scans on a rotating batch and raises

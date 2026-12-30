@@ -5,6 +5,9 @@ source-labelled list plus a status line per source:
 
 * **connectors** — connected accounts (Gmail, Calendar, Drive, Notion, …), when
   ``ai.sources.connectors`` is on;
+* **spaces** — the documents of every registered space (health, company, homelab, …), when
+  ``ai.sources.library`` is on. Private folders stay out until ``ai.sources.private_spaces``
+  is on, and the status says how many matches were withheld;
 * **library** — the wiki, the encrypted Cabinet (only while unlocked), past chats and
   Telegram transcripts, when ``ai.sources.library`` is on. Past chats and transcripts
   are memory: skipped while memory is off or the chat is incognito;
@@ -71,6 +74,32 @@ async def _wiki(query: str, limit: int) -> tuple[list[Row], str]:
         {"source": "wiki", "title": h.get("title", ""), "snippet": h.get("excerpt", ""), "ref": h.get("path", "")}
         for h in hits
     ], "ok"
+
+
+async def _spaces(query: str, limit: int) -> tuple[list[Row], str]:
+    from navig.agent.conv.sources import private_spaces_enabled
+    from navig.spaces.search import search_spaces
+
+    found = await asyncio.to_thread(
+        search_spaces, query, limit=limit, include_private=private_spaces_enabled(), budget_s=SOURCE_TIMEOUT_S - 2.0
+    )
+    status = "ok"
+    if found.unavailable:
+        status += f" (folder missing, not searched: {', '.join(found.unavailable)})"
+    elif not found.complete:
+        status += f" (partial: {found.files_read} files indexed so far)"
+    if found.withheld:
+        status += f" ({found.withheld} private match(es) withheld — ai.sources.private_spaces is off)"
+    return [
+        {
+            "source": f"space:{h.space}",
+            "title": h.title,
+            "snippet": h.snippet,
+            "ref": f"{h.path}:{h.line}",
+            "ts": time.strftime("%Y-%m-%d", time.localtime(h.mtime)),
+        }
+        for h in found.hits
+    ], status
 
 
 async def _cabinet(query: str, limit: int) -> tuple[list[Row], str]:
@@ -189,6 +218,7 @@ def plan_sources(include_web: bool) -> tuple[dict[str, Source], dict[str, str]]:
     else:
         skipped["connectors"] = "off in Personalization"
     if source_enabled("library"):
+        run["spaces"] = _spaces
         run["wiki"] = _wiki
         run["cabinet"] = _cabinet
         if (why := memory_off_reason()) is None:
@@ -199,7 +229,7 @@ def plan_sources(include_web: bool) -> tuple[dict[str, Source], dict[str, str]]:
             for name in ("past-chats", "telegram", "recall"):
                 skipped[name] = "memory off" if "incognito" not in why else "incognito chat"
     else:
-        for name in ("wiki", "cabinet", "past-chats", "telegram", "recall"):
+        for name in ("spaces", "wiki", "cabinet", "past-chats", "telegram", "recall"):
             skipped[name] = "library off in Personalization"
     if include_web:
         if web_search_mode() == "off":
@@ -239,9 +269,13 @@ class SearchAllTool(BaseTool):
     name = "search_all"
     description = (
         "Search everything the user owns in one call: connected accounts (email, calendar, "
-        "drive, notes…), their wiki and Cabinet documents, past chats and Telegram "
+        "drive, notes…), the documents of all their spaces (health, company, projects…), "
+        "their wiki and Cabinet documents, past chats and Telegram "
         "transcripts — all on this machine — plus the web when include_web is true. Use it "
-        "for 'find …', 'where did I …', 'what did X send me about …'. The `sources` field "
+        "for 'find …', 'where did I …', 'what did X send me about …', and for any question about "
+        "the user's own life or work, whichever space is active. A `space:` result's ref is "
+        "path:line — read that file before answering, name it as the source, and save anything "
+        "new about the subject in that same space. The `sources` field "
         "says which sources answered, which were skipped (and why) and which failed."
     )
     owner_only = False

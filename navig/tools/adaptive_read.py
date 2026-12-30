@@ -39,6 +39,7 @@ from navig.net.ssrf import SsrfBlockedError, SsrfPolicy, check_url, policy_from_
 
 if TYPE_CHECKING:
     from navig.browser.light_engine import LightEngine, LightSnapshot
+    from navig.tools.web import WebFetchResult
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +75,7 @@ _USER_AGENT = (
 )
 
 #: Reasons that mean "this page needs its scripts to run". Nothing else starts a renderer.
-SHELL_REASONS = frozenset({"empty_root", "loading_marker", "js_required", "empty_body"})
+SHELL_REASONS = frozenset({"empty_root", "loading_marker", "js_required", "empty_body", "script_content"})
 
 
 # ── types ────────────────────────────────────────────────────────────────────
@@ -216,6 +217,7 @@ _EXPLAIN = {
     "loading_marker": "it never finished loading",
     "js_required": "it needs JavaScript",
     "empty_body": "it has no readable text",
+    "script_content": "its main text is written by JavaScript that did not run",
     "oversized": "it is larger than the read limit",
     "unknown_host": "cannot resolve host; check the address",
     "network_error": "the connection failed",
@@ -301,6 +303,25 @@ _BUSY_LABEL = re.compile(r"^\W*loading\b", re.I)
 _BUSY_MAX_TEXT = 1000
 
 
+#: A script that puts text on the page, and the sentences it holds as string literals.
+_WRITES_PAGE = re.compile(
+    r"document\.write(?:ln)?\s*\(|\.(?:inner|outer)HTML\s*\+?=|\.insertAdjacentHTML\s*\(|"
+    r"\.(?:textContent|innerText)\s*\+?=|\.(?:append|prepend|html)\s*\("
+)
+_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|\'((?:[^\'\\\n]|\\.)*)\'')
+_SCRIPT_MAX_CHARS = 300_000
+#: What a browser runs. Anything else, such as ``application/ld+json``, is data.
+_JAVASCRIPT = re.compile(r"\s*(module|(text|application)/(x-)?(java|ecma)script\b.*)?\s*", re.I)
+
+
+def _script_prose(script: str) -> int:
+    """Characters of sentences an inline script holds and writes to the page; markup is not prose."""
+    if not _WRITES_PAGE.search(script):
+        return 0
+    literals = (a or b for a, b in _LITERAL.findall(script))
+    return sum(len(text) for text in literals if text.count(" ") >= 4 and "<" not in text)
+
+
 def _is_busy(attrs: dict[str, str]) -> bool:
     if "hidden" in attrs or re.search(r"display\s*:\s*none", attrs.get("style", ""), re.I):
         return False
@@ -340,6 +361,9 @@ class _PageParser(HTMLParser):
         self.link_chars = 0
         self.noscript = ""
         self.scripts = 0
+        self.inline: list[str] = []  # inline JavaScript, one entry per script, capped in total
+        self._runs = False  # the open script is JavaScript
+        self._inline_chars = 0
         self.password = False
         self.captcha = False
         self.busy = False
@@ -388,6 +412,10 @@ class _PageParser(HTMLParser):
                 and not self.refresh and not self.open["noscript"]):
             self.refresh = attrs.get("content", "")
         self.scripts += tag == "script"
+        if tag == "script":
+            self._runs = bool(_JAVASCRIPT.fullmatch(attrs.get("type", "")))
+            if self._runs:
+                self.inline.append("")
         self.password |= tag == "input" and attrs.get("type", "").lower() == "password"
         self.captcha |= bool(_CAPTCHA.search(f"{attrs.get('class', '')} {attrs.get('src', '')}"))
         if tag not in _INLINE:
@@ -431,6 +459,10 @@ class _PageParser(HTMLParser):
         if self.open["noscript"]:
             self.noscript += data
         if self.roles["hidden"]:
+            if self.stack[-1][0] == "script" and self._runs and self._inline_chars < _SCRIPT_MAX_CHARS:
+                part = data[: _SCRIPT_MAX_CHARS - self._inline_chars]
+                self.inline[-1] += part
+                self._inline_chars += len(part)
             return
         self._seen += size
         if self._outside():
@@ -457,8 +489,11 @@ def _squash(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def assess_html(html: str, facts: tuple[str, ...] = ()) -> Assessment:
-    """Judge whether *html* already holds its content. Length alone decides nothing."""
+def assess_html(html: str, facts: tuple[str, ...] = (), *, rendered: bool = False) -> Assessment:
+    """Judge whether *html* already holds its content. Length alone decides nothing.
+
+    *rendered*: a browser engine already ran the scripts, so what they hold is on the page.
+    """
     page = _PageParser()
     page.feed(html)
     page.finish()
@@ -484,6 +519,12 @@ def assess_html(html: str, facts: tuple[str, ...] = ()) -> Assessment:
         return verdict("shell", "js_required")
     if not own:
         return verdict("shell" if page.scripts else "empty", "empty_body")
+    # A menu and a footer around a script that still holds the text is not the page.
+    # Each script is judged alone: one that holds text and another that writes prove nothing.
+    if not rendered and prose < 200 and any(
+        _script_prose(script) > max(200, 2 * prose) for script in page.inline
+    ):
+        return verdict("shell", "script_content")
     return verdict("complete", "content_ready")
 
 
@@ -496,7 +537,9 @@ def refresh_target(html: str, final_url: str) -> str:
     if not match or int(match[1]) > _REFRESH_WITHIN or len(page.own_text) > _REFRESH_MAX_TEXT:
         return ""
     try:
-        target = urllib.parse.urldefrag(urllib.parse.urljoin(final_url, match[2]))[0]
+        target = urllib.parse.urldefrag(
+            urllib.parse.urljoin(urllib.parse.urljoin(final_url, page.parsed.base), match[2])
+        )[0]
     except ValueError:
         return ""
     same = target == urllib.parse.urldefrag(final_url)[0]
@@ -1003,7 +1046,8 @@ async def _judge(
     screenshot: bytes | None = None, retrieved_at: str = "", light: bool = False, pending: bool = False,
 ) -> ReadResult | None:
     """A terminal result for this candidate, or None when a stronger reader is worth trying."""
-    page = await asyncio.to_thread(assess_html, html, read.request.facts)
+    page = await asyncio.to_thread(assess_html, html, read.request.facts, rendered=engine != "httpx"
+    )
     # The light engine can stop at a splash screen while a banner or advert supplies the text.
     # Only its pages are held to this: they were a script shell a moment ago.
     # No page counts as complete while its data is still arriving, whichever engine read it.
@@ -1280,6 +1324,40 @@ async def read_page(request: ReadRequest, on_status: StatusFn | None = None) -> 
         " > ".join(f"{a.engine}:{a.outcome}" for a in result.attempts) or "-",
     )
     return result
+
+
+def read_page_sync(request: ReadRequest) -> ReadResult:
+    """``read_page`` for synchronous callers, also from inside a running event loop.
+
+    It runs in its own thread and ends at its own deadline, so the wait is bounded.
+    """
+    with concurrent.futures.ThreadPoolExecutor(1, "navig-web-read") as pool:
+        return pool.submit(lambda: asyncio.run(read_page(request))).result()
+
+
+def fetch(
+    url: str, *, extract_mode: str = "markdown", max_chars: int = 50_000, timeout_seconds: int = 30
+) -> WebFetchResult:
+    """``web_fetch`` through this reader when it is on, without browser rights.
+
+    A partial read is not a success: its text comes with ``error`` saying what is missing.
+    """
+    from navig.tools import web  # noqa: PLC0415
+
+    if not adaptive_enabled():
+        return web.web_fetch(url=url, extract_mode=extract_mode, max_chars=max_chars,
+                             timeout_seconds=timeout_seconds)
+    read = read_page_sync(ReadRequest(
+        url=url if "://" in url else "https://" + url,
+        mode="markdown" if extract_mode == "markdown" else "text",
+        max_chars=max_chars, deadline_s=float(timeout_seconds),
+    ))
+    return web.WebFetchResult(
+        success=read.ok, text=read.content, title=read.title or None,
+        final_url=read.final_url or None, status_code=read.http_status,
+        error=None if read.ok else failure_text(dataclasses.replace(read, content="")),
+        truncated=read.truncated, cached=read.cached,
+    )
 
 
 def tool_output(result: ReadResult) -> dict[str, Any]:

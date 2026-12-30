@@ -98,6 +98,7 @@ REPLY = {
     "core/navig/gateway/routes/sms_webhook.py",
     "core/navig/prompts/delivery.py",
     "plugins/navig-calendar/navig_calendar/tg.py",
+    "plugins/navig-display/navig_display/telegram.py",
     "plugins/navig-distribution/navig_distribution/tg_command.py",
     "plugins/navig-email/navig_email/tg.py",
     "plugins/navig-email/navig_email/tg_command.py",

@@ -2521,6 +2521,39 @@ is the same switch.
 
 ---
 
+### `navig body meds`
+
+The medicine inventory a space owns: what is at home, what it is for, where it is
+kept and when it expires. **A personal organizer, not medical advice** — it shows
+what you recorded and never computes or suggests a dose.
+
+Entries live in **`pharmacy/data/inventory.json`** under the space folder or its
+`health/` folder. The file is chosen like `metrics.csv`: `--space` (a folder or
+the `.json` file), then the folder you run the command from, then the active
+space. If none of these has one, it is the one registered space that does; when
+several do, the command asks for `--space`. Fields you add by hand are preserved; a file that cannot be read is an
+error and is never overwritten.
+
+```bash
+navig body meds list                          # everything, soonest to expire first
+navig body meds find headache fever           # by symptom or name (also: search)
+navig body meds info <id>                     # everything recorded for one entry
+navig body meds expiring --days 30            # expired or expiring (default 90 days)
+navig body meds stats                         # counts by expiry state
+navig body meds add --name Examplebrand --for "sneezing,itch" --expiry 2030-03 \
+  --qty 12 --unit tablets --loc "hall shelf"
+navig body meds use <id> --qty 2              # take from stock, never below zero
+navig body meds remove <id>                   # delete the entry (also: rm)
+```
+
+Every subcommand takes `--json`. `add` also takes `--ingredient`, `--strength`,
+`--form`, `--dose` (text copied from the label), `--rx`, `--warn`, `--photo`,
+`--notes` and `--id`. `find` lists expired matches separately. An optional
+`symptoms.json` beside the inventory (`{"tag": ["synonym", ...]}`) widens the
+search.
+
+---
+
 ### `navig checkin`
 
 Scheduled check-ins: the bot asks, you answer with one tap. Three kinds share one
@@ -2935,6 +2968,25 @@ Linux/macOS: Use 'sudo navig hosts edit' or run terminal as root
 ### Installed Software Management
 
 List and analyze installed software packages on the local machine.
+
+#### `navig sessions repath`
+
+```bash
+navig sessions repath "<old folder>" "<new folder>"           # dry run: what history would follow
+navig sessions repath "<old>" "<new>" --apply --live-files    # apply (close Claude Code and the editor)
+```
+
+#### `navig software remove` / `update` (Windows)
+
+```bash
+navig software remove "<name>"                  # preview: the program and its uninstall command
+navig software remove "<name>" --apply          # uninstall; a name that fits several removes nothing
+navig software remove "<name>" --apply --delete-leftovers   # leftover folder goes to the trash
+navig software update                           # list pending winget upgrades
+navig software update --all --apply
+```
+
+When the uninstaller fails or is cancelled, the folder and registry key stay. Shared folders are never touched.
 
 #### `navig software list`
 
@@ -3969,6 +4021,13 @@ navig doctor clean-path --apply
 
 # Machine-readable
 navig doctor clean-path --json
+```
+
+### `navig doctor claude-json`
+
+```bash
+navig doctor claude-json          # duplicate keys in ~/.claude.json that hide project history
+navig doctor claude-json --fix    # back up, merge, verify (close Claude Code first)
 ```
 
 Notes:
@@ -5857,6 +5916,7 @@ and ticking it off cancels the ping.
 ```bash
 # List all jobs
 navig cron list
+navig cron list --json   # for scripts, with full IDs
 
 # Show cron service status
 navig cron status
@@ -6217,8 +6277,8 @@ post in the reminder channel (`dentist friday 9am #health`) becomes a task with 
 the bot replies silently with what it scheduled.
 
 **Send a document to your phone and NAVIG OS.** A report a script writes should not open on your
-screen by itself. This puts it in the NAVIG OS Feed and in Telegram, formatted, with the `.md` file
-one click away in both:
+screen by itself. This puts it in the NAVIG OS Feed and in Telegram, formatted. The `.md` file opens
+from the Feed; Telegram gets it only when the text is too long for one message:
 
 ```bash
 navig notify document report.md                  # title = the file's first heading
@@ -6235,8 +6295,16 @@ still recorded in the Feed, and nothing held is replayed later. "Why did I get t
 row lists the rules that decided it. The full order of the rules, and what each source offers,
 is in `docs/telegram-notifications.md`.
 
+**Read or deleted once, everywhere.** The Feed and Telegram share their read state: read a message
+in one and it is read in the other within about a minute. This needs your own Telegram login
+(`navig telegram login`) where the Brain runs, because Telegram never tells a bot what you read;
+without it, pressing a button on a message or replying to it still marks it read. Switch it off
+with `monitors.telegram_read_sync`. Deleting a Feed message also deletes its Telegram copy, up to
+48 hours old (Telegram's limit for bots). A message you delete by hand in Telegram stays in the Feed.
+
 ```bash
 navig notify preview                     # what each kind looks like, with made-up text
+navig notify gate --min-sites 3           # can an outage be noticed and reported now? exit 1 if not
 navig notify preview tasks_due           # just one
 navig notify preview --out samples.html  # one searchable page
 ```
@@ -6288,7 +6356,7 @@ NAVIG includes a proactive engagement subsystem that initiates context-aware int
 | Contextual Tip | Every 8h | Usage tips based on most-used commands |
 | Evening Wrap-up | 1×/day | End-of-day summary offer (5-8 PM) |
 | Feedback Request | Every 72h | Self-improvement dialogue (after 3+ days) |
-| Idle Nudge | Every 6h | Gentle offer to run diagnostics during idle |
+| Idle Nudge | Off | The heartbeat already checks health on its own and reports problems |
 
 **Engagement Rules:**
 - Max 5 proactive messages per day
@@ -6301,7 +6369,8 @@ NAVIG includes a proactive engagement subsystem that initiates context-aware int
 **Integration Points:**
 - Runs on the ProactiveEngine polling loop (every ~15 min)
 - Also runs on the TelegramNotifier scheduler loop
-- Fires `proactive:engagement` hooks for channel delivery
+- Fires `proactive:engagement` hooks; the gateway sends each one as an ordinary Telegram card.
+  A suggestion never asks for approval
 - Records interactions from message handlers for state tracking
 
 **Configuration (in engagement code, customizable):**
@@ -7475,6 +7544,10 @@ navig paperwork scan <folder>... --space <space>       # read + classify → a r
 navig paperwork apply --yes --space <space>           # copy, verify, quarantine (undo-able)
 navig paperwork handoff --yes --space <space>         # ID/medical → cabinet; letters → their space
 navig paperwork echeances --space <space>             # deadlines from the letters
+navig paperwork declarations --space <space>          # URSSAF / France Travail / CAF: what, by when, checked against the bank
+navig paperwork declarations --month 2026-05          # every payment received that month, and what it counts as
+navig paperwork declared urssaf 2026-05 --amount 1200 # record what you declared (submits nothing)
+navig paperwork spend --by quarter                    # supplier invoices by vendor; writes only with --out
 ```
 
 - **Location:** `~/.navig/cabinet/` (override with `NAVIG_CABINET_DIR`).
@@ -7485,6 +7558,23 @@ navig paperwork echeances --space <space>             # deadlines from the lette
 - **Recovering without navig:** `navig_cabinet/recover_backup.py` restores a backup with only Python and `cryptography`.
 
 ---
+
+## 23.5.1b Microsoft Store: listings, market and windows (`navig mstore`)
+
+```bash
+navig mstore listing audit --check-shots     # apps ranked by the money a weak Store page puts at stake
+navig mstore competitors "<search term>"     # what the Store returns: ratings, price, release date
+navig mstore prices <store id>               # the price each market's buyers see
+navig mstore funnel --monthly                # installs, paid, conversion and price per unit by month
+navig mstore window --days 14 --live         # conversion against the baseline (--set-baseline to record one)
+```
+
+## 23.5.1c Public-site signals (`navig devnet qualify`)
+
+```bash
+navig devnet qualify example.com example.org    # ranked by what is missing on each home page
+navig devnet qualify --file sites.csv --json
+```
 
 ## 23.5.2 Audio Enhance (`navig audio enhance`)
 
@@ -7804,6 +7894,28 @@ navig audio beat demo beat.mp3 --lyrics hook.txt --sing --allow-cloud   # sung g
   tempo and key, splits out the vocal and lays it on the beat. Guides are tagged
   `GUIDE — NOT FOR RELEASE`.
 
+## 23.5.7 Photo and video upkeep (`navig explore integrity | images | pdf | ocr`)
+
+```bash
+navig explore integrity scan D:/Photos            # damaged files by content; exit 1 when any
+navig explore integrity scan D:/Photos --full     # decode every pixel and frame (slow)
+navig explore integrity repair D:/Photos --out E:/recovered [--apply]   # recovered copies only
+navig explore images convert shot.heic --to jpg   # new file; capture date and GPS kept
+navig explore images optimize ./screens           # smaller copies, identical pixels
+navig explore pdf merge ./docs --out all.pdf      # also: split, compress, from-images
+navig explore ocr ./screens --out screens.txt     # local Tesseract
+```
+
+## 23.5.7 Lyrics drafts and split audio (`navig audio lyrics | merge`)
+
+```bash
+navig audio lyrics transcribe songs/                  # local draft beside each track; never overwrites
+navig audio lyrics transcribe song.mp3 --allow-cloud  # second engine (Whisper API, billed)
+navig audio lyrics find lyric.md --in takes/          # which recording is this lyric?
+navig audio merge "My Book"                           # join the parts losslessly; parts kept
+navig audio merge ./library --books                   # one file per subfolder
+```
+
 ## 23.5.7 Video Lab — tighten, captions, reframe, cut on the beat, b-roll, grade, recap, export
 
 ```bash
@@ -7818,6 +7930,9 @@ navig video recap long.mp4 --seconds 60              # the liveliest minute, joi
 navig video stabilize shaky.mp4 [--deflicker]        # steadier picture, shake measured before/after
 navig video export-check clip.mp4 --for tiktok --fix [--safe-areas]   # platform spec, pass/fail
 navig video lipsync dubbed.mp4 --allow-cloud         # mouth re-timed to the dub (LatentSync)
+navig video shrink D:/clips [--apply] [--replace]    # HEVC where it saves space; originals kept or trashed
+navig video convert talk.mkv --to mp4                # new container, source untouched
+navig video thumb talk.mp4 --at 12                   # one frame as JPEG
 ```
 
 - **tighten** — the podcast cut list (fillers, pauses, repeats) applied at identical timestamps
@@ -7849,6 +7964,73 @@ navig video lipsync dubbed.mp4 --allow-cloud         # mouth re-timed to the dub
 
 Everything else in the list is local. Sources are never written; every output gets a JSON
 sidecar.
+
+## 23.5.9 Machine, privacy and security plugins
+
+Six first-party plugins, installed from source until they are published
+(`pip install -e plugins/navig-<name>` in a checkout). Each README has the full reference.
+
+**Drive health (`navig disk`)** — never formats or wipes. SMART detail needs `smartctl`.
+
+```bash
+navig disk                    # disks, volumes and free space
+navig disk health             # SMART report with verdict reasons (--json)
+navig disk volumes            # busiest volumes first
+navig disk tree <folder> --exact           # folder sizes, hard-linked files counted once
+navig disk move <src> <dest> --apply       # copy, verify, only then remove the original
+navig disk trash <path> --apply            # recoverable trash on the same volume
+navig disk restore [<id>] --apply          # list, or put something back
+# move/trash/restore preview without --apply; drive roots and system folders are refused
+```
+
+**Monitor brightness (`navig display`)** — DDC/CI, Windows only.
+
+```bash
+navig display                 # every monitor and its brightness
+navig display set 30          # all monitors to 30 %
+navig display dim             # 20 points darker
+navig display restore         # back to the level saved before dimming
+```
+
+**Domain audit (`navig domain-audit`)** — passive: public records only, no scanning, no logins.
+
+```bash
+navig domain-audit audit example.com      # collect, score and store
+navig domain-audit show example.com       # latest stored run, no network
+navig domain-audit history example.com    # score over time
+navig domain-audit explain                # the scoring rubric
+```
+
+**Photo and document metadata (`navig exif`)** — local only; writes a cleaned copy unless
+you pass `--in-place`.
+
+```bash
+navig exif scan photo.jpg                        # what would leak
+navig exif strip photo.jpg --out ./share         # a clean copy
+navig exif erase photo.jpg --group gps --in-place
+```
+
+**Breach exposure (`navig leaks`)** — an encrypted, offline index of breach data you are
+entitled to hold. Results are masked and never show a password. `navig credsearch` is the
+deprecated name.
+
+```bash
+navig leaks init                                 # prompts for a passphrase
+navig leaks add ./corpus --dry-run               # writes nothing
+navig leaks check --email alice@example.com
+navig leaks exposure --domain example.com
+```
+
+**Machine monitor (`navig proc`)** — read-only processes, ports and startup items.
+
+```bash
+navig proc top --tree
+navig proc ports --listen
+navig proc startup --unsigned
+navig proc reap --match "<regex>"                # leftover idle wrappers (--apply stops them)
+navig proc snapshot                              # baseline for `navig proc diff`
+navig proc trend                                 # what grew in 24 h (samples: `--sample` on a schedule)
+```
 
 ## 23.6 Windows System Tray Launcher
 
@@ -8067,6 +8249,14 @@ navig config set memory.session_index.max_total_events 20000
 
 Searching works in any language, including scripts written without spaces — a two-character
 Chinese or Japanese query finds text inside a longer run.
+
+The command audit log (`~/.navig/audit.db`) keeps 90 days. Older entries move, about once a week, to a
+compressed file in `~/.navig/archive/audit/`; nothing is thrown away. The gateway does this at start,
+and `navig guard sweep` does it on a PC without one.
+
+```bash
+navig config set retention.audit_days 180   # keep more in the live log
+```
 
 ### 24.2 Knowledge Base
 
@@ -8488,6 +8678,13 @@ space config to retry with a stronger local model.
 pattern. For other automatic mail that is about to be announced, the AI reads the first email of each
 format, in any language, and the format is remembered, so the next ones need no AI. One-time-code mail is
 never sent to it. It obeys `mailroom.ai.allow_cloud`; `navig config set mailroom.ai.learn false` turns it off.
+
+An email that **asks for something** (declare, pay, sign, renew, send documents, or any request with a
+deadline) arrives as that task: what to do in your language, the date, and the email's own sentence. This
+needs no AI. A sender whose address could not be verified is marked; a date that can be read two ways is
+left out. Telegram and the NAVIG OS Feed offer the same actions: read the whole email, add it to the
+calendar (one entry per email), draft a reply, archive it (with undo), open the mailbox, and filter the
+sender: notify, only in NAVIG OS, or no notifications. Codes and security mail ignore the filter.
 
 **Auto-reply policies** (`navig email policy …`) — all ship off; each is enabled for one account:
 
@@ -9225,7 +9422,7 @@ for d in docs:
     print(f"- {d['title']}: {d['excerpt']}")
 ```
 
-**Pages drawn by JavaScript:** `web_fetch`, `browser_fetch`, the MCP tool `navig_web_fetch`
+**Pages drawn by JavaScript:** `web_fetch`, `browser_fetch`, `navig fetch`, the MCP tool `navig_web_fetch`
 and Telegram's 🔎 Read button share one reader. It fetches the page once; only if the HTML is an empty
 JavaScript shell does it render it, first with an optional light engine and then, where the tool may
 already use a browser, with Playwright. It says so when a page was read only partly, or sits behind a
@@ -9269,13 +9466,16 @@ Direct CLI commands for web content tools (no AI required).
 
 Fetch and extract content from any URL.
 
+Uses the reader above, without a browser. A page that needs one, or was read only in part, ends with
+exit code 1 and the reason. PDFs are read as text. `--timeout` is the limit for the whole read.
+
 **Parameters:**
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `url` | string | required | URL to fetch |
 | `--mode`, `-m` | string | markdown | Extraction mode: markdown, text, raw |
 | `--max-chars`, `-c` | int | 50000 | Maximum characters to extract |
-| `--timeout`, `-t` | int | 30 | Request timeout in seconds |
+| `--timeout`, `-t` | int | 30 | Time limit in seconds |
 | `--json` | flag | false | Output in JSON format |
 | `--plain` | flag | false | Plain text output |
 
@@ -10912,7 +11112,33 @@ navig system                       # overview of this machine
 navig system info                  # detailed system information
 navig system clean                 # clean NAVIG caches and temporary files (asks first)
 navig system context-menu status   # Windows: the Explorer context-menu manager
+navig system freeze capture        # Windows: report after a freeze or unexpected shutdown
+navig system freeze arm            # preview; --apply (elevated) adds keyboard crash dump + capture at boot
+navig system freeze arm --undo --apply
 ```
+
+**Look after this PC.** These only look; nothing changes without `--apply`:
+
+```bash
+navig system tuneup                # memory, disk, updates, start-up programs, junk
+navig system updates               # programs with a newer version (Windows, through winget)
+navig system updates --apply       # install them; --only <id> / --skip <id> to choose
+navig system junk                  # size of temporary files and the npm and pip caches
+navig system junk --apply          # delete them
+navig system startup               # programs that start with Windows
+navig system startup off steam     # stop one from starting; 'on' brings it back
+navig system perf                  # Windows speed settings and what each one is now
+navig system perf apply --dry-run  # what would change; without --dry-run it asks, then changes
+navig system perf revert           # put back exactly what apply changed
+```
+
+- `junk` never touches Downloads, the desktop or documents, and leaves recent temporary files.
+- `updates` skips programs winget is not sure about; name one with `--only` to update it anyway.
+- winget updates some programs only from a normal terminal and others only as administrator. A
+  program that needs the other kind is listed as not updated, with the reason.
+- `perf apply` changes one group with `--target power`, `kernel`, `gpu` or `fx`. `kernel` and
+  `gpu` need a terminal run as administrator, and `power` uses more battery on a laptop.
+- `--yes` skips the question and `--json` prints data for scripts.
 
 The context-menu manager has its own chapter; `navig system context-menu --help` lists
 every verb. The OS-integration modes once described here (`system init`, and setting the
@@ -11174,6 +11400,7 @@ and never one with a visible window. See `docs/automation/cdp-connector.md`.
 | `navig cdp click` / `type` / `key` / `scroll` / `move` | Interact (by `--ref`, `--xy`, or focused element) |
 | `navig cdp eval` / `nav` | Run JavaScript (gated) / navigate a page |
 | `navig cdp download [--ref N \| --selector CSS] [--out-dir DIR]` | Capture a file download from the page (name sanitised, never overwrites, `--max-mb` cap) and print its path, size and SHA-256 |
+| `navig cdp do "<task>" [--url URL] [--no-wait] [--timeout S] [--json]` | Have NAVIG do a whole task live in a NAVIG Browser window of its own, signed in where you are. It asks you there before it buys something or sends a message. Needs the NAVIG Browser app (Windows) |
 | `navig cdp login <domain>` | Auto-login from a vaulted website credential (gated) |
 | `navig cdp inject <script\|@file>` | Register a persistent userscript; a `.user.js` header (`@match`, `@run-at`) is honoured |
 
@@ -11279,13 +11506,13 @@ navig vault login capture notion.so --from-chrome            # import that sign-
 ### Breach checks (`navig vault breach`) — is a vault email in a leak dump?
 
 Checks the email usernames stored as website logins against leak dumps through the
-**CyberAIGen** connector. Opt-in twice: nothing is scanned until a token is connected,
+**breach** connector. Opt-in twice: nothing is scanned until a token is connected,
 and the automatic monitor starts only when you enable it. No vault identifier leaves
 the machine before both are true.
 
 ```bash
-navig connector connect cyberaigen          # paste the personal API token (vault key
-                                             # `cyberaigen/token`, env CYBERAIGEN_TOKEN)
+navig connector connect breach          # paste the personal API token (vault key
+                                             # `breach/token`, env BREACH_API_TOKEN)
 navig vault breach check                    # scan every email login now (stores findings)
 navig vault breach check --email you@x.com  # one address
 navig vault breach list                     # stored findings — passwords masked
@@ -11298,7 +11525,7 @@ navig config set monitors.breach.enabled true   # turn on the daily monitor
   per cycle with counts and *masked* passwords (`a******9`); the full list is the CLI.
 - **Findings live in the vault** (`breach/state`), encrypted like every other secret —
   they include leaked passwords, so plaintext on disk would be a downgrade.
-- **Credits**: each hit costs one CyberAIGen scan credit; clean emails are free. The
+- **Credits**: each hit costs one scan credit; clean emails are free. The
   monitor scans a rotating batch (`monitors.breach.batch_size`, default 25) every
   `monitors.breach.interval_hours` (default 24) so a big vault stays bounded.
 - A failing monitor tells you once per outage (`system_alert` after 3 failed cycles),
@@ -11869,7 +12096,8 @@ Manage *spaces* — contextual namespace bundles that group workspace settings, 
 | `navig space use <name>` | Activate a space (`switch` is the canonical name; `use` is its alias) |
 | `navig space current` | Show the active space (`NAVIG_SPACE` override respected) |
 | `navig space rename <space> <new-id>` | Change a space's id everywhere it lives — manifest, registry row, active pointer. The folder stays unless you pass `--move-folder`, which matters under `~/.navig/spaces`: a folder there is addressed BY NAME, so the old name keeps resolving to the space until it is moved too (`--dry-run` previews) |
-| `navig space doctor [path]` | Check a space and report what's present vs missing, then offer the next step (`check` is an alias; `--fix` repairs; `--published` checks a registry space before install) |
+| `navig space doctor [path]` | Check a space and report what's present vs missing, then offer the next step (`check` is an alias; `--fix` repairs; `--published` checks a registry space before install; `--contents` also checks what is inside: ids agree, record files parse, archived files are still there, declared skills exist, document links lead somewhere) |
+| `navig space doctor --all` | The contents check for every registered space, one line each; exits 1 when something is broken (`--json` for scripts) |
 | `navig space audit` | Audit the whole spaces collection for structural drift (`lint` is an alias) |
 | `navig space books [name]` | Show or set the finance BOOK this space keeps its ledger in (`--clear` for the default) |
 | `navig space register <path>` | Register an external `.navig/` folder so it shows in the deck |
@@ -11880,6 +12108,8 @@ Manage *spaces* — contextual namespace bundles that group workspace settings, 
 | `navig space parent <a> <b>` | Set `<a>`'s logical parent — hierarchy without relocation. `navig space parent <a> --clear` removes it; self-parenting and cycles (a chain that would reach `<a>` again) are refused with the chain named |
 | `navig space related [space]` | One table of a Space's parent, links, children and inbound links, with availability (`●`/`○` + reason for deleted or unregistered targets); default is the active space |
 | `navig space context [space] [--for <query>]` | Exactly what an agent may read from the linked Spaces — per-file provenance (`space · path · mtime`), parent first then links, under include/exclude globs, the deny list (vault/env/credentials/sessions/state/databases/logs), budgets and content dedupe (`--json` for machine output). `--brief` is the SessionStart-hook shape: ≤10 lines with `●`/`○` per edge and a file count — and it never fails (degrades to the active-space line) |
+| `navig space search <words> [--space <id>] [--projects]` | Search the documents of every space at once, from any folder. A local index is brought up to date before each search. `--projects` adds registered code projects; `--json` for machine output. The assistant's `search_all` uses the same search; it sees private folders (health, journal, legal, paperwork, …) only after `navig config set ai.sources.private_spaces true`, because matches are sent to the model provider |
+| `navig space sync <space> --host <ssh name>` | Keep one space identical here and on the machine that owns it. `habits.csv` and `metrics.csv` merge row by row; the host wins other conflicts; replaced and deleted versions stay in `.backup/sync/`. First run with differing files: add `--prefer newest`, `host` or `local`. `--dry-run` shows the plan. Databases, logs, caches, `.dev/` and `.local/` are never copied. The host needs only `python3` |
 | `navig space wire` | Wire this folder into the agent ecosystem (alias of `navig wire`) |
 | `navig space install <source>` | Install a space bundle from the community registry (GitHub-backed) |
 | `navig space delete <name>` | Delete a space and all its contents (confirm-gated) |
@@ -12245,6 +12475,9 @@ navig repo stale                # leftover worktrees / unmerged branches / stash
 navig repo stale --json
 navig repo lock                 # who holds the main-checkout agent lock
 navig repo lock release [--force]
+navig repo maintain             # report: size, detached worktrees, anything holding the repo
+navig repo maintain --apply --copy-to <folder|host:path>   # verified bundle + copy, then safe compaction
+navig repo maintain <repo1> <repo2> --apply --copy-to <target> --keep 4
 navig repo prune                # dry-run: list orphaned .dev/worktrees dirs git no longer tracks
 navig repo prune --yes          # delete them (safe: skips live worktrees + locked dirs, says why)
 navig repo prune --yes --force  # also delete live worktrees (may hold uncommitted work) — rare
@@ -12450,7 +12683,7 @@ device; allow it.
 | `navig os serve --print-env` | Show exactly what would run, secrets redacted, and start nothing |
 | `navig os serve --password <pw>` | Set the web login password (stored in the vault) |
 | `navig os serve --new-password` | Generate and store a fresh password |
-| `navig os status [--json]` | Is it up, where is the source, are credentials stored |
+| `navig os status [--dir <path>] [--json]` | Is it up, where is the source, are credentials stored; for an installed server, which commit it was built from and when |
 | `navig os pair [--json]` | Pair a phone or browser: prints a one-time link (and a QR when `qrcode` is installed) |
 | `navig os link [--scope <name>] [--json]` | A one-time link that lets another NAVIG Desktop use this computer as its brain. `--scope presence` limits the new device to the routes the NAVIG Presence headset uses; every other route answers it `scope_denied` |
 | `navig os devices [--json]` | Paired devices and linked machines: last seen, connected now, messages today |
@@ -13084,3 +13317,54 @@ mirror of the working tree and the editor is left alone.
 
 Signing in and activating a licence are yours to do: `unity auth login`, then
 `unity license activate --personal --accept-eula`.
+
+## 62. Home network and device tools
+
+```bash
+navig mobile ios info                 # your paired iPhone/iPad, identifiers masked (--reveal)
+navig mobile ios health               # battery cycles and health %
+navig mobile ios devmode status       # enable: --yes (the device reboots)
+navig mobile ios syslog --seconds 20 --match wifi
+navig mobile apps list --filter maps
+navig mobile android disable --from debloat.txt      # preview; --yes applies
+navig mobile android tcpip            # USB device -> wireless ADB
+navig home census --live --new        # inventory + router leases + ARP in one table
+navig home why 192.0.2.20
+navig home router status              # password: vault livebox/admin_password
+navig home router wifi-key --reveal   # masked without --reveal
+navig home wifi guest up --host <ssh-host>        # then: devices, status, down; --persist keeps it
+navig home find                       # home devices here, and what each one still needs
+navig home find --auto                # keep looking in the background (--no-auto stops)
+navig home connect                    # link alexa, tuya, vesync or lg; adds their devices
+navig home scene run leaving          # ready-made: leaving, good-night, movie
+navig alexa login --browser           # sign in on Amazon's own page
+navig alexa tell "start the vacuum"   # a command in words, as if said to an Echo
+navig lights ble scan --host <ssh-host>           # then: on, off, brightness
+navig pentest leaks --country FR      # public ransomware leak-site claims
+navig pentest onion-search "term" --engine-url "http://<name>.onion/search?q={q}"   # needs local Tor
+```
+
+---
+
+## 63. Userscripts (`navig cdp userscript`)
+
+`navig cdp userscript list --port N` (also `export`, `install`, `enable`, `disable`) manages Tampermonkey scripts in a
+browser already running with that debug port. It never starts or closes the browser. `install` opens
+Tampermonkey's confirmation page and waits until you press Install; `export <folder>` never
+overwrites a changed file without `--force`.
+
+---
+
+## 64. Local domains, dev servers and previews (`navig devhost`)
+
+`navig devhost add <domain> --port N` then `navig devhost up` gives a dev server a trusted
+HTTPS `.test` domain.
+
+On a Linux box, apps listed in `<navig config>/devhost/apps.json` can also be run and previewed:
+
+| Command | What it does |
+|---|---|
+| `navig devhost server status\|up\|down\|reap\|logs\|doctor` | Dev servers as systemd user units, one at a time by default, each with a time limit |
+| `navig devhost preview deploy\|rollback\|history\|status` | Build one pinned commit aside, serve it, go back to the previous one |
+
+The file format is in the navig-devhost README.

@@ -75,6 +75,15 @@ async def test_the_deck_sees_only_the_goals_that_ask_something(board):
     assert "private detail" not in json.dumps(goals)
 
 
+async def test_a_goal_that_needs_nothing_is_not_asked_about(board):
+    _report(board, "Calm", "**Needs you**\n- None", state="active")
+    mixed = _report(board, "Mixed", "**Needs you**\n- Nothing\n- which day?", state="active")
+
+    goals = (await _read(await goal_questions.handle_goal_questions(_Request())))["goals"]
+
+    assert [(g["id"], g["questions"]) for g in goals] == [(mixed, ["which day?"])]
+
+
 async def test_an_answer_resumes_the_goal_and_the_question_is_gone(board):
     goal = _report(board, "Licence", "**Needs you**\n- which school?")
 
@@ -181,3 +190,35 @@ def test_the_editor_opens_the_file_the_bot_reads(tmp_path, monkeypatch):
     assert spark_lines._file() == tmp_path / "a" / "sparks.txt"
     habit_tracker.remember_spark(7, "k", tmp_path / "b" / "sparks.txt")
     assert spark_lines._file() == (tmp_path / "b" / "sparks.txt").resolve()
+
+
+def test_two_editors_saving_at_once_cannot_lose_a_change(tmp_path, monkeypatch):
+    """Both read the same version; one is stored and the other is told, never both stored."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    path = tmp_path / "sparks.txt"
+    path.write_text(OWN, encoding="utf-8")
+    version = str(sparks.editor_state(path)["version"])
+    both_have_read = threading.Barrier(2)
+    real = sparks._read_file
+
+    def slow_read(p):
+        text = real(p)
+        try:
+            both_have_read.wait(timeout=0.5)
+        except threading.BrokenBarrierError:
+            pass  # the other editor is waiting for the lock, as it should
+        return text
+
+    monkeypatch.setattr(sparks, "_read_file", slow_read)
+
+    def save(group):
+        try:
+            sparks.save_groups(path, {group: [f"new {group}"]}, version=version)
+            return "saved"
+        except sparks.EditConflict:
+            return "conflict"
+
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(save, ["recover", "focus"])) == ["conflict", "saved"]

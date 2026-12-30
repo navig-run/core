@@ -395,7 +395,7 @@ class WhatsAppChannel:
                                 logger.warning("WhatsApp disconnected")
 
                         except json.JSONDecodeError:
-                            logger.warning("Invalid JSON from bridge: %s", raw_message[:100])
+                            logger.warning("Invalid JSON from bridge (%d characters)", len(raw_message))
                         except Exception as e:
                             logger.error("Error processing bridge message: %s", e)
 

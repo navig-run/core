@@ -6,8 +6,9 @@ document the same contract as any NAVIG message (:mod:`navig.notify.publish`):
 
 * the Feed row carries the text and the ``.md`` itself, so NAVIG OS shows it formatted
   and opens the file on a click;
-* Telegram gets a rich message (``sendRichMessage`` renders the Markdown natively) and
-  the ``.md`` as a silent attachment, while the type's Telegram switch is on.
+* Telegram gets a rich message (``sendRichMessage`` renders the Markdown natively) while the
+  type's Telegram switch is on. The ``.md`` follows, silently, only when the message could not
+  hold the whole text: a file next to the same words was noise.
 
 On a machine linked to a Brain the document is handed to the Brain: the Feed NAVIG OS
 reads lives there. A Brain that cannot take it is an error, never a local copy nobody
@@ -117,14 +118,16 @@ def _send_file(target: str, path: Path, *, thread_id: int | None) -> None:
         raise RuntimeError(str(payload.get("description") or "sendDocument refused"))
 
 
-def _send_text(target: str, title: str, body: str, *, silent: bool, thread_id: int | None) -> bool:
+def _send_text(target: str, title: str, body: str, *, silent: bool, thread_id: int | None) -> tuple[bool, bool]:
+    """``(sent, whole)``: whether it arrived, and whether nothing was cut."""
     from navig.messaging.notify_operator import escape_html
     from navig.notify import telegram_routes
     from navig.telegram.api import api_call, load_telegram_token
 
+    room = TELEGRAM_CHARS - len(title)
     payload: dict[str, Any] = {
         "chat_id": target,
-        "rich_message": {"markdown": f"# {title}\n\n{clip(body, TELEGRAM_CHARS - len(title))}"},
+        "rich_message": {"markdown": f"# {title}\n\n{clip(body, room)}"},
     }
     if silent:
         payload["disable_notification"] = True
@@ -132,7 +135,7 @@ def _send_text(target: str, title: str, body: str, *, silent: bool, thread_id: i
         payload["message_thread_id"] = thread_id
     try:
         api_call(load_telegram_token(), "sendRichMessage", payload)
-        return True
+        return True, len(body) <= room
     except Exception as exc:  # noqa: BLE001 - an older Bot API server: the text still goes out
         # Type only: a requests error quotes the URL, and the URL holds the bot token.
         logger.info("rich document refused (%s), sending plain text", type(exc).__name__)
@@ -140,7 +143,7 @@ def _send_text(target: str, title: str, body: str, *, silent: bool, thread_id: i
         target, f"<b>{escape_html(title)}</b>\n\n{escape_html(clip(body, _CLASSIC_CHARS))}",
         silent=silent, thread_id=thread_id,
     )
-    return bool(outcome.ok)
+    return bool(outcome.ok), len(body) <= _CLASSIC_CHARS
 
 
 def _telegram_sender(type_key: str, title: str, body: str, path: Path):
@@ -154,9 +157,10 @@ def _telegram_sender(type_key: str, title: str, body: str, path: Path):
     thread_id = route.thread_id if route else None
 
     def _send() -> bool:
-        if not _send_text(target, title, body, silent=telegram_routes.is_silent(type_key),
-                          thread_id=thread_id):
-            return False
+        sent, whole = _send_text(target, title, body, silent=telegram_routes.is_silent(type_key),
+                                 thread_id=thread_id)
+        if not sent or whole:
+            return sent
         try:
             _send_file(target, path, thread_id=thread_id)
         except Exception as exc:  # noqa: BLE001 - the text arrived; a retry would send it twice

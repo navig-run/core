@@ -158,7 +158,7 @@ def resolve_telegram_bot_token(raw_config: dict[str, Any] | None = None) -> str:
                 logger.warning(
                     "telegram.bot_token read from config (deprecated). "
                     "Store the token in the vault instead: "
-                    "navig vault set telegram_bot_token <token>"
+                    "navig vault set telegram/token <token>"
                 )
                 return token
 
@@ -173,7 +173,7 @@ def resolve_telegram_bot_token(raw_config: dict[str, Any] | None = None) -> str:
                 logger.warning(
                     "telegram.bot_token read from config.yaml (deprecated). "
                     "Store the token in the vault instead: "
-                    "navig vault set telegram_bot_token <token>"
+                    "navig vault set telegram/token <token>"
                 )
                 return token
     except Exception:

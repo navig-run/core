@@ -152,21 +152,21 @@ class TestRunFetch:
     def test_fetch_success_plain(self):
         from navig.commands.docs_cmd import run_fetch
 
-        with patch("navig.tools.web.web_fetch", return_value=self._fake_result()):
+        with patch("navig.tools.adaptive_read.fetch", return_value=self._fake_result()):
             run_fetch(_ctx(), "https://example.com", "markdown", 10000, 30, True, False)
 
     @pytest.mark.skipif(not _has_tools_web(), reason="navig.tools.web not available")
     def test_fetch_success_rich(self):
         from navig.commands.docs_cmd import run_fetch
 
-        with patch("navig.tools.web.web_fetch", return_value=self._fake_result()):
+        with patch("navig.tools.adaptive_read.fetch", return_value=self._fake_result()):
             run_fetch(_ctx(), "https://example.com", "markdown", 10000, 30, False, False)
 
     @pytest.mark.skipif(not _has_tools_web(), reason="navig.tools.web not available")
     def test_fetch_json_output(self):
         from navig.commands.docs_cmd import run_fetch
 
-        with patch("navig.tools.web.web_fetch", return_value=self._fake_result()):
+        with patch("navig.tools.adaptive_read.fetch", return_value=self._fake_result()):
             run_fetch(_ctx(), "https://example.com", "markdown", 10000, 30, False, True)
 
     @pytest.mark.skipif(not _has_tools_web(), reason="navig.tools.web not available")
@@ -174,7 +174,7 @@ class TestRunFetch:
         import navig.console_helper as _ch
         from navig.commands.docs_cmd import run_fetch
 
-        with patch("navig.tools.web.web_fetch", return_value=self._fake_result(success=False)):
+        with patch("navig.tools.adaptive_read.fetch", return_value=self._fake_result(success=False)):
             with patch.object(_ch, "error", return_value=None):
                 with pytest.raises(_EXIT):
                     run_fetch(_ctx(), "https://bad.url", "markdown", 10000, 30, False, False)
@@ -183,7 +183,7 @@ class TestRunFetch:
         import navig.console_helper as _ch
         from navig.commands.docs_cmd import run_fetch
 
-        with patch("navig.tools.web.web_fetch", side_effect=ImportError("missing")):
+        with patch("navig.tools.adaptive_read.fetch", side_effect=ImportError("missing")):
             with patch.object(_ch, "error", return_value=None):
                 with pytest.raises(_EXIT):
                     run_fetch(_ctx(), "https://example.com", "markdown", 10000, 30, False, False)
@@ -192,7 +192,7 @@ class TestRunFetch:
         import navig.console_helper as _ch
         from navig.commands.docs_cmd import run_fetch
 
-        with patch("navig.tools.web.web_fetch", side_effect=ValueError("bad url")):
+        with patch("navig.tools.adaptive_read.fetch", side_effect=ValueError("bad url")):
             with patch.object(_ch, "error", return_value=None):
                 with pytest.raises(_EXIT):
                     run_fetch(_ctx(), "https://example.com", "markdown", 10000, 30, False, False)

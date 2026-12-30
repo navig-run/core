@@ -248,7 +248,12 @@ def _tool_space_context(server: Any, args: dict[str, Any]) -> dict[str, Any]:
 def _guard_read(target: Path, rel_path: str) -> dict[str, Any] | None:
     """Authorization for ONE read against the ACTIVE space — returns an error
     payload when refused, None when allowed (the caller then reads)."""
-    from navig.spaces.linked_context import DEFAULT_INCLUDE, contained, is_denied  # noqa: PLC0415
+    from navig.spaces.linked_context import (  # noqa: PLC0415
+        DEFAULT_INCLUDE,
+        contained,
+        is_denied,
+        withheld_from_link,
+    )
     from navig.spaces.relations import load_relations, registered_spaces, resolve  # noqa: PLC0415
 
     active_dir = _space_dir(None)
@@ -280,6 +285,8 @@ def _guard_read(target: Path, rel_path: str) -> dict[str, Any] | None:
         return _err(f"denied by the space deny-list: {norm}")
     if not _matches(norm, include):
         return _err(f"outside this edge's include globs: {norm}")
+    if target_id != active_id and withheld_from_link(norm, include):
+        return _err(f"private folder — the link must name it in --include: {norm}")
     if exclude and _matches(norm, exclude):
         return _err(f"excluded by this edge: {norm}")
 

@@ -39,6 +39,7 @@ carry a BOM and also open with a `#!` line for POSIX `pwsh` users.
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
@@ -80,6 +81,19 @@ _EXEMPT_SUFFIXES = {".ps1"}
 _MIN_SHEBANG_FILES = 200
 
 
+# Opening 22k files is all waiting: on Windows the virus scanner reads each file at its
+# first open after a checkout, which took over 120 s one at a time on a busy machine.
+_READERS = 16
+
+
+def _head(path: str) -> bytes:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(8)
+    except OSError:
+        return b""
+
+
 @lru_cache(maxsize=1)
 def _scan() -> tuple[tuple[str, ...], int, int]:
     """(offenders, shebang-bearing files seen, exempt files carrying a BOM).
@@ -87,32 +101,30 @@ def _scan() -> tuple[tuple[str, ...], int, int]:
     One walk, cached: this guard runs on every change via `sourceGuardArgs`, and walking
     22k files once per assertion is the difference between a 4s step and an 11s one.
     """
+    paths: list[str] = []
+    for root, dirs, files in os.walk(REPO):
+        # Pruned by name below REPO only, so a checkout under `.dev/` is still read.
+        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
+        paths.extend(os.path.join(root, name) for name in files)
+    with ThreadPoolExecutor(max_workers=_READERS) as pool:
+        heads = list(pool.map(_head, paths))
+
     offenders: list[str] = []
     shebangs = 0
     exempt_with_bom = 0
-    for root, dirs, files in os.walk(REPO):
-        rel_root = Path(root).relative_to(REPO)
-        dirs[:] = [d for d in dirs if d not in _SKIP_DIRS]
-        if _SKIP_DIRS & set(rel_root.parts):
+    for name, head in zip(paths, heads, strict=True):
+        has_bom = head.startswith(_BOM)
+        body = head[len(_BOM) :] if has_bom else head
+        if not body.startswith(b"#!"):
             continue
-        for name in files:
-            path = Path(root) / name
-            try:
-                with path.open("rb") as fh:
-                    head = fh.read(8)
-            except OSError:
-                continue
-            has_bom = head.startswith(_BOM)
-            body = head[len(_BOM) :] if has_bom else head
-            if not body.startswith(b"#!"):
-                continue
-            shebangs += 1
-            if not has_bom:
-                continue
-            if path.suffix.lower() in _EXEMPT_SUFFIXES:
-                exempt_with_bom += 1
-            else:
-                offenders.append((path.relative_to(REPO)).as_posix())
+        shebangs += 1
+        if not has_bom:
+            continue
+        path = Path(name)
+        if path.suffix.lower() in _EXEMPT_SUFFIXES:
+            exempt_with_bom += 1
+        else:
+            offenders.append(path.relative_to(REPO).as_posix())
     return tuple(sorted(offenders)), shebangs, exempt_with_bom
 
 

@@ -2007,6 +2007,14 @@ class TelegramChannel:
             logger.error("Webhook update processing error: %s", e)
             return False
 
+    @staticmethod
+    def _note_feed_touched(chat_id: Any, message_id: Any) -> None:
+        """Off the handler's path: a button must never wait for bookkeeping."""
+        from navig.core.background import spawn
+        from navig.notify.telegram_sync import note_touched
+
+        spawn(note_touched(chat_id, message_id), name="feed-touched")
+
     async def _reject_disabled_extension_callback(
         self,
         callback_query: dict,
@@ -2235,6 +2243,8 @@ class TelegramChannel:
                 cb_chat_id_cq,
                 "present" if cb_message.get("message_id") else "MISSING",
             )
+            # A pressed notification has been read: its Feed row follows.
+            self._note_feed_touched(cb_chat_id_cq, cb_message_id)
 
             # ── Extension gate ─────────────────────────────────────────────
             # Placed ABOVE every branch below, deliberately: `slash:` (next)
@@ -2747,6 +2757,8 @@ class TelegramChannel:
         # (reactions aren't delivered in business chats and the old reaction mixin
         # was never even bound). Intercept BEFORE normal dispatch so "summarize"
         # isn't sent to the chat model; any failure falls through to normal handling.
+        if reply_to_message_id:
+            self._note_feed_touched(chat_id, reply_to_message_id)
         if reply_to_msg and text and reply_to_message_id:
             try:
                 from navig.telegram import reply_actions as _rk
@@ -4039,12 +4051,12 @@ class TelegramChannel:
             total_ms = int((time.monotonic() - turn_t0) * 1000)
             if total_ms >= _TALK_SLOW_LOG_MS:
                 logger.warning(
-                    "Telegram TALK slow: chat_id=%s user_id=%s llm_ms=%s total_ms=%s text=%r",
+                    "Telegram TALK slow: chat_id=%s user_id=%s llm_ms=%s total_ms=%s text_chars=%d",
                     chat_id,
                     user_id,
                     llm_ms,
                     total_ms,
-                    text[:120],
+                    len(text),
                 )
 
             await self._maybe_auto_continue(
@@ -8599,10 +8611,14 @@ def create_telegram_channel(gateway, config: dict[str, Any]) -> TelegramChannel 
         logger.error("Telegram bot_token not configured")
         return None
 
-    async def handle_message(channel, user_id, message, metadata):
-        """Route message through gateway."""
+    async def handle_message(channel, user_id, message, metadata, on_partial=None):
+        """Route message through gateway (``on_partial`` streams the reply as it is written)."""
         return await gateway.router.route_message(
-            channel=channel, user_id=user_id, message=message, metadata=metadata
+            channel=channel,
+            user_id=user_id,
+            message=message,
+            metadata=metadata,
+            on_partial=on_partial,
         )
 
     async def handle_approval_response(

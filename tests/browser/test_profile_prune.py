@@ -170,7 +170,7 @@ def test_the_orphan_prune_hint_quotes_a_name_with_spaces(usage, monkeypatch, tmp
 
     cdp_cmd.profile_usage_cmd(json_out=False)
 
-    hint = next(line for line in lines if "orphaned dir" in line)
+    hint = next(line for line in lines if "an orphaned dir" in line)
     expected = '"old client"' if sys.platform == "win32" else shlex.quote("old client")
     assert f"profile prune {expected}" in hint, hint
 
@@ -188,3 +188,109 @@ def test_a_powershell_expanding_name_gets_single_quotes_on_windows(monkeypatch):
     monkeypatch.setattr("sys.platform", "win32")
     assert cdp_cmd._shell_arg("a $b") == "'a $b'"
     assert cdp_cmd._shell_arg("it's $x") == "'it''s $x'"
+
+
+# ── an orphan can hold the only copy of a login ───────────────────────────────
+
+
+def _login_db(path, passwords: int):
+    import sqlite3
+    from contextlib import closing
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as con:
+        con.execute("CREATE TABLE logins (origin_url TEXT, blacklisted_by_user INTEGER)")
+        con.executemany("INSERT INTO logins VALUES (?, ?)",
+                        [(f"https://s{i}.test", 0) for i in range(passwords)] + [("https://never.test", 1)])
+        con.commit()
+
+
+def _cookie_db(path, hosts):
+    import sqlite3
+    from contextlib import closing
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(path)) as con:
+        con.execute("CREATE TABLE cookies (host_key TEXT)")
+        con.executemany("INSERT INTO cookies VALUES (?)", [(h,) for h in hosts])
+        con.commit()
+
+
+def test_saved_state_counts_passwords_and_cookie_sites(tmp_path):
+    _login_db(tmp_path / "Default" / "Login Data", 2)
+    _cookie_db(tmp_path / "Default" / "Network" / "Cookies", ["a.test", "a.test", "b.test"])
+    before = sorted(p.name for p in tmp_path.rglob("*"))
+    assert A.saved_state(str(tmp_path)) == {"passwords": 2, "cookie_sites": 2, "holds_logins": True}
+    assert sorted(p.name for p in tmp_path.rglob("*")) == before, "reading must leave no journal"
+
+
+def test_a_profile_with_nothing_saved_holds_no_logins(tmp_path):
+    _login_db(tmp_path / "Default" / "Login Data", 0)
+    _cookie_db(tmp_path / "Default" / "Network" / "Cookies", [])
+    assert A.saved_state(str(tmp_path))["holds_logins"] is False
+
+
+def test_an_unreadable_login_file_counts_as_holding_logins(tmp_path):
+    (tmp_path / "Default").mkdir()
+    (tmp_path / "Default" / "Login Data").write_bytes(b"not a database at all" * 50)
+    state = A.saved_state(str(tmp_path))
+    assert state["passwords"] is None and state["holds_logins"] is True
+
+
+def test_refuses_an_orphan_a_browser_is_open_on(usage, tmp_path):
+    """No registry entry means no port to probe, so this one used to be deleted while open."""
+    d = _mkprofile(tmp_path, "live")
+    usage["orphans"] = [{"name": "live", "path": str(d), "bytes": 1, "mtime": 0, "running": True}]
+    res = A.profile_prune(["live"], sessions=False, dry_run=False)
+    assert d.exists() and res["planned"] == []
+    assert [r["name"] for r in res["refused"]] == ["live"]
+    assert "open on it" in res["refused"][0]["why"]
+
+
+def test_an_idle_dir_is_not_in_use(tmp_path):
+    assert A.profile_dir_in_use(str(tmp_path)) is False
+
+
+@pytest.mark.skipif("sys.platform != 'win32'", reason="Chrome's lockfile is Windows-only")
+def test_a_held_lockfile_means_in_use(tmp_path):
+    import ctypes
+    from ctypes import wintypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype = wintypes.HANDLE
+    k.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                              wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    lock = tmp_path / "lockfile"
+    # GENERIC_WRITE, share nothing, CREATE_ALWAYS: how Chrome holds it.
+    handle = k.CreateFileW(str(lock), 0x40000000, 0, None, 2, 0, None)
+    try:
+        assert A.profile_dir_in_use(str(tmp_path)) is True
+    finally:
+        k.CloseHandle(handle)
+    assert A.profile_dir_in_use(str(tmp_path)) is False, "a leftover file is not a live browser"
+
+
+@pytest.mark.skipif("sys.platform == 'win32'", reason="SingletonLock is a POSIX symlink")
+def test_a_singleton_lock_counts_only_while_its_pid_lives(tmp_path):
+    import os
+
+    lock = tmp_path / "SingletonLock"
+    lock.symlink_to(f"host-{os.getpid()}")
+    assert A.profile_dir_in_use(str(tmp_path)) is True
+    lock.unlink()
+    lock.symlink_to("host-999999999")
+    assert A.profile_dir_in_use(str(tmp_path)) is False
+
+
+def test_the_usage_hint_offers_to_keep_an_orphan_with_logins(usage, monkeypatch, tmp_path):
+    from navig_browser.commands import cdp as cdp_cmd
+
+    usage["orphans"] = [{"name": "play", "path": str(tmp_path), "bytes": 9, "mtime": 0,
+                         "passwords": 0, "cookie_sites": 3, "holds_logins": True}]
+    lines: list[str] = []
+    monkeypatch.setattr(cdp_cmd.ch, "dim", lambda msg, *a, **k: lines.append(str(msg)))
+    monkeypatch.setattr(cdp_cmd.ch.console, "print", lambda *a, **k: None)
+    cdp_cmd.profile_usage_cmd(json_out=False)
+    hint = next(line for line in lines if "profile new play" in line)
+    assert "keep" in hint and "logins too" in hint

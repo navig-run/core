@@ -405,7 +405,7 @@ class CommsRouter:
             if reply:
                 self._promote(ch)
                 return reply
-        logger.warning("CommsRouter: no reply from any channel for ask: %s", question[:60])
+        logger.warning("CommsRouter: no reply from any channel for ask (%d characters)", len(question))
         return ""
 
     async def choose(self, question: str, options: list[str], timeout: int = 300) -> str:

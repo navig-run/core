@@ -8,7 +8,7 @@ to the DM), and an honest delivery record needs to tell "Telegram refused it" fr
 
     with receipts.collect() as got:
         deliver(...)
-    got.messages  # [{"chat_id": …, "message_id": …, "thread_id": …}]
+    got.messages  # [{"chat_id": …, "message_id": …, "thread_id": …, "date": …}]
     got.unknown   # True when a request timed out after it was sent
 
 The collector travels in a context variable, and ``asyncio.to_thread`` copies the
@@ -68,6 +68,9 @@ def note(message: Any) -> None:
             "chat_id": chat.get("id"),
             "message_id": message["message_id"],
             "thread_id": message.get("message_thread_id"),
+            # The server's own stamp: the one thing the bot's copy of a private message and
+            # the operator's have in common (navig.notify.telegram_sync).
+            "date": message.get("date"),
         }
     )
 

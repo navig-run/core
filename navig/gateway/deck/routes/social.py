@@ -195,25 +195,20 @@ def _cfg_set_path(cfg, key: str, value) -> None:
 
 def _bot_connected(cfg) -> tuple[bool, str | None]:
     """
-    Return (connected, masked_username).
-    Checks vault for the bot token without ever returning its value.
-    Username is returned as "@<name>" if the token is present; None otherwise.
+    Return (connected, username) without ever returning the token.
+
+    Asks the same resolver the bot starts with, so a bot that runs is never reported as
+    "not set up" because its token lives in an older store. The username needs a getMe
+    call, which this sync snapshot does not make.
     """
     try:
-        from navig.vault.resolver import resolve_secret  # type: ignore[import]
+        from navig.messaging.secrets import resolve_telegram_bot_token
 
-        token = resolve_secret("TELEGRAM_BOT_TOKEN")
-        if not token:
-            return False, None
-        # Derive a rough @username hint from the token prefix (not the real username —
-        # a real getMe call would require an async HTTP request; keep this sync and cheap).
-        return True, None
-    except Exception:
-        # If vault module is absent just check config for legacy key
-        raw = _cfg_get(cfg, "telegram.bot_token") or _cfg_get(cfg, "gateway.bot_token")
-        if raw:
+        if resolve_telegram_bot_token():
             return True, None
-        return False, None
+    except Exception:  # noqa: BLE001 - fall through to the legacy config key
+        logger.debug("telegram token lookup failed", exc_info=True)
+    return bool(_cfg_get(cfg, "telegram.bot_token") or _cfg_get(cfg, "gateway.bot_token")), None
 
 
 # ── Handlers ─────────────────────────────────────────────────────────────────
@@ -500,7 +495,7 @@ async def handle_deck_social_telegram_post(request: "web.Request") -> "web.Respo
             errors.append(
                 "bot_token: set the Telegram token via the vault, not here — "
                 "POST /api/deck/vault {provider:'telegram', api_key:'<token>'} "
-                "(or `navig vault set telegram_bot_token <token>`)."
+                "(or `navig vault set telegram/token <token>`)."
             )
             continue
         else:

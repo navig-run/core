@@ -87,3 +87,15 @@ def test_a_refused_update_is_reported_as_a_failure():
         res = runner.invoke(vault_app, ["set", "schema/api_key", "ROTATED"])
     assert res.exit_code == 1, res.output
     assert "Updated credential" not in res.output
+
+
+def test_the_name_navig_used_to_print_for_the_telegram_token_is_understood():
+    """`vault set telegram_bot_token` filed it under "telegram_bot", which nothing reads."""
+    v = MagicMock()
+    v.get.return_value = None
+    with patch("navig.commands.vault._vault_mod.get_vault", return_value=v):
+        res = runner.invoke(vault_app, ["set", "telegram_bot_token", "1:AA"])
+    assert res.exit_code == 0, res.output
+    assert v.add.call_args.kwargs["provider"] == "telegram"
+    assert v.add.call_args.kwargs["data"] == {"token": "1:AA"}
+    v.put.assert_called_once_with("telegram/token", json.dumps({"value": "1:AA"}).encode())

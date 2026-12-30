@@ -51,3 +51,19 @@ def test_explain_ai_reaches_the_gateway_router():
     assert len(gw.router.calls) == 1
     assert gw.router.calls[0]["metadata"] == {}
     assert sent == ["Quantum computing uses qubits."]
+
+
+def test_a_streamed_reply_reaches_the_gateway_router():
+    """`_stream_reply` always passes `on_partial`; the worker's handler did not accept it."""
+    gw = _Gateway()
+    ch = create_telegram_channel(gw, {"bot_token": "123:ABC"})
+    assert ch is not None
+
+    async def _partial(_text):
+        return None
+
+    reply = asyncio.run(
+        ch.on_message(channel="telegram", user_id="1", message="hi", metadata={}, on_partial=_partial)
+    )
+    assert reply == "Quantum computing uses qubits."
+    assert gw.router.calls[0]["on_partial"] is _partial

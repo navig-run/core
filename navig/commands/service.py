@@ -1685,6 +1685,8 @@ def service_config(
 
         editor = "code" if sys.platform == "win32" else (os.environ.get("EDITOR", "nano"))
         try:
-            subprocess.run([editor, str(config_path)])
+            from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+            subprocess.run([*editor_argv(editor), str(config_path)])
         except Exception:
             ch.info(f"Edit manually: {config_path}")

@@ -1535,7 +1535,9 @@ def memory_edit():
     import subprocess
 
     try:
-        subprocess.run([editor, str(profile_path)], check=True)
+        from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+        subprocess.run([*editor_argv(editor), str(profile_path)], check=True)
         console.print("[green]Profile updated. Changes will be loaded on next agent start.[/green]")
     except subprocess.CalledProcessError:
         console.print(f"[red]Failed to open editor: {editor}[/red]")

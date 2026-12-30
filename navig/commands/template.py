@@ -196,7 +196,7 @@ def _template_exit_code(template_manager, name: str) -> int:
 
 
 def enable_template_cmd(name: str, options: dict[str, Any]):
-    """Enable an template."""
+    """Enable a template."""
     template_manager = TemplateManager()
     template_manager.discover_templates()
 
@@ -213,7 +213,7 @@ def enable_template_cmd(name: str, options: dict[str, Any]):
 
 
 def disable_template_cmd(name: str, options: dict[str, Any]):
-    """Disable an template."""
+    """Disable a template."""
     template_manager = TemplateManager()
     template_manager.discover_templates()
 
@@ -244,7 +244,7 @@ def toggle_template_cmd(name: str, options: dict[str, Any]):
 
 
 def show_template_cmd(name: str, options: dict[str, Any]):
-    """Show detailed information about an template."""
+    """Show detailed information about a template."""
     template_manager = TemplateManager()
     template_manager.discover_templates()
 
@@ -652,11 +652,9 @@ def edit_template_cmd(name: str, options: dict[str, Any]):
     ch.info(f"Opening {override_file} in {editor}...")
 
     try:
-        if sys.platform == "win32":
-            # Windows: shell=False is sufficient with list args
-            subprocess.run([editor, str(override_file)], shell=False, check=True)
-        else:
-            subprocess.run([editor, str(override_file)], check=True)
+        from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+        subprocess.run([*editor_argv(editor), str(override_file)], check=True)
     except subprocess.CalledProcessError as e:
         ch.error(f"Editor exited with error: {e}")
         raise typer.Exit(1) from e

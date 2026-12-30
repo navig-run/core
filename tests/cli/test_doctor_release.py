@@ -329,3 +329,43 @@ def test_a_non_object_latest_json_is_an_unreadable_manifest(tmp_path: Path, monk
     monkeypatch.setattr(doctor, "_pypi_latest", lambda *a, **k: ("3.25.0", None))
     tree = _by_label(doctor.check_release())["Release · tree"]
     assert tree[0] == doctor._WARN and "missing or unreadable" in tree.detail
+
+
+# ── a checkout that is simply behind ─────────────────────────────────────────
+
+
+def test_an_out_of_date_checkout_is_told_to_pull_not_that_the_release_is_wrong() -> None:
+    """The main checkout sat 53 commits behind 3.40.0 and doctor called both rows broken."""
+    rows = _by_label(
+        doctor._judge_release("3.38.0", "3.38.0", "3.40.0", "3.40.0", behind_tag=True)
+    )
+    tag = rows["Release · tag"]
+    assert tag[0] == doctor._WARN and "git pull --ff-only" in tag.detail
+    assert rows["Release · PyPI"][1] is True
+
+
+def test_pypi_ahead_of_every_known_tag_is_still_an_error_on_an_old_checkout() -> None:
+    rows = _by_label(
+        doctor._judge_release("3.38.0", "3.38.0", "3.40.0", "3.41.0", behind_tag=True)
+    )
+    assert rows["Release · PyPI"][0] == doctor._ERR
+
+
+def test_git_decides_whether_the_checkout_lacks_the_release(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+            cwd=tmp_path, check=True, capture_output=True,
+        )
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "--no-verify", "-m", "old")
+    git("tag", "v1.0.0")
+    git("commit", "-q", "--allow-empty", "--no-verify", "-m", "release")
+    git("tag", "v1.1.0")
+    assert doctor._checkout_lacks_tag(tmp_path, "1.1.0") is False
+    git("checkout", "-q", "v1.0.0")
+    assert doctor._checkout_lacks_tag(tmp_path, "1.1.0") is True
+    # An unknown is never "behind": that would soften a real mismatch.
+    assert doctor._checkout_lacks_tag(tmp_path, "9.9.9") is False
+    assert doctor._checkout_lacks_tag(tmp_path, None) is False

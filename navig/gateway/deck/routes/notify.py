@@ -3,7 +3,8 @@
     GET  /api/deck/notify/feed[?type=&group=&q=&before=]  → feed items + unread_count
     GET  /api/deck/notify/feed/groups         → per-group totals for the Feed rail
     POST /api/deck/notify/feed/{id}/archive   → hide / restore one row
-    POST /api/deck/notify/feed/{id}/read        → mark one read
+    POST /api/deck/notify/feed/{id}/read        → mark one read (or unread)
+    POST /api/deck/notify/feed/{id}/delete      → delete one row and its Telegram copy
     POST /api/deck/notify/feed/read-all         → mark all read
     GET  /api/deck/notify/prefs                 → matrix + types + channels(+status) + settings
     POST /api/deck/notify/prefs                 → set a matrix cell OR a setting/target
@@ -33,7 +34,7 @@ except ImportError:
     web = None
 
 from navig.core.coerce import coerce_bool
-from navig.notify import feed, health, prefs, telegram_routes
+from navig.notify import feed, health, prefs, telegram_routes, telegram_sync
 from navig.notify.types import CHANNELS, NOTIFICATION_TYPES, emoji_for_type
 
 logger = logging.getLogger(__name__)
@@ -66,7 +67,7 @@ def _int_or_none(raw: str | None) -> int | None:
 
 
 async def handle_notify_feed_list(request: "web.Request") -> "web.Response":
-    """``?unread_only=&limit=&type=&group=&q=&before=&archived=`` — newest first;
+    """``?unread_only=&limit=&type=&group=&q=&before=&archived=&archived_only=`` — newest first;
     ``before`` is the last row's ``seq`` (keyset paging). ``next_before`` is the
     cursor for the next page, ``null`` on the last one."""
     try:
@@ -80,6 +81,7 @@ async def handle_notify_feed_list(request: "web.Request") -> "web.Response":
             q=(qs.get("q") or "").strip() or None,
             before=_int_or_none(qs.get("before")),
             include_archived=coerce_bool(qs.get("archived"), default=False),
+            archived_only=coerce_bool(qs.get("archived_only"), default=False),
         )
         page = max(1, min(limit, feed.MAX_PAGE))
         next_before = items[-1]["seq"] if len(items) >= page else None
@@ -107,9 +109,13 @@ async def handle_notify_feed_groups(request: "web.Request") -> "web.Response":
 
 
 async def handle_notify_feed_read(request: "web.Request") -> "web.Response":
+    """Body ``{read?: bool}`` (default true)."""
     try:
-        ok = feed.mark_read(request.match_info["id"])
-        return _ok({"read": ok, "unread_count": feed.unread_count()})
+        body = await _body(request)
+        read = coerce_bool(body.get("read"), default=True)
+        ok = feed.mark_read(request.match_info["id"], read)
+        telegram_sync.kick()
+        return _ok({"read": ok and read, "unread_count": feed.unread_count()})
     except Exception as exc:
         logger.exception("notify feed read failed")
         return _err(str(exc), 500)
@@ -121,6 +127,7 @@ async def handle_notify_feed_read_all(request: "web.Request") -> "web.Response":
         body = await _body(request)
         grp = body.get("group") if isinstance(body.get("group"), str) else None
         n = feed.mark_all_read(grp=grp or None)
+        telegram_sync.kick()
         return _ok({"marked": n, "unread_count": feed.unread_count()})
     except Exception as exc:
         logger.exception("notify feed read-all failed")
@@ -233,6 +240,25 @@ async def handle_notify_feed_archive(request: "web.Request") -> "web.Response":
         return _ok({"archived": archived, "unread_count": feed.unread_count()})
     except Exception as exc:
         logger.exception("notify feed archive failed")
+        return _err(str(exc), 500)
+
+
+async def handle_notify_feed_delete(request: "web.Request") -> "web.Response":
+    """Delete one row for good, and the Telegram message it became.
+
+    The row goes whatever Telegram answers; ``telegram`` says what became of the copy
+    (:func:`navig.notify.telegram_sync.delete_copy`), so the UI never claims more."""
+    import asyncio
+
+    try:
+        item = feed.get(request.match_info["id"])
+        if item is None:
+            return _err("no such feed item", 404)
+        copy = await asyncio.to_thread(telegram_sync.delete_copy, item)
+        feed.delete(item["id"])
+        return _ok({"deleted": True, "telegram": copy, "unread_count": feed.unread_count()})
+    except Exception as exc:
+        logger.exception("notify feed delete failed")
         return _err(str(exc), 500)
 
 
@@ -687,9 +713,10 @@ _MONITORS = [
     {"key": "lens_updates",     "label": "Lens updates",       "desc": "Once a day, check each Lens installed from a link for a new version and hold it for your review — nothing changes until you approve."},
     {"key": "release_updates",  "label": "NAVIG updates",      "desc": "Once a day, check whether a newer NAVIG release (or wheelhouse build) exists for this install, and whether watched hosts have security updates, an old pending reboot or unpinned container images — nothing is applied."},
     {"key": "browser_reaper",   "label": "Browser cleanup",    "desc": "Close automation browsers nobody is using any more. Named profiles and any browser with a visible window are never touched."},
-    {"key": "breach",           "label": "Breach check",       "desc": "Scan your vault emails against leak dumps (CyberAIGen). Off until you connect a token; alerts carry masked passwords only."},
+    {"key": "breach",           "label": "Breach check",       "desc": "Scan your vault emails against leak dumps. Off until you connect a token; alerts carry masked passwords only."},
     {"key": "recall_ingest",    "label": "Recall reading",     "desc": "Every 5 minutes, read new Claude Code, Codex and shared-chat conversations into Recall so they are searchable. Needs recall reading on (navig recall enable); nothing leaves this machine."},
     {"key": "site_probes",      "label": "Site uptime & certs", "desc": "Probe the URLs in monitors.site_probes.urls for downtime and TLS certificate expiry (warning before the date, critical at crit days) — with an all-clear when they recover."},
+    {"key": "telegram_read_sync", "label": "Telegram read sync", "desc": "A message you read in Telegram is marked read in the Feed, and one you read in the Feed is marked read in Telegram. Uses your own Telegram account, only for the chats NAVIG writes to; idle until you log in."},
     {"key": "creative_scan",    "label": "Creative suggestions", "desc": "Idle unless Creative Agent Mode is on: every 6 hours, look through your own operation history for grounded improvement proposals and surface them on the Dashboard. Standard mode scans nothing; nothing is built or published without you."},
 ]
 _MONITOR_KEYS = {m["key"] for m in _MONITORS}
@@ -697,7 +724,7 @@ _MONITOR_KEYS = {m["key"] for m in _MONITORS}
 # Monitors shown ON when the operator has never toggled them. Mirrors
 # NavigGateway.MONITORS_DEFAULT_ON (kept in sync by test_monitor_defaults_agree) so the
 # card and the gateway never disagree about a monitor's default state.
-_DEFAULT_ON = frozenset({"config_incidents", "pushover_escalation", "lens_updates", "release_updates", "creative_scan"})
+_DEFAULT_ON = frozenset({"config_incidents", "pushover_escalation", "lens_updates", "release_updates", "creative_scan", "telegram_read_sync"})
 
 
 def _truthy(v: object) -> bool:
@@ -732,6 +759,9 @@ def _monitor_availability(
         # host_checks samples THIS machine's resources/services through the same
         # psutil collectors when `hosts` is empty (the default target set).
         return (has_psutil, None if has_psutil else "Needs psutil")
+    if key == "telegram_read_sync":
+        ok = telegram_sync.available()
+        return (ok, None if ok else "Needs your Telegram account: navig telegram login")
     return (True, None)
 
 

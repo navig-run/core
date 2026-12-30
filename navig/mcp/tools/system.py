@@ -416,10 +416,7 @@ def _adaptive_web_fetch(
     An MCP caller has no browser rights here, so Playwright is never started. The existing keys
     keep their names; ``read_status``, ``read_reason`` and ``evidence`` are added.
     """
-    import asyncio
-    import concurrent.futures
-
-    from navig.tools.adaptive_read import ReadRequest, failure_text, read_page, tool_output
+    from navig.tools.adaptive_read import ReadRequest, failure_text, read_page_sync, tool_output
 
     if "://" not in url:
         url = "https://" + url
@@ -432,10 +429,8 @@ def _adaptive_web_fetch(
         mode=args.get("extract_mode", "markdown"),
         max_chars=int(limit),
     )
-    # Own thread: the HTTP transport may call this handler from inside a running event loop.
-    # `read_page` ends at its own deadline, so the wait is bounded.
-    with concurrent.futures.ThreadPoolExecutor(1, "navig-web-read") as pool:
-        read = pool.submit(lambda: asyncio.run(read_page(request))).result()
+    # The HTTP transport may call this handler from inside a running event loop.
+    read = read_page_sync(request)
 
     out: dict[str, Any] = {
         "success": read.ok,

@@ -138,7 +138,7 @@ def register_template_domain_commands(app: typer.Typer) -> None:
             None, "--server", "-s", help="Server name (uses active if omitted)"
         ),
     ):
-        """Enable an template for a specific server."""
+        """Enable a template for a specific server."""
         from navig.commands.server_template import enable_server_template_cmd
 
         ctx.obj["server"] = server
@@ -152,7 +152,7 @@ def register_template_domain_commands(app: typer.Typer) -> None:
             None, "--server", "-s", help="Server name (uses active if omitted)"
         ),
     ):
-        """Disable an template for a specific server."""
+        """Disable a template for a specific server."""
         from navig.commands.server_template import disable_server_template_cmd
 
         ctx.obj["server"] = server
@@ -203,7 +203,7 @@ def register_template_domain_commands(app: typer.Typer) -> None:
             False, "--enable", "-e", help="Enable template after initialization"
         ),
     ):
-        """Manually initialize an template for a server."""
+        """Manually initialize a template for a server."""
         from navig.commands.server_template import init_template_cmd
 
         ctx.obj["server"] = server

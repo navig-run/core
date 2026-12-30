@@ -73,7 +73,7 @@ def missions_work(
     json_output: bool = typer.Option(False, "--json", help="Print one JSON object per poll."),
 ) -> None:
     """Claim a queued mission for this node, run it, and finish it with a receipt."""
-    from navig.missions.claimer import MissionClaimer, known_capabilities
+    from navig.missions.claimer import BrainUnreachable, MissionClaimer, known_capabilities
 
     resolved_node = node_id or socket.gethostname()
     resolved_url = url or _config_value("remote_dev.brain_url")
@@ -91,8 +91,34 @@ def missions_work(
             f"capabilities: {', '.join(known_capabilities())}"
         )
 
+    waiting = False
     while True:
-        outcome = asyncio.run(claimer.run_once())
+        try:
+            outcome = asyncio.run(claimer.run_once())
+        except BrainUnreachable as exc:
+            # The brain restarts on every update. A worker that polls outlives that; it says
+            # so once, not on every poll. A single claim has nothing to wait for.
+            if json_output:
+                typer.echo(json.dumps({"ok": False, "node_id": resolved_node, "error": str(exc)}))
+            elif once:
+                from navig import console_helper as ch
+
+                ch.error(str(exc), "Check that NAVIG is running there: navig service status")
+            elif not waiting:
+                from navig import console_helper as ch
+
+                ch.warning(f"{exc} — trying again every {max(1.0, interval):.0f} s")
+            if once:
+                raise typer.Exit(1) from exc
+            waiting = True
+            time.sleep(max(1.0, interval))
+            continue
+        if waiting:
+            waiting = False
+            if not json_output:
+                from navig import console_helper as ch
+
+                ch.success("connected again")
         if json_output:
             typer.echo(json.dumps(outcome.as_dict(), default=str))
         elif outcome.succeeded or outcome.idle:

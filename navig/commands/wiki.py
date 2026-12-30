@@ -918,7 +918,9 @@ def cmd_edit(
     editor_cmd = editor or os.environ.get("EDITOR", "code")
 
     try:
-        subprocess.run([editor_cmd, str(page_path)], check=True)
+        from navig.platform.opener import editor_argv  # noqa: PLC0415
+
+        subprocess.run([*editor_argv(editor_cmd), str(page_path)], check=True)
     except FileNotFoundError as exc:
         ch.error(f"Editor not found: {editor_cmd}")
         ch.dim(f"File location: {page_path}")

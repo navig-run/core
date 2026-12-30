@@ -75,8 +75,6 @@ _AGENTIC_CHAT_TIMEOUT: float = 35.0     # tighter timeout for short chat-feel ms
 _AGENTIC_DEFAULT_PROVIDER: str = "openrouter"
 _AGENTIC_DEFAULT_MODEL: str = "openai/gpt-4o"
 _AGENTIC_DEFAULT_TEMP: float = 0.7
-#: How often one run may repeat an identical browser call before it counts as a loop.
-_BROWSER_REPEATS_ALLOWED = 4
 _AGENTIC_DEFAULT_MAXTOK: int = 4_096
 # Tight cap for chat-feel replies. Replies to "hey" / "thanks" are 1-3
 # sentences; allocating 4096 tokens to the output budget makes the model
@@ -239,6 +237,12 @@ def default_turn_toolsets(
             explicit_toolsets.append("memory")
     if "calendar" not in explicit_toolsets and _MESSAGE_ABOUT_SCHEDULING.search(message or ""):
         explicit_toolsets.append("calendar")
+    # The house itself (plugins/navig-home). Same reason as `devnet`: a plugin's toolset
+    # reaches a turn only when something names it, and "lights off" must reach a model that
+    # can switch them. The tools hide themselves while no device is known, and the module
+    # gate drops the toolset where the home module is off.
+    if _MESSAGE_ABOUT_HOME.search(message or "") and "home" not in explicit_toolsets:
+        explicit_toolsets.append("home")
     try:
         from navig.llm.router import suggest_toolsets
 
@@ -317,6 +321,17 @@ def _tasks_guidance_block(toolsets: list[str]) -> str:
     )
 
 
+def _tool_repeats_allowed(tool_name: str) -> int:
+    """The registered tool's own ``repeats_allowed``; zero for an unknown tool."""
+    try:
+        from navig.agent.agent_tool_registry import _AGENT_REGISTRY
+
+        entry = _AGENT_REGISTRY.get_entry(tool_name)
+        return int(getattr(entry.tool_ref, "repeats_allowed", 0)) if entry else 0
+    except Exception:  # noqa: BLE001 — the loop guard then stays at its strictest
+        return 0
+
+
 def _tool_needs_session(tool_name: str) -> bool:
     """Does this tool keep state per conversation?
 
@@ -392,6 +407,23 @@ _MESSAGE_ABOUT_DOMAIN = re.compile(
 _MESSAGE_ABOUT_SCHEDULING = re.compile(
     r"\b(?:find (?:a |some )?time|free (?:time|slots?)|time ?slots?|availability|meetings?"
     r"|calendar|réunion\w*|créneau\w*|disponibilit\w*|встреч\w*|созвон\w*|календар\w*)\b",
+    re.I,
+)
+
+# The devices of a home, and the moments that act on them ("I'm leaving", "good night"),
+# in English, French and Russian. Device nouns, not "home" or "light" alone: "the home page"
+# and "a light theme" want none of this.
+_MESSAGE_ABOUT_HOME = re.compile(
+    r"\b(?:lights|the light|light (?:on|off)|lamps?|dim(?:mer)?|brighter|vacuum\w*|robot|tv"
+    r"|television|speakers?|alexa|echo dot|purifier|humidifier|thermostat|air ?con\w*"
+    r"|washer|washing machine|laundry|dryer|dishwasher|movie (?:night|mode)|good ?night"
+    r"|(?:i'?m|i am) (?:leaving|home|going out|back)|scene"
+    r"|lumières?|lampes?|aspirateur\w*|télé\w*|enceintes?|purificateur|humidificateur"
+    r"|climatis\w*|lave-linge|lave-vaisselle|machine à laver|sèche-linge|bonne nuit|scènes?"
+    r"|je (?:pars|sors|m'en vais|rentre)"
+    r"|свет|света|ламп\w*|пылесос\w*|телевизор\w*|телек\w*|колонк\w*|очистител\w*"
+    r"|увлажнител\w*|кондиционер\w*|стирал\w*|посудомо\w*|сушилк\w*|спокойной ночи|сцен\w*"
+    r"|я (?:ухожу|ушел|ушёл|ушла|дома|пришел|пришёл|пришла))\b",
     re.I,
 )
 
@@ -2859,11 +2891,9 @@ class ConversationalAgent:
                 break
 
             current_calls = [(tool_call.name, tool_call.arguments) for tool_call in response.tool_calls]
-            # A web page changes between two identical calls (look, click, look again),
-            # so browser calls get a few repeats; anything else asked twice is a loop.
-            _repeats_allowed = (
-                _BROWSER_REPEATS_ALLOWED if all(name == "browser_tool" for name, _ in current_calls) else 0
-            )
+            # Asking twice is a loop, unless every tool asked declares that its answer can
+            # change (`BaseTool.repeats_allowed`: a web page between look, click, look).
+            _repeats_allowed = min(_tool_repeats_allowed(name) for name, _ in current_calls)
             if past_tool_calls_this_turn.count(current_calls) > _repeats_allowed:
                 logger.warning(
                     "Duplicate tool calls detected in recent history. Breaking to prevent infinite loop."

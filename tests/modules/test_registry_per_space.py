@@ -144,7 +144,7 @@ def test_a_space_disabled_builtin_module_loses_its_cli_verb(monkeypatch):
 
     seen: list[str] = []
     monkeypatch.setattr(reg_mod, "_space_disabled_module_ids", lambda: {"finance", "space"})
-    monkeypatch.setattr(reg_mod, "_try_register_one", lambda app, name, already: seen.append(name))
+    monkeypatch.setattr(reg_mod, "_try_register_one", lambda app, name, already, **_: seen.append(name))
     monkeypatch.setattr(reg_mod, "_DISABLED_EP_CMDS", {})
 
     for target in ("finance", "space", "vault"):

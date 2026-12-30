@@ -366,24 +366,21 @@ def test_remove_refuses_a_slug_that_escapes_the_worktrees_home(repo: Path, tmp_p
 
 
 @pytest.mark.parametrize("code", [124, 125])
-def test_remove_keeps_a_dirty_worktree_when_the_recheck_fails(
-    repo: Path, monkeypatch, code: int
+@pytest.mark.parametrize("asked", ["worktree list", "status --porcelain", "ls-files --stage"])
+def test_remove_keeps_a_worktree_it_could_not_check(
+    repo: Path, monkeypatch, asked: str, code: int
 ) -> None:
-    """Reviews #700 / #1091: git refused a dirty worktree, then the listing that checks
-    whether it was unregistered timed out (124) or failed to start (125). That came back
-    as [] — read as "unregistered" — and _rmtree_force deleted the uncommitted work."""
+    """Reviews #700 / #1091: a listing that timed out (124) or failed to start (125) came
+    back as [] — read as "unregistered" — and the uncommitted work was deleted. Every
+    question the removal asks git must refuse when it gets no answer."""
     from navig.commands import repo as repo_mod
 
     wt = _registered_worktree(repo, "dirty", "feat/dirty")
     (wt / "f.txt").write_text("modified\n", encoding="utf-8")
-
     real_git = repo_mod._git
-    state = {"removed": False}
 
     def flaky(args, cwd, timeout=None):
-        if args[:2] == ["worktree", "remove"]:
-            state["removed"] = True
-        elif args[:2] == ["worktree", "list"] and state["removed"]:
+        if " ".join(args[:2]) == asked:
             return subprocess.CompletedProcess(args, code, stdout="", stderr="no answer")
         return real_git(args, cwd, timeout=timeout)
 
@@ -392,6 +389,71 @@ def test_remove_keeps_a_dirty_worktree_when_the_recheck_fails(
     assert result.exit_code == 1, result.output
     assert "could not verify" in result.output.lower()
     assert (wt / "f.txt").read_text(encoding="utf-8") == "modified\n"  # work preserved
+    assert (wt / ".git").is_file()
+
+
+def _registered(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "worktree", "list"], cwd=str(repo), capture_output=True, text=True, check=True
+    ).stdout
+
+
+@pytest.mark.parametrize("pruned_since", [False, True], ids=["still-listed", "already-pruned"])
+def test_an_interrupted_remove_is_finished_by_running_it_again(
+    repo: Path, monkeypatch, pruned_since: bool
+) -> None:
+    """2026-12-28: `repo remove` was killed halfway nine times. The .git marker was gone, most
+    files were still there, and the second run was refused, so the folder stayed for good."""
+    from navig.commands import repo as repo_mod
+
+    wt = _registered_worktree(repo, "half", "feat/half")
+    (wt / "deep").mkdir()
+    (wt / "deep" / "f.txt").write_text("x\n", encoding="utf-8")
+    _git("add", "deep/f.txt", cwd=wt)
+    _git("commit", "-m", "deep", cwd=wt)
+
+    def killed(path, *_a, **_k):
+        (Path(path) / "f.txt").unlink()  # got one file in, then the process died
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(repo_mod, "_rmtree_force", killed)
+        assert runner.invoke(repo_app, ["remove", "half", "--repo", str(repo)]).exit_code != 0
+    assert (wt / "deep" / "f.txt").exists() and not (wt / ".git").exists()
+    if pruned_since:  # another session's cleanup dropped git's record in between
+        _git("worktree", "prune", cwd=repo)
+        assert "half" not in _registered(repo)
+
+    result = runner.invoke(repo_app, ["remove", "half", "--repo", str(repo)])
+    assert result.exit_code == 0, result.output
+    assert not wt.exists()
+    assert "half" not in _registered(repo)
+    _git("branch", "-D", "feat/half", cwd=repo)  # nothing holds the branch any more
+
+
+def test_remove_refuses_an_unregistered_folder_that_is_its_own_repository(repo: Path) -> None:
+    """Finishing an interrupted removal must not become a way to delete a clone."""
+    own = repo / ".dev" / "worktrees" / "clone"
+    own.mkdir(parents=True)
+    _git("init", cwd=own)
+    result = runner.invoke(repo_app, ["remove", "clone", "--repo", str(repo), "--force"])
+    assert result.exit_code == 1
+    assert "not a registered worktree" in result.output.lower()
+    assert (own / ".git").is_dir()
+
+
+def test_remove_refuses_submodules_without_force(repo: Path) -> None:
+    """git refuses these too: work inside a submodule is invisible to the outer status."""
+    wt = _registered_worktree(repo, "subs", "feat/subs")
+    sha = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=str(wt), capture_output=True, text=True, check=True
+    ).stdout.strip()
+    _git("update-index", "--add", "--cacheinfo", f"160000,{sha},sub", cwd=wt)
+    _git("commit", "-m", "submodule", cwd=wt)
+    (wt / "sub").mkdir()
+    result = runner.invoke(repo_app, ["remove", "subs", "--repo", str(repo)])
+    assert result.exit_code == 1 and "submodules" in result.output
+    assert (wt / ".git").is_file()
 
 
 # ── how far behind main each worktree's base is ───────────────────────────────

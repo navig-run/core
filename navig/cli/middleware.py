@@ -213,6 +213,8 @@ _EXACT_OPERATION_TYPES: dict[tuple[str, str], str] = {
     ("local", "interfaces"): "read_query",
     ("local", "ping"): "read_query",
     ("local", "dns"): "read_query",
+    # A live view of the CI lanes and open PRs.
+    ("repo", "gates"): "read_query",
 }
 
 #: (resource, action) pairs whose side effect hinges on an option: the verb reads,
@@ -304,7 +306,11 @@ def init_operation_recorder(
             # `interrupted` record instead of a silently-lost operation.
             # A service is the exception: being stopped is how it normally ends, so a
             # marker would only ever turn into a false "never completed".
-            if not _is_service_invocation(non_global, raw_argv):
+            # A read is the other one: stopping it part-way loses nothing, and views that
+            # redraw or wait (`repo gates --watch`) are routinely ended with a kill.
+            if op_type != OperationType.READ_QUERY and not _is_service_invocation(
+                non_global, raw_argv
+            ):
                 recorder.mark_inflight(record)
 
     except Exception as exc:
@@ -317,7 +323,8 @@ def init_operation_recorder(
 
 
 def _is_service_invocation(tokens: list[str], raw_argv: list[str]) -> bool:
-    """Does this command run until somebody stops it (``mcp serve``, ``email watch --every``)?
+    """Does this command run until somebody stops it (``mcp serve``, ``email watch --every``,
+    ``missions work --loop``, ``devhost up``)?
 
     The client that spawned an MCP server kills it when its session closes: 135 of the 138
     "interrupted operations" on one workstation were exactly that (2026-12-25), and they came
@@ -331,9 +338,11 @@ def _is_service_invocation(tokens: list[str], raw_argv: list[str]) -> bool:
     if resource in _FREE_ARG_RESOURCE_TYPES:
         return False
     action = tokens[1] if len(tokens) > 1 else ""
-    return action == "serve" or (
-        action == "watch" and _has_flag(raw_argv, frozenset({"--every"}))
-    )
+    if action == "watch":
+        return _has_flag(raw_argv, frozenset({"--every"}))
+    if (resource, action) == ("missions", "work"):
+        return _has_flag(raw_argv, frozenset({"--loop"}))  # the default is one mission
+    return action == "serve" or (resource, action) == ("devhost", "up")
 
 
 def _should_skip_record(raw_argv: list[str], tokens: list[str]) -> bool:

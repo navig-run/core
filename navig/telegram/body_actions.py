@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import html
 import logging
+import re
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -608,6 +609,9 @@ async def _send_prompt(
 # ── consuming a typed answer ──────────────────────────────────────────────────
 
 
+_LINK = re.compile(r"https?://\S+", re.IGNORECASE)
+
+
 def consume_reply(chat_id: int, text: str) -> str | None:
     """Record a typed answer to the outstanding prompt; return the confirmation.
 
@@ -622,6 +626,11 @@ def consume_reply(chat_id: int, text: str) -> str | None:
     kind, day, _mid = pending
     path = bm.resolve_target(chat_id)
     body = (text or "").strip()
+
+    # The prompt keeps the client's reply box armed, so a link sent for reading arrives as a
+    # "reply" to it. A bare link is never a note, and no weight has a link in it.
+    if _LINK.fullmatch(body) or (kind == "weigh" and _LINK.search(body)):
+        return None
 
     if kind == "note":
         if body.lower() in {"skip", "cancel", "stop", "no", "-", "пропустить", "нет"}:

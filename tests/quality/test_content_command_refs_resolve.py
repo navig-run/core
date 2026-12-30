@@ -16,7 +16,7 @@ Blocks and Skills are the two content types that put commands in front of an exe
 ⚠ KNOWN_MISSING is a RECORD, not an excuse. Sweeping the skills found something bigger
 than typos: a family of tool-wrapper skills written against a planned
 `navig <domain> <tool> <verb>` surface that was never built — `navig sys` alone is
-referenced by SEVEN skills (defender, nssm, nvidia, procmon, screenshot, vivetool, perf),
+referenced by SIX skills (defender, nssm, nvidia, procmon, screenshot, vivetool),
 plus `ios`, `net`, `sync`, `telemetry` and three verbs. Rewriting those to some other
 command would misrepresent what the skill does, and implementing the surface is feature
 work, not a text fix. So they are recorded here, exactly as `KNOWN_MISSING` in
@@ -48,7 +48,7 @@ click = click_module()
 # Top-level groups NAVIG does not implement. Each entry is a planned surface, not a typo;
 # removing a skill that documents one is a product decision, so the gap is recorded.
 KNOWN_MISSING_GROUPS = {
-    "sys": "planned Windows-ops surface (defender/nssm/nvidia/procmon/screenshot/vivetool/perf) — 7 skills",
+    "sys": "planned Windows-ops surface (defender/nssm/nvidia/procmon/screenshot/vivetool) — 6 skills",
     "disk": "disk-reclaim — the skill is the companion doc to the `navig disk` feature being "
     "built on skill/disk-reclaim; the guard's staleness check below fails the day the "
     "verb lands, so this entry cannot rot",
@@ -213,9 +213,17 @@ def _check(root, words: list[str], flags: list[str]) -> str | None:
 
 
 def _block_command_steps():
+    """Every command step of the Blocks this repository ships.
+
+    A plugin installed on the machine from somewhere else brings its Blocks too; another checkout's
+    unfinished plugin must not decide whether this tree is sound.
+    """
     from navig.blocks.loader import discover_blocks
 
+    repo = Path(__file__).resolve().parents[3]
     for block in discover_blocks():
+        if not block.source_path.resolve().is_relative_to(repo):
+            continue
         for step in block.steps:
             if step.kind == "command" and step.argv and step.argv[0] == "navig":
                 yield block.id, step.id, step.argv

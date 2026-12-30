@@ -141,3 +141,43 @@ def test_ai_provider_step_imports_env_key_to_vault_and_runs_light_verification(
     assert result.output["verification"]["ok"] is True
     assert fake_vault.writes
     assert fake_vault.writes[0][0] == "openai/api_key"
+
+
+def test_a_typed_key_the_vault_refuses_is_a_failed_step(monkeypatch, tmp_path: Path):
+    """It used to say "completed" and write the marker, so the key was lost unnoticed."""
+    navig_dir = tmp_path / ".navig"
+    navig_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+
+    provider = SimpleNamespace(id="openai", display_name="OpenAI", requires_key=True)
+    manifest = SimpleNamespace(id="openai", env_vars=["OPENAI_API_KEY"], local_probe=None)
+
+    class _RefusingVault:
+        def get(self, _label):
+            return None
+
+        def get_secret(self, _label):
+            return ""
+
+        def put(self, _label, _payload):
+            raise RuntimeError("vault locked")
+
+    monkeypatch.setattr("navig.providers.list_enabled_providers", lambda: [provider])
+    monkeypatch.setattr("navig.providers.registry.list_enabled_providers", lambda: [provider])
+    monkeypatch.setattr("navig.providers.get_provider", lambda _pid: manifest)
+    monkeypatch.setattr("navig.providers.registry.get_provider", lambda _pid: manifest)
+    monkeypatch.setattr("navig.vault.core.get_vault", _RefusingVault)
+    monkeypatch.setattr("navig.onboarding.steps._prompt_masked", lambda *_a, **_k: "sk-typed")
+    answers = iter(["1"])
+    monkeypatch.setattr("typer.prompt", lambda *_a, **_k: next(answers, "s"))
+    monkeypatch.setattr("typer.confirm", lambda *_a, **_k: False)
+
+    from navig.onboarding.steps import _step_ai_provider
+
+    step = _step_ai_provider(navig_dir)
+    result = step.run()
+
+    assert result.status == "failed"
+    assert "sk-typed" not in str(result)
+    assert not step.verify(), "the next run must ask again"

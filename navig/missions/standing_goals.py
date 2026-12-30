@@ -1092,6 +1092,7 @@ def overview(goal: dict[str, Any]) -> dict[str, Any]:
         for section in parsed
         if section.title and goal_cards._NEEDS_YOU.search(section.title)
         for _, text in section.lines
+        if not goal_cards._NOTHING.match(text)  # "None" is not a question
     ]
     # The rest of the report, already split the way the card lays it out, so a screen
     # renders headings and bullets without a Markdown parser of its own.

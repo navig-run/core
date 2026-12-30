@@ -12,9 +12,10 @@ import sys as _sys
 try:
     import navig_matrix.commands.matrix as _impl
 except ImportError as exc:  # pragma: no cover - exercised only on a broken install
-    raise ImportError(
-        "`navig matrix` requires the navig-matrix package. "
-        "Install it with: pip install navig-matrix"
-    ) from exc
+    from navig.plugins.require import command_import_error as _command_import_error
+
+    raise _command_import_error(
+        exc, plugin="navig-matrix", module="navig_matrix.commands.matrix", capability="`navig matrix`"
+    )
 
 _sys.modules[__name__] = _impl

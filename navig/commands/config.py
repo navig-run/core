@@ -1184,7 +1184,7 @@ def set_config(key: str, value: str):
                 else:
                     ch.error(
                         f"Cannot set {key}: '{'.'.join(parts[: depth + 1])}' holds a "
-                        f"value ({config[part]!r}), not a section",
+                        f"value ({_shown(part, repr(config[part]))}), not a section",
                         "Set the parent key itself, or unset it first",
                     )
                     raise typer.Exit(1)
@@ -1196,7 +1196,7 @@ def set_config(key: str, value: str):
     else:
         config_manager.update_global_config({key: value})
 
-    ch.success(f"Set {key} = {value}")
+    ch.success(f"Set {key} = {_shown(key, value)}")
     _record_config_set(key, old_value, old_exists, value)
 
     # Best-effort vault write-through for known sensitive config keys (#62)
@@ -1224,11 +1224,38 @@ def set_config(key: str, value: str):
                     credential_type=vault_cred_type,
                     data={vault_cred_type: value},
                     profile_id="default",
-                    label=vault_provider.replace("_", " ").title(),
+                    label=_vault_label(vault_provider),
                 )
             ch.dim(f"  Also stored in vault under \\[{vault_provider}/{vault_cred_type}]")
-        except Exception:  # noqa: BLE001
-            pass  # vault unavailable — config write is sufficient
+        except Exception as exc:  # noqa: BLE001
+            # The config write stands, but the vault may still hold the OLD key and win
+            # at run time — say so instead of looking like a full success.
+            ch.warning(
+                f"Saved to the config, but the vault entry \\[{vault_provider}] was not updated "
+                f"({type(exc).__name__})",
+                f"Try: navig vault set {vault_provider} <value>",
+            )
+
+
+def _is_secret_key(key: str) -> bool:
+    from navig.reversibility import is_sensitive_config_key  # noqa: PLC0415
+
+    return key.lower() in _SENSITIVE_CFG_TO_VAULT or is_sensitive_config_key(key)
+
+
+def _shown(key: str, value: Any) -> Any:
+    """*value* as it may be printed: a secret never reaches the screen or a log."""
+    return "***" if value not in (None, "") and _is_secret_key(key) else value
+
+
+def _vault_label(provider: str) -> str:
+    """The name `navig vault add` gives this provider ("GitHub Models Token")."""
+    try:
+        from navig.commands.vault import PROVIDER_DEFAULTS  # noqa: PLC0415
+
+        return PROVIDER_DEFAULTS[provider][3]
+    except (ImportError, KeyError):
+        return provider.replace("_", " ").title()
 
 
 def _vault_cred_unreadable(vault, provider: str) -> bool:
@@ -1302,11 +1329,10 @@ def edit_config(options: dict = None):
 
     editor = os.environ.get("EDITOR", "").strip()
     if editor:
-        import shlex  # noqa: PLC0415
         import subprocess  # noqa: PLC0415
 
         # Wait: a terminal editor (vim, nano) owns this terminal until it exits.
-        subprocess.run([*shlex.split(editor), str(config_path)], check=False)
+        subprocess.run([*opener.editor_argv(editor), str(config_path)], check=False)
         ch.success("Configuration file opened in editor.")
         return
     if opener.open_path(config_path):

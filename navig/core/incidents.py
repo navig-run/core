@@ -199,8 +199,9 @@ DESCRIPTIONS: dict[str, str] = {
         "(`navig service stop`) and re-run `navig db local migrate`"
     ),
     RETENTION_SWEPT: (
-        "the boot retention sweep moved stale local records into the trash — nothing was "
-        "deleted; recover anything you still need from the reported trash directory"
+        "the retention sweep moved stale local records into the trash, or old audit events "
+        "into a compressed archive — nothing was lost; recover anything you still need from "
+        "the reported location"
     ),
     PROFILE_PORT_REALLOCATED: (
         "a browser profile's debug port had been reserved by the OS, so the profile was "

@@ -122,6 +122,8 @@ _TOOLSET_LABELS: dict[str, tuple[str, str]] = {
         "Discover what NAVIG can already do, get reuse-first advice, and surface "
         "grounded improvement proposals (proposals need Creative mode)",
     ),
+    "home": ("your home's lights, TV and vacuum",
+             "Control the devices at home — lights, TV, speakers, vacuum, washer — and run scenes"),
     "core": ("files & local commands", "Read & write files and run local commands"),
 }
 

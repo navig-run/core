@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import random
 import re
+import threading
 from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
@@ -175,6 +176,8 @@ def load(space: str | None = None) -> dict[str, tuple[str, ...]]:
 
 MAX_LINES = 200
 MAX_LINE_CHARS = 500
+#: Two editors saving at once: the second must see what the first wrote.
+_SAVING = threading.Lock()
 _GROUP_ID = re.compile(r"[^\s#][^\n#]{0,39}")
 
 
@@ -261,15 +264,16 @@ def save_groups(path: Path, groups: Mapping[str, list[str]], *, version: str) ->
         if any(len(ln) > MAX_LINE_CHARS for ln in kept):
             raise ValueError(f"a line can have at most {MAX_LINE_CHARS} characters")
         clean[key] = kept
-    text = _read_file(path)
-    if _version(text) != version:
-        raise EditConflict("these lines were changed somewhere else")
-    new = rewrite(text or "", clean)
-    if not parse(new):
-        # An empty pool means "use the built-ins", which is not what clearing it says.
-        raise ValueError("keep at least one line, or turn the lines off")
-    atomic_write_text(path, new)
-    return editor_state(path)
+    with _SAVING:
+        text = _read_file(path)
+        if _version(text) != version:
+            raise EditConflict("these lines were changed somewhere else")
+        new = rewrite(text or "", clean)
+        if not parse(new):
+            # An empty pool means "use the built-ins", which is not what clearing it says.
+            raise ValueError("keep at least one line, or turn the lines off")
+        atomic_write_text(path, new)
+        return editor_state(path)
 
 
 def enabled() -> bool:

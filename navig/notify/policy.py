@@ -345,6 +345,14 @@ def telegram_record(
     last = got.last if got is not None else None
     if last:
         rec.update(chat_id=last["chat_id"], message_id=last["message_id"])
+        if last.get("date"):
+            rec["sent_at"] = last["date"]
+        if len(got.messages) > 1:
+            # A photo plus its text, a long card in parts: deleting the row takes them all.
+            rec["messages"] = [
+                {"chat_id": m["chat_id"], "message_id": m["message_id"], "sent_at": m.get("date")}
+                for m in got.messages
+            ]
         if got.fallback:
             rec["fallback"] = True
     return rec

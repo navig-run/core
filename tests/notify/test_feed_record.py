@@ -193,6 +193,10 @@ def test_archive_hides_but_keeps(notify):
     assert feed.set_archived(item["id"]) is True
     assert feed.list_items() == []
     assert [i["id"] for i in feed.list_items(include_archived=True)] == [item["id"]]
+    assert [i["id"] for i in feed.list_items(archived_only=True)] == [item["id"]]
+    feed.set_archived(item["id"], False)
+    assert feed.list_items(archived_only=True) == []
+    feed.set_archived(item["id"])
     assert feed.get(item["id"])["read"] is True  # archiving also clears the bell
     assert feed.set_archived("nope") is False
 

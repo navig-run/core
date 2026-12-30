@@ -806,3 +806,135 @@ def test_a_refresh_to_a_denied_address_is_blocked(monkeypatch):
     result, _ = _read_stub({"/stub": _stub("0; url=http://169.254.169.254/latest/")})
     assert (result.status, result.reason) == ("blocked", "policy_blocked")
     assert hits[1:] == ["http://169.254.169.254/latest/"]
+
+
+# ── a page whose text is still inside its own script ─────────────────────────
+
+QUOTES = "var data = [" + ",".join(
+    f'{{"text": "Quote number {i} is a sentence that only the script knows."}}' for i in range(9)
+) + "];"
+MENU = '<h1><a href="/">Quotes</a></h1><a href="/login">Login</a>{}<footer>Made by us</footer>'
+SCRIPTED = doc(MENU.format(f"<script>{QUOTES} for (var d of data) document.write(d.text);</script>"))
+
+
+def test_text_still_inside_a_script_is_not_a_complete_page():
+    """Seen on quotes.toscrape.com/js: the menu alone was called a complete page."""
+    page = ar.assess_html(SCRIPTED)
+    assert (page.verdict, page.reason) == ("shell", "script_content")
+    # After a browser ran it, the same script says nothing about what is missing.
+    assert ar.assess_html(SCRIPTED, rendered=True).verdict == "complete"
+
+
+@pytest.mark.parametrize("script", [
+    f"{QUOTES} window.messages = data;",  # holds text, never writes it to the page
+    "document.write('<script src=\"/analytics.js\"><\\/script>');",
+    "document.getElementById('year').textContent = new Date().getFullYear();",
+])
+def test_a_short_page_with_an_ordinary_script_is_still_complete(script):
+    assert ar.assess_html(doc(f"<p>We are closed today.</p><script>{script}</script>")).verdict == "complete"
+
+
+YEAR = "document.getElementById('year').textContent = new Date().getFullYear();"
+ABOUT = '{"@type": "Shop", "description": "' + "We sell bread and cakes in the old town. " * 8 + '"}'
+
+
+@pytest.mark.parametrize("scripts", [
+    f'<script type="application/ld+json">{ABOUT}</script><script>{YEAR}</script>',
+    f"<script>var about = {ABOUT};</script><script>{YEAR}</script>",
+    f'<script type="application/json">{ABOUT} x.innerHTML = 1</script>',
+])
+def test_text_in_one_script_is_not_blamed_on_another(scripts):
+    """PR #2211 review: metadata plus a footer-year script made a readable page look unread."""
+    page = ar.assess_html(doc(f"<p>We are closed today.</p>{scripts}"))
+    assert (page.verdict, page.reason) == ("complete", "content_ready")
+
+
+@pytest.mark.parametrize("kind", ["", ' type="module"', ' type="text/javascript; charset=utf-8"'])
+def test_every_kind_of_javascript_counts(kind):
+    html = SCRIPTED.replace("<script>", f"<script{kind}>")
+    assert ar.assess_html(html).reason == "script_content"
+
+
+def test_a_long_page_is_not_doubted_for_its_script():
+    html = doc(f"<p>{LOREM * 3}</p><script>{QUOTES} el.innerHTML = data[0].text;</script>")
+    assert ar.assess_html(html).verdict == "complete"
+
+
+def test_a_scripted_page_is_rendered_where_a_browser_is_allowed(monkeypatch, engines):
+    async def get(url, policy):
+        return ar.FetchedPage(url, url, 200, "text/html", SCRIPTED, len(SCRIPTED))
+
+    monkeypatch.setattr(ar, "_http_get", get)
+    browser = engines(browser=FakeBrowser(SCRIPTED.replace("<footer>", f"<p>{LOREM}</p><footer>")))
+    url = "http://127.0.0.1/js"
+    assert read(url).status != "complete"
+    result = read(url, allow_browser=True)
+    assert (result.status, result.engine, len(browser.calls)) == ("complete", "playwright", 1)
+
+
+# ── synchronous callers: `navig fetch`, board research ───────────────────────
+
+
+@pytest.fixture
+def cli_fetch(monkeypatch):
+    from typer.testing import CliRunner
+
+    from navig.cli import app
+
+    monkeypatch.setattr(ar, "adaptive_enabled", lambda: True)
+
+    def run(result, *args):
+        seen = []
+
+        async def page(request, on_status=None):
+            seen.append(request)
+            return result
+
+        monkeypatch.setattr(ar, "read_page", page)
+        return CliRunner().invoke(app, ["fetch", "https://example.com/a", *args]), seen[0]
+
+    return run
+
+
+def test_navig_fetch_uses_the_reader_without_browser_rights(cli_fetch):
+    out, request = cli_fetch(
+        ar.ReadResult("complete", "pdf", "u", content="Attention is all you need", http_status=200),
+        "--json", "--mode", "text", "--timeout", "7",
+    )
+    data = json.loads(out.stdout)
+    assert out.exit_code == 0 and data["success"] and data["content"] == "Attention is all you need"
+    assert (request.allow_browser, request.mode, request.deadline_s) == (False, "text", 7.0)
+
+
+def test_navig_fetch_shows_a_partial_page_as_unfinished(cli_fetch):
+    out, _ = cli_fetch(ar.ReadResult("partial", "script_content", "u", content="Quotes Login"))
+    assert out.exit_code == 1
+    assert "Quotes Login" in out.output and "Only part of this page" in out.output
+
+
+def test_fetch_uses_the_previous_reader_when_switched_off(monkeypatch):
+    monkeypatch.setattr(ar, "adaptive_enabled", lambda: False)
+    monkeypatch.setattr(web, "web_fetch", lambda **kw: kw)
+    assert ar.fetch("https://example.com", max_chars=5)["max_chars"] == 5
+
+
+def test_fetch_works_inside_a_running_loop(monkeypatch):
+    async def page(request, on_status=None):
+        return ar.ReadResult("blocked", "access_denied", "u", http_status=403)
+
+    async def caller():
+        return ar.fetch("https://example.com")
+
+    monkeypatch.setattr(ar, "adaptive_enabled", lambda: True)
+    monkeypatch.setattr(ar, "read_page", page)
+    result = asyncio.run(caller())
+    assert not result.success and "403" in result.error
+
+
+@pytest.mark.parametrize(("base", "target"), [
+    ("https://h.test/docs/", "https://h.test/docs/intro.html"),
+    ("/guide/", "https://h.test/guide/intro.html"),
+])
+def test_refresh_target_honours_the_base_of_the_page(base, target):
+    html = f'<head><base href="{base}"><meta http-equiv="refresh" content="0; url=intro.html"></head>'
+    assert ar.refresh_target(html, "https://h.test/landing") == target

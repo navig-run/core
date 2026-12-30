@@ -261,46 +261,28 @@ def test_git_timeout_degrades_to_a_failed_result_instead_of_raising(monkeypatch)
     assert res.stdout == ""  # callers read .stdout unconditionally
 
 
-def test_remove_runs_the_deletion_on_the_longer_timeout(tmp_path, monkeypatch):
-    """`repo remove` must not delete a checkout on the 15s *query* budget.
-
-    That budget is what broke it: a worktree carrying node_modules takes longer
-    than 15s to delete on Windows, so the call blew up mid-command.
-    """
+def test_remove_asks_git_on_the_longer_timeout_and_deletes_without_one(repo: Path, monkeypatch):
+    """The dirty check walks the whole checkout, so the 15 s query budget is too short for
+    it. The delete itself has no limit at all: a 300 s one killed it halfway."""
     from navig.commands import repo as repo_mod
 
-    root = tmp_path
-    wt_dir = root / ".dev" / "worktrees" / "wt"
-    wt_dir.mkdir(parents=True)
+    wt = repo / ".dev" / "worktrees" / "wt"
+    _git("worktree", "add", str(wt), "-b", "feat/wt", cwd=repo)
+    calls: list[tuple[list[str], int | None]] = []
+    real_git = repo_mod._git
 
-    calls: list[dict] = []
-    registered = {"yes": True}
+    def spy(args, cwd, timeout=None):
+        calls.append((list(args), timeout))
+        return real_git(args, cwd, timeout=timeout)
 
-    def fake_list_worktrees(_root, *, strict=False):
-        # The re-list after a removal asks for STRICT parsing: a silent partial list is how
-        # a half-removed worktree used to look deleted (2026-10-30, outpost).
-        strict_calls.append(strict)
-        return [{"path": wt_dir, "branch": "feat/x"}] if registered["yes"] else []
+    monkeypatch.setattr(repo_mod, "_git", spy)
+    repo_mod.remove_cmd(slug="wt", repo=str(repo), force=False, json_out=True)
 
-    def fake_git(args, cwd, timeout=None):
-        calls.append({"args": args, "timeout": timeout})
-        if args[:2] == ["worktree", "remove"]:
-            registered["yes"] = False  # git unregisters the worktree
-        return subprocess.CompletedProcess(args=args, returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(repo_mod, "_require_root", lambda repo=None: root)
-    strict_calls: list[bool] = []
-    monkeypatch.setattr(repo_mod, "list_worktrees", fake_list_worktrees)
-    monkeypatch.setattr(repo_mod, "_git", fake_git)
-
-    repo_mod.remove_cmd(slug="wt", repo=None, force=False, json_out=True)
-
-    removal = next(c for c in calls if c["args"][:2] == ["worktree", "remove"])
-    assert removal["timeout"] == repo_mod._GIT_DELETE_TIMEOUT
-    assert repo_mod._GIT_DELETE_TIMEOUT > repo_mod._GIT_TIMEOUT
-    assert strict_calls and strict_calls[-1] is True, (
-        f"the removal must re-list strictly, not trust a partial list (got {strict_calls})"
-    )
+    assert not wt.exists()
+    checks = [t for a, t in calls if a[0] == "status"]
+    assert checks == [repo_mod._GIT_CLEAN_CHECK_TIMEOUT]
+    assert repo_mod._GIT_CLEAN_CHECK_TIMEOUT > repo_mod._GIT_TIMEOUT
+    assert not [a for a, _t in calls if a[:2] == ["worktree", "remove"]]
 
 
 def test_a_squash_merged_branch_fragment_is_not_counted_as_waiting(repo: Path) -> None:

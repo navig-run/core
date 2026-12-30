@@ -1204,7 +1204,7 @@ def run_chat_first_handoff(
         )
         if not quiet:
             ch.warning("Telegram token not configured yet.")
-            ch.info("Run: navig vault set telegram_bot_token <token>")
+            ch.info("Run: navig vault set telegram/token <token>")
             ch.info("Then run: navig start")
         return
 

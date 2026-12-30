@@ -30,6 +30,38 @@ def _register_context_menu() -> None:
 _register_context_menu()
 
 
+def _register_tuneup() -> None:
+    """Mount ``navig system tuneup | updates | startup | junk``."""
+    from navig.commands.system_tuneup import register
+
+    register(system_app)
+
+
+_register_tuneup()
+
+
+def _register_perf() -> None:
+    """Mount ``navig system perf``."""
+    from navig.commands.system_perf import perf_app
+
+    system_app.add_typer(perf_app, name="perf")
+
+
+_register_perf()
+
+
+def _register_freeze() -> None:
+    """Mount ``navig system freeze``; a failure must never break ``navig system``."""
+    try:
+        from navig.commands.freeze_cmd import freeze_app
+    except Exception:  # noqa: BLE001
+        return
+    system_app.add_typer(freeze_app, name="freeze")
+
+
+_register_freeze()
+
+
 def _render_system_overview() -> None:
     """Print the system overview table.
 

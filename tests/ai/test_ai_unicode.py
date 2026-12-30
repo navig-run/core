@@ -93,4 +93,4 @@ def test_ask_ai_non_utf8_tasklist_bytes_decoded_gracefully():
         try:
             ai_mod.ask_ai("what processes are running?", None, {"yes": True})
         except SystemExit:
-            pass
+            pass  # exiting is fine; a UnicodeDecodeError is what this guards

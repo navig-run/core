@@ -73,6 +73,7 @@ _INLINE = frozenset(
     "a abbr b bdi bdo cite code del dfn em font i ins kbd mark q s samp small strong sub sup u var "
     "wbr".split()
 )
+_BACKTICKS = re.compile(r"`+")
 _SPACES = re.compile(r"[ \t\n\r\f\v]+")
 
 
@@ -181,9 +182,7 @@ class _Markdown(HTMLParser):
         body = "\n".join(lines).strip("\n")
         self._gap = 2
         if body:
-            fence = "```"
-            while fence in body:
-                fence += "`"
+            fence = "`" * max(3, 1 + max(map(len, _BACKTICKS.findall(body)), default=0))
             if self._out:
                 self._out.append("\n\n")
             self._out.append(f"{fence}\n{body}\n{fence}")

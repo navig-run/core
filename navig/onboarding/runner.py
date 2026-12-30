@@ -209,6 +209,7 @@ def run_engine_onboarding(
     skip_if_configured: bool = True,
     include_optional: bool = True,
     _revisit_depth: int = 0,
+    _revisit_step: str = "",
 ) -> EngineState | None:
     """Run canonical engine onboarding and return final state, or None if skipped.
 
@@ -238,16 +239,22 @@ def run_engine_onboarding(
         node_name=socket.gethostname(),
         reset=force,
         jump_to_step=jump_to_step,
+        rerun=frozenset({_revisit_step, "review"}) if _revisit_step else frozenset(),
     )
     genesis = load_or_create(navig_dir, name=socket.gethostname())
     steps = build_step_registry(cfg, genesis)
+    all_step_ids = {step.id for step in steps}
     deferred: list[object] = []
-    if not include_optional and not jump_to_step:
+    if _revisit_step:
+        # Only the chosen step and a fresh review; every other record stays as it is.
+        steps = [s for s in steps if s.id in cfg.rerun]
+    elif not include_optional and not jump_to_step:
         deferred = [s for s in steps if _is_deferrable(s)]
         steps = [s for s in steps if not _is_deferrable(s)]
     step_tiers = {step.id: getattr(step, "tier", "essential") for step in steps}
     step_total = len(steps)
     started = {"n": 0}
+    started_ids: set[str] = set()
 
     # Initialise a stdout console once so that ANSI/VT processing is enabled for
     # the entire wizard session — including on Windows where it must be activated
@@ -264,6 +271,7 @@ def run_engine_onboarding(
 
     def _progress(step: object) -> None:
         started["n"] += 1
+        started_ids.add(getattr(step, "id", ""))
         title = getattr(step, "title", str(step))
         if jump_to_step:
             # In targeted-jump mode the total-step fraction is misleading
@@ -329,17 +337,24 @@ def run_engine_onboarding(
 
     # If the review step asked to revisit a specific step, re-run from there.
     # Limit recursion to avoid infinite loops.
-    if not state.interrupted_at and _revisit_depth < _MAX_REVISIT_DEPTH:
+    # A review record left by an earlier run is history, not a new request.
+    if (
+        not state.interrupted_at
+        and "review" in started_ids
+        and _revisit_depth < _MAX_REVISIT_DEPTH
+    ):
         review_record = next((s for s in state.steps if s.id == "review"), None)
         revisit_target = (review_record.output or {}).get("jumpTo", "") if review_record else ""
-        if revisit_target:
+        if revisit_target and revisit_target not in all_step_ids:
+            _con_print(f"\n  Unknown step: {revisit_target} — nothing was changed.\n")
+        elif revisit_target:
             _con_print(f"\n  Revisiting step: {revisit_target} …\n")
             return run_engine_onboarding(
-                force=True,
-                jump_to_step=revisit_target,
                 show_banner=False,
                 respect_skip_env=False,
+                skip_if_configured=False,
                 _revisit_depth=_revisit_depth + 1,
+                _revisit_step=revisit_target,
             )
 
     if show_banner:

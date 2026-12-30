@@ -7,8 +7,9 @@ message exists; it decides whether it ALERTS in NAVIG OS (bell unread + toast):
 a type whose deck cell is off is recorded already read.
 
 NAVIG OS (the Feed app) and the old deck read it; live updates go out as the
-``notification`` SSE event. Append-only except for the read / archived flags and
-the delivery outcome merged into ``data``.
+``notification`` SSE event. Append-only except for the read / archived flags, the
+delivery outcome merged into ``data``, and a row the operator deletes. The Telegram
+half of reading and deleting is :mod:`navig.notify.telegram_sync`.
 """
 
 from __future__ import annotations
@@ -129,6 +130,20 @@ def update_data(feed_id: str, patch: dict[str, Any]) -> bool:
     return True
 
 
+def revise(feed_id: str, title: str, body: str, *, data: dict[str, Any] | None = None) -> bool:
+    """Rewrite a row that grew (one more email in a group) and make it unread again.
+
+    *data* is merged like :func:`update_data`. False for an unknown id.
+    """
+    if not update_data(feed_id, data or {}):
+        return False
+    c = store.conn()
+    with c:
+        c.execute("UPDATE notify_feed SET title = ?, body = ?, read = 0 WHERE id = ?",
+                  (title, body or "", feed_id))
+    return True
+
+
 def retention_days() -> int:
     store.init_db()
     try:
@@ -186,12 +201,15 @@ def _where(
     q: str | None = None,
     before: int | None = None,
     include_archived: bool = False,
+    archived_only: bool = False,
 ) -> tuple[str, list[Any]]:
     clauses: list[str] = []
     args: list[Any] = []
     if unread_only:
         clauses.append("read = 0")
-    if not include_archived:
+    if archived_only:
+        clauses.append("archived = 1")
+    elif not include_archived:
         clauses.append("archived = 0")
     if type_key:
         clauses.append("type = ?")
@@ -223,6 +241,7 @@ def list_items(
     q: str | None = None,
     before: int | None = None,
     include_archived: bool = False,
+    archived_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Newest first. ``before`` is the ``seq`` of the last row of the previous page
     (keyset pagination: stable while new rows keep arriving)."""
@@ -234,6 +253,7 @@ def list_items(
         q=q,
         before=before,
         include_archived=include_archived,
+        archived_only=archived_only,
     )
     # rowid is monotonic with insertion, so it orders correctly even when several
     # items share the same whole-second created_at.
@@ -322,11 +342,73 @@ def unread_count(grp: str | None = None) -> int:
     return int(r["n"])
 
 
-def mark_read(feed_id: str) -> bool:
+def mark_read(feed_id: str, read: bool = True) -> bool:
+    """Set one row's read flag. A row put back to unread keeps it: ``_keep_unread``
+    stops the Telegram sync from reading it again a minute later."""
     store.init_db()
     c = store.conn()
     with c:
-        cur = c.execute("UPDATE notify_feed SET read = 1 WHERE id = ?", (feed_id,))
+        cur = c.execute("UPDATE notify_feed SET read = ? WHERE id = ?", (1 if read else 0, feed_id))
+    found = (cur.rowcount or 0) > 0
+    if found and not read:
+        update_data(feed_id, {"_keep_unread": True})
+    return found
+
+
+def mark_many_read(ids: list[str]) -> int:
+    """Mark these rows read; returns how many were unread."""
+    if not ids:
+        return 0
+    store.init_db()
+    c = store.conn()
+    with c:
+        return sum(
+            c.execute("UPDATE notify_feed SET read = 1 WHERE id = ? AND read = 0", (i,)).rowcount or 0
+            for i in ids
+        )
+
+
+def telegram_rows(days: int) -> list[dict[str, Any]]:
+    """``[{id, created_at, read, data}]`` of the last *days*' rows that Telegram accepted
+    and whose message id is known, newest first."""
+    store.init_db()
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat(timespec="seconds")
+    out: list[dict[str, Any]] = []
+    for r in store.conn().execute(
+        "SELECT id, created_at, read, data FROM notify_feed "
+        "WHERE created_at >= ? AND data LIKE '%\"message_id\"%' ORDER BY rowid DESC",
+        (cutoff,),
+    ):
+        try:
+            data = json.loads(r["data"])
+        except (ValueError, TypeError):
+            continue
+        rec = data.get("_tg") if isinstance(data, dict) else None
+        if isinstance(rec, dict) and rec.get("message_id"):
+            out.append(
+                {"id": r["id"], "created_at": r["created_at"], "read": bool(r["read"]), "data": data}
+            )
+    return out
+
+
+def mark_read_by_message(chat_id: int, message_id: int) -> list[str]:
+    """Mark read the row that became this Telegram message. Returns the ids it changed."""
+    from navig.notify.telegram_sync import copies
+
+    ids = [
+        row["id"]
+        for row in telegram_rows(30)
+        if not row["read"] and (chat_id, message_id) in copies(row)
+    ]
+    return ids if mark_many_read(ids) else []
+
+
+def delete(feed_id: str) -> bool:
+    """Remove a row for good (archiving is the reversible way to hide one)."""
+    store.init_db()
+    c = store.conn()
+    with c:
+        cur = c.execute("DELETE FROM notify_feed WHERE id = ?", (feed_id,))
     return (cur.rowcount or 0) > 0
 
 

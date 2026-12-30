@@ -12,7 +12,7 @@ import time
 from typing import Any
 
 #: What this Brain can do; an older one has no such list, and the apps hide the controls.
-CAPABILITIES = ("policy", "sources", "explain", "preview", "incidents")
+CAPABILITIES = ("policy", "sources", "explain", "preview", "incidents", "feed_delete")
 
 _VOLUME_DAYS = 7
 

@@ -82,7 +82,9 @@ class EngagementConfig:
     capability_promo_probability: float = 0.4
     contextual_tip_probability: float = 0.5
     feedback_ask_probability: float = 0.15
-    idle_nudge_probability: float = 0.2
+    # Off: it asked "shall I run a health check?", and the heartbeat already runs one on
+    # its own schedule and reports what it finds.
+    idle_nudge_probability: float = 0.0
 
     # Engagement limits
     max_proactive_per_day: int = 5

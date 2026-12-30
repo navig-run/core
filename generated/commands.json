@@ -4114,6 +4114,18 @@
         },
         {
           "flags": [
+            "--browser"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--port"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
             "--json"
           ],
           "takes_value": false
@@ -4350,6 +4362,40 @@
       "since": "",
       "status": "stable",
       "summary": "Skill id, running server, dispatch backend, tunnel \u2014 one table.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "text",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig alexa tell"
+      ],
+      "handler": "tell_command",
+      "module": "navig_alexa.commands.amp",
+      "options": [
+        {
+          "flags": [
+            "--device"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig alexa tell",
+      "since": "",
+      "status": "stable",
+      "summary": "Give Alexa a command in words, in the language your Echo speaks.",
       "tags": []
     },
     {
@@ -4749,6 +4795,77 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "level",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig android brightness"
+      ],
+      "handler": "cmd_android_brightness",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig android brightness",
+      "since": "",
+      "status": "stable",
+      "summary": "Read or set the panel brightness setting (no effect on a TV's HDMI output).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "package",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig android clear"
+      ],
+      "handler": "cmd_android_clear",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig android clear",
+      "since": "",
+      "status": "stable",
+      "summary": "Erase one app's data and cache (pm clear) \u2014 sign-ins and settings are lost.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "address",
           "required": true,
           "variadic": false
@@ -4800,7 +4917,7 @@
       "arguments": [
         {
           "name": "packages",
-          "required": true,
+          "required": false,
           "variadic": true
         }
       ],
@@ -4820,6 +4937,19 @@
         {
           "flags": [
             "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--from"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
           ],
           "takes_value": false
         }
@@ -4900,7 +5030,7 @@
       "arguments": [
         {
           "name": "packages",
-          "required": true,
+          "required": false,
           "variadic": true
         }
       ],
@@ -4920,6 +5050,19 @@
         {
           "flags": [
             "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--from"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
           ],
           "takes_value": false
         }
@@ -5384,6 +5527,35 @@
       "since": "",
       "status": "stable",
       "summary": "Force-stop an app.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig android tcpip"
+      ],
+      "handler": "cmd_android_tcpip",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--port"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig android tcpip",
+      "since": "",
+      "status": "stable",
+      "summary": "Switch a USB-connected device to wireless ADB and connect to it.",
       "tags": []
     },
     {
@@ -9189,6 +9361,129 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "lyrics",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig audio lyrics find"
+      ],
+      "handler": "lyrics_find",
+      "module": "navig_audio.commands.lyrics",
+      "options": [
+        {
+          "flags": [
+            "--in"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--list"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--model"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--separate/--no-separate"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--min-shared"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig audio lyrics find",
+      "since": "",
+      "status": "stable",
+      "summary": "Listen to recordings (locally, cached) and report which share phrases with a lyric.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "targets",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig audio lyrics transcribe"
+      ],
+      "handler": "lyrics_transcribe",
+      "module": "navig_audio.commands.lyrics",
+      "options": [
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--lang"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--model"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--separate/--no-separate"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--allow-cloud"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--redo"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig audio lyrics transcribe",
+      "since": "",
+      "status": "stable",
+      "summary": "Write <track>.transcript.md with each line marked by how far it can be trusted.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "vocal",
           "required": true,
           "variadic": false
@@ -9378,6 +9673,53 @@
       "since": "",
       "status": "stable",
       "summary": "\ud83c\udf9a Match a reference's tonal balance and loudness (dynamics kept unless asked).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "folder",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig audio merge"
+      ],
+      "handler": "audio_merge",
+      "module": "navig_audio.commands.lyrics",
+      "options": [
+        {
+          "flags": [
+            "--books"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig audio merge",
+      "since": "",
+      "status": "stable",
+      "summary": "\ud83d\udcda Join split audio (audiobook chapters) losslessly, in natural order. Parts are kept.",
       "tags": []
     },
     {
@@ -12108,6 +12450,360 @@
       "since": "",
       "status": "stable",
       "summary": "Record one or more measurements for a day.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig body meds add"
+      ],
+      "handler": "meds_add",
+      "module": "navig.commands.body",
+      "options": [
+        {
+          "flags": [
+            "--name",
+            "--brand"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--ingredient",
+            "--active"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--strength"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--form"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--for"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dose"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--expiry"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--qty"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--unit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--location",
+            "--loc"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--rx"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--warn"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--photo"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--notes"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig body meds add",
+      "since": "",
+      "status": "stable",
+      "summary": "Add a medicine.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig body meds expiring"
+      ],
+      "handler": "meds_expiring",
+      "module": "navig.commands.body",
+      "options": [
+        {
+          "flags": [
+            "--days",
+            "-d"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig body meds expiring",
+      "since": "",
+      "status": "stable",
+      "summary": "Show what has expired or is about to.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "query",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig body meds find"
+      ],
+      "handler": "meds_find",
+      "module": "navig.commands.body",
+      "options": [
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig body meds find",
+      "since": "",
+      "status": "stable",
+      "summary": "Search by name or symptom. Expired matches are listed apart.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "item-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig body meds info"
+      ],
+      "handler": "meds_info",
+      "module": "navig.commands.body",
+      "options": [
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig body meds info",
+      "since": "",
+      "status": "stable",
+      "summary": "Show everything recorded for one medicine.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig body meds list"
+      ],
+      "handler": "meds_list",
+      "module": "navig.commands.body",
+      "options": [
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig body meds list",
+      "since": "",
+      "status": "stable",
+      "summary": "List everything, soonest to expire first.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "item-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig body meds remove"
+      ],
+      "handler": "meds_remove",
+      "module": "navig.commands.body",
+      "options": [
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig body meds remove",
+      "since": "",
+      "status": "stable",
+      "summary": "Delete an entry.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig body meds stats"
+      ],
+      "handler": "meds_stats",
+      "module": "navig.commands.body",
+      "options": [
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig body meds stats",
+      "since": "",
+      "status": "stable",
+      "summary": "Count entries by expiry state.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "item-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig body meds use"
+      ],
+      "handler": "meds_use",
+      "module": "navig.commands.body",
+      "options": [
+        {
+          "flags": [
+            "--qty"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig body meds use",
+      "since": "",
+      "status": "stable",
+      "summary": "Take from the stock of one medicine.",
       "tags": []
     },
     {
@@ -15110,6 +15806,53 @@
     },
     {
       "aliases": [],
+      "arguments": [
+        {
+          "name": "goal",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig cdp do"
+      ],
+      "handler": "cdp_do",
+      "module": "navig_browser.commands.cdp",
+      "options": [
+        {
+          "flags": [
+            "--url",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--wait/--no-wait"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--timeout"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig cdp do",
+      "since": "",
+      "status": "stable",
+      "summary": "Have NAVIG do something in a NAVIG Browser window of its own, live, beside yours.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [],
       "examples": [
         "navig cdp download"
@@ -16579,6 +17322,222 @@
       "since": "",
       "status": "stable",
       "summary": "Type text into the focused element.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "selector",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig cdp userscript disable"
+      ],
+      "handler": "disable",
+      "module": "navig_browser.commands.userscript",
+      "options": [
+        {
+          "flags": [
+            "--port",
+            "-p"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--extension-id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig cdp userscript disable",
+      "since": "",
+      "status": "stable",
+      "summary": "Switch a script off (its code and data stay).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "selector",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig cdp userscript enable"
+      ],
+      "handler": "enable",
+      "module": "navig_browser.commands.userscript",
+      "options": [
+        {
+          "flags": [
+            "--port",
+            "-p"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--extension-id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig cdp userscript enable",
+      "since": "",
+      "status": "stable",
+      "summary": "Switch a script on.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "out",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "selector",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig cdp userscript export"
+      ],
+      "handler": "export_cmd",
+      "module": "navig_browser.commands.userscript",
+      "options": [
+        {
+          "flags": [
+            "--port",
+            "-p"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--extension-id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig cdp userscript export",
+      "since": "",
+      "status": "stable",
+      "summary": "Save scripts' code to files.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "file",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig cdp userscript install"
+      ],
+      "handler": "install_cmd",
+      "module": "navig_browser.commands.userscript",
+      "options": [
+        {
+          "flags": [
+            "--port",
+            "-p"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--wait"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--extension-id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig cdp userscript install",
+      "since": "",
+      "status": "stable",
+      "summary": "Open Tampermonkey's install page for a file; you press Install there.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig cdp userscript list"
+      ],
+      "handler": "list_cmd",
+      "module": "navig_browser.commands.userscript",
+      "options": [
+        {
+          "flags": [
+            "--port",
+            "-p"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--extension-id"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig cdp userscript list",
+      "since": "",
+      "status": "stable",
+      "summary": "Installed scripts: on or off, version, name.",
       "tags": []
     },
     {
@@ -22912,6 +23871,1204 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig credsearch"
+      ],
+      "handler": "_main",
+      "module": "navig_leaks.commands.leaks",
+      "options": [],
+      "path": "navig credsearch",
+      "since": "",
+      "status": "stable",
+      "summary": "Run navig credsearch",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "paths",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig credsearch add"
+      ],
+      "handler": "cmd_add",
+      "module": "navig_leaks.commands.ingest_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--source-name"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--type"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--country"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--language"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--vendor"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--tags"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--date"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--workers"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--resume"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--limit-bytes"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit-depth"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--no-evidence"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--archive-password-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--quiet"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch add",
+      "since": "",
+      "status": "stable",
+      "summary": "Import files, archives or whole directories into the encrypted corpus.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "dest",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig credsearch backup"
+      ],
+      "handler": "cmd_backup",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch backup",
+      "since": "",
+      "status": "stable",
+      "summary": "Consistent, encrypted, verified copy of the container (VACUUM INTO).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch check"
+      ],
+      "handler": "cmd_check",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--email"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--email-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--username"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--domain"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--password-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--hash-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch check",
+      "since": "",
+      "status": "stable",
+      "summary": "Is this identity, domain or credential present \u2014 and how exposed is it?",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch compact"
+      ],
+      "handler": "cmd_compact",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--vacuum/--no-vacuum"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--bloom/--no-bloom"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch compact",
+      "since": "",
+      "status": "stable",
+      "summary": "Recompress, vacuum, rebuild the Bloom filter \u2014 then prove the data is equivalent.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch doctor"
+      ],
+      "handler": "cmd_doctor",
+      "module": "navig_leaks.commands.maint",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch doctor",
+      "since": "",
+      "status": "stable",
+      "summary": "Diagnose driver, cipher, key sources, permissions, archive backends, config.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch exposure"
+      ],
+      "handler": "cmd_exposure",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--domain"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--country"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--scope"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch exposure",
+      "since": "",
+      "status": "stable",
+      "summary": "Aggregated defensive intelligence: counts, reuse, timeline, remediation order.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch init"
+      ],
+      "handler": "cmd_init",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--generate-passphrase"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--kdf"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch init",
+      "since": "",
+      "status": "stable",
+      "summary": "Create a new encrypted container and apply the schema.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch jobs list"
+      ],
+      "handler": "cmd_jobs_list",
+      "module": "navig_leaks.commands.ingest_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--status"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch jobs list",
+      "since": "",
+      "status": "stable",
+      "summary": "Every import job with its progress and failure reason.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "job-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig credsearch jobs resume"
+      ],
+      "handler": "cmd_jobs_resume",
+      "module": "navig_leaks.commands.ingest_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch jobs resume",
+      "since": "",
+      "status": "stable",
+      "summary": "Resume an interrupted job from its last verified checkpoint.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "job-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig credsearch jobs show"
+      ],
+      "handler": "cmd_jobs_show",
+      "module": "navig_leaks.commands.ingest_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch jobs show",
+      "since": "",
+      "status": "stable",
+      "summary": "One job: its counters and its checkpoints.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch key rotate"
+      ],
+      "handler": "cmd_key_rotate",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--new-passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch key rotate",
+      "since": "",
+      "status": "stable",
+      "summary": "Rekey the container. Separate from `lock`: the key itself changes.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch lock"
+      ],
+      "handler": "cmd_lock",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--keep-stored-key"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch lock",
+      "since": "",
+      "status": "stable",
+      "summary": "Close the container cleanly and (by default) forget its key.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch rebuild-bloom"
+      ],
+      "handler": "cmd_rebuild_bloom",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--bits-per-item"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch rebuild-bloom",
+      "since": "",
+      "status": "stable",
+      "summary": "Build the persistent Bloom filter used for fast negative lookups.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch report"
+      ],
+      "handler": "cmd_report",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--domain"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--country"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--scope"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--summary"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--format"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--redacted/--no-redacted"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch report",
+      "since": "",
+      "status": "stable",
+      "summary": "Write a redacted report for a client, an incident, or the record.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "query",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig credsearch search"
+      ],
+      "handler": "cmd_search",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--field"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--offset"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--reveal"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--explain"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--jsonl"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--csv"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--md"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch search",
+      "since": "",
+      "status": "stable",
+      "summary": "Structured search over the indexed corpus. Every term is a bound parameter.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "source-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig credsearch sources classify"
+      ],
+      "handler": "cmd_sources_classify",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch sources classify",
+      "since": "",
+      "status": "stable",
+      "summary": "Show why a source was classified the way it was (recorded evidence).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch sources list"
+      ],
+      "handler": "cmd_sources_list",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--type"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--country"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--status"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--tag"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch sources list",
+      "since": "",
+      "status": "stable",
+      "summary": "The breach library, filtered.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "source-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig credsearch sources show"
+      ],
+      "handler": "cmd_sources_show",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch sources show",
+      "since": "",
+      "status": "stable",
+      "summary": "One source: classification, confidence, evidence, tags, counts.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "source-id",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "tag",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig credsearch sources tag"
+      ],
+      "handler": "cmd_sources_tag",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--remove"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch sources tag",
+      "since": "",
+      "status": "stable",
+      "summary": "Add or remove a manual tag on a source. Manual tags win over auto-classification.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch stats"
+      ],
+      "handler": "cmd_stats",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch stats",
+      "since": "",
+      "status": "stable",
+      "summary": "Corpus statistics: what was imported, what it contains, how it is classified.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch status"
+      ],
+      "handler": "cmd_status",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch status",
+      "since": "",
+      "status": "stable",
+      "summary": "Container status: location, encryption, counts, storage, last import.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch unlock"
+      ],
+      "handler": "cmd_unlock",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--store"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch unlock",
+      "since": "",
+      "status": "stable",
+      "summary": "Verify a passphrase and (optionally) store it for later commands.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig credsearch verify"
+      ],
+      "handler": "cmd_verify",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--deep"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig credsearch verify",
+      "since": "",
+      "status": "stable",
+      "summary": "Encrypted-DB integrity, referential integrity, FTS consistency, sidecars.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig cron"
       ],
       "handler": "_cron_callback",
@@ -23029,7 +25186,14 @@
       ],
       "handler": "cron_list",
       "module": "navig.commands.cron",
-      "options": [],
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
       "path": "navig cron list",
       "since": "",
       "status": "stable",
@@ -25565,6 +27729,123 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "name",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig devhost preview deploy"
+      ],
+      "handler": "deploy",
+      "module": "navig_devhost.commands.preview",
+      "options": [
+        {
+          "flags": [
+            "--rev"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--allow-dirty"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--timeout"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--wait"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig devhost preview deploy",
+      "since": "",
+      "status": "stable",
+      "summary": "Build a commit and switch the preview to it; a build that does not answer is switched back.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "name",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig devhost preview history"
+      ],
+      "handler": "history_cmd",
+      "module": "navig_devhost.commands.preview",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig devhost preview history",
+      "since": "",
+      "status": "stable",
+      "summary": "Deploys of one app, newest first.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "name",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig devhost preview rollback"
+      ],
+      "handler": "rollback",
+      "module": "navig_devhost.commands.preview",
+      "options": [],
+      "path": "navig devhost preview rollback",
+      "since": "",
+      "status": "stable",
+      "summary": "Serve the good build deployed before the live one.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig devhost preview status"
+      ],
+      "handler": "status_cmd",
+      "module": "navig_devhost.commands.preview",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig devhost preview status",
+      "since": "",
+      "status": "stable",
+      "summary": "The live build of each app and whether it answers.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "domain",
           "required": true,
           "variadic": false
@@ -25593,6 +27874,162 @@
       "since": "",
       "status": "stable",
       "summary": "Remove a dev domain: hosts entry + cert + registry record.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig devhost server doctor"
+      ],
+      "handler": "doctor",
+      "module": "navig_devhost.commands.server",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig devhost server doctor",
+      "since": "",
+      "status": "stable",
+      "summary": "Check systemd, units, listeners, time boxes and memory.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "name",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig devhost server down"
+      ],
+      "handler": "down",
+      "module": "navig_devhost.commands.server",
+      "options": [
+        {
+          "flags": [
+            "--keep-preview"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig devhost server down",
+      "since": "",
+      "status": "stable",
+      "summary": "Stop an app's units.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "name",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig devhost server logs"
+      ],
+      "handler": "logs",
+      "module": "navig_devhost.commands.server",
+      "options": [
+        {
+          "flags": [
+            "--lines",
+            "-n"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig devhost server logs",
+      "since": "",
+      "status": "stable",
+      "summary": "The running unit's journal.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig devhost server reap"
+      ],
+      "handler": "reap",
+      "module": "navig_devhost.commands.server",
+      "options": [],
+      "path": "navig devhost server reap",
+      "since": "",
+      "status": "stable",
+      "summary": "Stop servers past their time box (run it from a timer).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig devhost server status"
+      ],
+      "handler": "status_cmd",
+      "module": "navig_devhost.commands.server",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig devhost server status",
+      "since": "",
+      "status": "stable",
+      "summary": "What runs, on which port, using how much memory, for how much longer.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "name",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig devhost server up"
+      ],
+      "handler": "up",
+      "module": "navig_devhost.commands.server",
+      "options": [
+        {
+          "flags": [
+            "--ttl"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--only"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig devhost server up",
+      "since": "",
+      "status": "stable",
+      "summary": "Start a dev server and wait until it listens.",
       "tags": []
     },
     {
@@ -25928,6 +28365,59 @@
       "since": "",
       "status": "stable",
       "summary": "Send an HTTP request and read the full response (the repeater).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "urls",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig devnet qualify"
+      ],
+      "handler": "qualify",
+      "module": "navig_devnet.commands.devnet",
+      "options": [
+        {
+          "flags": [
+            "--file",
+            "-f"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--allow-private"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--timeout"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig devnet qualify",
+      "since": "",
+      "status": "stable",
+      "summary": "Rank public websites by observed gaps: HTTPS, certificate, headers, legal pages, speed.",
       "tags": []
     },
     {
@@ -27097,6 +29587,272 @@
     },
     {
       "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig disk"
+      ],
+      "handler": "overview",
+      "module": "navig_disk.commands.disk",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig disk",
+      "since": "",
+      "status": "stable",
+      "summary": "Disks, volumes and free space at a glance (SMART on NVMe).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig disk health"
+      ],
+      "handler": "health_cmd",
+      "module": "navig_disk.commands.disk",
+      "options": [
+        {
+          "flags": [
+            "--disk",
+            "-d"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig disk health",
+      "since": "",
+      "status": "stable",
+      "summary": "Full SMART report: temperature, wear, power-on hours, errors, verdict.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig disk list"
+      ],
+      "handler": "list_cmd",
+      "module": "navig_disk.commands.disk",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig disk list",
+      "since": "",
+      "status": "stable",
+      "summary": "Physical disks only (model, size, bus, health, SMART verdict).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "source",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "dest",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig disk move"
+      ],
+      "handler": "move_cmd",
+      "module": "navig_disk.commands.files",
+      "options": [
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--verify"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig disk move",
+      "since": "",
+      "status": "stable",
+      "summary": "Move a file or folder; the original goes only after the copy is verified.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "key",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig disk restore"
+      ],
+      "handler": "restore_cmd",
+      "module": "navig_disk.commands.files",
+      "options": [
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--verify"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig disk restore",
+      "since": "",
+      "status": "stable",
+      "summary": "Put a moved or trashed item back; with no argument, list what can be restored.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "paths",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig disk trash"
+      ],
+      "handler": "trash_cmd",
+      "module": "navig_disk.commands.files",
+      "options": [
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--reason"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--verify"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig disk trash",
+      "since": "",
+      "status": "stable",
+      "summary": "Move to a recoverable trash on the same volume, with a restore log.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig disk tree"
+      ],
+      "handler": "tree_cmd",
+      "module": "navig_disk.commands.files",
+      "options": [
+        {
+          "flags": [
+            "--exact"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--link-view"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig disk tree",
+      "since": "",
+      "status": "stable",
+      "summary": "Size of each folder below PATH; --exact gives the real, hard-link-aware total.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig disk volumes"
+      ],
+      "handler": "volumes_cmd",
+      "module": "navig_disk.commands.disk",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig disk volumes",
+      "since": "",
+      "status": "stable",
+      "summary": "Volumes with size, free space and used percentage (busiest first).",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [
         {
           "name": "target",
@@ -27186,6 +29942,189 @@
       "since": "",
       "status": "stable",
       "summary": "List active conversation threads.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig display"
+      ],
+      "handler": "display_default",
+      "module": "navig_display.commands.display",
+      "options": [],
+      "path": "navig display",
+      "since": "",
+      "status": "stable",
+      "summary": "Show every monitor and its current brightness.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "level",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig display bright"
+      ],
+      "handler": "display_bright",
+      "module": "navig_display.commands.display",
+      "options": [
+        {
+          "flags": [
+            "--by"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--monitor",
+            "-m"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig display bright",
+      "since": "",
+      "status": "stable",
+      "summary": "Make monitors brighter \u2014 an exact level, a step, or the default 20-point step.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "level",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig display dim"
+      ],
+      "handler": "display_dim",
+      "module": "navig_display.commands.display",
+      "options": [
+        {
+          "flags": [
+            "--by"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--monitor",
+            "-m"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig display dim",
+      "since": "",
+      "status": "stable",
+      "summary": "Make monitors darker \u2014 an exact level, a step, or the default 20-point step.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig display list"
+      ],
+      "handler": "display_list",
+      "module": "navig_display.commands.display",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig display list",
+      "since": "",
+      "status": "stable",
+      "summary": "List connected monitors and their brightness.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig display restore"
+      ],
+      "handler": "display_restore",
+      "module": "navig_display.commands.display",
+      "options": [
+        {
+          "flags": [
+            "--monitor",
+            "-m"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig display restore",
+      "since": "",
+      "status": "stable",
+      "summary": "Put back the brightness saved before the first change.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "level",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig display set"
+      ],
+      "handler": "display_set",
+      "module": "navig_display.commands.display",
+      "options": [
+        {
+          "flags": [
+            "--monitor",
+            "-m"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig display set",
+      "since": "",
+      "status": "stable",
+      "summary": "Set every selected monitor to an exact brightness.",
       "tags": []
     },
     {
@@ -31069,6 +34008,34 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig doctor claude-json"
+      ],
+      "handler": "claude_json_cmd",
+      "module": "navig.commands.doctor",
+      "options": [
+        {
+          "flags": [
+            "--fix"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig doctor claude-json",
+      "since": "",
+      "status": "stable",
+      "summary": "Find duplicate keys in ~/.claude.json that silently hide project history.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig doctor clean-path"
       ],
       "handler": "clean_path_cmd",
@@ -31160,6 +34127,176 @@
       "since": "",
       "status": "stable",
       "summary": "Report whether NAVIG can develop, test, build and publish with this workstation off.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "domain",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig domain-audit audit"
+      ],
+      "handler": "audit",
+      "module": "navig_domain_audit.commands.audit",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--sweep/--no-sweep"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--save/--no-save"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--timeout"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--md"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig domain-audit audit",
+      "since": "",
+      "status": "stable",
+      "summary": "Run a full passive audit and store it.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig domain-audit explain"
+      ],
+      "handler": "explain",
+      "module": "navig_domain_audit.commands.audit",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig domain-audit explain",
+      "since": "",
+      "status": "stable",
+      "summary": "Print the scoring rubric: weights and the reason each criterion exists.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "domain",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig domain-audit history"
+      ],
+      "handler": "history",
+      "module": "navig_domain_audit.commands.audit",
+      "options": [
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig domain-audit history",
+      "since": "",
+      "status": "stable",
+      "summary": "Score over time for one domain.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "domain",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig domain-audit score"
+      ],
+      "handler": "rescore",
+      "module": "navig_domain_audit.commands.audit",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig domain-audit score",
+      "since": "",
+      "status": "stable",
+      "summary": "Recompute the rubric from a stored run (pure, no network).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "domain",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig domain-audit show"
+      ],
+      "handler": "show",
+      "module": "navig_domain_audit.commands.audit",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--md"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig domain-audit show",
+      "since": "",
+      "status": "stable",
+      "summary": "Read back the latest stored audit (no network).",
       "tags": []
     },
     {
@@ -35609,6 +38746,402 @@
     },
     {
       "aliases": [],
+      "arguments": [
+        {
+          "name": "source",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "destination",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig exif copy"
+      ],
+      "handler": "copy_cmd",
+      "module": "navig_exif.commands.exif",
+      "options": [
+        {
+          "flags": [
+            "--copy"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig exif copy",
+      "since": "",
+      "status": "stable",
+      "summary": "Copy every tag from one file onto another.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "paths",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig exif erase"
+      ],
+      "handler": "erase_cmd",
+      "module": "navig_exif.commands.exif",
+      "options": [
+        {
+          "flags": [
+            "--group",
+            "-g"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--recursive",
+            "-r"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--in-place"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig exif erase",
+      "since": "",
+      "status": "stable",
+      "summary": "Erase selected metadata families (all, gps, exif, xmp, author, dates).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig exif export"
+      ],
+      "handler": "export_cmd",
+      "module": "navig_exif.commands.exif",
+      "options": [
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig exif export",
+      "since": "",
+      "status": "stable",
+      "summary": "Dump every tag as JSON (the 'export catalogue' side of an editor).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "directory",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig exif fix"
+      ],
+      "handler": "fix_cmd",
+      "module": "navig_exif.commands.exif",
+      "options": [
+        {
+          "flags": [
+            "--recursive/--no-recursive"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--keep-dates"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig exif fix",
+      "since": "",
+      "status": "stable",
+      "summary": "Batch-clean a folder (dry run unless --apply).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "paths",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig exif read"
+      ],
+      "handler": "read_cmd",
+      "module": "navig_exif.commands.exif",
+      "options": [
+        {
+          "flags": [
+            "--recursive",
+            "-r"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--group",
+            "-g"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig exif read",
+      "since": "",
+      "status": "stable",
+      "summary": "Read every metadata tag (not just the risky ones) \u2014 the viewer.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig exif rules"
+      ],
+      "handler": "rules_cmd",
+      "module": "navig_exif.commands.exif",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig exif rules",
+      "since": "",
+      "status": "stable",
+      "summary": "Show the share-safety policy presets.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "paths",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig exif scan"
+      ],
+      "handler": "scan_cmd",
+      "module": "navig_exif.commands.exif",
+      "options": [
+        {
+          "flags": [
+            "--recursive",
+            "-r"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig exif scan",
+      "since": "",
+      "status": "stable",
+      "summary": "Report metadata that can identify place, device or author.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "path",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "assignments",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig exif set"
+      ],
+      "handler": "set_cmd",
+      "module": "navig_exif.commands.exif",
+      "options": [
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig exif set",
+      "since": "",
+      "status": "stable",
+      "summary": "Write or replace metadata tags (the editor).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig exif status"
+      ],
+      "handler": "status_cmd",
+      "module": "navig_exif.commands.exif",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig exif status",
+      "since": "",
+      "status": "stable",
+      "summary": "Which metadata back-end is active on this machine.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "paths",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig exif strip"
+      ],
+      "handler": "strip_cmd",
+      "module": "navig_exif.commands.exif",
+      "options": [
+        {
+          "flags": [
+            "--recursive",
+            "-r"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--in-place"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--keep-dates"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig exif strip",
+      "since": "",
+      "status": "stable",
+      "summary": "Write metadata-free copies (or clean in place). Never deletes the source.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [],
       "examples": [
         "navig explore"
@@ -36064,6 +39597,208 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "target",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig explore images convert"
+      ],
+      "handler": "images_convert_cmd",
+      "module": "navig_explore.commands.convert",
+      "options": [
+        {
+          "flags": [
+            "--to"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--resize"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--quality"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--strip-metadata"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig explore images convert",
+      "since": "",
+      "status": "stable",
+      "summary": "Write converted copies; metadata is kept unless --strip-metadata.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "target",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig explore images optimize"
+      ],
+      "handler": "images_optimize_cmd",
+      "module": "navig_explore.commands.convert",
+      "options": [
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig explore images optimize",
+      "since": "",
+      "status": "stable",
+      "summary": "Write smaller copies with identical pixels and metadata.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "target",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig explore integrity repair"
+      ],
+      "handler": "integrity_repair_cmd",
+      "module": "navig_explore.commands.integrity",
+      "options": [
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--state"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig explore integrity repair",
+      "since": "",
+      "status": "stable",
+      "summary": "Recover embedded JPEGs, fused videos and wrong extensions as copies; originals are only read.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "target",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig explore integrity scan"
+      ],
+      "handler": "integrity_scan_cmd",
+      "module": "navig_explore.commands.integrity",
+      "options": [
+        {
+          "flags": [
+            "--full"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--type"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--state"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--rescan"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--workers"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig explore integrity scan",
+      "since": "",
+      "status": "stable",
+      "summary": "Check photos and videos. Exit 1 when something is damaged. Read-only apart from the resume log.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "folder",
           "required": true,
           "variadic": false
@@ -36086,6 +39821,46 @@
       "since": "",
       "status": "stable",
       "summary": "\ud83c\udfac Merge an episode's clips into one lossless RAW file (MPEG-TS concat; skips corrupt clips).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "target",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig explore ocr"
+      ],
+      "handler": "ocr_cmd",
+      "module": "navig_explore.commands.convert",
+      "options": [
+        {
+          "flags": [
+            "--lang"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig explore ocr",
+      "since": "",
+      "status": "stable",
+      "summary": "\ud83d\udd24 Read the text in pictures with the local Tesseract.",
       "tags": []
     },
     {
@@ -36127,6 +39902,118 @@
       "since": "",
       "status": "stable",
       "summary": "\ud83d\udd0e Browse & organize a folder in the local web UI (the default for `navig explore <folder>`).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "source",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig explore pdf compress"
+      ],
+      "handler": "pdf_compress_cmd",
+      "module": "navig_explore.commands.convert",
+      "options": [
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig explore pdf compress",
+      "since": "",
+      "status": "stable",
+      "summary": "Lossless compression into a new file; nothing is written when it would not shrink.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "target",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig explore pdf from-images"
+      ],
+      "handler": "pdf_from_images_cmd",
+      "module": "navig_explore.commands.convert",
+      "options": [
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig explore pdf from-images",
+      "since": "",
+      "status": "stable",
+      "summary": "One page per image, natural name order.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "inputs",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig explore pdf merge"
+      ],
+      "handler": "pdf_merge_cmd",
+      "module": "navig_explore.commands.convert",
+      "options": [
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig explore pdf merge",
+      "since": "",
+      "status": "stable",
+      "summary": "Join PDFs in natural name order.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "source",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig explore pdf split"
+      ],
+      "handler": "pdf_split_cmd",
+      "module": "navig_explore.commands.convert",
+      "options": [
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig explore pdf split",
+      "since": "",
+      "status": "stable",
+      "summary": "One PDF per page.",
       "tags": []
     },
     {
@@ -41839,6 +45726,128 @@
       "since": "",
       "status": "stable",
       "summary": "Print one template: source, prompt, motion (side effects), layout.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "paths",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig generate symmetry"
+      ],
+      "handler": "generate_symmetry",
+      "module": "navig_generate.commands.lab",
+      "options": [
+        {
+          "flags": [
+            "--effect",
+            "-e"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--variants",
+            "-n"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--seed"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--at"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--angle"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--zoom"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--slide"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--count",
+            "-c"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--side"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--size"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--shape"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--png"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--sheet/--no-sheet"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--list"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig generate symmetry",
+      "since": "",
+      "status": "stable",
+      "summary": "\ud83e\ude9e Symmetrical pictures from your photos: mirrors, kaleidoscopes, planets, tunnels. Local.",
       "tags": []
     },
     {
@@ -48185,6 +52194,58 @@
     },
     {
       "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig home census"
+      ],
+      "handler": "census_cmd",
+      "module": "navig_home.commands.census",
+      "options": [
+        {
+          "flags": [
+            "--curated"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--router/--no-router"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--live"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--new"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--url"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig home census",
+      "since": "",
+      "status": "stable",
+      "summary": "Every device: inventory, router leases and ARP merged into one table.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [
         {
           "name": "device",
@@ -48219,6 +52280,98 @@
       "since": "",
       "status": "stable",
       "summary": "Set one climate field: temp <n>, mode <m>, fan <f>.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "brand",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig home connect"
+      ],
+      "handler": "connect_cmd",
+      "module": "navig_home.commands.connect",
+      "options": [
+        {
+          "flags": [
+            "--email"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--region"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--country"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--domain"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--forget"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig home connect",
+      "since": "",
+      "status": "stable",
+      "summary": "Connect a brand and add its devices. Secrets are asked for, never typed as options.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig home find"
+      ],
+      "handler": "find_cmd",
+      "module": "navig_home.commands.find",
+      "options": [
+        {
+          "flags": [
+            "--auto/--no-auto"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--all"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig home find",
+      "since": "",
+      "status": "stable",
+      "summary": "Find home devices on every network this machine is on, and add the ready ones.",
       "tags": []
     },
     {
@@ -48883,6 +53036,74 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig home router status"
+      ],
+      "handler": "status_cmd",
+      "module": "navig_home.commands.router",
+      "options": [
+        {
+          "flags": [
+            "--url"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig home router status",
+      "since": "",
+      "status": "stable",
+      "summary": "Router model, firmware, uptime and internet link.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig home router wifi-key"
+      ],
+      "handler": "wifi_key_cmd",
+      "module": "navig_home.commands.router",
+      "options": [
+        {
+          "flags": [
+            "--url"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--network"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--reveal"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig home router wifi-key",
+      "since": "",
+      "status": "stable",
+      "summary": "Your own router's Wi-Fi keys, masked unless --reveal.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig home scan"
       ],
       "handler": "scan",
@@ -48945,7 +53166,7 @@
       "path": "navig home scene list",
       "since": "",
       "status": "stable",
-      "summary": "Scenes defined in ~/.navig/home/scenes.yaml.",
+      "summary": "Your scenes, and the ready-made ones for your devices.",
       "tags": []
     },
     {
@@ -49405,6 +53626,52 @@
     },
     {
       "aliases": [],
+      "arguments": [
+        {
+          "name": "ip",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig home why"
+      ],
+      "handler": "why_cmd",
+      "module": "navig_home.commands.census",
+      "options": [
+        {
+          "flags": [
+            "--curated"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--router/--no-router"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--url"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig home why",
+      "since": "",
+      "status": "stable",
+      "summary": "What each source says about one address.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [],
       "examples": [
         "navig home wifi adapters"
@@ -49617,6 +53884,160 @@
       "since": "",
       "status": "stable",
       "summary": "Classify nearby devices from probe/beacon IEs with tshark (evidence + confidence).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig home wifi guest devices"
+      ],
+      "handler": "devices_cmd",
+      "module": "navig_home.commands.guest",
+      "options": [
+        {
+          "flags": [
+            "--host"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--address"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--vif"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig home wifi guest devices",
+      "since": "",
+      "status": "stable",
+      "summary": "Ping-sweep the attached guest subnet: address, MAC, vendor, name.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig home wifi guest down"
+      ],
+      "handler": "down_cmd",
+      "module": "navig_home.commands.guest",
+      "options": [
+        {
+          "flags": [
+            "--host"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--vif"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig home wifi guest down",
+      "since": "",
+      "status": "stable",
+      "summary": "Remove the guest interface, its firewall rules and its boot service from the host.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig home wifi guest status"
+      ],
+      "handler": "status_cmd",
+      "module": "navig_home.commands.guest",
+      "options": [
+        {
+          "flags": [
+            "--host"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--vif"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig home wifi guest status",
+      "since": "",
+      "status": "stable",
+      "summary": "Is the guest interface attached, firewalled and kept across reboots?",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig home wifi guest up"
+      ],
+      "handler": "up_cmd",
+      "module": "navig_home.commands.guest",
+      "options": [
+        {
+          "flags": [
+            "--host"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--ssid"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--psk-file"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--address"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--vif"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--persist"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig home wifi guest up",
+      "since": "",
+      "status": "stable",
+      "summary": "Attach the interface, firewalled; the host's default route is not changed.",
       "tags": []
     },
     {
@@ -53154,6 +57575,42 @@
     },
     {
       "aliases": [],
+      "arguments": [
+        {
+          "name": "action",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig ios devmode"
+      ],
+      "handler": "cmd_ios_devmode",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig ios devmode",
+      "since": "",
+      "status": "stable",
+      "summary": "Developer Mode: show it, or enable it (enabling reboots the device).",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [],
       "examples": [
         "navig ios dfu"
@@ -53173,6 +57630,70 @@
       "since": "",
       "status": "stable",
       "summary": "Guide entering DFU mode (button timing is physical \u2014 can't be automated).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig ios health"
+      ],
+      "handler": "cmd_ios_health",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig ios health",
+      "since": "",
+      "status": "stable",
+      "summary": "Battery wear: cycles, design vs full-charge capacity, health %.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig ios info"
+      ],
+      "handler": "cmd_ios_info",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--reveal"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig ios info",
+      "since": "",
+      "status": "stable",
+      "summary": "Your paired iPhone/iPad: model, iOS build, activation (identifiers masked).",
       "tags": []
     },
     {
@@ -53285,12 +57806,31 @@
             "-u"
           ],
           "takes_value": true
+        },
+        {
+          "flags": [
+            "--seconds"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--lines",
+            "-n"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--match"
+          ],
+          "takes_value": true
         }
       ],
       "path": "navig ios syslog",
       "since": "",
       "status": "stable",
-      "summary": "Stream live iOS syslog (Ctrl-C to stop).",
+      "summary": "Stream live iOS syslog, or capture a bounded slice with --seconds.",
       "tags": []
     },
     {
@@ -53553,6 +58093,1204 @@
       "since": "",
       "status": "stable",
       "summary": "Kill processes by group, by name, or by exact PID (cross-platform).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks"
+      ],
+      "handler": "_main",
+      "module": "navig_leaks.commands.leaks",
+      "options": [],
+      "path": "navig leaks",
+      "since": "",
+      "status": "stable",
+      "summary": "Run navig leaks",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "paths",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig leaks add"
+      ],
+      "handler": "cmd_add",
+      "module": "navig_leaks.commands.ingest_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--source-name"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--type"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--country"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--language"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--vendor"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--tags"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--date"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--workers"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--resume"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--limit-bytes"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit-depth"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--no-evidence"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--archive-password-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--quiet"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks add",
+      "since": "",
+      "status": "stable",
+      "summary": "Import files, archives or whole directories into the encrypted corpus.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "dest",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig leaks backup"
+      ],
+      "handler": "cmd_backup",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks backup",
+      "since": "",
+      "status": "stable",
+      "summary": "Consistent, encrypted, verified copy of the container (VACUUM INTO).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks check"
+      ],
+      "handler": "cmd_check",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--email"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--email-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--username"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--domain"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--password-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--hash-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks check",
+      "since": "",
+      "status": "stable",
+      "summary": "Is this identity, domain or credential present \u2014 and how exposed is it?",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks compact"
+      ],
+      "handler": "cmd_compact",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--vacuum/--no-vacuum"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--bloom/--no-bloom"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks compact",
+      "since": "",
+      "status": "stable",
+      "summary": "Recompress, vacuum, rebuild the Bloom filter \u2014 then prove the data is equivalent.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks doctor"
+      ],
+      "handler": "cmd_doctor",
+      "module": "navig_leaks.commands.maint",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks doctor",
+      "since": "",
+      "status": "stable",
+      "summary": "Diagnose driver, cipher, key sources, permissions, archive backends, config.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks exposure"
+      ],
+      "handler": "cmd_exposure",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--domain"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--country"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--scope"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks exposure",
+      "since": "",
+      "status": "stable",
+      "summary": "Aggregated defensive intelligence: counts, reuse, timeline, remediation order.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks init"
+      ],
+      "handler": "cmd_init",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--generate-passphrase"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--kdf"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks init",
+      "since": "",
+      "status": "stable",
+      "summary": "Create a new encrypted container and apply the schema.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks jobs list"
+      ],
+      "handler": "cmd_jobs_list",
+      "module": "navig_leaks.commands.ingest_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--status"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks jobs list",
+      "since": "",
+      "status": "stable",
+      "summary": "Every import job with its progress and failure reason.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "job-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig leaks jobs resume"
+      ],
+      "handler": "cmd_jobs_resume",
+      "module": "navig_leaks.commands.ingest_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks jobs resume",
+      "since": "",
+      "status": "stable",
+      "summary": "Resume an interrupted job from its last verified checkpoint.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "job-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig leaks jobs show"
+      ],
+      "handler": "cmd_jobs_show",
+      "module": "navig_leaks.commands.ingest_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks jobs show",
+      "since": "",
+      "status": "stable",
+      "summary": "One job: its counters and its checkpoints.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks key rotate"
+      ],
+      "handler": "cmd_key_rotate",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--new-passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks key rotate",
+      "since": "",
+      "status": "stable",
+      "summary": "Rekey the container. Separate from `lock`: the key itself changes.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks lock"
+      ],
+      "handler": "cmd_lock",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--keep-stored-key"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks lock",
+      "since": "",
+      "status": "stable",
+      "summary": "Close the container cleanly and (by default) forget its key.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks rebuild-bloom"
+      ],
+      "handler": "cmd_rebuild_bloom",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--bits-per-item"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks rebuild-bloom",
+      "since": "",
+      "status": "stable",
+      "summary": "Build the persistent Bloom filter used for fast negative lookups.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks report"
+      ],
+      "handler": "cmd_report",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--domain"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--country"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--scope"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--summary"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--format"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--redacted/--no-redacted"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--force"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks report",
+      "since": "",
+      "status": "stable",
+      "summary": "Write a redacted report for a client, an incident, or the record.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "query",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig leaks search"
+      ],
+      "handler": "cmd_search",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--field"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--offset"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--reveal"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--explain"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--jsonl"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--csv"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--md"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks search",
+      "since": "",
+      "status": "stable",
+      "summary": "Structured search over the indexed corpus. Every term is a bound parameter.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "source-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig leaks sources classify"
+      ],
+      "handler": "cmd_sources_classify",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks sources classify",
+      "since": "",
+      "status": "stable",
+      "summary": "Show why a source was classified the way it was (recorded evidence).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks sources list"
+      ],
+      "handler": "cmd_sources_list",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--type"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--country"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--status"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--tag"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks sources list",
+      "since": "",
+      "status": "stable",
+      "summary": "The breach library, filtered.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "source-id",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig leaks sources show"
+      ],
+      "handler": "cmd_sources_show",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks sources show",
+      "since": "",
+      "status": "stable",
+      "summary": "One source: classification, confidence, evidence, tags, counts.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "source-id",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "tag",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig leaks sources tag"
+      ],
+      "handler": "cmd_sources_tag",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--remove"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks sources tag",
+      "since": "",
+      "status": "stable",
+      "summary": "Add or remove a manual tag on a source. Manual tags win over auto-classification.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks stats"
+      ],
+      "handler": "cmd_stats",
+      "module": "navig_leaks.commands.query_cmd",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks stats",
+      "since": "",
+      "status": "stable",
+      "summary": "Corpus statistics: what was imported, what it contains, how it is classified.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks status"
+      ],
+      "handler": "cmd_status",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks status",
+      "since": "",
+      "status": "stable",
+      "summary": "Container status: location, encryption, counts, storage, last import.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks unlock"
+      ],
+      "handler": "cmd_unlock",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--store"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks unlock",
+      "since": "",
+      "status": "stable",
+      "summary": "Verify a passphrase and (optionally) store it for later commands.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig leaks verify"
+      ],
+      "handler": "cmd_verify",
+      "module": "navig_leaks.commands.db",
+      "options": [
+        {
+          "flags": [
+            "--db"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--passphrase-stdin"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--deep"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig leaks verify",
+      "since": "",
+      "status": "stable",
+      "summary": "Encrypted-DB integrity, referential integrity, FTS consistency, sidecars.",
       "tags": []
     },
     {
@@ -54267,6 +60005,183 @@
       "since": "",
       "status": "stable",
       "summary": "Compare the deployed edge to the version bundled in this navig release.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "level",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "mac",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig lights ble brightness"
+      ],
+      "handler": "brightness_cmd",
+      "module": "navig_lights.commands.ble",
+      "options": [
+        {
+          "flags": [
+            "--host"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--type"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig lights ble brightness",
+      "since": "",
+      "status": "stable",
+      "summary": "Send the brightness frame (the scale varies between models).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "mac",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig lights ble off"
+      ],
+      "handler": "off_cmd",
+      "module": "navig_lights.commands.ble",
+      "options": [
+        {
+          "flags": [
+            "--host"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--type"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig lights ble off",
+      "since": "",
+      "status": "stable",
+      "summary": "Send the power-off frame.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "mac",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig lights ble on"
+      ],
+      "handler": "on_cmd",
+      "module": "navig_lights.commands.ble",
+      "options": [
+        {
+          "flags": [
+            "--host"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--type"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig lights ble on",
+      "since": "",
+      "status": "stable",
+      "summary": "Send the power-on frame.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig lights ble scan"
+      ],
+      "handler": "scan_cmd",
+      "module": "navig_lights.commands.ble",
+      "options": [
+        {
+          "flags": [
+            "--host"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--seconds"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig lights ble scan",
+      "since": "",
+      "status": "stable",
+      "summary": "Bluetooth LE devices the host can hear.",
       "tags": []
     },
     {
@@ -58538,6 +64453,77 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "level",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile android brightness"
+      ],
+      "handler": "cmd_android_brightness",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile android brightness",
+      "since": "",
+      "status": "stable",
+      "summary": "Read or set the panel brightness setting (no effect on a TV's HDMI output).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "package",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile android clear"
+      ],
+      "handler": "cmd_android_clear",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile android clear",
+      "since": "",
+      "status": "stable",
+      "summary": "Erase one app's data and cache (pm clear) \u2014 sign-ins and settings are lost.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "address",
           "required": true,
           "variadic": false
@@ -58589,7 +64575,7 @@
       "arguments": [
         {
           "name": "packages",
-          "required": true,
+          "required": false,
           "variadic": true
         }
       ],
@@ -58609,6 +64595,19 @@
         {
           "flags": [
             "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--from"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
           ],
           "takes_value": false
         }
@@ -58689,7 +64688,7 @@
       "arguments": [
         {
           "name": "packages",
-          "required": true,
+          "required": false,
           "variadic": true
         }
       ],
@@ -58709,6 +64708,19 @@
         {
           "flags": [
             "--json"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--from"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
           ],
           "takes_value": false
         }
@@ -59179,6 +65191,35 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig mobile android tcpip"
+      ],
+      "handler": "cmd_android_tcpip",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--port"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig mobile android tcpip",
+      "since": "",
+      "status": "stable",
+      "summary": "Switch a USB-connected device to wireless ADB and connect to it.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig mobile android wake"
       ],
       "handler": "cmd_android_wake",
@@ -59249,6 +65290,12 @@
             "--json"
           ],
           "takes_value": false
+        },
+        {
+          "flags": [
+            "--filter"
+          ],
+          "takes_value": true
         }
       ],
       "path": "navig mobile apps",
@@ -59731,6 +65778,42 @@
     },
     {
       "aliases": [],
+      "arguments": [
+        {
+          "name": "action",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig mobile ios devmode"
+      ],
+      "handler": "cmd_ios_devmode",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile ios devmode",
+      "since": "",
+      "status": "stable",
+      "summary": "Developer Mode: show it, or enable it (enabling reboots the device).",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [],
       "examples": [
         "navig mobile ios dfu"
@@ -59750,6 +65833,70 @@
       "since": "",
       "status": "stable",
       "summary": "Guide entering DFU mode (button timing is physical \u2014 can't be automated).",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig mobile ios health"
+      ],
+      "handler": "cmd_ios_health",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile ios health",
+      "since": "",
+      "status": "stable",
+      "summary": "Battery wear: cycles, design vs full-charge capacity, health %.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig mobile ios info"
+      ],
+      "handler": "cmd_ios_info",
+      "module": "navig_mobile.commands.mobile",
+      "options": [
+        {
+          "flags": [
+            "--udid",
+            "-u"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--reveal"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mobile ios info",
+      "since": "",
+      "status": "stable",
+      "summary": "Your paired iPhone/iPad: model, iOS build, activation (identifiers masked).",
       "tags": []
     },
     {
@@ -59862,12 +66009,31 @@
             "-u"
           ],
           "takes_value": true
+        },
+        {
+          "flags": [
+            "--seconds"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--lines",
+            "-n"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--match"
+          ],
+          "takes_value": true
         }
       ],
       "path": "navig mobile ios syslog",
       "since": "",
       "status": "stable",
-      "summary": "Stream live iOS syslog (Ctrl-C to stop).",
+      "summary": "Stream live iOS syslog, or capture a bounded slice with --seconds.",
       "tags": []
     },
     {
@@ -62410,6 +68576,58 @@
     },
     {
       "aliases": [],
+      "arguments": [
+        {
+          "name": "queries",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig mstore competitors"
+      ],
+      "handler": "competitors_verb",
+      "module": "navig_msstore",
+      "options": [
+        {
+          "flags": [
+            "--market"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--own"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--match"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mstore competitors",
+      "since": "",
+      "status": "stable",
+      "summary": "What the Store returns for a search: ratings, price, release date. Public pages only.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [],
       "examples": [
         "navig mstore configure"
@@ -62508,6 +68726,18 @@
             "--live"
           ],
           "takes_value": false
+        },
+        {
+          "flags": [
+            "--monthly"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--app"
+          ],
+          "takes_value": true
         }
       ],
       "path": "navig mstore funnel",
@@ -62529,6 +68759,71 @@
       "since": "",
       "status": "stable",
       "summary": "Explain how `navig mstore` relates to the menu and the block.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "app-ids",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig mstore listing audit"
+      ],
+      "handler": "listing_audit_verb",
+      "module": "navig_msstore",
+      "options": [
+        {
+          "flags": [
+            "--market"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--days",
+            "-d"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--check-shots"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--screenshots"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dark-limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--ledger"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mstore listing audit",
+      "since": "",
+      "status": "stable",
+      "summary": "Rank apps by the money a weak listing puts at stake. Reads public pages; changes nothing.",
       "tags": []
     },
     {
@@ -62579,6 +68874,40 @@
       "since": "",
       "status": "stable",
       "summary": "Build the MSIX by driving the app's scripts/create-msix.ps1.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "product-ids",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig mstore prices"
+      ],
+      "handler": "prices_verb",
+      "module": "navig_msstore",
+      "options": [
+        {
+          "flags": [
+            "--markets"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mstore prices",
+      "since": "",
+      "status": "stable",
+      "summary": "The price each market's buyers see, per product. Public pages only.",
       "tags": []
     },
     {
@@ -62746,6 +69075,89 @@
       "since": "",
       "status": "stable",
       "summary": "Show the current submission status via the Microsoft Store Developer CLI.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig mstore window"
+      ],
+      "handler": "window_verb",
+      "module": "navig_msstore",
+      "options": [
+        {
+          "flags": [
+            "--days",
+            "-d"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--app"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--installs"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--paid"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--label"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--set-baseline"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--baseline-file"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--ledger"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--live"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--power"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig mstore window",
+      "since": "",
+      "status": "stable",
+      "summary": "Conversion of a window against the recorded baseline, with a fixed verdict.",
       "tags": []
     },
     {
@@ -64811,6 +71223,46 @@
       "since": "",
       "status": "stable",
       "summary": "Send a Markdown file to NAVIG OS and Telegram; nothing opens on this screen.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig notify gate"
+      ],
+      "handler": "gate",
+      "module": "navig.commands.notify",
+      "options": [
+        {
+          "flags": [
+            "--min-sites"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--max-seconds"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--label"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig notify gate",
+      "since": "",
+      "status": "stable",
+      "summary": "Can a site outage be noticed and reported right now? Exit 1 when it cannot. Changes nothing.",
       "tags": []
     },
     {
@@ -69707,6 +76159,12 @@
         },
         {
           "flags": [
+            "--dir"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
             "--json"
           ],
           "takes_value": false
@@ -69881,6 +76339,115 @@
       "since": "",
       "status": "stable",
       "summary": "Execute the plan: copy, verify by hash, then quarantine the source.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig paperwork declarations"
+      ],
+      "handler": "cmd_declarations",
+      "module": "navig_cabinet.paperwork.commands.paperwork",
+      "options": [
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--since"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--month"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--send"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig paperwork declarations",
+      "since": "",
+      "status": "stable",
+      "summary": "Income declarations: what to declare to URSSAF, France Travail and CAF, checked against the bank.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "site",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "period",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig paperwork declared"
+      ],
+      "handler": "cmd_declared",
+      "module": "navig_cabinet.paperwork.commands.paperwork",
+      "options": [
+        {
+          "flags": [
+            "--amount"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--hours"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--receipt"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--note"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig paperwork declared",
+      "since": "",
+      "status": "stable",
+      "summary": "Record what you declared, so it is checked against the bank from now on. Submits nothing.",
       "tags": []
     },
     {
@@ -70223,6 +76790,76 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig paperwork spend"
+      ],
+      "handler": "cmd_spend",
+      "module": "navig_cabinet.paperwork.commands.paperwork",
+      "options": [
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--folder"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--by"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--vendor"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--year"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--files"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--ocr/--no-ocr"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig paperwork spend",
+      "since": "",
+      "status": "stable",
+      "summary": "Supplier-invoice totals by vendor and period. Reads only; writes nothing without --out.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig paperwork undo"
       ],
       "handler": "cmd_undo",
@@ -70257,6 +76894,34 @@
       "since": "",
       "status": "stable",
       "summary": "Reverse an apply, restoring every source from the quarantine.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig paperwork unpaid"
+      ],
+      "handler": "cmd_unpaid",
+      "module": "navig_cabinet.paperwork.commands.paperwork",
+      "options": [
+        {
+          "flags": [
+            "--space"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig paperwork unpaid",
+      "since": "",
+      "status": "stable",
+      "summary": "Invoices not recorded as paid, oldest first. Reads the register and changes nothing.",
       "tags": []
     },
     {
@@ -70902,6 +77567,53 @@
     },
     {
       "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig pentest leaks"
+      ],
+      "handler": "leaks",
+      "module": "navig_pentest.commands.pentest",
+      "options": [
+        {
+          "flags": [
+            "--query",
+            "-q"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--group"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--country"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig pentest leaks",
+      "since": "",
+      "status": "stable",
+      "summary": "Recent ransomware leak-site claims from the public ransomware.live feed.",
+      "tags": []
+    },
+    {
+      "aliases": [],
       "arguments": [
         {
           "name": "host",
@@ -70973,6 +77685,52 @@
       "since": "",
       "status": "stable",
       "summary": "Run nuclei template checks. GATED \u2014 requires an authorized engagement.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "query",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig pentest onion-search"
+      ],
+      "handler": "onion_search",
+      "module": "navig_pentest.commands.pentest",
+      "options": [
+        {
+          "flags": [
+            "--engine-url"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--ext"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig pentest onion-search",
+      "since": "",
+      "status": "stable",
+      "summary": "Text search on an onion index through local Tor. Lists links, opens none.",
       "tags": []
     },
     {
@@ -72635,6 +79393,12 @@
             "--no-send"
           ],
           "takes_value": false
+        },
+        {
+          "flags": [
+            "--language"
+          ],
+          "takes_value": true
         },
         {
           "flags": [
@@ -75503,6 +82267,435 @@
       "since": "",
       "status": "stable",
       "summary": "Test configured proactive sources.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig proc audit"
+      ],
+      "handler": "audit_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc audit",
+      "since": "",
+      "status": "stable",
+      "summary": "Unsigned processes, risky locations, listening ports, startup gaps.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig proc capture"
+      ],
+      "handler": "capture_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--path",
+            "-p"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--registry"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--duration",
+            "-d"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--interval",
+            "-i"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc capture",
+      "since": "",
+      "status": "stable",
+      "summary": "Live process, network, file and registry events \u2014 the Procmon replacement.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "before",
+          "required": true,
+          "variadic": false
+        },
+        {
+          "name": "after",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig proc diff"
+      ],
+      "handler": "diff_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc diff",
+      "since": "",
+      "status": "stable",
+      "summary": "What changed between two snapshots.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "target",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig proc explain"
+      ],
+      "handler": "explain_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc explain",
+      "since": "",
+      "status": "stable",
+      "summary": "Everything known about one process: path, chain, signature, connections.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig proc ports"
+      ],
+      "handler": "ports_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--listen",
+            "-l"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--pid"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc ports",
+      "since": "",
+      "status": "stable",
+      "summary": "Live TCP/UDP connections and the process that owns each.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig proc reap"
+      ],
+      "handler": "reap_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--match"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--min-age"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc reap",
+      "since": "",
+      "status": "stable",
+      "summary": "Stop leftover wrappers: matching processes with no child and no CPU activity.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig proc snapshot"
+      ],
+      "handler": "snapshot_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc snapshot",
+      "since": "",
+      "status": "stable",
+      "summary": "Write a diffable snapshot of processes, connections and startup.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig proc startup"
+      ],
+      "handler": "startup_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--tasks/--no-tasks"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--sign"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--unsigned"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc startup",
+      "since": "",
+      "status": "stable",
+      "summary": "Autostart inventory: Run keys, Startup folders, services, scheduled tasks.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig proc status"
+      ],
+      "handler": "status_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc status",
+      "since": "",
+      "status": "stable",
+      "summary": "Which collection backends are available on this machine.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig proc top"
+      ],
+      "handler": "top_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--sort",
+            "-s"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--limit",
+            "-n"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--tree",
+            "-t"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--sample"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc top",
+      "since": "",
+      "status": "stable",
+      "summary": "Process table with CPU, memory, threads and owner.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "program",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig proc trend"
+      ],
+      "handler": "trend_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--sample"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--hours"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--history"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc trend",
+      "since": "",
+      "status": "stable",
+      "summary": "What has been growing on this machine, and which program is doing it.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig proc watch"
+      ],
+      "handler": "watch_cmd",
+      "module": "navig_proc.commands.proc",
+      "options": [
+        {
+          "flags": [
+            "--duration",
+            "-d"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--interval",
+            "-i"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig proc watch",
+      "since": "",
+      "status": "stable",
+      "summary": "Live process + network activity (Procmon-lite, no file/registry).",
       "tags": []
     },
     {
@@ -79099,6 +86292,64 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "paths",
+          "required": false,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig repo maintain"
+      ],
+      "handler": "maintain_cmd",
+      "module": "navig.commands.repo",
+      "options": [
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--copy-to"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dest"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--keep"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--local-only"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig repo maintain",
+      "since": "",
+      "status": "stable",
+      "summary": "Bundle a repository, verify and copy the bundle, then compact it safely.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "slug",
           "required": true,
           "variadic": false
@@ -81321,7 +88572,7 @@
       "path": "navig server-template disable",
       "since": "",
       "status": "stable",
-      "summary": "Disable an template for a specific server.",
+      "summary": "Disable a template for a specific server.",
       "tags": []
     },
     {
@@ -81350,7 +88601,7 @@
       "path": "navig server-template enable",
       "since": "",
       "status": "stable",
-      "summary": "Enable an template for a specific server.",
+      "summary": "Enable a template for a specific server.",
       "tags": []
     },
     {
@@ -81386,7 +88637,7 @@
       "path": "navig server-template init",
       "since": "",
       "status": "stable",
-      "summary": "Manually initialize an template for a server.",
+      "summary": "Manually initialize a template for a server.",
       "tags": []
     },
     {
@@ -81906,6 +89157,57 @@
       "since": "",
       "status": "stable",
       "summary": "Every Claude Code session mounted in VS Code, with its working state.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "old",
+          "required": false,
+          "variadic": false
+        },
+        {
+          "name": "new",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig sessions repath"
+      ],
+      "handler": "repath_sessions",
+      "module": "navig_sessions.commands.sessions",
+      "options": [
+        {
+          "flags": [
+            "--map"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--live-files"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig sessions repath",
+      "since": "",
+      "status": "stable",
+      "summary": "Make AI chat history follow a project folder that moved.",
       "tags": []
     },
     {
@@ -84690,6 +91992,46 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "names",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig software remove"
+      ],
+      "handler": "_remove",
+      "module": "navig.commands.software_change",
+      "options": [
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--delete-leftovers"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig software remove",
+      "since": "",
+      "status": "stable",
+      "summary": "Uninstall programs silently. A name that fits several programs removes nothing.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "query",
           "required": true,
           "variadic": false
@@ -84705,6 +92047,40 @@
       "since": "",
       "status": "stable",
       "summary": "Search installed packages by name.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "name",
+          "required": false,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig software update"
+      ],
+      "handler": "_update",
+      "module": "navig.commands.software_change",
+      "options": [
+        {
+          "flags": [
+            "--all"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig software update",
+      "since": "",
+      "status": "stable",
+      "summary": "Upgrade through winget. Without --apply it lists the pending upgrades.",
       "tags": []
     },
     {
@@ -84828,6 +92204,18 @@
         {
           "flags": [
             "--published"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--contents"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--all"
           ],
           "takes_value": false
         }
@@ -85040,6 +92428,18 @@
         {
           "flags": [
             "--published"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--contents"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--all"
           ],
           "takes_value": false
         }
@@ -85661,6 +93061,54 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "query",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig space search"
+      ],
+      "handler": "space_search",
+      "module": "navig.commands.space_find",
+      "options": [
+        {
+          "flags": [
+            "--space",
+            "-s"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--projects"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--limit",
+            "-n"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig space search",
+      "since": "",
+      "status": "stable",
+      "summary": "Search the documents of every space at once, from anywhere.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "name",
           "required": true,
           "variadic": false
@@ -85676,6 +93124,64 @@
       "since": "",
       "status": "stable",
       "summary": "Activate a space \u2014 binds the agent's working directory to the workshop.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "space",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig space sync"
+      ],
+      "handler": "space_sync",
+      "module": "navig.commands.space_find",
+      "options": [
+        {
+          "flags": [
+            "--host"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--remote-path"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--prefer"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--allow-deletes"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig space sync",
+      "since": "",
+      "status": "stable",
+      "summary": "Sync a space both ways with the machine that owns it (over SSH).",
       "tags": []
     },
     {
@@ -87349,6 +94855,86 @@
       "aliases": [],
       "arguments": [],
       "examples": [
+        "navig system freeze arm"
+      ],
+      "handler": "arm_cmd",
+      "module": "navig.commands.freeze_cmd",
+      "options": [
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--undo"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--sensor-logs"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--show-script"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig system freeze arm",
+      "since": "",
+      "status": "stable",
+      "summary": "Make the next hard freeze diagnosable: keyboard crash dump plus capture at boot.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig system freeze capture"
+      ],
+      "handler": "capture_cmd",
+      "module": "navig.commands.freeze_cmd",
+      "options": [
+        {
+          "flags": [
+            "--out"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--sensor-logs"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--on-boot"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig system freeze capture",
+      "since": "",
+      "status": "stable",
+      "summary": "Write a report of shutdowns, hardware errors, dumps and recent system errors.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
         "navig system info"
       ],
       "handler": "system_info",
@@ -87358,6 +94944,295 @@
       "since": "",
       "status": "stable",
       "summary": "Show detailed system information.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig system junk"
+      ],
+      "handler": "junk",
+      "module": "navig.commands.system_tuneup",
+      "options": [
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig system junk",
+      "since": "",
+      "status": "stable",
+      "summary": "Measure temporary files and caches, and delete them with --apply.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig system perf"
+      ],
+      "handler": "look",
+      "module": "navig.commands.system_perf",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig system perf",
+      "since": "",
+      "status": "stable",
+      "summary": "Show the speed settings and what each one is now. Changes nothing.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig system perf apply"
+      ],
+      "handler": "apply",
+      "module": "navig.commands.system_perf",
+      "options": [
+        {
+          "flags": [
+            "--target",
+            "-t"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig system perf apply",
+      "since": "",
+      "status": "stable",
+      "summary": "Switch the speed settings on. The old values are kept for 'revert'.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig system perf revert"
+      ],
+      "handler": "revert",
+      "module": "navig.commands.system_perf",
+      "options": [
+        {
+          "flags": [
+            "--target",
+            "-t"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--dry-run"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig system perf revert",
+      "since": "",
+      "status": "stable",
+      "summary": "Put back exactly what 'apply' changed.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig system startup"
+      ],
+      "handler": "startup_default",
+      "module": "navig.commands.system_tuneup",
+      "options": [],
+      "path": "navig system startup",
+      "since": "",
+      "status": "stable",
+      "summary": "See and choose which programs start with Windows.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig system startup list"
+      ],
+      "handler": "startup_list",
+      "module": "navig.commands.system_tuneup",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig system startup list",
+      "since": "",
+      "status": "stable",
+      "summary": "List programs that start with Windows.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "names",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig system startup off"
+      ],
+      "handler": "startup_off",
+      "module": "navig.commands.system_tuneup",
+      "options": [],
+      "path": "navig system startup off",
+      "since": "",
+      "status": "stable",
+      "summary": "Stop programs from starting with Windows (undo with 'on').",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "names",
+          "required": true,
+          "variadic": true
+        }
+      ],
+      "examples": [
+        "navig system startup on"
+      ],
+      "handler": "startup_on",
+      "module": "navig.commands.system_tuneup",
+      "options": [],
+      "path": "navig system startup on",
+      "since": "",
+      "status": "stable",
+      "summary": "Let programs start with Windows again.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig system tuneup"
+      ],
+      "handler": "tuneup",
+      "module": "navig.commands.system_tuneup",
+      "options": [
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig system tuneup",
+      "since": "",
+      "status": "stable",
+      "summary": "Check this PC: memory, disk, updates, start-up programs and junk. Changes nothing.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [],
+      "examples": [
+        "navig system updates"
+      ],
+      "handler": "updates",
+      "module": "navig.commands.system_tuneup",
+      "options": [
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--only"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--skip"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--yes",
+            "-y"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig system updates",
+      "since": "",
+      "status": "stable",
+      "summary": "List programs with a newer version, and install them with --apply (Windows).",
       "tags": []
     },
     {
@@ -98150,6 +106025,47 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "file",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig video convert"
+      ],
+      "handler": "video_convert",
+      "module": "navig_video.commands.shrink",
+      "options": [
+        {
+          "flags": [
+            "--to"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--crf"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig video convert",
+      "since": "",
+      "status": "stable",
+      "summary": "Write a copy in another container; the source is left alone.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "edl",
           "required": true,
           "variadic": false
@@ -98560,6 +106476,102 @@
       "aliases": [],
       "arguments": [
         {
+          "name": "target",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig video shrink"
+      ],
+      "handler": "video_shrink",
+      "module": "navig_video.commands.shrink",
+      "options": [
+        {
+          "flags": [
+            "--apply"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--replace"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--trash"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--quality",
+            "-q"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--encoder"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--preset"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--min-mb"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--min-mbps"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--allow-drop"
+          ],
+          "takes_value": false
+        },
+        {
+          "flags": [
+            "--limit"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--json"
+          ],
+          "takes_value": false
+        }
+      ],
+      "path": "navig video shrink",
+      "since": "",
+      "status": "stable",
+      "summary": "\ud83d\udddc Re-encode to HEVC when it saves space; duration, streams and a full decode are checked.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
           "name": "video",
           "required": true,
           "variadic": false
@@ -98716,6 +106728,41 @@
       "since": "",
       "status": "stable",
       "summary": "\ud83c\udf99 One take \u2192 every network \u00d7 language: words, translation, voice, look, captions, variants.",
+      "tags": []
+    },
+    {
+      "aliases": [],
+      "arguments": [
+        {
+          "name": "file",
+          "required": true,
+          "variadic": false
+        }
+      ],
+      "examples": [
+        "navig video thumb"
+      ],
+      "handler": "video_thumb",
+      "module": "navig_video.commands.shrink",
+      "options": [
+        {
+          "flags": [
+            "--at"
+          ],
+          "takes_value": true
+        },
+        {
+          "flags": [
+            "--out",
+            "-o"
+          ],
+          "takes_value": true
+        }
+      ],
+      "path": "navig video thumb",
+      "since": "",
+      "status": "stable",
+      "summary": "Grab one frame as a JPEG.",
       "tags": []
     },
     {
@@ -101067,7 +109114,7 @@
       "tags": []
     }
   ],
-  "generated_at": "2026-12-27T20:40:55.042370+00:00",
+  "generated_at": "2026-12-29T22:01:08.189753+00:00",
   "groups": {
     "action": "Manage quick actions (stored shortcuts)",
     "agent": "Manage autonomous agent mode",
@@ -101118,6 +109165,7 @@
     "cost": "Show LLM token usage and USD cost for the current and past sessions.",
     "crash": "Manage crash reports and logs",
     "creative": "Proactive capability intelligence \u2014 discover, propose, build, publish.",
+    "credsearch": "DEPRECATED \u2014 use `navig leaks` instead.",
     "cron": "Persistent job scheduling",
     "db": "Database operations (query, backup, restore, list, shell)",
     "debrief": "Turn work into a visual presentation \u2014 bare `navig debrief` presents the last session, `--plan` presents a proposal; build/list/open/shot keep the technical report.",
@@ -101133,18 +109181,22 @@
     "devhost": "\ud83c\udf10 Dev Host: local .test domains with trusted HTTPS for any dev server.",
     "devnet": "Developer/ops network inspection: DNS, WHOIS, SSL certificate lookups.",
     "discord": "Discord account manager \u2014 your servers, channels, roles and members",
+    "disk": "Plain-language drive health: disks, volumes, free space and SMART.",
     "dispatch": "Multi-network message dispatch",
+    "display": "Monitor brightness \u2014 read, set, dim, brighten and restore physical backlights.",
     "distribution": "Distribution: projects, channels, campaigns, content, approvals and the journal.",
     "do": "Ask the AI to do a task in your browser, e.g. navig do \"open gmail and email bob@x.com\".",
     "dock": "NAVIG Dock \u2014 let AI agents use your own browser (pairing and status).",
     "docker": "Docker container management",
     "doctor": "Run NAVIG self-diagnostics and report installation health.",
+    "domain-audit": "\ud83c\udf10 Domain Audit: passive external security audit \u2014 WHOIS/RDAP concealment, DNS posture (DNSSEC \u00b7 CAA \u00b7 wildcard), TLS metadata, email authentication, reputation and a reproducible 0-100 scam-risk score. Stored per domain, re-readable without network.",
     "download": "\ud83c\udfb5 TikTok \u2014 download (videos/profiles/images), metadata + AI briefings",
     "ebay": "\ud83d\uded2 eBay: draft \u00b7 publish \u00b7 price \u00b7 orders (official Sell APIs, vault-wired)",
     "email": "\ud83d\udce7 Gmail mailroom: list/search/read, labels, rules \u2192 watch, stats, digests, spam-reply ledger. Local-first; models only on explicit opt-in.",
     "endpoints": "One queryable model of every controllable thing (projection of the home inventory).",
     "eval": "Evaluate Python expressions in the NAVIG context",
     "evolve": "Auto-evolve skills, workflows, and more",
+    "exif": "View, edit, copy, export & erase photo/document metadata \u2014 Exif Pilot + ExifEraser, clean-room and local-only.",
     "explore": "\ud83d\udd0e Universal explorer for ANY folder \u2014 filter by type, preview, organize, extract, delete.",
     "facebook": "\ud83d\udcd8 Manage a Facebook Page \u2014 backup / edit / delete photos + page info",
     "file": "File operations (upload, download, list, edit, remove)",
@@ -101174,6 +109226,7 @@
     "instructions": "Audit the instruction set a Claude session loads (budget, duplicates, links)",
     "ios": "\ud83c\udf4e iOS-only ops (crash logs, syslog, DFU/recovery, instruments\u2026).",
     "kg": "Knowledge graph \u2014 remember facts, routines, and habits",
+    "leaks": "\ud83d\udd13  NAVIG LEAKS \u2014 encrypted breach intelligence (offline, keyed, redacted by default)",
     "ledger": "Operations ledger \u2014 tamper-evident hash chain: verify + show",
     "lens": "Manage Lenses \u2014 Tampermonkey-compatible scripts that augment websites in every NAVIG browser.",
     "license": "Show, paste, or remove the NAVIG Deck license.",
@@ -101219,6 +109272,7 @@
     "preset": "Reusable presets for Text, Image, Audio and Video: list, apply, create, share",
     "presets": "Reusable presets for Text, Image, Audio and Video: list, apply, create, share",
     "proactive": "Proactive assistance (calendar, email)",
+    "proc": "Inspect processes, ports, startup and live file/registry/network events \u2014 local-only.",
     "profile": "Operating profiles: node | builder | operator | architect",
     "project": "Projects \u2014 every folder with .navig/: plans, todos, scripts, context.",
     "prompts": "Your prompt library: import, find, fill, copy and manage prompts",
@@ -101245,7 +109299,7 @@
     "signing": "Read-only Windows signing inspection; signing delegates to the project's own policy.",
     "skill": "Manage AI skill definitions",
     "social": "\ud83d\udd17 Connect social accounts (LinkedIn \u00b7 YouTube \u00b7 Threads \u00b7 Pinterest \u00b7 Meta \u00b7 dev.to)",
-    "software": "Local software package management (list, search)",
+    "software": "Installed software: list, search, remove, update",
     "space": "Manage NAVIG spaces (multi-context environments).",
     "stack": "Manage the local NAVIG infrastructure stack (Postgres, Redis, Ollama)",
     "stats": "Show anonymous NAVIG install statistics.",
@@ -101282,5 +109336,5 @@
     "wut": "Show what NAVIG thinks is happening (context snapshot)"
   },
   "schema_version": "1.0.0",
-  "total": 2890
+  "total": 3077
 }

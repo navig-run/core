@@ -11,8 +11,10 @@ import sys as _sys
 try:
     import navig_browser.commands.cdp as _impl
 except ImportError as exc:  # pragma: no cover - exercised only on a broken install
-    raise ImportError(
-        "`navig cdp` requires the navig-browser package. Install it with: pip install navig-browser"
-    ) from exc
+    from navig.plugins.require import command_import_error as _command_import_error
+
+    raise _command_import_error(
+        exc, plugin="navig-browser", module="navig_browser.commands.cdp", capability="`navig cdp`"
+    )
 
 _sys.modules[__name__] = _impl

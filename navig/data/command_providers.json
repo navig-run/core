@@ -86,6 +86,9 @@
       "pip": "navig-pipeline",
       "description": "Content production — script, narrate, cut and package reels and episodes"
     },
+    "credsearch": {
+      "alias_of": "leaks"
+    },
     "ct": {
       "plugin": "navig-contacts",
       "module": null,
@@ -128,6 +131,18 @@
       "pip": "navig-devnet",
       "description": "Developer/ops network inspection: DNS/WHOIS/SSL lookups and an SSRF-guarded HTTP repeater — its own navig-devnet command, and `navig devnet` inside navig."
     },
+    "disk": {
+      "plugin": "navig-disk",
+      "module": "disk",
+      "pip": "navig-disk",
+      "description": "Drive health — disks, volumes, free space and SMART with a verdict (read-only)"
+    },
+    "display": {
+      "plugin": "navig-display",
+      "module": "display",
+      "pip": "navig-display",
+      "description": "Monitor brightness — list, set, dim, brighten and restore (DDC/CI, Windows)"
+    },
     "distribution": {
       "plugin": "navig-distribution",
       "module": null,
@@ -136,6 +151,12 @@
     },
     "dl": {
       "alias_of": "download"
+    },
+    "domain-audit": {
+      "plugin": "navig-domain-audit",
+      "module": "domain_audit",
+      "pip": "navig-domain-audit",
+      "description": "Passive external audit of a domain with a reproducible scam-risk score"
     },
     "download": {
       "plugin": "navig-download",
@@ -154,6 +175,12 @@
       "module": "email",
       "pip": "navig-email",
       "description": "Email triage & sending"
+    },
+    "exif": {
+      "plugin": "navig-exif",
+      "module": "exif",
+      "pip": "navig-exif",
+      "description": "View, edit and erase photo/document metadata before sharing"
     },
     "explore": {
       "plugin": "navig-explore",
@@ -205,6 +232,12 @@
       "module": null,
       "pip": "navig-mobile",
       "description": "NAVIG Mobile — pro-grade Android + iOS device operations: connect, device info, apps, file pull, screenshots, backups, plus forensics / spyware-scan / root-jailbreak assist / OSINT, and app UI automation (a11y snapshots, tap/fill, `ui assert` machine checks, evidence capture). Wired into `navig mobile` (+ `navig android` / `navig ios`). A first-party navig plugin (free, toggleable)."
+    },
+    "leaks": {
+      "plugin": "navig-leaks",
+      "module": "leaks",
+      "pip": "navig-leaks",
+      "description": "Encrypted offline index of local breach corpora with redacted exposure reports"
     },
     "lights": {
       "plugin": "navig-lights",
@@ -268,6 +301,12 @@
     },
     "pipeline": {
       "alias_of": "content"
+    },
+    "proc": {
+      "plugin": "navig-proc",
+      "module": "proc",
+      "pip": "navig-proc",
+      "description": "Machine monitor — processes, ports, startup items, snapshots and live events"
     },
     "r2": {
       "plugin": "navig-r2",

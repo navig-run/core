@@ -364,6 +364,49 @@ def types(
     )
 
 
+@notify_app.command("gate")
+def gate(
+    min_sites: int = typer.Option(1, "--min-sites", min=1, help="Sites that must be probed."),
+    max_seconds: int = typer.Option(300, "--max-seconds", min=10, help="Longest acceptable poll interval."),
+    label: str = typer.Option("", "--label", help="Customer or project this check is for."),
+    json_out: bool = typer.Option(False, "--json", help="Print the checks as JSON."),
+) -> None:
+    """Can a site outage be noticed and reported right now? Exit 1 when it cannot. Changes nothing."""
+    from navig.notify.gate import run_checks
+
+    checks = run_checks(min_sites=min_sites, max_seconds=max_seconds)
+    open_gate = not any(c.status == "fail" for c in checks)
+    if json_out:
+        import json  # noqa: PLC0415
+        from dataclasses import asdict  # noqa: PLC0415
+
+        print(json.dumps({"label": label, "open": open_gate, "checks": [asdict(c) for c in checks]}))
+    else:
+        from rich.markup import escape  # noqa: PLC0415
+
+        from navig.console_helper import Table  # noqa: PLC0415
+
+        marks = {"pass": "[green]● pass[/green]", "warn": "[yellow]⚠ unproven[/yellow]", "fail": "[red]✗ fail[/red]"}
+        table = Table(box=None, show_header=True, padding=(0, 2))
+        table.add_column("Check", no_wrap=True)
+        table.add_column("Result", no_wrap=True)
+        table.add_column("Detail")
+        for check in checks:
+            table.add_row(escape(check.name), marks[check.status], escape(check.detail))
+        ch.console.print(table)
+        for check in checks:
+            if check.status != "pass" and check.fix:
+                ch.dim(f"{check.name}: {check.fix}")
+        who = f" [{label}]" if label else ""
+        if open_gate:
+            ch.success(escape(f"Gate open{who}: these sites are watched and an alert has a way out."))
+        else:
+            ch.error(escape(f"Gate closed{who}: fix the failed checks before promising monitoring."))
+        ch.dim("Probe settings and delivery records are read from this machine.")
+    if not open_gate:
+        raise typer.Exit(1)
+
+
 route_app = typer.Typer(
     name="route",
     help="Send a notification type to its own Telegram chat, and set whether it rings",

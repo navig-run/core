@@ -174,8 +174,20 @@ def test_update_card_edits_the_same_message_in_place():
     ]
 
 
-def test_close_card_collapses_to_one_line_and_drops_the_keyboard():
+def test_close_card_deletes_the_message():
     channel = FakeChannel()
+
+    assert asyncio.run(cards.close_card(42, 7, channel=channel))
+    assert channel.calls == [("deleteMessage", {"chat_id": 42, "message_id": 7})]
+
+
+def test_a_card_too_old_to_delete_collapses_to_one_line():
+    class Old(FakeChannel):
+        async def _api_call(self, method, payload):
+            result = await super()._api_call(method, payload)
+            return None if method == "deleteMessage" else result
+
+    channel = Old()
 
     assert asyncio.run(cards.close_card(42, 7, channel=channel))
     payload = channel.payload("editMessageText")
@@ -256,7 +268,7 @@ def test_a_crashing_handler_leaves_an_honest_card(monkeypatch):
     assert "did not work" in channel.payload("editMessageText")["text"]
 
 
-def test_close_collapses_without_calling_the_handler():
+def test_close_deletes_without_calling_the_handler():
     ran: list[Action] = []
 
     async def handler(action):
@@ -268,8 +280,7 @@ def test_close_collapses_without_calling_the_handler():
 
     assert asyncio.run(cards.dispatch(channel, _cq("cd:probe:close:k1"), "cd:probe:close:k1"))
     assert ran == []
-    assert channel.methods() == ["answerCallbackQuery", "editMessageText"]
-    assert channel.payload("editMessageText")["text"] == cards.CLOSED_TEXT
+    assert channel.methods() == ["answerCallbackQuery", "deleteMessage"]
 
 
 def test_a_double_tap_runs_the_handler_once():

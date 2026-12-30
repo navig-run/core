@@ -139,7 +139,7 @@ def show_template_config_cmd(template_name: str, options: dict[str, Any]):
 
 
 def enable_server_template_cmd(template_name: str, options: dict[str, Any]):
-    """Enable an template for a server."""
+    """Enable a template for a server."""
     from navig.cli.recovery import require_active_server  # noqa: PLC0415
     server = require_active_server(options, _cm())
 
@@ -153,7 +153,7 @@ def enable_server_template_cmd(template_name: str, options: dict[str, Any]):
 
 
 def disable_server_template_cmd(template_name: str, options: dict[str, Any]):
-    """Disable an template for a server."""
+    """Disable a template for a server."""
     from navig.cli.recovery import require_active_server  # noqa: PLC0415
     server = require_active_server(options, _cm())
 
@@ -226,7 +226,7 @@ def sync_template_cmd(template_name: str, options: dict[str, Any]):
 
 
 def init_template_cmd(template_name: str, options: dict[str, Any]):
-    """Manually initialize an template for a server."""
+    """Manually initialize a template for a server."""
     from navig.cli.recovery import require_active_server  # noqa: PLC0415
     server = require_active_server(options, _cm())
 
@@ -303,7 +303,7 @@ def server_template_enable_cmd(
         None, "--server", "-s", help="Server name (uses active if omitted)"
     ),
 ):
-    """Enable an template for a specific server."""
+    """Enable a template for a specific server."""
     ctx.obj["server"] = server
     enable_server_template_cmd(template_name, ctx.obj)
 
@@ -316,7 +316,7 @@ def server_template_disable_cmd(
         None, "--server", "-s", help="Server name (uses active if omitted)"
     ),
 ):
-    """Disable an template for a specific server."""
+    """Disable a template for a specific server."""
     ctx.obj["server"] = server
     disable_server_template_cmd(template_name, ctx.obj)
 
@@ -362,7 +362,7 @@ def server_template_init_cmd(
         False, "--enable", "-e", help="Enable template after initialization"
     ),
 ):
-    """Manually initialize an template for a server."""
+    """Manually initialize a template for a server."""
     ctx.obj["server"] = server
     ctx.obj["enable"] = enable
     init_template_cmd(template_name, ctx.obj)

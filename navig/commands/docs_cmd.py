@@ -146,13 +146,13 @@ def run_fetch(
     want_plain = plain or (ctx.obj and ctx.obj.get("raw"))
 
     try:
-        from navig.tools.web import web_fetch
+        from navig.tools.adaptive_read import fetch
 
         if not want_json:
             console.print(f"[dim]Fetching {url}...[/dim]")
 
-        result = web_fetch(
-            url=url,
+        result = fetch(
+            url,
             extract_mode=mode,
             max_chars=max_chars,
             timeout_seconds=timeout,
@@ -185,6 +185,8 @@ def run_fetch(
                         "\n[yellow]Content truncated. Use --max-chars to increase limit.[/yellow]"
                     )
         else:
+            if result.text:  # a partial read: show it, but never as the whole page
+                console.print(result.text[:20000], markup=False)
             ch.error(f"Failed to fetch URL: {result.error}")
             raise typer.Exit(1)
 

@@ -11,9 +11,10 @@ import sys as _sys
 try:
     import navig_vault.commands.vault as _impl
 except ImportError as exc:  # pragma: no cover - exercised only on a broken install
-    raise ImportError(
-        "`navig vault` requires the navig-vault-cli package. "
-        "Install it with: pip install navig-vault-cli"
-    ) from exc
+    from navig.plugins.require import command_import_error as _command_import_error
+
+    raise _command_import_error(
+        exc, plugin="navig-vault-cli", module="navig_vault.commands.vault", capability="`navig vault`"
+    )
 
 _sys.modules[__name__] = _impl

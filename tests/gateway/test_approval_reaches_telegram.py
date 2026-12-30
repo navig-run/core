@@ -25,6 +25,7 @@ unavailable". Two construction sites, one wired.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 from navig.approval.handlers import TelegramApprovalHandler
@@ -205,7 +206,7 @@ async def test_a_description_that_merely_repeats_the_command_adds_no_line() -> N
     h = TelegramApprovalHandler(_Manager(), bot=ch, owner_chat_id=1)
     await h.on_approval_request(_Req(command="deploy prod", description="Execute: deploy prod"))
 
-    assert "What:" not in ch.sent[0]["text"]
+    assert "Execute:" not in ch.sent[0]["text"]
 
 
 async def test_the_card_goes_out_tagged_for_the_system_sweep() -> None:
@@ -252,3 +253,36 @@ async def test_the_sent_card_is_remembered_on_its_pending_request(tmp_path, monk
     assert journal.pending_cards() == {(900000001, 1)}
     journal.clear_pending("req-123")
     assert journal.pending_cards() == set()
+
+
+def _card(monkeypatch, lang: str = "en", **fields) -> str:
+    from datetime import datetime
+
+    from navig.approval.handlers import TelegramApprovalHandler
+    from navig.core import i18n
+
+    monkeypatch.setattr(i18n, "current_language", lambda: lang)
+    base = {
+        "command": "Tidy logs", "description": "", "channel": "mission",
+        "level": SimpleNamespace(value="confirm"), "expires_at": datetime(2026, 1, 1, 14, 33, 33),
+    }
+    return TelegramApprovalHandler._card_text(SimpleNamespace(**{**base, **fields}))
+
+
+def test_a_mission_prompt_renders_its_markdown(monkeypatch) -> None:
+    text = _card(monkeypatch, description="**Logs**: run `navig logs` <now>")
+    assert "<b>Logs</b>" in text and "<code>navig logs</code>" in text
+    assert "**" not in text and "&lt;now&gt;" in text
+    assert "14:33" in text
+
+
+def test_a_tool_command_is_shown_verbatim(monkeypatch) -> None:
+    """Reading a command as Markdown would hide the very characters that matter."""
+    text = _card(monkeypatch, channel="gateway", command="bash_exec", description="rm *.log *.tmp __x__")
+    assert "rm *.log *.tmp __x__" in text
+
+
+def test_the_prompt_follows_the_operators_language(monkeypatch) -> None:
+    text = _card(monkeypatch, lang="ru", level=SimpleNamespace(value="dangerous"))
+    assert "Можно это сделать?" in text and "Approval" not in text
+    assert "approval.card" not in text, "a missing locale key reached the chat"

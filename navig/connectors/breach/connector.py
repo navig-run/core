@@ -1,11 +1,11 @@
-"""CyberAIGen Connector — external breach / password-leak lookups.
+"""Breach connector — external breach / password-leak lookups.
 
 Authentication: personal access token (``Authorization: Bearer``), stored in the
-navig vault under ``cyberaigen/token`` (or ``CYBERAIGEN_TOKEN``). The token is
-minted on the CyberAIGen side with ``php artisan token:create <email>``.
+navig vault under ``breach/token`` (or ``BREACH_API_TOKEN``). The token is
+minted on the breach API server with ``php artisan token:create <email>``.
 
 The API is the machine endpoint ``POST {base_url}/api/v1/check`` on a
-CyberAIGen deployment:
+breach API deployment:
 
     {"search": "alice@example.com", "filter": "all"}
     → {"status": "found" | "secure", "count": N, "results": [...],
@@ -13,7 +13,7 @@ CyberAIGen deployment:
 
 It is credit-metered: one credit per search term, charged only when records are
 found. ``base_url`` is REQUIRED and never defaulted — every operator points it
-at their own deployment (``navig connector connect cyberaigen`` prompts for it
+at their own deployment (``navig connector connect breach`` prompts for it
 and stores it in the vault, like every other connector credential), and no
 host's address is ever baked into the client, logged, or left in history.
 
@@ -42,20 +42,20 @@ from navig.connectors.types import (
     ResourceType,
 )
 
-logger = logging.getLogger("navig.connectors.cyberaigen")
+logger = logging.getLogger("navig.connectors.breach")
 
-CYBERAIGEN_TOKEN = KeyField(
+BREACH_API_TOKEN = KeyField(
     name="token",
-    label="CyberAIGen API token",
-    vault_label="cyberaigen/token",
-    env=("CYBERAIGEN_TOKEN",),
+    label="Breach API token",
+    vault_label="breach/token",
+    env=("BREACH_API_TOKEN",),
     placeholder="personal access token (token:create)",
 )
-CYBERAIGEN_BASE_URL = KeyField(
+BREACH_API_BASE_URL = KeyField(
     name="base_url",
     label="Breach API base URL",
-    vault_label="cyberaigen/base_url",
-    env=("CYBERAIGEN_BASE_URL",),
+    vault_label="breach/base_url",
+    env=("BREACH_API_BASE_URL",),
     secret=False,
     placeholder="https://your-breach-api.example/app",
 )
@@ -93,16 +93,16 @@ def mask_password(value: Any) -> str:
     return f"{text[0]}{'*' * min(len(text) - 2, 8)}{text[-1]}"
 
 
-class CyberAigenConnector(BaseConnector):
-    """Breach / password-leak lookups against a CyberAIGen deployment.
+class BreachConnector(BaseConnector):
+    """Breach / password-leak lookups against a breach API deployment.
 
-    Auth: personal access token via ``CYBERAIGEN_TOKEN`` or the vault label
-    ``cyberaigen/token``. No OAuth.
+    Auth: personal access token via ``BREACH_API_TOKEN`` or the vault label
+    ``breach/token``. No OAuth.
     """
 
     manifest = ConnectorManifest(
-        id="cyberaigen",
-        display_name="CyberAIGen",
+        id="breach",
+        display_name="Breach check",
         description="Password-leak and data-breach lookups — check whether an email appears in known dumps.",
         domain=ConnectorDomain.AUTH,
         icon="🔓",
@@ -110,7 +110,7 @@ class CyberAigenConnector(BaseConnector):
         oauth_provider="",
         requires_oauth=False,
         auth_mode="api_key",
-        key_fields=(CYBERAIGEN_TOKEN, CYBERAIGEN_BASE_URL),
+        key_fields=(BREACH_API_TOKEN, BREACH_API_BASE_URL),
         can_search=True,
         can_fetch=False,
         can_act=False,
@@ -125,23 +125,23 @@ class CyberAigenConnector(BaseConnector):
 
     async def connect(self) -> None:
         """Load the token and base URL (env, then vault) — both required."""
-        token = resolve(CYBERAIGEN_TOKEN)
+        token = resolve(BREACH_API_TOKEN)
         if not token:
             self._status = ConnectorStatus.ERROR
             raise ConnectorAuthError(
-                "cyberaigen",
-                "token not found. Set CYBERAIGEN_TOKEN or store it in the vault under "
-                "'cyberaigen/token' (mint one with `php artisan token:create`).",
+                "breach",
+                "token not found. Set BREACH_API_TOKEN or store it in the vault under "
+                "'breach/token' (mint one with `php artisan token:create`).",
             )
         self._token = token
-        base = resolve(CYBERAIGEN_BASE_URL).rstrip("/")
+        base = resolve(BREACH_API_BASE_URL).rstrip("/")
         if not base:
             # No baked-in default: every operator connects THEIR OWN deployment
             # (vault/env), and no host's address ships inside the client.
             self._status = ConnectorStatus.ERROR
             raise ValueError(
-                "Breach API base URL not found. Set CYBERAIGEN_BASE_URL or store it in "
-                "the vault under 'cyberaigen/base_url' (navig connector connect cyberaigen)."
+                "Breach API base URL not found. Set BREACH_API_BASE_URL or store it in "
+                "the vault under 'breach/base_url' (navig connector connect breach)."
             )
         self._base_url = base
         self._status = ConnectorStatus.CONNECTED
@@ -184,8 +184,8 @@ class CyberAigenConnector(BaseConnector):
             pw = mask_password(rec.get("password"))
             resources.append(
                 Resource(
-                    id=f"cyberaigen:{email}:{db}:{rec.get('createdAt', '')}",
-                    source="cyberaigen",
+                    id=f"breach:{email}:{db}:{rec.get('createdAt', '')}",
+                    source="breach",
                     title=f"Breach: {email} @ {db}",
                     preview=f"{db} ({rec.get('createdAt', 'date unknown')}) — password {pw}",
                     timestamp=str(rec.get("createdAt") or ""),
@@ -202,14 +202,14 @@ class CyberAigenConnector(BaseConnector):
         return resources
 
     async def fetch(self, resource_id: str, **kwargs: Any) -> Resource | None:
-        """CyberAIGen has no persistent resource store — always returns None."""
+        """The breach API has no persistent resource store — always returns None."""
         return None
 
     async def act(self, action: Action) -> ActionResult:
-        """CyberAIGen lookups are read-only — no write actions supported."""
+        """Breach lookups are read-only — no write actions supported."""
         return ActionResult(
             success=False,
-            error="CyberAigen connector does not support write actions.",
+            error="The breach connector does not support write actions.",
         )
 
     async def health_check(self) -> HealthStatus:
@@ -250,7 +250,7 @@ class CyberAigenConnector(BaseConnector):
     def _ensure_connected(self) -> None:
         if self._status != ConnectorStatus.CONNECTED or not self._token:
             raise ConnectorAuthError(
-                "cyberaigen", "connector is not connected — run connect() first."
+                "breach", "connector is not connected — run connect() first."
             )
 
     async def _post_check(self, payload: dict[str, Any]) -> dict[str, Any]:
@@ -272,18 +272,18 @@ class CyberAigenConnector(BaseConnector):
             # message can reach state, logs or a notification. ``from None``: a
             # chained cause would print the raw URL in any logger.exception traceback.
             raise ConnectorAPIError(
-                "cyberaigen", 0, f"CyberAIGen unreachable: {scrub_endpoint(exc)}"
+                "breach", 0, f"breach API unreachable: {scrub_endpoint(exc)}"
             ) from None
 
         if resp.status_code in (401, 403):
             raise ConnectorAuthError(
-                "cyberaigen", "the API rejected the token (401) — refresh it."
+                "breach", "the API rejected the token (401) — refresh it."
             )
         if resp.status_code == 402:
-            raise ConnectorAPIError("cyberaigen", 402, "insufficient scan credits")
+            raise ConnectorAPIError("breach", 402, "insufficient scan credits")
         if resp.status_code >= 500:
             raise ConnectorAPIError(
-                "cyberaigen", resp.status_code, "server error — the CyberAIGen app is failing"
+                "breach", resp.status_code, "server error — the breach API is failing"
             )
         if resp.status_code != 200:
             detail = ""
@@ -291,14 +291,14 @@ class CyberAigenConnector(BaseConnector):
                 detail = str(resp.json().get("error") or "")
             except Exception:  # noqa: BLE001 — non-JSON error body
                 detail = resp.text[:200]
-            raise ConnectorAPIError("cyberaigen", resp.status_code, detail)
+            raise ConnectorAPIError("breach", resp.status_code, detail)
 
         try:
             data = resp.json()
         except ValueError as exc:
             raise ConnectorAPIError(
-                "cyberaigen", 200, "returned non-JSON output"
+                "breach", 200, "returned non-JSON output"
             ) from exc
         if not isinstance(data, dict):
-            raise ConnectorAPIError("cyberaigen", 200, "returned an unexpected payload")
+            raise ConnectorAPIError("breach", 200, "returned an unexpected payload")
         return data

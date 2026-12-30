@@ -79,11 +79,20 @@ class BrowserSession:
     #: Vault values typed into this browser: masked in everything read back from it.
     secrets: set[str] = field(default_factory=set)
     egress: Any = None  # EgressProxy the browser was launched through; closed with it
+    #: Attached and guarded only: the operator's tabs that the agent has not used. ``None`` when
+    #: there is no guard to outlive (a launched browser, or private addresses are allowed).
+    untouched: set[Any] | None = None
     created_at: float = field(default_factory=time.monotonic)
     last_used: float = field(default_factory=time.monotonic)
 
+    def touch(self) -> None:
+        self.last_used = time.monotonic()
+        if self.untouched is not None:
+            self.untouched.discard(getattr(self.controller, "page", None))
+
 
 _SESSIONS: dict[str, BrowserSession] = {}
+_STOP_LOADS_TIMEOUT = 5.0
 
 # Per-key open lock: get_or_open() does get→miss→`await _open_controller()`→insert, and the
 # await is a yield point — two coroutines racing the same key would BOTH launch a browser and
@@ -160,6 +169,44 @@ async def _guard_attached(ctrl: Any) -> None:
     from navig.browser.ssrf_guard import install_browser_fetch_guard
 
     await install_browser_fetch_guard(ctrl._browser, policy)
+
+
+def _private_allowed() -> bool:
+    from navig.net.ssrf import policy_from_config
+
+    return policy_from_config().allow_private_network
+
+
+def _pages(ctrl: Any) -> set[Any]:
+    browser = getattr(ctrl, "_browser", None)
+    return {p for c in browser.contexts for p in c.pages} if browser else set()
+
+
+async def _stop_agent_loads(sess: BrowserSession) -> None:
+    """Stop what the agent's pages are still loading, before the guard goes with the connection.
+
+    The browser outlives the session. A popup the agent opened would otherwise finish loading with
+    nothing checking its redirects. The operator's own tabs are left alone. A page left open can
+    still make requests later from its own timers, like any page in the operator's browser.
+    """
+    untouched = sess.untouched
+    if untouched is None:
+        return
+    stopped: set[Any] = set()
+
+    async def stop(page: Any) -> None:
+        try:
+            cdp = await page.context.new_cdp_session(page)
+            await cdp.send("Page.stopLoading")
+        except Exception as exc:  # noqa: BLE001 - the page closed meanwhile, or a dead browser
+            logger.debug("[browser] could not stop a page's loading: %s", type(exc).__name__)
+
+    for _ in range(3):  # stopping one page can reveal a popup it had just opened
+        pages = _pages(sess.controller) - untouched - stopped
+        if not pages:
+            return
+        await asyncio.gather(*(stop(p) for p in pages))
+        stopped |= pages
 
 
 async def _open_egress() -> Any:
@@ -320,14 +367,14 @@ async def get_or_open(
     # Fast path — a live session needs no lock.
     sess = _SESSIONS.get(key)
     if sess is not None and getattr(sess.controller, "is_running", False):
-        sess.last_used = time.monotonic()
+        sess.touch()
         return sess
 
     async with _key_lock(key):
         # Re-check under the lock: a coroutine that raced us may have just opened it.
         sess = _SESSIONS.get(key)
         if sess is not None and getattr(sess.controller, "is_running", False):
-            sess.last_used = time.monotonic()
+            sess.touch()
             return sess
 
         await _close(key)  # stale/closed → drop, with its proxy
@@ -349,6 +396,9 @@ async def get_or_open(
             if state_dir:
                 await restore_state(ctrl, state_dir)
         sess = BrowserSession(controller=ctrl, egress=egress)
+        if cdp_url and not _private_allowed():
+            sess.untouched = _pages(ctrl)
+            sess.touch()
         _SESSIONS[key] = sess
         logger.info(
             "[browser] opened session %r via %s (total=%d)",
@@ -361,6 +411,10 @@ async def _close(key: str) -> bool:
     sess = _SESSIONS.pop(key, None)
     if sess is None:
         return False
+    try:
+        await asyncio.wait_for(_stop_agent_loads(sess), _STOP_LOADS_TIMEOUT)
+    except Exception as exc:  # noqa: BLE001 - a hung page must not keep the session open
+        logger.warning("[browser] %r may still be loading a page: %s", key, type(exc).__name__)
     try:
         await sess.controller.stop()
     except Exception as exc:  # noqa: BLE001 - teardown is best-effort

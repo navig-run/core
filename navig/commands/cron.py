@@ -4,6 +4,9 @@ NAVIG Cron CLI Commands
 Commands for managing persistent job scheduling via the gateway.
 """
 
+import json
+import re
+from datetime import datetime
 from typing import Any
 
 import typer
@@ -141,10 +144,49 @@ def _cron_callback(ctx: typer.Context) -> None:
         from navig.cli.launcher import smart_launch  # noqa: PLC0415
 
         smart_launch("cron", cron_app)
+
+
+_SHORT_ID = 8
+
+
+def _short_id(job_id: str) -> str:
+    """A generated 36-character id as its first characters; ``job_12`` as it is."""
+    return job_id[:_SHORT_ID] if len(job_id) == 36 and job_id.count("-") == 4 else job_id
+
+
+def _full_id(ref: str) -> str:
+    """The job id behind what ``cron list`` shows, which shortens a generated id."""
+    if not re.fullmatch(rf"[0-9a-f]{{{_SHORT_ID}}}", ref):
+        return ref
+    jobs = _cron_api("GET", "/cron/jobs", action=f"find job {ref}").get("jobs", [])
+    ids = [str(job.get("id") or "") for job in jobs]
+    if ref in ids:
+        return ref
+    matches = [i for i in ids if _short_id(i) == ref]
+    if len(matches) > 1:
+        ch.error(f"{len(matches)} jobs start with {ref}. Use the full ID from: navig cron list --json")
+        raise typer.Exit(2)
+    return matches[0] if matches else ref
+
+
+def _when(value: Any) -> str:
+    """``2026-12-30T08:10:00`` as ``2026-12-30 08:10``."""
+    text = str(value or "")
+    try:
+        return datetime.fromisoformat(text).strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return text or "—"
+
+
 @cron_app.command("list")
-def cron_list():
+def cron_list(
+    json_output: bool = typer.Option(False, "--json", help="Print the jobs as JSON, with full IDs"),
+):
     """List all scheduled jobs."""
     jobs = _cron_api("GET", "/cron/jobs", action="list jobs").get("jobs", [])
+    if json_output:
+        typer.echo(json.dumps(jobs, indent=2, ensure_ascii=False))
+        return
     if not jobs:
         # An empty schedule is a real, successful answer — exit 0.
         ch.info("No scheduled jobs")
@@ -157,6 +199,8 @@ def cron_list():
     # DROPPED. The id never appeared — and the id is exactly what `cron remove`,
     # `cron enable` and `cron disable` all take as their argument, so the command
     # that lists your jobs did not show you how to act on any of them.
+    from rich.markup import escape
+
     from navig.console_helper import Table
 
     table = Table(box=None, show_header=True, padding=(0, 2))
@@ -164,7 +208,7 @@ def cron_list():
     table.add_column("ID", style="cyan", no_wrap=True)
     table.add_column("Schedule", no_wrap=True)
     table.add_column("Next run", no_wrap=True)
-    table.add_column("Name")  # the one wrappable column
+    table.add_column("Name", overflow="fold")  # the one wrappable column
 
     enabled = 0
     for job in jobs:
@@ -172,10 +216,10 @@ def cron_list():
         enabled += is_on
         table.add_row(
             "[green]●[/green]" if is_on else "[dim]○[/dim]",
-            str(job.get("id") or "?"),
+            _short_id(str(job.get("id") or "?")),
             str(job.get("schedule") or "?"),
-            str(job.get("next_run") or "—"),
-            str(job.get("name") or "[dim]unnamed[/dim]"),
+            _when(job.get("next_run")),
+            escape(str(job["name"])) if job.get("name") else "[dim]unnamed[/dim]",
         )
 
     ch.console.print(table)
@@ -266,6 +310,7 @@ def cron_remove(
     job_id: str = typer.Argument(..., help="Job ID to remove"),
 ):
     """Remove a scheduled job."""
+    job_id = _full_id(job_id)
     _cron_api(
         "DELETE", f"/cron/jobs/{job_id}", action=f"remove job {job_id}", expect_payload=False
     )
@@ -277,6 +322,7 @@ def cron_run(
     job_id: str = typer.Argument(..., help="Job ID to run"),
 ):
     """Run a job immediately."""
+    job_id = _full_id(job_id)
     ch.info(f"Running job {job_id}...")
 
     # Not the short API timeout: this waits for the job itself to finish, so wait for
@@ -309,6 +355,7 @@ def cron_enable(
     job_id: str = typer.Argument(..., help="Job ID to enable"),
 ):
     """Enable a disabled job."""
+    job_id = _full_id(job_id)
     _cron_api(
         "POST",
         f"/cron/jobs/{job_id}/enable",
@@ -323,6 +370,7 @@ def cron_disable(
     job_id: str = typer.Argument(..., help="Job ID to disable"),
 ):
     """Disable a job without removing it."""
+    job_id = _full_id(job_id)
     _cron_api(
         "POST",
         f"/cron/jobs/{job_id}/disable",
@@ -369,7 +417,7 @@ def cron_status():
 
 def list_cmd(ctx: dict[str, Any]) -> None:
     """Wrapper for cron list command (interactive menu)."""
-    cron_list()
+    cron_list(json_output=False)
 
 
 def add_cmd(name: str, ctx: dict[str, Any]) -> None:

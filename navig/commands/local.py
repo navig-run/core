@@ -13,6 +13,7 @@ import typer
 
 from navig import console_helper as ch
 from navig.cli._callbacks import show_subcommand_help
+from navig.commands import software_change
 from navig.console_helper import get_console
 
 # Lazy imports for heavy modules
@@ -687,7 +688,7 @@ def local_interfaces_cmd(ctx: typer.Context):
 
 
 software_app = typer.Typer(
-    help="Local software package management (list, search)",
+    help="Installed software: list, search, remove, update",
     invoke_without_command=True,
     no_args_is_help=False,
 )
@@ -718,6 +719,9 @@ def software_search_cmd(
 ):
     """Search installed packages by name."""
     software_search(query, ctx.obj)
+
+
+software_change.register(software_app)
 
 
 # ============================================================================

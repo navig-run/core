@@ -56,6 +56,7 @@ SAMPLES: dict[str, tuple[str, str]] = {
     "update_available": ("NAVIG 1.4.0 is available", "You have 1.3.2. Nothing was installed."),
     "lens_review": ("Page review ready", "example.com: 2 things to fix, 5 fine"),
     "webflow_needs_user": ("A web task needs you", "Example Store is asking for a sign-in."),
+    "home_device": ("Found a new device at home", "Desk lamp (Govee light): ready to use"),
     "free_game": ("Free today: Example Quest", "Example Store · until Thursday 17:00"),
     "report": ("Weekly report", "Uptime 99.9%\n2 incidents, both recovered"),
     "job_output": ("Backup finished", "3 databases, 1.2 GB · 4 min"),

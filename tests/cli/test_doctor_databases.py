@@ -200,6 +200,41 @@ def test_corruption_is_an_error_not_a_warning(tmp_path, monkeypatch):
     assert "corrupt" in text
 
 
+def test_a_store_is_read_in_order_before_it_is_checked(tmp_path, monkeypatch):
+    """The check visits pages all over the file; on a big store the disk had not cached, that
+    was 8.5 s of seeks and the store was skipped on every run (audit.db, 2026-12-28)."""
+    _make_db(tmp_path / "big.db")
+    size = (tmp_path / "big.db").stat().st_size
+    order: list[str] = []
+    real_read, real_connect = doctor._read_ahead, sqlite3.connect
+
+    def read(path, deadline):
+        done = real_read(path, deadline)
+        order.append(f"read {done}")
+        return done
+
+    def connect(*a, **kw):
+        order.append("check")
+        return real_connect(*a, **kw)
+
+    monkeypatch.setattr(doctor, "_read_ahead", read)
+    monkeypatch.setattr(sqlite3, "connect", connect)
+    monkeypatch.setattr(doctor, "config_dir", lambda: tmp_path)
+
+    _icon, ok, _text = _row(doctor.check_databases())
+
+    assert ok is True
+    assert order == [f"read {size}", "check"]
+
+
+def test_reading_ahead_stops_at_the_deadline_and_survives_a_missing_file(tmp_path):
+    import time
+
+    _make_db(tmp_path / "a.db")
+    assert doctor._read_ahead(tmp_path / "a.db", time.monotonic() - 1) == 0
+    assert doctor._read_ahead(tmp_path / "gone.db", time.monotonic() + 5) == 0
+
+
 def test_the_row_is_registered_in_the_storage_section(monkeypatch):
     monkeypatch.setattr(doctor, "check_databases", lambda: [("i", True, "  sentinel-db-row")])
     for name in ("check_storage", "check_vault"):

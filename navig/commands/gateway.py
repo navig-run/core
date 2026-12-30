@@ -813,14 +813,10 @@ def gateway_status(
 
     # ── Telegram ──────────────────────────────────────────────────────────────
     tg_cfg = _section(raw_cfg, "telegram")
-    _tg_token_raw = tg_cfg.get("bot_token") or ""
-    # Also check vault (primary storage when set via `navig vault add telegram`)
-    if not _tg_token_raw:
-        try:
-            from navig.vault.resolver import resolve_secret  # type: ignore[import]
-            _tg_token_raw = resolve_secret("TELEGRAM_BOT_TOKEN") or ""
-        except Exception:  # noqa: BLE001
-            pass
+    # The resolver the bot starts with, so this view and the bot never disagree.
+    from navig.messaging.secrets import resolve_telegram_bot_token
+
+    _tg_token_raw = resolve_telegram_bot_token({"telegram": tg_cfg})
     tg_token = bool(_tg_token_raw)
     tg_users = len(tg_cfg.get("allowed_users") or [])
     tg_groups = len(tg_cfg.get("allowed_groups") or [])

@@ -634,7 +634,8 @@ def _research(query: str, max_results: int = 4) -> tuple[str, list[str]]:
     Returns (context_text, source_urls). Degrades to ("", []) when no search
     provider / network is available (DuckDuckGo is the keyless default)."""
     try:
-        from navig.tools.web import web_fetch, web_search
+        from navig.tools.adaptive_read import fetch
+        from navig.tools.web import web_search
     except Exception:
         return "", []
     lines: list[str] = []
@@ -651,7 +652,7 @@ def _research(query: str, max_results: int = 4) -> tuple[str, list[str]]:
         top = res.results[0]
         if top.url:
             try:
-                f = web_fetch(top.url, max_chars=2500)
+                f = fetch(top.url, max_chars=2500)
                 if getattr(f, "success", False) and f.text:
                     lines.append("")
                     lines.append(f"Excerpt from {top.url}:")

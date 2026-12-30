@@ -39,16 +39,23 @@ def test_the_feed_row_carries_the_text_and_a_file_that_is_served(wire):
     assert path.read_text(encoding="utf-8") == MD
 
 
-def test_telegram_gets_rich_markdown_and_the_file(wire):
+def test_telegram_gets_rich_markdown_and_no_file_beside_the_same_text(wire):
     from navig.notify import document
 
     outcome = document.deliver("w.md", MD)
     assert {"channel": "telegram", "ok": True}.items() <= next(
         c for c in outcome["channels"] if c["channel"] == "telegram").items()
-    (method, payload), (kind, path) = wire
+    ((method, payload),) = wire
     assert method == "sendRichMessage" and payload["chat_id"] == "42"
     assert payload["rich_message"]["markdown"] == MD.strip()
-    assert kind == "file" and path.name == "w.md"
+
+
+def test_a_text_that_was_cut_comes_with_its_file(wire):
+    from navig.notify import document
+
+    document.deliver("w.md", MD + "word " * document.TELEGRAM_CHARS)
+    (method, _payload), (kind, path) = wire
+    assert method == "sendRichMessage" and kind == "file" and path.name == "w.md"
 
 
 def test_a_server_without_rich_messages_still_delivers_the_text(wire, monkeypatch):
@@ -74,7 +81,7 @@ def test_a_failed_attachment_does_not_fail_the_message(wire, monkeypatch):
         raise RuntimeError("too big")
 
     monkeypatch.setattr(document, "_send_file", refuse)
-    outcome = document.deliver("w.md", MD)
+    outcome = document.deliver("w.md", MD + "word " * document.TELEGRAM_CHARS)
     assert next(c for c in outcome["channels"] if c["channel"] == "telegram")["ok"] is True
 
 
@@ -84,7 +91,7 @@ def test_a_retry_is_not_a_second_message(wire):
     document.deliver("w.md", MD)
     again = document.deliver("w.md", MD)
     assert again["skipped"] == "duplicate" and document.delivered(again)
-    assert len(wire) == 2
+    assert len(wire) == 1
     assert document.deliver("w.md", MD + "changed")["feed_id"]
 
 

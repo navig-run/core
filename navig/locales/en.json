@@ -150,6 +150,9 @@
   "deletions.off.note": "Deletion alerts off. The record is still kept — list it with `navig telegram business deleted`, or switch them back on with `navig telegram business deletions mode digest`.",
   "deletions.resend_failed": "⚠️ Couldn't re-send {failed} of {total} deleted file(s) ({kinds}) — Telegram no longer serves that file id. The summary above is all that survives.",
   "deletions.toast.off": "Deletion alerts off",
+  "approval.card.dangerous": "This can change or delete data.",
+  "approval.card.expires": "No answer by {time} means no.",
+  "approval.card.title": "May I do this?",
   "engagement.checkin": [
     "Quick check — anything you need help with?",
     "Still here. Shout if you need anything.",

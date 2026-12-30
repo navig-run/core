@@ -1072,10 +1072,19 @@ class TelegramNotifier(ChannelNotifier):
         try:
             coordinator = self._get_engagement_coordinator()
             result = coordinator.engagement_tick()
+            return None if result is None else self.engagement_notification(result)
+        except Exception as e:
+            logger.error("Engagement tick failed: %s", e)
+            return None
 
-            if result is None:
-                return None
+    def engagement_notification(self, result) -> Notification | None:
+        """The card for one engagement result; None when today's was already sent.
 
+        Shared by this notifier's own tick and the gateway's `proactive:engagement`
+        hook: both draw on the same cooldowns, so whichever ticks first must send
+        the same card.
+        """
+        try:
             # Map engagement actions to notification types
             type_map = {
                 "greeting": "routine",
@@ -1185,7 +1194,7 @@ class TelegramNotifier(ChannelNotifier):
                 raw_message=card is not None,
             )
         except Exception as e:
-            logger.error("Engagement tick failed: %s", e)
+            logger.error("Engagement card failed: %s", e)
             return None
 
     def _get_engagement_coordinator(self):

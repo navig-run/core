@@ -81,6 +81,9 @@ class PluginManager:
         self._plugins = {}
 
         cache_file = self.config.cache_dir / "plugins_cache.json"
+        # The file is shared by every navig on this machine (an install, checkouts), so the
+        # time alone would hand one copy the plugin list of another.
+        cached_dirs = [str(p) for p in self.plugin_dirs]
         current_mtime = 0
         try:
             current_mtime = max(p.stat().st_mtime for p in self.plugin_dirs if p.exists())
@@ -93,7 +96,7 @@ class PluginManager:
 
                 with open(cache_file, encoding="utf-8") as f:
                     cached_data = json.load(f)
-                if cached_data.get("mtime") == current_mtime:
+                if cached_data.get("mtime") == current_mtime and cached_data.get("dirs") == cached_dirs:
                     for name, data in cached_data.get("plugins", {}).items():
                         info = PluginInfo(
                             name=data["name"],
@@ -147,7 +150,7 @@ class PluginManager:
         try:
             import json
 
-            cache_data = {"mtime": current_mtime, "plugins": {}}
+            cache_data = {"mtime": current_mtime, "dirs": cached_dirs, "plugins": {}}
             for name, info in self._plugins.items():
                 cache_data["plugins"][name] = {
                     "name": info.name,

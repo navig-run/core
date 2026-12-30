@@ -5,7 +5,7 @@ Two things were wrong with the previous version of this test, both of the "verif
 that lies" class:
 
 1. It wrote to ``Path.home() / ".navig"`` — the operator's REAL config dir. On a live
-   machine that dir holds real hosts (cyberaigen-vps, kali-warroom, …); the test created
+   machine that dir holds real hosts (production servers, lab machines, …); the test created
    ``~/.navig/hosts/test-server.yaml`` in it and deleted files from it on every run,
    risking a real host named "test-server" and instantiating a ConfigManager against the
    real config (which can migrate/rewrite it). The session-scoped isolation fixture sets

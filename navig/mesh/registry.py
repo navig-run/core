@@ -435,14 +435,24 @@ class NodeRegistry:
         """Called by the active-probe loop when a /health ping succeeds."""
         peer = self._peers.get(node_id)
         if peer and not peer.is_self:
+            failures = peer.consecutive_failures if peer.circuit_open else 0
             peer.record_probe_success(rtt_ms)
+            if failures:
+                logger.info(
+                    "[mesh.registry] Circuit closed for %s: it answers again after %d failed probes",
+                    node_id,
+                    failures,
+                )
 
     def record_probe_failure(self, node_id: str) -> None:
         """Called by the active-probe loop when a /health ping fails."""
         peer = self._peers.get(node_id)
         if peer and not peer.is_self:
+            was_open = peer.circuit_open
             peer.record_probe_failure()
-            if peer.circuit_open:
+            # Once per outage: a laptop that sleeps is probed every few seconds, and a line
+            # for each probe buries the warnings that matter.
+            if peer.circuit_open and not was_open:
                 logger.warning(
                     "[mesh.registry] Circuit OPEN for %s (%d consecutive failures)",
                     node_id,

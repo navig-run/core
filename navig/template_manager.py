@@ -360,7 +360,7 @@ class TemplateManager:
         return sorted(templates, key=lambda a: a.metadata["name"])
 
     def enable_template(self, name: str) -> bool:
-        """Enable an template with dependency checking."""
+        """Enable a template with dependency checking."""
         template = self.get_template(name)
         if not template:
             ch.error(f"Template '{name}' not found")
@@ -389,7 +389,7 @@ class TemplateManager:
             return False
 
     def disable_template(self, name: str) -> bool:
-        """Disable an template with dependent checking."""
+        """Disable a template with dependent checking."""
         template = self.get_template(name)
         if not template:
             ch.error(f"Template '{name}' not found")

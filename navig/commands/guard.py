@@ -1393,6 +1393,16 @@ def guard_sweep(
             print(f"  CDP profile disk reclaimed: ~{d.get('freed_mb', 0)} MB")
         else:
             print("  no leftover CDP profile dirs found")
+    if not dry_run:
+        # The gateway does this at boot; a client machine has no gateway, only this sweep.
+        from navig.agent.retention import run_audit_retention  # noqa: PLC0415
+        from navig.config import get_config_manager  # noqa: PLC0415
+
+        audit = run_audit_retention(config=get_config_manager())
+        if audit.error:
+            print(f"  SKIP  audit log: {audit.error}")
+        elif audit.archived:
+            print(f"  audit log: {audit.archived} old events archived to {audit.archive}")
     if not is_elevated() and sys.platform == "win32" and report["killed"] and not dry_run:
         print("  note: not elevated — VS Code-owned processes may have been refused")
 

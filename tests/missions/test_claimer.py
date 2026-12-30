@@ -372,3 +372,55 @@ def test_a_completed_mission_is_flushed_so_a_fresh_store_sees_it(tmp_path):
     assert mission is not None
     assert mission.status is MissionStatus.SUCCEEDED
     assert [r.receipt_id for r in reloaded.list_receipts()] == [receipt_id]
+
+
+# ── a brain that restarts while a mission is being finished ──────────────────
+
+
+def _claimed(monkeypatch, answers, delays=(0.0, 0.0, 0.0)):
+    """A transport that holds a claim on m1 and gets *answers* in order."""
+    from navig.missions import claimer as module
+
+    monkeypatch.setattr(module, "COMPLETE_RETRY_DELAYS", delays)
+    transport = HttpTransport("http://brain.test", node_id="node-a", attempts=1)
+    transport._claims["m1"] = "tok"
+    sent: list[str] = []
+
+    async def request(method, path, payload=None):
+        sent.append(payload["claim_token"])
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(transport, "_request", request)
+    return transport, sent
+
+
+def test_a_result_survives_a_brain_restart(monkeypatch):
+    done = (200, json.dumps({"data": {"receipt_id": "r-1"}}))
+    transport, sent = _claimed(monkeypatch, [ConnectionRefusedError("down"), (503, "starting"), done])
+
+    assert asyncio.run(transport.complete("m1", succeeded=True, result={"ok": 1})) == "r-1"
+    assert sent == ["tok"] * 3, "every attempt carries the claim token, so it stays idempotent"
+
+
+def test_a_brain_that_stays_away_is_reported_not_raised(monkeypatch):
+    transport, sent = _claimed(monkeypatch, [ConnectionRefusedError("down")] * 4)
+
+    async def finish():
+        return await MissionClaimer(transport, node_id="node-a")._finish(
+            ClaimOutcome(node_id="node-a", mission_id="m1", succeeded=True), succeeded=True
+        )
+
+    outcome = asyncio.run(finish())
+    assert len(sent) == 4
+    assert not outcome.succeeded and "not delivered" in outcome.error
+
+
+def test_a_brain_that_goes_away_before_the_claim_is_unreachable_too(monkeypatch):
+    from navig.missions.claimer import BrainUnreachable
+
+    transport = HttpTransport("http://127.0.0.1:1", node_id="node-a", timeout=5)
+    with pytest.raises(BrainUnreachable):
+        asyncio.run(transport.claim("m1"))

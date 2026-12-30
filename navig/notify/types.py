@@ -128,6 +128,8 @@ NOTIFICATION_TYPES: list[dict] = [
     # to add, a step only they can finish). The run keeps its checkpoint and says so; the
     # message names how to resume (`navig webflow run --resume`).
     {"key": "webflow_needs_user", "label": "Webflow needs you", "category": "NAVIG",    "default_channels": ["deck", "telegram"]},
+    # Home (navig-home): a new device was found on the home network, once per device.
+    {"key": "home_device",      "label": "New home devices",   "category": "Home",     "default_channels": ["deck"]},
     # Games — free-game claims (navig-games plugin).
     {"key": "free_game",        "label": "Free games",         "category": "Games",    "default_channels": ["deck", "telegram"]},
     # ── What used to reach the operator ONLY as a Telegram message ──────────────
@@ -201,7 +203,7 @@ def emoji_for_type(type_key: str) -> str:
         "message_deleted": "🗑", "breach_alert": "🔓",
         "signal_event": "📡", "self_error": "💥", "deploy": "🚀",
         "connectivity": "📶", "config_incident": "🩺", "model_fallback": "🔀", "lens_review": "👓", "update_available": "📦", "free_game": "🎮",
-        "webflow_needs_user": "⏸️",
+        "webflow_needs_user": "⏸️", "home_device": "🏠",
         "sale": "💰", "sales_digest": "📊", "sales_check_failed": "⚠️",
         "custom": "📢", "recall_digest": "🌱",
         "report": "📋", "job_output": "⚙️", "tasks_due": "📋", "deadlines": "🗓", "paperwork_filed": "🗂",

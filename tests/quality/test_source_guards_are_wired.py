@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import ast
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import pytest
@@ -122,6 +123,8 @@ def _repo_root_names(tree: ast.Module) -> set[str]:
 
 
 def _subject_includes_plugins(text: str) -> bool:
+    if "__file__" not in text:             # nothing below is rooted; skip the parse
+        return False
     try:
         tree = ast.parse(text)
     except SyntaxError:                     # not our problem; the suite will say so
@@ -300,6 +303,7 @@ def test_every_tree_scanning_guard_runs_in_the_fast_gate() -> None:
     )
 
 
+@lru_cache(maxsize=1)
 def _plugin_subject_guards() -> set[str]:
     """Every test file whose subject reaches into the real ``plugins/`` tree."""
     found: set[str] = set()
@@ -507,6 +511,8 @@ def _is_navig_package_dir(node: ast.AST) -> bool:
 
 def _subject_is_unselectable_navig_path(text: str) -> bool:
     """True when the file reads a navig/ path that no module name can select."""
+    if "__file__" not in text:             # nothing below is rooted; skip the parse
+        return False
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -529,6 +535,7 @@ def _subject_is_unselectable_navig_path(text: str) -> bool:
     return False
 
 
+@lru_cache(maxsize=1)
 def _navig_asset_subject_guards() -> set[str]:
     found: set[str] = set()
     for path in sorted(TESTS_ROOT.rglob("test_*.py")):
@@ -730,8 +737,9 @@ def _subject_roots(path: Path, tree: ast.Module) -> set[str]:
     # and reading module-level names only resolved nothing for it.
     many: dict[str, list[Path]] = {}
     funcs: dict[str, list[Path]] = {}
+    nodes = list(ast.walk(tree))             # read five times below; walk it once
     for _ in range(4):                       # fixpoint: roots defined in terms of roots
-        for node in ast.walk(tree):
+        for node in nodes:
             if isinstance(node, ast.Assign) and len(node.targets) == 1:
                 target = node.targets[0]
                 if isinstance(target, ast.Name):
@@ -767,7 +775,7 @@ def _subject_roots(path: Path, tree: ast.Module) -> set[str]:
                 continue
             roots.add("" if rel == "." else rel)
 
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
             if node.func.attr in _WALK_CALLS:
                 record(node.func.value)
@@ -775,6 +783,32 @@ def _subject_roots(path: Path, tree: ast.Module) -> set[str]:
                 for arg in node.args:
                     record(arg)
     return roots
+
+
+# `_subject_roots` records a root only for a call to one of these, so a file that never
+# spells one has no roots by construction. Reading the text first skips parsing most of the
+# test tree: without it the two checks below each took over 120 s on a busy machine.
+_MAY_WALK = re.compile(rf"\b(?:{'|'.join(_WALK_CALLS)}|walk)\b")
+
+
+@lru_cache(maxsize=1)
+def _guards_with_roots() -> tuple[tuple[Path, str, frozenset[str]], ...]:
+    """(path, source, roots) of every test file that walks a real tree. Shared by two checks."""
+    found: list[tuple[Path, str, frozenset[str]]] = []
+    for path in sorted(TESTS_ROOT.rglob("test_*.py")):
+        if "__pycache__" in path.parts:
+            continue
+        text = path.read_text(encoding="utf-8-sig")
+        if not _MAY_WALK.search(text):
+            continue
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            continue
+        roots = _subject_roots(path, tree)
+        if roots:
+            found.append((path, text, frozenset(roots)))
+    return tuple(found)
 
 
 def _invariant_guard_triggers(src: str | None = None) -> list[tuple[set[str], set[str]]]:
@@ -801,17 +835,7 @@ def _uncovered_roots() -> list[str]:
     invariants = _invariant_guard_triggers()
     findings: list[str] = []
 
-    for path in sorted(TESTS_ROOT.rglob("test_*.py")):
-        if "__pycache__" in path.parts:
-            continue
-        text = path.read_text(encoding="utf-8-sig")
-        try:
-            tree = ast.parse(text)
-        except SyntaxError:
-            continue
-        roots = _subject_roots(path, tree)
-        if not roots:
-            continue
+    for path, text, roots in _guards_with_roots():
         name = f"tests/{path.relative_to(TESTS_ROOT).as_posix()}"
         if name in always or name in NOT_WIRED_ON_PURPOSE:
             continue                          # runs on every change
@@ -886,19 +910,9 @@ def test_the_root_resolver_still_resolves_something() -> None:
     trigger look absent — the failure that reports itself as "everything is broken" and so
     gets an exemption rather than a fix.
     """
-    resolved = 0
-    seen: set[str] = set()
-    for path in sorted(TESTS_ROOT.rglob("test_*.py")):
-        if "__pycache__" in path.parts:
-            continue
-        try:
-            tree = ast.parse(path.read_text(encoding="utf-8-sig"))
-        except SyntaxError:
-            continue
-        roots = _subject_roots(path, tree)
-        if roots:
-            resolved += 1
-            seen |= roots
+    guards = _guards_with_roots()
+    resolved = len(guards)
+    seen: set[str] = set().union(*(roots for _, _, roots in guards))
 
     assert resolved >= 40, (
         f"only {resolved} test files resolved a walked root (expected ~50) — the path "

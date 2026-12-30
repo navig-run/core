@@ -9,6 +9,7 @@ import asyncio
 import contextlib
 import socket
 import time
+from dataclasses import replace
 from ipaddress import IPv4Network
 
 import psutil
@@ -38,6 +39,7 @@ def pair(monkeypatch):
     """A readable site on 127.0.0.1 and a canary on 127.0.0.2, the only denied address."""
     monkeypatch.setattr(ssrf, "_BLOCKED_NETS", (IPv4Network("127.0.0.2/32"),))
     monkeypatch.setattr(ar, "_light_engine", lambda: None)
+    monkeypatch.setattr(ar, "_BROWSER_TIMEOUT", 60.0)  # what is reached is tested here, not speed
     with ReadSite("127.0.0.2") as canary:
         c = canary.url("")
         hops = {f"/hop/{k}": Page(f"/hop/{k}", "x", status=302, headers={"Location": f"{c}/{k}"})
@@ -54,7 +56,8 @@ def pair(monkeypatch):
 
 
 def _read(url, **kw):
-    return asyncio.run(ar.read_page(ar.ReadRequest(url, allow_browser=True, use_cache=False, **kw)))
+    return asyncio.run(ar.read_page(
+        ar.ReadRequest(url, allow_browser=True, use_cache=False, deadline_s=90.0, **kw)))
 
 
 def test_no_transport_reaches_a_denied_address(pair):
@@ -115,8 +118,11 @@ def test_the_agent_browser_does_not_reach_a_denied_address(pair, monkeypatch):
         monkeypatch, SsrfPolicy(), site.url("/shell"), site.url("/hop/nav"))
     assert "512" in html and canary.log == []
     port = int(proxy.rsplit(":", 1)[1])
+    deadline = time.monotonic() + 60  # a slow browser may outlast close_session's own wait
     with pytest.raises(OSError):  # the proxy closed with the session
-        socket.create_connection(("127.0.0.1", port), timeout=1).close()
+        while time.monotonic() < deadline:
+            socket.create_connection(("127.0.0.1", port), timeout=1).close()
+            time.sleep(0.2)
 
 
 def test_the_agent_browser_uses_no_proxy_when_private_addresses_are_allowed(pair, monkeypatch):
@@ -156,6 +162,49 @@ def test_an_attached_browser_checks_every_redirect_hop(pair, monkeypatch, runnin
         assert {"/img", "/frame", "/fetch", "/nav"} <= set(canary.log)
     else:
         assert canary.log == []
+
+
+def test_a_popup_still_loading_when_the_session_closes_reaches_nothing_denied(
+    pair, monkeypatch, running_browser
+):
+    """The guard ends with the connection, and the browser does not."""
+    site, canary = pair
+    site.extra["/hop/nav"] = replace(site.extra["/hop/nav"], delay=3.0)  # answers after the close
+    site.extra["/popup"] = Page("/popup", "x", doc('<img src="/hop/nav">'))
+    site.extra["/opener"] = Page("/opener", "x", doc('<script>window.open("/popup")</script>'))
+    _agent_session(monkeypatch, SsrfPolicy(), site.url("/opener"), attach=running_browser)
+    assert "/hop/nav" in site.log  # the popup did ask, so there was a redirect to follow
+    time.sleep(4)
+    assert canary.log == []
+
+
+def test_closing_the_session_leaves_the_operators_own_tab_loading(
+    pair, monkeypatch, running_browser
+):
+    site, _ = pair
+    site.extra["/slow"] = Page("/slow", "x", "slow", delay=8.0)  # answers after the close
+    site.extra["/next"] = Page("/next", "x", "next")
+    site.extra["/mine"] = Page("/mine", "x", doc(
+        '<script>fetch("/slow").then(() => fetch("/next"))</script>'))
+
+    from navig.agent.tools.browser_session import run_on_browser_loop
+
+    async def open_tabs():
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as p:
+            browser = await p.chromium.connect_over_cdp(running_browser)
+            context = browser.contexts[0]
+            # Chromium lists tabs in no fixed order: the agent takes either, the other must finish.
+            for _ in range(2):
+                await (await context.new_page()).goto(site.url("/mine"), wait_until="commit")
+
+    run_on_browser_loop(open_tabs())
+    _agent_session(monkeypatch, SsrfPolicy(), site.url("/shell"), attach=running_browser)
+    deadline = time.monotonic() + 30
+    while "/next" not in site.log and time.monotonic() < deadline:
+        time.sleep(0.2)
+    assert "/next" in site.log
 
 
 def test_the_effective_url_and_screenshot_are_captured(pair):
@@ -219,6 +268,7 @@ def test_a_page_still_receiving_data_at_the_limit_is_partial(monkeypatch, limit,
     """Six requests in a row, 0.7 s each: past the usual limit, and unfinished at a short one."""
     monkeypatch.setattr(ar, "_SETTLE", 0.5)
     monkeypatch.setattr(ar, "_SETTLE_BUSY", limit)
+    monkeypatch.setattr(ar, "_BROWSER_TIMEOUT", 60.0)  # a busy machine is not a page past its limit
     script = ("(async()=>{for(let i=1;i<7;i++){const t=await(await fetch('/part/'+i)).text();"
               "document.getElementById('root').innerHTML+='<p>'+t+'</p>'}})();")
     extra = {f"/part/{i}": Page(f"/part/{i}", "x", f"Ruff part {i}.", delay=0.7) for i in range(1, 7)}
